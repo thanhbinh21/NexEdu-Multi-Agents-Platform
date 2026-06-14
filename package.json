@@ -1,0 +1,54 @@
+{
+  "name": "lms-platform",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "pnpm build:shared && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kill-dev-ports.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"if (Test-Path 'apps/web-client/.next/dev/lock') { Remove-Item 'apps/web-client/.next/dev/lock' -Force }\" && turbo run dev --concurrency=20",
+    "dev:web": "pnpm build:shared && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kill-dev-ports.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"if (Test-Path 'apps/web-client/.next/dev/lock') { Remove-Item 'apps/web-client/.next/dev/lock' -Force }\" && turbo run dev --concurrency=20 --filter web-client --filter @lms/auth-service --filter @lms/course-service --filter @lms/learning-service --filter @lms/community-service --filter @lms/media-service --filter @lms/notification-service --filter @lms/payment-service --filter @lms/ai-service --filter @lms/env-validator --filter @lms/logger --filter @lms/types --filter @lms/kafka-client",
+    "dev:web:lite": "pnpm build:shared && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kill-dev-ports.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -Command \"if (Test-Path 'apps/web-client/.next/dev/lock') { Remove-Item 'apps/web-client/.next/dev/lock' -Force }\" && turbo run dev --concurrency=10 --filter web-client --filter @lms/auth-service --filter @lms/course-service --filter @lms/community-service --filter @lms/env-validator --filter @lms/logger --filter @lms/types --filter @lms/kafka-client",
+    "build:shared": "pnpm --filter @lms/types build && pnpm --filter @lms/logger build && pnpm --filter @lms/env-validator build && pnpm --filter @lms/db-prisma build && pnpm --filter @lms/cache build && pnpm --filter @lms/kafka-client build",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "warmup:db": "node scripts/warmup-neon-db.js",
+    "prisma:generate:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:generate",
+    "prisma:migrate:deploy:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:migrate:deploy",
+    "prisma:migrate:status:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:migrate:status",
+    "setup": "pnpm install && pnpm docker:up && pnpm setup:db && pnpm seed",
+    "setup:db": "pnpm warmup:db && pnpm prisma:migrate:deploy:all && pnpm prisma:generate:all",
+    "docker:up": "docker-compose up -d --remove-orphans",
+    "docker:down": "docker-compose down --remove-orphans",
+    "docker:logs": "docker-compose logs -f",
+    "docker:health": "docker-compose ps",
+    "docker:prod:up": "docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml up -d --build",
+    "docker:prod:down": "docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml down",
+    "deploy:lightsail": "bash scripts/deploy-lightsail.sh",
+    "seed": "pnpm --filter @lms/auth-service exec npx tsx ../../scripts/seed-all.ts",
+    "seed:dlq-demo": "pnpm --filter @lms/learning-service exec npx tsx ../../scripts/seed-dlq-demo.ts"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20.10.6",
+    "@types/supertest": "^7.2.0",
+    "bcryptjs": "^2.4.3",
+    "cross-env": "^10.1.0",
+    "ioredis": "^5.10.1",
+    "pg": "^8.13.1",
+    "prisma": "^6.6.0",
+    "supertest": "^7.2.2",
+    "tsx": "^4.21.0",
+    "turbo": "^2.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0"
+  },
+  "packageManager": "pnpm@8.15.0",
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  }
+}
