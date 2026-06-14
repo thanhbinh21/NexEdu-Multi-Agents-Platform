@@ -2,7 +2,7 @@
 
 ## Overview
 
-LMS Microservices Platform là nền tảng học trực tuyến được xây dựng theo kiến trúc microservices và event-driven. Hệ thống hỗ trợ ba nhóm người dùng chính: học viên, giảng viên và quản trị viên, với các luồng nghiệp vụ xoay quanh khóa học, thanh toán, học tập, chứng chỉ, cộng đồng và trợ lý AI.
+NexEdu Multi Agents Platform là nền tảng học trực tuyến được xây dựng theo kiến trúc microservices và event-driven. Hệ thống hỗ trợ ba nhóm người dùng chính: học viên, giảng viên và quản trị viên, với các luồng nghiệp vụ xoay quanh khóa học, thanh toán, học tập, chứng chỉ, cộng đồng và trợ lý AI.
 
 Dự án sử dụng Next.js App Router làm web client kiêm BFF thông qua Server Actions, Kong Gateway làm entry point và security boundary, các backend service Node.js/TypeScript độc lập, PostgreSQL Neon Serverless theo mô hình database per service, Kafka cho luồng bất đồng bộ, Redis/Upstash cho cache/rate limit/read model, Cloudinary cho media và VNPay cho thanh toán.
 
