@@ -1,0 +1,71 @@
+import 'reflect-metadata';
+import helmet from 'helmet';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { logger } from '@lms/logger';
+import { startKafkaConsumers } from './lib/kafka-consumer.js';
+import { startDlqProcessor } from './lib/dlq-processor.js';
+import { startLearningOutboxWorker, stopLearningOutboxWorker } from './lib/outbox.js';
+import prisma from './lib/prisma.js';
+import { AppModule } from './app.module.js';
+import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
+import { ResponseStatusInterceptor } from './common/http.js';
+
+const requiredEnvVars = ['DATABASE_URL', 'COURSE_SERVICE_URL', 'INTERNAL_SERVICE_SECRET'] as const;
+for (const key of requiredEnvVars) {
+  if (!process.env[key]) {
+    logger.error({ key }, '[learning-service] Missing required env var');
+    process.exit(1);
+  }
+}
+
+const PORT = parseInt(process.env.PORT || '3006', 10);
+
+async function bootstrap(): Promise<void> {
+  const app = await NestFactory.create(AppModule, { logger: false });
+
+  app.use(helmet());
+  app.enableCors({
+    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    credentials: true,
+  });
+  app.useGlobalFilters(new LearningExceptionFilter(app.get(HttpAdapterHost)));
+  app.useGlobalInterceptors(new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
+
+  await prisma.$connect();
+  logger.info('[learning-service] Database connected');
+
+  if (process.env.KAFKA_BROKER) {
+    startLearningOutboxWorker();
+    startKafkaConsumers().catch((err) => {
+      logger.error({ err }, '[learning-service] Failed to start Kafka consumers');
+    });
+    startDlqProcessor().catch((err) => {
+      logger.error({ err }, '[learning-service] Failed to start DLQ processor');
+    });
+  } else {
+    logger.warn('[learning-service] KAFKA_BROKER not set - skipping Kafka consumers');
+  }
+
+  await app.listen(PORT);
+  logger.info({ port: PORT }, '[learning-service] Server started');
+
+  const gracefulShutdown = async (signal: string) => {
+    logger.info({ signal }, '[learning-service] Shutting down...');
+    await app.close();
+    await stopLearningOutboxWorker();
+    await prisma.$disconnect();
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => {
+    void gracefulShutdown('SIGTERM');
+  });
+  process.on('SIGINT', () => {
+    void gracefulShutdown('SIGINT');
+  });
+}
+
+void bootstrap().catch((err) => {
+  logger.error({ err }, '[learning-service] Failed to start');
+  process.exit(1);
+});
