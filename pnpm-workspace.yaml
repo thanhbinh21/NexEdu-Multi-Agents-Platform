@@ -1,0 +1,9 @@
+packages:
+  - 'apps/*'
+  - 'services/*'
+  - 'packages/*'
+
+publicHoistPattern:
+  - "*radix-ui*"
+  - "*@radix-ui*"
+  - "*react*"
