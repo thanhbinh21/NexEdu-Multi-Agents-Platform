@@ -15,7 +15,22 @@ function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
 
 @Controller()
 export class MediaController {
-  @Get('api/media/file/:storageKey(*)')
+  @Get(['health', 'livez', 'readyz'])
+  health(@Req() req: Request, @Res() res: Response): Response {
+    const response: ApiResponse<{ service: string; status: string }> = {
+      success: true,
+      code: 200,
+      message: 'Media Service is healthy',
+      data: {
+        service: 'media-service',
+        status: 'ok',
+      },
+      trace_id: (req.headers['x-trace-id'] as string) || 'health-check',
+    };
+    return res.status(200).json(response);
+  }
+
+  @Get('api/media/file/*storageKey')
   @UseGuards(LocalUploadRoutesGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const storageKey = decodeURIComponent(req.params.storageKey);

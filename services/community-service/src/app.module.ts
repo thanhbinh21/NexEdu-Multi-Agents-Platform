@@ -1,11 +1,24 @@
-import { Module } from '@nestjs/common';
-import { HealthController } from './health.controller.js';
-import { CommunityController } from './routes/community.routes.js';
-import { QaController } from './routes/qa.routes.js';
-import { AuthGuard } from './common/guards/auth.guard.js';
+import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { PrismaModule } from './prisma/prisma.module';
+import { InternalApiModule } from './lib/internal-api.module';
+import { HealthController } from './health/health.controller';
+import { CommunityModule } from './community/community.module';
+import { QaModule } from './qa/qa.module';
+import { LoggingMiddleware } from './common/middleware/logging.middleware';
 
 @Module({
-  controllers: [HealthController, CommunityController, QaController],
-  providers: [AuthGuard],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
+    InternalApiModule,
+    CommunityModule,
+    QaModule,
+  ],
+  controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(LoggingMiddleware).forRoutes('*');
+  }
+}
