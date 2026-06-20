@@ -20,6 +20,17 @@ services:
     write_timeout: 5000
     retries: 0
     routes:
+      - name: gateway-health-route
+        paths:
+          - /health
+        strip_path: true
+        methods: [GET]
+        plugins:
+          - name: request-termination
+            config:
+              status_code: 200
+              content_type: application/json
+              body: '{"success":true,"code":200,"message":"Gateway is healthy"}'
       - name: auth-public-route
         paths:
           - /auth

@@ -331,7 +331,7 @@ export class UploadController {
     }
   }
 
-  @Put('api/upload/local/:storageKey(*)')
+  @Put('api/upload/local/*storageKey')
   @UseGuards(LocalUploadRoutesGuard)
   @UseInterceptors(uploadInterceptor)
   async uploadLocalFile(

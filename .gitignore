@@ -88,3 +88,6 @@ output/
 .agents/
 .eslintcache
 Thumbs.db
+
+#folder
+plan/*
