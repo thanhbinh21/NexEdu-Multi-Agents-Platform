@@ -344,29 +344,50 @@ export class UploadController {
     const localStorage = new LocalStorageProvider();
 
     try {
-      if (!file) {
-        const bad: ApiResponse<null> = {
-          success: false, code: 400,
-          message: 'No file provided',
-          data: null, trace_id: traceId,
-        };
-        return res.status(400).json(bad);
-      }
-
+      let fileSize = 0;
       const targetPath = localStorage.getAbsolutePath(storageKey);
       const targetDir = path.dirname(targetPath);
       await fs.mkdir(targetDir, { recursive: true });
-      await fs.rename(file.path, targetPath);
+
+      const contentType = req.headers['content-type'] || '';
+      if (contentType.startsWith('multipart/form-data')) {
+        if (!file) {
+          const bad: ApiResponse<null> = {
+            success: false, code: 400,
+            message: 'No file provided in multipart form',
+            data: null, trace_id: traceId,
+          };
+          return res.status(400).json(bad);
+        }
+        await fs.rename(file.path, targetPath);
+        fileSize = file.size;
+      } else {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          chunks.push(chunk as Buffer);
+        }
+        const fileBuffer = Buffer.concat(chunks);
+        if (fileBuffer.length === 0) {
+          const bad: ApiResponse<null> = {
+            success: false, code: 400,
+            message: 'Empty file body provided',
+            data: null, trace_id: traceId,
+          };
+          return res.status(400).json(bad);
+        }
+        await fs.writeFile(targetPath, fileBuffer);
+        fileSize = fileBuffer.length;
+      }
 
       await prisma.mediaAsset.updateMany({
         where: { storageKey },
-        data: { size: file.size },
+        data: { size: fileSize },
       });
 
       const response: ApiResponse<{ storageKey: string; size: number }> = {
         success: true, code: 200,
         message: 'File uploaded successfully',
-        data: { storageKey, size: file.size },
+        data: { storageKey, size: fileSize },
         trace_id: traceId,
       };
       return res.status(200).json(response);

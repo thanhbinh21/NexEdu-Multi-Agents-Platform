@@ -85,7 +85,7 @@ export class QaService {
     } else if (isAdmin(viewerRole)) {
       // Admin sees all questions
     } else if (instructorCourseIds !== undefined) {
-      where.courseId = instructorCourseIds.length > 0 ? { in: instructorCourseIds } : null;
+      where.courseId = { in: instructorCourseIds };
     } else {
       where.authorId = viewerId;
     }
@@ -458,7 +458,7 @@ export class QaService {
 
     const unresolvedWhere: any = {};
     if (courseIds !== undefined) {
-      unresolvedWhere.courseId = courseIds.length > 0 ? { in: courseIds } : null;
+      unresolvedWhere.courseId = { in: courseIds };
     }
 
     const unansweredCount = await this.prisma.question.count({
