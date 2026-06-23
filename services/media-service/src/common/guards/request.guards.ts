@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, S
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
-import { shouldEnableLocalUploadRoutes } from '../../storage/index.js';
+import { StorageService } from '../../storage/storage.service.js';
 
 type GatewayHeaderValue = string | string[] | undefined;
 
@@ -130,8 +130,10 @@ export class RolesGuard implements CanActivate {
 
 @Injectable()
 export class LocalUploadRoutesGuard implements CanActivate {
+  constructor(private readonly storageService: StorageService) {}
+
   canActivate(context: ExecutionContext): boolean {
-    if (shouldEnableLocalUploadRoutes()) return true;
+    if (this.storageService.shouldEnableLocalRoutes()) return true;
 
     const { req, traceId } = getHttpContext(context);
     fail(HttpStatus.NOT_FOUND, `Route ${req.method} ${req.path} not found`, traceId || 'unknown');

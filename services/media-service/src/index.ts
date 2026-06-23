@@ -1,20 +1,16 @@
 import 'reflect-metadata';
 import fs from 'node:fs/promises';
-import express from 'express';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validateMediaServiceEnv } from '@lms/env-validator';
 import { closeCache, initCache } from '@lms/cache';
-import prisma from './lib/prisma.js';
 import { AppModule } from './app.module.js';
 import { MediaExceptionFilter } from './common/filters/media-exception.filter.js';
 
-validateMediaServiceEnv();
-
-const PORT = process.env.PORT || 3004;
-
 async function bootstrap(): Promise<void> {
+  validateMediaServiceEnv();
+  const PORT = process.env.PORT || 3004;
   const uploadDir = process.env.LOCAL_UPLOAD_DIR || './uploads';
   await fs.mkdir(uploadDir, { recursive: true }).catch(() => undefined);
 
@@ -26,7 +22,6 @@ async function bootstrap(): Promise<void> {
     }),
   );
   app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
-  app.use(express.json({ limit: '1mb' }));
   app.useGlobalFilters(new MediaExceptionFilter());
 
   if (process.env.CACHE_REDIS_URL) {
@@ -49,7 +44,6 @@ async function bootstrap(): Promise<void> {
 
     try {
       await app.close();
-      await prisma.$disconnect();
       await closeCache();
       clearTimeout(forceExitTimer);
       logger.info('Server closed');

@@ -7,9 +7,9 @@ import multer from 'multer';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
-import prisma from '../lib/prisma.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { forceLocalStorageFallback, getActiveStorageProvider, getStorageProvider } from '../storage/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, LocalUploadRoutesGuard, Roles, RolesGuard } from '../common/guards/request.guards.js';
 
@@ -64,6 +64,10 @@ function isYoutubeUrl(url: string): boolean {
 
 @Controller()
 export class UploadController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
   @Post('api/upload/presigned')
   @UseGuards(AuthGuard)
   async requestPresignedUpload(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
@@ -96,7 +100,7 @@ export class UploadController {
         ? `courses/${courseId}${lessonId ? `/lessons/${lessonId}` : ''}`
         : `uploads/${uploaderId}`;
 
-      const storage = getStorageProvider();
+      const storage = this.storage.getProvider();
       let uploadPayload: {
         presignedUrl: string;
         storageKey: string;
@@ -112,8 +116,8 @@ export class UploadController {
           folder,
         });
       } catch (err) {
-        if (getActiveStorageProvider() === 'cloudinary') {
-          const fallback = forceLocalStorageFallback(err);
+        if (this.storage.getActiveProvider() === 'cloudinary') {
+          const fallback = this.storage.forceLocalFallback(err);
           uploadPayload = await fallback.generateUploadUrl({
             filename,
             mimeType,
@@ -125,7 +129,7 @@ export class UploadController {
       }
 
       const { presignedUrl, storageKey, expiresAt, uploadMethod, uploadFields } = uploadPayload;
-      const media = await prisma.mediaAsset.create({
+      const media = await this.prisma.mediaAsset.create({
         data: {
           filename,
           storageKey,
@@ -208,7 +212,7 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
-      const media = await prisma.mediaAsset.create({
+      const media = await this.prisma.mediaAsset.create({
         data: {
           filename,
           storageKey: `external/${uploaderId}/${crypto.randomUUID()}`,
@@ -254,7 +258,7 @@ export class UploadController {
       }
 
       const { mediaId } = parsed.data;
-      const media = await prisma.mediaAsset.findUnique({ where: { id: mediaId } });
+      const media = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
 
       if (!media) {
         const notFound: ApiResponse<null> = {
@@ -284,7 +288,7 @@ export class UploadController {
       }
 
       if (media.presignedExp && media.presignedExp < new Date()) {
-        await prisma.mediaAsset.update({
+        await this.prisma.mediaAsset.update({
           where: { id: mediaId },
           data: { status: 'FAILED' },
         });
@@ -296,7 +300,7 @@ export class UploadController {
         return res.status(410).json(expired);
       }
 
-      const storage = getStorageProvider();
+      const storage = this.storage.getProvider();
       const exists = await storage.fileExists(media.storageKey);
       const isLocalUpload = media.presignedUrl?.includes('/api/upload/local/') ?? false;
       if (isLocalUpload && !exists) {
@@ -309,7 +313,7 @@ export class UploadController {
       }
 
       const url = await storage.getFileUrl(media.storageKey);
-      const updated = await prisma.mediaAsset.update({
+      const updated = await this.prisma.mediaAsset.update({
         where: { id: mediaId },
         data: {
           status: 'UPLOADED',
@@ -379,7 +383,7 @@ export class UploadController {
         fileSize = fileBuffer.length;
       }
 
-      await prisma.mediaAsset.updateMany({
+      await this.prisma.mediaAsset.updateMany({
         where: { storageKey },
         data: { size: fileSize },
       });
