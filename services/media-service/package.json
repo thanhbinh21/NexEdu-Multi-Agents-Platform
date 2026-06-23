@@ -13,7 +13,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
     "prisma:migrate:status": "prisma migrate status",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "test": "vitest run --exclude \"dist/**\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.500.0",
@@ -49,6 +50,7 @@
     "prisma": "^6.6.0",
     "ts-loader": "^9.5.1",
     "tsx": "^4.7.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0"
   }
 }
