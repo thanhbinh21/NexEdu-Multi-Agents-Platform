@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
+import { Controller, Get, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
 import type { ApiResponse } from '@lms/types';
-import prisma from '../lib/prisma.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchInternalInstructors, fetchInternalUsersBatch } from '../lib/auth-client.js';
+import { AuthGuard, RoleGuard, Roles } from '../common/guards/request.guards.js';
 
 const listInstructorsQuerySchema = z.object({
   q: z.string().trim().optional(),
@@ -60,31 +62,6 @@ function normalizeSlug(input: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-async function generateUniqueInstructorSlug(baseSlug: string, excludeId?: string): Promise<string> {
-  const base = normalizeSlug(baseSlug);
-  if (!base) return base;
-
-  const existing = await prisma.instructorProfile.findMany({
-    where: {
-      slug: { startsWith: base },
-      ...(excludeId ? { NOT: { id: excludeId } } : {}),
-    },
-    select: { slug: true },
-  });
-
-  const slugSet = new Set(existing.map((item) => item.slug));
-  if (!slugSet.has(base)) {
-    return base;
-  }
-
-  let counter = 1;
-  while (slugSet.has(`${base}-${counter}`)) {
-    counter += 1;
-  }
-
-  return `${base}-${counter}`;
-}
-
 function sanitizeSocialLinks(input?: z.infer<typeof socialLinksSchema>) {
   const links = input || {};
   const cleaned: Record<string, string> = {};
@@ -127,490 +104,529 @@ function mapCourseSummary(course: {
   };
 }
 
-async function ensureInstructorProfile(instructorId: string) {
-  const existing = await prisma.instructorProfile.findUnique({ where: { instructorId } });
-  if (existing) return existing;
+@Controller('api/instructors')
+export class InstructorController {
+  constructor(private readonly prisma: PrismaService) {}
 
-  const nameMap = await fetchInternalUsersBatch([instructorId]);
-  const info = nameMap[instructorId];
-  const displayName = info?.name || info?.username || `Giảng viên #${instructorId.slice(0, 8)}`;
-  const fallbackSlug = `giang-vien-${instructorId.slice(0, 8)}`;
-  const baseSlug = normalizeSlug(displayName) || fallbackSlug;
-  const slug = baseSlug ? await generateUniqueInstructorSlug(baseSlug) : fallbackSlug;
+  private async generateUniqueInstructorSlug(baseSlug: string, excludeId?: string): Promise<string> {
+    const base = normalizeSlug(baseSlug);
+    if (!base) return base;
 
-  return prisma.instructorProfile.create({
-    data: {
-      instructorId,
-      displayName,
-      slug,
-      socialLinks: {},
-    },
-  });
-}
+    const existing = await this.prisma.instructorProfile.findMany({
+      where: {
+        slug: { startsWith: base },
+        ...(excludeId ? { NOT: { id: excludeId } } : {}),
+      },
+      select: { slug: true },
+    });
 
-/**
- * GET /api/instructors
- * Danh sach giang vien cong khai
- */
-export async function listInstructors(req: Request, res: Response): Promise<Response | void> {
-  const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const slugSet = new Set(existing.map((item) => item.slug));
+    if (!slugSet.has(base)) {
+      return base;
+    }
 
-  const parsedQuery = listInstructorsQuerySchema.safeParse(req.query);
-  if (!parsedQuery.success) {
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 400,
-      message: parsedQuery.error.issues[0]?.message || 'Query khong hop le',
-      data: null,
-      trace_id: traceId,
-    };
-    return res.status(400).json(response);
+    let counter = 1;
+    while (slugSet.has(`${base}-${counter}`)) {
+      counter += 1;
+    }
+
+    return `${base}-${counter}`;
   }
 
-  try {
-    const { q, sortBy, page, limit } = parsedQuery.data;
+  private async ensureInstructorProfile(instructorId: string) {
+    const existing = await this.prisma.instructorProfile.findUnique({ where: { instructorId } });
+    if (existing) return existing;
 
-    const instructors = await fetchInternalInstructors(traceId);
-    const sourceInstructorIds = instructors.map((instructor) => instructor.id);
-    const existingProfiles = sourceInstructorIds.length > 0
-      ? await prisma.instructorProfile.findMany({
-          where: { instructorId: { in: sourceInstructorIds } },
+    const nameMap = await fetchInternalUsersBatch([instructorId]);
+    const info = nameMap[instructorId];
+    const displayName = info?.name || info?.username || `Giảng viên #${instructorId.slice(0, 8)}`;
+    const fallbackSlug = `giang-vien-${instructorId.slice(0, 8)}`;
+    const baseSlug = normalizeSlug(displayName) || fallbackSlug;
+    const slug = baseSlug ? await this.generateUniqueInstructorSlug(baseSlug) : fallbackSlug;
+
+    return this.prisma.instructorProfile.create({
+      data: {
+        instructorId,
+        displayName,
+        slug,
+        socialLinks: {},
+      },
+    });
+  }
+
+  /**
+   * GET /api/instructors/profile
+   * Lay ho so cua giang vien hien tai
+   */
+  @Get('profile')
+  @Roles('instructor', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async getMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const userId = req.user?.userId || '';
+
+    try {
+      const profile = await this.ensureInstructorProfile(userId);
+
+      const response: ApiResponse<typeof profile> = {
+        success: true,
+        code: 200,
+        message: 'Ho so giang vien',
+        data: profile,
+        trace_id: traceId,
+      };
+
+      return res.status(200).json(response);
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'getMyInstructorProfile');
+    }
+  }
+
+  /**
+   * PUT /api/instructors/profile
+   * Cap nhat ho so giang vien
+   */
+  @Put('profile')
+  @Roles('instructor', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async updateMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const userId = req.user?.userId || '';
+
+    const parsedBody = instructorProfileSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: parsedBody.error.issues[0]?.message || 'Du lieu khong hop le',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(400).json(response);
+    }
+
+    try {
+      const data = parsedBody.data;
+      const existing = await this.prisma.instructorProfile.findUnique({ where: { instructorId: userId } });
+
+      const requestedSlug = data.slug?.trim() || '';
+      const normalizedSlug = requestedSlug ? normalizeSlug(requestedSlug) : '';
+
+      let finalSlug = existing?.slug || '';
+      if (normalizedSlug) {
+        if (!existing || normalizedSlug !== existing.slug) {
+          const conflict = await this.prisma.instructorProfile.findUnique({ where: { slug: normalizedSlug } });
+          if (conflict) {
+            const response: ApiResponse<null> = {
+              success: false,
+              code: 409,
+              message: 'Slug da ton tai',
+              data: null,
+              trace_id: traceId,
+            };
+            return res.status(409).json(response);
+          }
+          finalSlug = normalizedSlug;
+        }
+      } else if (!existing) {
+        const baseSlug = normalizeSlug(data.displayName) || `giang-vien-${userId.slice(0, 8)}`;
+        finalSlug = await this.generateUniqueInstructorSlug(baseSlug);
+      }
+
+      const profile = await this.prisma.instructorProfile.upsert({
+        where: { instructorId: userId },
+        update: {
+          displayName: data.displayName.trim(),
+          headline: data.headline?.trim() || null,
+          bio: data.bio?.trim() || null,
+          avatar: data.avatar?.trim() || null,
+          slug: finalSlug || existing?.slug || `giang-vien-${userId.slice(0, 8)}`,
+          socialLinks: sanitizeSocialLinks(data.socialLinks),
+        },
+        create: {
+          instructorId: userId,
+          displayName: data.displayName.trim(),
+          headline: data.headline?.trim() || null,
+          bio: data.bio?.trim() || null,
+          avatar: data.avatar?.trim() || null,
+          slug: finalSlug || `giang-vien-${userId.slice(0, 8)}`,
+          socialLinks: sanitizeSocialLinks(data.socialLinks),
+        },
+      });
+
+      const response: ApiResponse<typeof profile> = {
+        success: true,
+        code: 200,
+        message: 'Cap nhat ho so thanh cong',
+        data: profile,
+        trace_id: traceId,
+      };
+
+      return res.status(200).json(response);
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'updateMyInstructorProfile');
+    }
+  }
+
+  /**
+   * GET /api/instructors
+   * Danh sach giang vien cong khai
+   */
+  @Get()
+  async listInstructors(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+
+    const parsedQuery = listInstructorsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: parsedQuery.error.issues[0]?.message || 'Query khong hop le',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(400).json(response);
+    }
+
+    try {
+      const { q, sortBy, page, limit } = parsedQuery.data;
+
+      const instructors = await fetchInternalInstructors(traceId);
+      const sourceInstructorIds = instructors.map((instructor) => instructor.id);
+      const existingProfiles = sourceInstructorIds.length > 0
+        ? await this.prisma.instructorProfile.findMany({
+            where: { instructorId: { in: sourceInstructorIds } },
+            select: {
+              id: true,
+              instructorId: true,
+              slug: true,
+              displayName: true,
+              headline: true,
+              bio: true,
+              avatar: true,
+              socialLinks: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          })
+        : [];
+
+      const profileMap = new Map(existingProfiles.map((profile) => [profile.instructorId, profile]));
+      const missingInstructorIds = sourceInstructorIds.filter((id) => !profileMap.has(id));
+
+      if (missingInstructorIds.length > 0) {
+        void Promise.allSettled(missingInstructorIds.map((id) => this.ensureInstructorProfile(id)));
+      }
+
+      const profiles = instructors.map((instructor) => {
+        const existingProfile = profileMap.get(instructor.id);
+        if (existingProfile) {
+          return existingProfile;
+        }
+
+        const displayName = instructor.name || instructor.username || `Giảng viên #${instructor.id.slice(0, 8)}`;
+        const slug = normalizeSlug(displayName) || `giang-vien-${instructor.id.slice(0, 8)}`;
+
+        return {
+          id: `fallback-${instructor.id}`,
+          instructorId: instructor.id,
+          slug,
+          displayName,
+          headline: null,
+          bio: null,
+          avatar: null,
+          socialLinks: {},
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      });
+
+      const filteredProfiles = q
+        ? profiles.filter((profile) =>
+            [profile.displayName, profile.headline || ''].some((value) =>
+              value.toLowerCase().includes(q.toLowerCase()),
+            ),
+          )
+        : profiles;
+
+      const instructorIds = filteredProfiles.map((profile) => profile.instructorId);
+      const courseStats = instructorIds.length > 0
+        ? await this.prisma.course.groupBy({
+            by: ['instructorId'],
+            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED' },
+            _count: { _all: true },
+            _avg: { averageRating: true },
+          })
+        : [];
+
+      const statsMap = new Map(
+        courseStats.map((stat) => [
+          stat.instructorId,
+          {
+            courseCount: stat._count._all,
+            averageRating: stat._avg.averageRating ?? 0,
+          },
+        ]),
+      );
+
+      const items = filteredProfiles.map((profile) => {
+        const stats = statsMap.get(profile.instructorId) || { courseCount: 0, averageRating: 0 };
+        return {
+          ...profile,
+          courseCount: stats.courseCount,
+          averageRating: Number(stats.averageRating.toFixed(2)),
+        };
+      });
+
+      items.sort((a, b) => {
+        if (sortBy === 'courses') {
+          return b.courseCount - a.courseCount;
+        }
+        if (sortBy === 'rating') {
+          return b.averageRating - a.averageRating;
+        }
+        if (sortBy === 'newest') {
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        }
+        return a.displayName.localeCompare(b.displayName);
+      });
+
+      const total = items.length;
+      const start = (page - 1) * limit;
+      const paged = items.slice(start, start + limit);
+
+      const response: ApiResponse<{
+        items: typeof paged;
+        total: number;
+        page: number;
+        limit: number;
+      }> = {
+        success: true,
+        code: 200,
+        message: 'Danh sach giang vien',
+        data: { items: paged, total, page, limit },
+        trace_id: traceId,
+      };
+
+      return res.status(200).json(response);
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'listInstructors');
+    }
+  }
+
+  /**
+   * GET /api/instructors/:slug/courses
+   * Danh sach khoa hoc cong khai cua giang vien
+   */
+  @Get(':slug/courses')
+  async listInstructorCoursesBySlug(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const slug = (req.params.slug || '').trim().toLowerCase();
+
+    if (!slug) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: 'Slug khong hop le',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(400).json(response);
+    }
+
+    const parsedQuery = listCoursesQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: parsedQuery.error.issues[0]?.message || 'Query khong hop le',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(400).json(response);
+    }
+
+    try {
+      const profile = await this.prisma.instructorProfile.findUnique({
+        where: { slug },
+        select: { instructorId: true },
+      });
+
+      if (!profile) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 404,
+          message: 'Khong tim thay giang vien',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(404).json(response);
+      }
+
+      const { q, sortBy, page, limit, level, minPrice, maxPrice } = parsedQuery.data;
+      const where: Prisma.CourseWhereInput = {
+        instructorId: profile.instructorId,
+        status: 'PUBLISHED',
+      };
+
+      if (q) {
+        where.OR = [
+          { title: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+        ];
+      }
+      if (level) {
+        where.level = level;
+      }
+      if (minPrice !== undefined || maxPrice !== undefined) {
+        where.price = {
+          ...(minPrice !== undefined ? { gte: minPrice } : {}),
+          ...(maxPrice !== undefined ? { lte: maxPrice } : {}),
+        };
+      }
+
+      const [total, courses] = await this.prisma.$transaction([
+        this.prisma.course.count({ where }),
+        this.prisma.course.findMany({
+          where,
+          orderBy: COURSE_SORT_MAP[sortBy],
+          skip: (page - 1) * limit,
+          take: limit,
           select: {
             id: true,
-            instructorId: true,
             slug: true,
-            displayName: true,
-            headline: true,
-            bio: true,
-            avatar: true,
-            socialLinks: true,
+            title: true,
+            description: true,
+            thumbnail: true,
+            price: true,
+            level: true,
+            averageRating: true,
+            ratingCount: true,
+            enrollmentCount: true,
             createdAt: true,
-            updatedAt: true,
           },
-        })
-      : [];
+        }),
+      ]);
 
-    const profileMap = new Map(existingProfiles.map((profile) => [profile.instructorId, profile]));
-    const missingInstructorIds = sourceInstructorIds.filter((id) => !profileMap.has(id));
+      const response: ApiResponse<{
+        items: Array<ReturnType<typeof mapCourseSummary>>;
+        total: number;
+        page: number;
+        limit: number;
+      }> = {
+        success: true,
+        code: 200,
+        message: 'Danh sach khoa hoc giang vien',
+        data: {
+          items: courses.map(mapCourseSummary),
+          total,
+          page,
+          limit,
+        },
+        trace_id: traceId,
+      };
 
-    if (missingInstructorIds.length > 0) {
-      void Promise.allSettled(missingInstructorIds.map((id) => ensureInstructorProfile(id)));
+      return res.status(200).json(response);
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'listInstructorCoursesBySlug');
+    }
+  }
+
+  /**
+   * GET /api/instructors/:slug
+   * Ho so giang vien cong khai
+   */
+  @Get(':slug')
+  async getInstructorBySlug(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const slug = (req.params.slug || '').trim().toLowerCase();
+
+    if (!slug) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: 'Slug khong hop le',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(400).json(response);
     }
 
-    const profiles = instructors.map((instructor) => {
-      const existingProfile = profileMap.get(instructor.id);
-      if (existingProfile) {
-        return existingProfile;
+    try {
+      const profile = await this.prisma.instructorProfile.findUnique({
+        where: { slug },
+        select: {
+          id: true,
+          instructorId: true,
+          slug: true,
+          displayName: true,
+          headline: true,
+          bio: true,
+          avatar: true,
+          socialLinks: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      if (!profile) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 404,
+          message: 'Khong tim thay giang vien',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(404).json(response);
       }
 
-      const displayName = instructor.name || instructor.username || `Giảng viên #${instructor.id.slice(0, 8)}`;
-      const slug = normalizeSlug(displayName) || `giang-vien-${instructor.id.slice(0, 8)}`;
-
-      return {
-        id: `fallback-${instructor.id}`,
-        instructorId: instructor.id,
-        slug,
-        displayName,
-        headline: null,
-        bio: null,
-        avatar: null,
-        socialLinks: {},
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-    });
-
-    const filteredProfiles = q
-      ? profiles.filter((profile) =>
-          [profile.displayName, profile.headline || ''].some((value) =>
-            value.toLowerCase().includes(q.toLowerCase()),
-          ),
-        )
-      : profiles;
-
-    const instructorIds = filteredProfiles.map((profile) => profile.instructorId);
-    const courseStats = instructorIds.length > 0
-      ? await prisma.course.groupBy({
-          by: ['instructorId'],
-          where: { instructorId: { in: instructorIds }, status: 'PUBLISHED' },
-          _count: { _all: true },
+      const [courseStats, courses] = await this.prisma.$transaction([
+        this.prisma.course.aggregate({
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
           _avg: { averageRating: true },
-        })
-      : [];
+          _count: { id: true },
+        }),
+        this.prisma.course.findMany({
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
+          orderBy: { createdAt: 'desc' },
+          take: 6,
+          select: {
+            id: true,
+            slug: true,
+            title: true,
+            description: true,
+            thumbnail: true,
+            price: true,
+            level: true,
+            averageRating: true,
+            ratingCount: true,
+            enrollmentCount: true,
+            createdAt: true,
+          },
+        }),
+      ]);
 
-    const statsMap = new Map(
-      courseStats.map((stat) => [
-        stat.instructorId,
-        {
-          courseCount: stat._count._all,
-          averageRating: stat._avg.averageRating ?? 0,
+      const response: ApiResponse<{
+        profile: typeof profile;
+        courseCount: number;
+        averageRating: number;
+        courses: Array<ReturnType<typeof mapCourseSummary>>;
+      }> = {
+        success: true,
+        code: 200,
+        message: 'Ho so giang vien',
+        data: {
+          profile,
+          courseCount: courseStats._count.id,
+          averageRating: Number((courseStats._avg.averageRating ?? 0).toFixed(2)),
+          courses: courses.map(mapCourseSummary),
         },
-      ]),
-    );
-
-    const items = filteredProfiles.map((profile) => {
-      const stats = statsMap.get(profile.instructorId) || { courseCount: 0, averageRating: 0 };
-      return {
-        ...profile,
-        courseCount: stats.courseCount,
-        averageRating: Number(stats.averageRating.toFixed(2)),
-      };
-    });
-
-    items.sort((a, b) => {
-      if (sortBy === 'courses') {
-        return b.courseCount - a.courseCount;
-      }
-      if (sortBy === 'rating') {
-        return b.averageRating - a.averageRating;
-      }
-      if (sortBy === 'newest') {
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      }
-      return a.displayName.localeCompare(b.displayName);
-    });
-
-    const total = items.length;
-    const start = (page - 1) * limit;
-    const paged = items.slice(start, start + limit);
-
-    const response: ApiResponse<{
-      items: typeof paged;
-      total: number;
-      page: number;
-      limit: number;
-    }> = {
-      success: true,
-      code: 200,
-      message: 'Danh sach giang vien',
-      data: { items: paged, total, page, limit },
-      trace_id: traceId,
-    };
-
-    return res.status(200).json(response);
-  } catch (err) {
-    return handlePrismaError(err, res, traceId, 'listInstructors');
-  }
-}
-
-/**
- * GET /api/instructors/:slug
- * Ho so giang vien cong khai
- */
-export async function getInstructorBySlug(req: Request, res: Response): Promise<Response | void> {
-  const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-  const slug = (req.params.slug || '').trim().toLowerCase();
-
-  if (!slug) {
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 400,
-      message: 'Slug khong hop le',
-      data: null,
-      trace_id: traceId,
-    };
-    return res.status(400).json(response);
-  }
-
-  try {
-    const profile = await prisma.instructorProfile.findUnique({
-      where: { slug },
-      select: {
-        id: true,
-        instructorId: true,
-        slug: true,
-        displayName: true,
-        headline: true,
-        bio: true,
-        avatar: true,
-        socialLinks: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
-
-    if (!profile) {
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 404,
-        message: 'Khong tim thay giang vien',
-        data: null,
         trace_id: traceId,
       };
-      return res.status(404).json(response);
+
+      return res.status(200).json(response);
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'getInstructorBySlug');
     }
-
-    const [courseStats, courses] = await prisma.$transaction([
-      prisma.course.aggregate({
-        where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
-        _avg: { averageRating: true },
-        _count: { id: true },
-      }),
-      prisma.course.findMany({
-        where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
-        orderBy: { createdAt: 'desc' },
-        take: 6,
-        select: {
-          id: true,
-          slug: true,
-          title: true,
-          description: true,
-          thumbnail: true,
-          price: true,
-          level: true,
-          averageRating: true,
-          ratingCount: true,
-          enrollmentCount: true,
-          createdAt: true,
-        },
-      }),
-    ]);
-
-    const response: ApiResponse<{
-      profile: typeof profile;
-      courseCount: number;
-      averageRating: number;
-      courses: Array<ReturnType<typeof mapCourseSummary>>;
-    }> = {
-      success: true,
-      code: 200,
-      message: 'Ho so giang vien',
-      data: {
-        profile,
-        courseCount: courseStats._count.id,
-        averageRating: Number((courseStats._avg.averageRating ?? 0).toFixed(2)),
-        courses: courses.map(mapCourseSummary),
-      },
-      trace_id: traceId,
-    };
-
-    return res.status(200).json(response);
-  } catch (err) {
-    return handlePrismaError(err, res, traceId, 'getInstructorBySlug');
-  }
-}
-
-/**
- * GET /api/instructors/:slug/courses
- * Danh sach khoa hoc cong khai cua giang vien
- */
-export async function listInstructorCoursesBySlug(req: Request, res: Response): Promise<Response | void> {
-  const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-  const slug = (req.params.slug || '').trim().toLowerCase();
-
-  if (!slug) {
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 400,
-      message: 'Slug khong hop le',
-      data: null,
-      trace_id: traceId,
-    };
-    return res.status(400).json(response);
-  }
-
-  const parsedQuery = listCoursesQuerySchema.safeParse(req.query);
-  if (!parsedQuery.success) {
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 400,
-      message: parsedQuery.error.issues[0]?.message || 'Query khong hop le',
-      data: null,
-      trace_id: traceId,
-    };
-    return res.status(400).json(response);
-  }
-
-  try {
-    const profile = await prisma.instructorProfile.findUnique({
-      where: { slug },
-      select: { instructorId: true },
-    });
-
-    if (!profile) {
-      const response: ApiResponse<null> = {
-        success: false,
-        code: 404,
-        message: 'Khong tim thay giang vien',
-        data: null,
-        trace_id: traceId,
-      };
-      return res.status(404).json(response);
-    }
-
-    const { q, sortBy, page, limit, level, minPrice, maxPrice } = parsedQuery.data;
-    const where: Prisma.CourseWhereInput = {
-      instructorId: profile.instructorId,
-      status: 'PUBLISHED',
-    };
-
-    if (q) {
-      where.OR = [
-        { title: { contains: q, mode: 'insensitive' } },
-        { description: { contains: q, mode: 'insensitive' } },
-      ];
-    }
-    if (level) {
-      where.level = level;
-    }
-    if (minPrice !== undefined || maxPrice !== undefined) {
-      where.price = {
-        ...(minPrice !== undefined ? { gte: minPrice } : {}),
-        ...(maxPrice !== undefined ? { lte: maxPrice } : {}),
-      };
-    }
-
-    const [total, courses] = await prisma.$transaction([
-      prisma.course.count({ where }),
-      prisma.course.findMany({
-        where,
-        orderBy: COURSE_SORT_MAP[sortBy],
-        skip: (page - 1) * limit,
-        take: limit,
-        select: {
-          id: true,
-          slug: true,
-          title: true,
-          description: true,
-          thumbnail: true,
-          price: true,
-          level: true,
-          averageRating: true,
-          ratingCount: true,
-          enrollmentCount: true,
-          createdAt: true,
-        },
-      }),
-    ]);
-
-    const response: ApiResponse<{
-      items: Array<ReturnType<typeof mapCourseSummary>>;
-      total: number;
-      page: number;
-      limit: number;
-    }> = {
-      success: true,
-      code: 200,
-      message: 'Danh sach khoa hoc giang vien',
-      data: {
-        items: courses.map(mapCourseSummary),
-        total,
-        page,
-        limit,
-      },
-      trace_id: traceId,
-    };
-
-    return res.status(200).json(response);
-  } catch (err) {
-    return handlePrismaError(err, res, traceId, 'listInstructorCoursesBySlug');
-  }
-}
-
-/**
- * GET /api/instructors/profile
- * Lay ho so cua giang vien hien tai
- */
-export async function getMyInstructorProfile(req: Request, res: Response): Promise<Response | void> {
-  const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-  const userId = req.user?.userId || '';
-
-  try {
-    const profile = await ensureInstructorProfile(userId);
-
-    const response: ApiResponse<typeof profile> = {
-      success: true,
-      code: 200,
-      message: 'Ho so giang vien',
-      data: profile,
-      trace_id: traceId,
-    };
-
-    return res.status(200).json(response);
-  } catch (err) {
-    return handlePrismaError(err, res, traceId, 'getMyInstructorProfile');
-  }
-}
-
-/**
- * PUT /api/instructors/profile
- * Cap nhat ho so giang vien
- */
-export async function updateMyInstructorProfile(req: Request, res: Response): Promise<Response | void> {
-  const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-  const userId = req.user?.userId || '';
-
-  const parsedBody = instructorProfileSchema.safeParse(req.body);
-  if (!parsedBody.success) {
-    const response: ApiResponse<null> = {
-      success: false,
-      code: 400,
-      message: parsedBody.error.issues[0]?.message || 'Du lieu khong hop le',
-      data: null,
-      trace_id: traceId,
-    };
-    return res.status(400).json(response);
-  }
-
-  try {
-    const data = parsedBody.data;
-    const existing = await prisma.instructorProfile.findUnique({ where: { instructorId: userId } });
-
-    const requestedSlug = data.slug?.trim() || '';
-    const normalizedSlug = requestedSlug ? normalizeSlug(requestedSlug) : '';
-
-    let finalSlug = existing?.slug || '';
-    if (normalizedSlug) {
-      if (!existing || normalizedSlug !== existing.slug) {
-        const conflict = await prisma.instructorProfile.findUnique({ where: { slug: normalizedSlug } });
-        if (conflict) {
-          const response: ApiResponse<null> = {
-            success: false,
-            code: 409,
-            message: 'Slug da ton tai',
-            data: null,
-            trace_id: traceId,
-          };
-          return res.status(409).json(response);
-        }
-        finalSlug = normalizedSlug;
-      }
-    } else if (!existing) {
-      const baseSlug = normalizeSlug(data.displayName) || `giang-vien-${userId.slice(0, 8)}`;
-      finalSlug = await generateUniqueInstructorSlug(baseSlug);
-    }
-
-    const profile = await prisma.instructorProfile.upsert({
-      where: { instructorId: userId },
-      update: {
-        displayName: data.displayName.trim(),
-        headline: data.headline?.trim() || null,
-        bio: data.bio?.trim() || null,
-        avatar: data.avatar?.trim() || null,
-        slug: finalSlug || existing?.slug || `giang-vien-${userId.slice(0, 8)}`,
-        socialLinks: sanitizeSocialLinks(data.socialLinks),
-      },
-      create: {
-        instructorId: userId,
-        displayName: data.displayName.trim(),
-        headline: data.headline?.trim() || null,
-        bio: data.bio?.trim() || null,
-        avatar: data.avatar?.trim() || null,
-        slug: finalSlug || `giang-vien-${userId.slice(0, 8)}`,
-        socialLinks: sanitizeSocialLinks(data.socialLinks),
-      },
-    });
-
-    const response: ApiResponse<typeof profile> = {
-      success: true,
-      code: 200,
-      message: 'Cap nhat ho so thanh cong',
-      data: profile,
-      trace_id: traceId,
-    };
-
-    return res.status(200).json(response);
-  } catch (err) {
-    return handlePrismaError(err, res, traceId, 'updateMyInstructorProfile');
   }
 }

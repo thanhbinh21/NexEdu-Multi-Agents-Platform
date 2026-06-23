@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPayout, updatePayout } from './payout.controller';
+import { PayoutController } from './payout.controller.js';
 
 const prismaMock = vi.hoisted(() => ({
   instructorPayoutProfile: { findUnique: vi.fn() },
@@ -8,6 +8,8 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    findMany: vi.fn(),
+    count: vi.fn(),
   },
   instructorEarning: {
     aggregate: vi.fn(),
@@ -21,8 +23,12 @@ const auditMock = vi.hoisted(() => ({
   writeAuditLog: vi.fn(),
 }));
 
-vi.mock('../lib/prisma', () => ({ default: prismaMock }));
 vi.mock('../lib/audit', () => auditMock);
+vi.mock('../lib/auth-client', () => ({
+  createInternalNotification: vi.fn().mockResolvedValue(undefined),
+  fetchAdminUsers: vi.fn().mockResolvedValue([]),
+  fetchUsersByIds: vi.fn().mockResolvedValue({}),
+}));
 
 function decimal(value: number) {
   return { toNumber: () => value };
@@ -42,6 +48,8 @@ function mockResponse(userId = 'instructor-1', userRole = 'INSTRUCTOR') {
 }
 
 describe('payout controller', () => {
+  let controller: PayoutController;
+
   beforeEach(() => {
     vi.clearAllMocks();
     prismaMock.$transaction.mockImplementation(async (callback: any) =>
@@ -50,6 +58,7 @@ describe('payout controller', () => {
         payout: prismaMock.payout,
       }),
     );
+    controller = new PayoutController(prismaMock as any);
   });
 
   it('khong cho tao payout neu chua co payout profile', async () => {
@@ -58,7 +67,7 @@ describe('payout controller', () => {
     prismaMock.instructorEarning.aggregate.mockResolvedValue({ _sum: { netAmount: decimal(100_000) } });
 
     const res = mockResponse();
-    await createPayout({ body: { amount: 50_000 }, headers: {} } as any, res);
+    await controller.createPayout({ body: { amount: 50_000 }, headers: {} } as any, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
     expect(normalizeText(res.json.mock.calls[0][0].message)).toContain('thong tin nhan thanh toan');
@@ -73,7 +82,7 @@ describe('payout controller', () => {
     prismaMock.instructorEarning.aggregate.mockResolvedValue({ _sum: { netAmount: decimal(50_000) } });
 
     const res = mockResponse();
-    await createPayout({ body: { amount: 100_000 }, headers: {} } as any, res);
+    await controller.createPayout({ body: { amount: 100_000 }, headers: {} } as any, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
     expect(normalizeText(res.json.mock.calls[0][0].message)).toContain('vuot qua so du');
@@ -88,7 +97,7 @@ describe('payout controller', () => {
     prismaMock.instructorEarning.aggregate.mockResolvedValue({ _sum: { netAmount: decimal(100_000) } });
 
     const res = mockResponse();
-    await createPayout({ body: { amount: 50_000 }, headers: {} } as any, res);
+    await controller.createPayout({ body: { amount: 50_000 }, headers: {} } as any, res);
 
     expect(res.status).toHaveBeenCalledWith(409);
     expect(normalizeText(res.json.mock.calls[0][0].message)).toContain('dang co mot yeu cau');
@@ -108,7 +117,7 @@ describe('payout controller', () => {
     prismaMock.payout.update.mockResolvedValue(paid);
 
     const res = mockResponse('admin-1', 'ADMIN');
-    await updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res);
+    await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res, 'payout-1');
 
     expect(prismaMock.instructorEarning.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
