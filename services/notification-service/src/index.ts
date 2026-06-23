@@ -3,8 +3,8 @@ import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validateNotificationServiceEnv } from '@lms/env-validator';
-import prisma from './lib/prisma.js';
 import { AppModule } from './app.module.js';
+import { NotificationExceptionFilter } from './common/filters/notification-exception.filter.js';
 
 validateNotificationServiceEnv();
 
@@ -18,6 +18,7 @@ async function bootstrap(): Promise<void> {
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
     credentials: true,
   });
+  app.useGlobalFilters(new NotificationExceptionFilter());
 
   await app.listen(PORT);
   logger.info(`[NOTIFICATION-SERVICE] Listening on port ${PORT}`);
@@ -27,7 +28,6 @@ async function bootstrap(): Promise<void> {
     const forceExit = setTimeout(() => process.exit(1), 10_000);
     try {
       await app.close();
-      await prisma.$disconnect().catch(() => undefined);
       clearTimeout(forceExit);
       process.exit(0);
     } catch (err) {
