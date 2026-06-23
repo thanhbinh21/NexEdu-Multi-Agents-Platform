@@ -1,7 +1,8 @@
-import { Request, Response } from 'express';
+import { Controller, Get, Post, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
-import { Prisma } from '../generated/prisma/index.js';
-import prisma from '../lib/prisma.js';
+import { Prisma, Order } from '../generated/prisma/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import { loadVNPayConfig, verifyReturn, isSuccessful } from '../lib/vnpay.js';
 import { enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
@@ -9,7 +10,7 @@ import { getInstructorRevenueShareRatio } from '../lib/revenue-share.js';
 import type { PaymentOrderCompletedEvent } from '@lms/kafka-client';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 
-type OrderRecord = NonNullable<Awaited<ReturnType<typeof prisma.order.findUnique>>>;
+type OrderRecord = Order;
 type VNPayCallbackKind = 'RETURN' | 'IPN';
 type CompletePaidOrderOutcome =
   | { status: 'CHECKSUM_INVALID' }
@@ -21,7 +22,7 @@ type CompletePaidOrderOutcome =
   | { status: 'CONFIRM_SUCCESS'; outboxId: string; outboxCreated: boolean };
 
 function buildPaymentCompletedEvent(
-  order: Awaited<ReturnType<typeof prisma.order.findUnique>>,
+  order: OrderRecord,
   transactionNo: string,
 ): PaymentOrderCompletedEvent {
   if (!order) {
@@ -94,243 +95,241 @@ async function appendCallbackAuditAndEvent(
   ]);
 }
 
-export async function completePaidOrderFromVnpay(params: {
-  order: OrderRecord;
-  kind: VNPayCallbackKind;
-  result: ReturnType<typeof verifyReturn>;
-  traceId: string;
-}): Promise<CompletePaidOrderOutcome> {
-  const { order, kind, result, traceId } = params;
-  const source = kind === 'RETURN' ? 'vnpay-return' : 'vnpay-ipn';
+@Controller()
+export class VNPayController {
+  constructor(private readonly prisma: PrismaService) {}
 
-  const outcome = await prisma.$transaction(async (tx): Promise<CompletePaidOrderOutcome> => {
-    await lockOrderForEventAppend(tx, order.id);
-    await appendCallbackAuditAndEvent(tx, order, kind, result, traceId);
+  async completePaidOrderFromVnpay(params: {
+    order: OrderRecord;
+    kind: VNPayCallbackKind;
+    result: ReturnType<typeof verifyReturn>;
+    traceId: string;
+  }): Promise<CompletePaidOrderOutcome> {
+    const { order, kind, result, traceId } = params;
+    const source = kind === 'RETURN' ? 'vnpay-return' : 'vnpay-ipn';
 
-    const current = await tx.order.findUnique({ where: { id: order.id } });
-    if (!current) {
-      return { status: 'NOT_FOUND' };
-    }
+    const outcome = await this.prisma.$transaction(async (tx): Promise<CompletePaidOrderOutcome> => {
+      await lockOrderForEventAppend(tx, order.id);
+      await appendCallbackAuditAndEvent(tx, order, kind, result, traceId);
 
-    if (!result.valid) {
-      return { status: 'CHECKSUM_INVALID' };
-    }
-
-    const completedEvent = await tx.orderEvent.findFirst({
-      where: { orderId: order.id, eventType: ORDER_EVENT_TYPES.ORDER_COMPLETED },
-      select: { id: true },
-    });
-    if (current.status === 'COMPLETED' || completedEvent) {
-      return { status: 'ALREADY_CONFIRMED' };
-    }
-
-    if (!isSuccessful(result)) {
-      if (current.status === 'PENDING') {
-        const reason = `code=${result.responseCode} status=${result.transactionStatus}`;
-        await appendOrderEvents(tx, order.id, [
-          {
-            eventType: ORDER_EVENT_TYPES.ORDER_FAILED,
-            payload: {
-              orderId: order.id,
-              reason,
-              responseCode: result.responseCode,
-            },
-            metadata: { traceId, source },
-          },
-        ]);
-        await tx.order.update({
-          where: { id: order.id },
-          data: {
-            status: 'FAILED',
-            vnpResponseCode: result.responseCode,
-            failureReason: reason,
-          },
-        });
+      const current = await tx.order.findUnique({ where: { id: order.id } });
+      if (!current) {
+        return { status: 'NOT_FOUND' };
       }
-      return { status: 'CONFIRM_FAILURE' };
-    }
 
-    if (current.status !== 'PENDING') {
-      return { status: 'IGNORED_STATUS', orderStatus: current.status };
-    }
+      if (!result.valid) {
+        return { status: 'CHECKSUM_INVALID' };
+      }
 
-    if (Math.round(current.amount.toNumber()) !== result.amount) {
-      return { status: 'AMOUNT_INVALID' };
-    }
+      const completedEvent = await tx.orderEvent.findFirst({
+        where: { orderId: order.id, eventType: ORDER_EVENT_TYPES.ORDER_COMPLETED },
+        select: { id: true },
+      });
+      if (current.status === 'COMPLETED' || completedEvent) {
+        return { status: 'ALREADY_CONFIRMED' };
+      }
 
-    // Order va outbox phai atomic de Kafka down khong lam mat event business-critical.
-    const paidAt = new Date();
-    await appendOrderEvents(tx, order.id, [
-      {
-        eventType: ORDER_EVENT_TYPES.PAYMENT_VERIFIED,
-        payload: {
-          orderId: order.id,
+      if (!isSuccessful(result)) {
+        if (current.status === 'PENDING') {
+          const reason = `code=${result.responseCode} status=${result.transactionStatus}`;
+          await appendOrderEvents(tx, order.id, [
+            {
+              eventType: ORDER_EVENT_TYPES.ORDER_FAILED,
+              payload: {
+                orderId: order.id,
+                reason,
+                responseCode: result.responseCode,
+              },
+              metadata: { traceId, source },
+            },
+          ]);
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              status: 'FAILED',
+              vnpResponseCode: result.responseCode,
+              failureReason: reason,
+            },
+          });
+        }
+        return { status: 'CONFIRM_FAILURE' };
+      }
+
+      if (current.status !== 'PENDING') {
+        return { status: 'IGNORED_STATUS', orderStatus: current.status };
+      }
+
+      if (Math.round(current.amount.toNumber()) !== result.amount) {
+        return { status: 'AMOUNT_INVALID' };
+      }
+
+      const paidAt = new Date();
+      await appendOrderEvents(tx, order.id, [
+        {
+          eventType: ORDER_EVENT_TYPES.PAYMENT_VERIFIED,
+          payload: {
+            orderId: order.id,
+            vnpTransactionNo: result.transactionNo,
+            vnpBankCode: result.bankCode,
+            vnpResponseCode: result.responseCode,
+            amountVerified: true,
+          },
+          metadata: { traceId, source },
+          occurredAt: paidAt,
+        },
+        {
+          eventType: ORDER_EVENT_TYPES.ORDER_COMPLETED,
+          payload: {
+            orderId: order.id,
+            paidAt: paidAt.toISOString(),
+            enrollmentEventPublished: false,
+            outboxEnqueued: true,
+          },
+          metadata: { traceId, source },
+          occurredAt: paidAt,
+        },
+      ]);
+
+      const updated = await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: 'COMPLETED',
           vnpTransactionNo: result.transactionNo,
           vnpBankCode: result.bankCode,
           vnpResponseCode: result.responseCode,
-          amountVerified: true,
+          paidAt,
         },
-        metadata: { traceId, source },
-        occurredAt: paidAt,
-      },
-      {
-        eventType: ORDER_EVENT_TYPES.ORDER_COMPLETED,
-        payload: {
-          orderId: order.id,
-          paidAt: paidAt.toISOString(),
-          enrollmentEventPublished: false,
-          outboxEnqueued: true,
-        },
-        metadata: { traceId, source },
-        occurredAt: paidAt,
-      },
-    ]);
+      });
+      const outbox = await enqueuePaymentCompletedOutbox(
+        tx,
+        buildPaymentCompletedEvent(updated, result.transactionNo),
+        traceId,
+      );
 
-    const updated = await tx.order.update({
-      where: { id: order.id },
-      data: {
-        status: 'COMPLETED',
-        vnpTransactionNo: result.transactionNo,
-        vnpBankCode: result.bankCode,
-        vnpResponseCode: result.responseCode,
-        paidAt,
-      },
+      return { status: 'CONFIRM_SUCCESS', outboxId: outbox.id, outboxCreated: outbox.created };
     });
-    const outbox = await enqueuePaymentCompletedOutbox(
-      tx,
-      buildPaymentCompletedEvent(updated, result.transactionNo),
-      traceId,
-    );
 
-    return { status: 'CONFIRM_SUCCESS', outboxId: outbox.id, outboxCreated: outbox.created };
-  });
-
-  if (outcome.status === 'CONFIRM_SUCCESS') {
-    logger.info({ event: 'payment.order.completed', orderId: order.id, source }, 'payment.order.completed');
-    if (outcome.outboxCreated) {
+    if (outcome.status === 'CONFIRM_SUCCESS') {
+      logger.info({ event: 'payment.order.completed', orderId: order.id, source }, 'payment.order.completed');
+      if (outcome.outboxCreated) {
+        logger.info(
+          { event: 'outbox.created', orderId: order.id, outboxId: outcome.outboxId, source },
+          'outbox.created',
+        );
+      }
+    } else if (outcome.status === 'ALREADY_CONFIRMED') {
       logger.info(
-        { event: 'outbox.created', orderId: order.id, outboxId: outcome.outboxId, source },
-        'outbox.created',
+        { event: 'payment.order.already_completed', orderId: order.id, source },
+        'payment.order.already_completed',
       );
     }
-  } else if (outcome.status === 'ALREADY_CONFIRMED') {
+
+    return outcome;
+  }
+
+  @Get('api/vnpay-return')
+  async handleVNPayReturn(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const config = loadVNPayConfig();
+    const result = verifyReturn(config, { query: req.query as Record<string, string> });
+
     logger.info(
-      { event: 'payment.order.already_completed', orderId: order.id, source },
-      'payment.order.already_completed',
+      { event: 'vnpay.return.valid', valid: result.valid, code: result.responseCode, txnRef: result.txnRef, traceId },
+      'vnpay.return.valid',
     );
-  }
 
-  return outcome;
-}
+    const order = result.txnRef
+      ? await this.prisma.order.findUnique({ where: { vnpTxnRef: result.txnRef } })
+      : null;
 
-/**
- * GET /api/vnpay-return — user quay ve frontend sau khi thanh toan.
- * Return cung hoan tat order vi VNPay sandbox co the khong goi duoc IPN toi server demo.
- * Endpoint nay PUBLIC (khong yeu cau auth) vi VNPay redirect user qua.
- */
-export const handleVNPayReturn = async (req: Request, res: Response): Promise<Response | void> => {
-  const traceId = (req.headers['x-trace-id'] as string) || '';
-  const config = loadVNPayConfig();
-  const result = verifyReturn(config, { query: req.query as Record<string, string> });
-
-  logger.info(
-    { event: 'vnpay.return.valid', valid: result.valid, code: result.responseCode, txnRef: result.txnRef, traceId },
-    'vnpay.return.valid',
-  );
-
-  const order = result.txnRef
-    ? await prisma.order.findUnique({ where: { vnpTxnRef: result.txnRef } })
-    : null;
-
-  if (order) {
-    try {
-      await completePaidOrderFromVnpay({ order, kind: 'RETURN', result, traceId });
-    } catch (err) {
-      logger.error({ err, orderId: order.id }, 'VNPay return completion failed');
-    }
-  }
-
-  const response: ApiResponse<{
-    success: boolean;
-    orderId: string | null;
-    status: string | null;
-    responseCode: string;
-    transactionStatus: string;
-  }> = {
-    success: true,
-    code: 200,
-    message: 'OK',
-    data: {
-      success: isSuccessful(result),
-      orderId: order?.id || null,
-      status: order
-        ? // Query lai de lay state moi nhat sau Return hoac IPN.
-          (await prisma.order.findUnique({ where: { id: order.id }, select: { status: true } }))
-            ?.status || null
-        : null,
-      responseCode: result.responseCode,
-      transactionStatus: result.transactionStatus,
-    },
-    trace_id: traceId,
-  };
-  return res.status(200).json(response);
-};
-
-/**
- * POST /api/vnpay-ipn — VNPay goi webhook S2S khi giao dich hoan tat.
- * Format response phai theo dac ta VNPay: { RspCode, Message }.
- *
- * Quy tac idempotency:
- *  - Neu order da COMPLETED tu truoc (IPN duoc goi lai) -> tra 02.
- *  - Neu khong ton tai -> 01.
- *  - Neu amount khong khop -> 04.
- *  - Neu checksum sai -> 97.
- */
-export const handleVNPayIPN = async (req: Request, res: Response): Promise<Response | void> => {
-  const traceId = (req.headers['x-trace-id'] as string) || '';
-  const config = loadVNPayConfig();
-  // VNPay goi GET voi query string, nhung nhieu doc GhChu goi POST form. Ho tro ca 2.
-  const input = Object.keys(req.query).length > 0 ? req.query : req.body || {};
-  const result = verifyReturn(config, { query: input as Record<string, string> });
-
-  logger.info(
-    { event: 'vnpay.ipn.valid', valid: result.valid, code: result.responseCode, txnRef: result.txnRef, traceId },
-    'vnpay.ipn.valid',
-  );
-
-  const order = result.txnRef
-    ? await prisma.order.findUnique({ where: { vnpTxnRef: result.txnRef } })
-    : null;
-
-  if (!result.valid) {
     if (order) {
-      await completePaidOrderFromVnpay({ order, kind: 'IPN', result, traceId })
-        .catch((err) => logger.error({ err, orderId: order.id }, 'Invalid IPN audit/event append failed'));
+      try {
+        await this.completePaidOrderFromVnpay({ order, kind: 'RETURN', result, traceId });
+      } catch (err) {
+        logger.error({ err, orderId: order.id }, 'VNPay return completion failed');
+      }
     }
-    return res.status(200).json({ RspCode: '97', Message: 'Checksum failed' });
+
+    const response: ApiResponse<{
+      success: boolean;
+      orderId: string | null;
+      status: string | null;
+      responseCode: string;
+      transactionStatus: string;
+    }> = {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: {
+        success: isSuccessful(result),
+        orderId: order?.id || null,
+        status: order
+          ? (await this.prisma.order.findUnique({ where: { id: order.id }, select: { status: true } }))
+              ?.status || null
+          : null,
+        responseCode: result.responseCode,
+        transactionStatus: result.transactionStatus,
+      },
+      trace_id: traceId,
+    };
+    return res.status(200).json(response);
   }
 
-  if (!order) {
-    return res.status(200).json({ RspCode: '01', Message: 'Order not found' });
+  @Get('api/vnpay-ipn')
+  async handleVNPayIPNGet(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.handleVNPayIPN(req, res);
   }
 
-  const outcome = await completePaidOrderFromVnpay({ order, kind: 'IPN', result, traceId });
-
-  if (outcome.status === 'NOT_FOUND') {
-    return res.status(200).json({ RspCode: '01', Message: 'Order not found' });
-  }
-  if (outcome.status === 'CHECKSUM_INVALID') {
-    return res.status(200).json({ RspCode: '97', Message: 'Checksum failed' });
-  }
-  if (outcome.status === 'AMOUNT_INVALID') {
-    return res.status(200).json({ RspCode: '04', Message: 'Amount invalid' });
-  }
-  if (outcome.status === 'ALREADY_CONFIRMED' || outcome.status === 'IGNORED_STATUS') {
-    return res.status(200).json({ RspCode: '02', Message: 'Order already confirmed' });
-  }
-  if (outcome.status === 'CONFIRM_FAILURE') {
-    return res.status(200).json({ RspCode: '00', Message: 'Confirm Failure' });
+  @Post('api/vnpay-ipn')
+  async handleVNPayIPNPost(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    return this.handleVNPayIPN(req, res);
   }
 
-  return res.status(200).json({ RspCode: '00', Message: 'Confirm Success' });
-};
+  private async handleVNPayIPN(req: Request, res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const config = loadVNPayConfig();
+    const input = Object.keys(req.query).length > 0 ? req.query : req.body || {};
+    const result = verifyReturn(config, { query: input as Record<string, string> });
+
+    logger.info(
+      { event: 'vnpay.ipn.valid', valid: result.valid, code: result.responseCode, txnRef: result.txnRef, traceId },
+      'vnpay.ipn.valid',
+    );
+
+    const order = result.txnRef
+      ? await this.prisma.order.findUnique({ where: { vnpTxnRef: result.txnRef } })
+      : null;
+
+    if (!result.valid) {
+      if (order) {
+        await this.completePaidOrderFromVnpay({ order, kind: 'IPN', result, traceId })
+          .catch((err) => logger.error({ err, orderId: order.id }, 'Invalid IPN audit/event append failed'));
+      }
+      return res.status(200).json({ RspCode: '97', Message: 'Checksum failed' });
+    }
+
+    if (!order) {
+      return res.status(200).json({ RspCode: '01', Message: 'Order not found' });
+    }
+
+    const outcome = await this.completePaidOrderFromVnpay({ order, kind: 'IPN', result, traceId });
+
+    if (outcome.status === 'NOT_FOUND') {
+      return res.status(200).json({ RspCode: '01', Message: 'Order not found' });
+    }
+    if (outcome.status === 'CHECKSUM_INVALID') {
+      return res.status(200).json({ RspCode: '97', Message: 'Checksum failed' });
+    }
+    if (outcome.status === 'AMOUNT_INVALID') {
+      return res.status(200).json({ RspCode: '04', Message: 'Amount invalid' });
+    }
+    if (outcome.status === 'ALREADY_CONFIRMED' || outcome.status === 'IGNORED_STATUS') {
+      return res.status(200).json({ RspCode: '02', Message: 'Order already confirmed' });
+    }
+    if (outcome.status === 'CONFIRM_FAILURE') {
+      return res.status(200).json({ RspCode: '00', Message: 'Confirm Failure' });
+    }
+
+    return res.status(200).json({ RspCode: '00', Message: 'Confirm Success' });
+  }
+}
