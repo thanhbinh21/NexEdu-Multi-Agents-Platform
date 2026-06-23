@@ -141,20 +141,21 @@ class CloudinaryStorageProvider implements StorageProvider {
   }
 }
 
-let instance: StorageProvider | null = null;
-let activeStorage: ActiveStorage = 'local';
-
-function resolveStorageProvider(): StorageProvider {
+export function resolveStorageProvider(): { provider: StorageProvider; activeStorage: ActiveStorage } {
   const cloudinaryUrl = (process.env.CLOUDINARY_URL || '').trim();
   if (cloudinaryUrl) {
     try {
-      activeStorage = 'cloudinary';
       logger.info('Media storage provider: cloudinary (CLOUDINARY_URL)');
-      return new CloudinaryStorageProvider();
+      return {
+        provider: new CloudinaryStorageProvider(),
+        activeStorage: 'cloudinary',
+      };
     } catch (err) {
-      activeStorage = 'local';
       logger.warn({ err }, 'Cloudinary init failed, fallback to local storage');
-      return new LocalStorageProvider();
+      return {
+        provider: new LocalStorageProvider(),
+        activeStorage: 'local',
+      };
     }
   }
 
@@ -162,46 +163,23 @@ function resolveStorageProvider(): StorageProvider {
 
   switch (provider) {
     case 's3':
-      activeStorage = 's3';
-      return new S3StorageProvider();
+      return {
+        provider: new S3StorageProvider(),
+        activeStorage: 's3',
+      };
     case 'cloudinary':
-      activeStorage = 'local';
       logger.warn('STORAGE_PROVIDER=cloudinary but CLOUDINARY_URL missing, fallback to local storage');
-      return new LocalStorageProvider();
+      return {
+        provider: new LocalStorageProvider(),
+        activeStorage: 'local',
+      };
     case 'local':
     default:
-      activeStorage = 'local';
-      return new LocalStorageProvider();
+      return {
+        provider: new LocalStorageProvider(),
+        activeStorage: 'local',
+      };
   }
 }
 
-export function getStorageProvider(): StorageProvider {
-  if (!instance) {
-    instance = resolveStorageProvider();
-  }
-  return instance;
-}
-
-export function getActiveStorageProvider(): ActiveStorage {
-  if (!instance) {
-    instance = resolveStorageProvider();
-  }
-  return activeStorage;
-}
-
-export function shouldEnableLocalUploadRoutes(): boolean {
-  const configuredProvider = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
-  const hasCloudinaryUrl = Boolean((process.env.CLOUDINARY_URL || '').trim());
-
-  // Bat route local de fallback khi Cloudinary gap loi runtime.
-  return configuredProvider === 'local' || configuredProvider === 'cloudinary' || hasCloudinaryUrl;
-}
-
-export function forceLocalStorageFallback(err: unknown): StorageProvider {
-  activeStorage = 'local';
-  instance = new LocalStorageProvider();
-  logger.warn({ err }, 'Media storage switched to local fallback');
-  return instance;
-}
-
-export type { StorageProvider };
+export type { StorageProvider, ActiveStorage };

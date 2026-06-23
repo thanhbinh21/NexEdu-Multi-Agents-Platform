@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -479,6 +479,10 @@ export default function CourseWizardPage() {
       setStatus('error', 'Khóa học trả phí yêu cầu giá lớn hơn 0.');
       return false;
     }
+    if (description.trim().length < 10) {
+      setStatus('error', 'Mô tả khóa học cần tối thiểu 10 ký tự.');
+      return false;
+    }
     if (!thumbnail.trim()) {
       setStatus('error', 'Bắt buộc phải có ảnh bìa.');
       return false;
@@ -554,13 +558,11 @@ export default function CourseWizardPage() {
       const response = await fetch(presignedUrl, { method: 'POST', body: formData });
       return response.ok;
     }
-    if (presignedUrl.includes('/api/upload/local/')) {
-      const formData = new FormData();
-      formData.append('file', file);
-      const response = await fetch(presignedUrl, { method: 'PUT', body: formData });
-      return response.ok;
-    }
-    const response = await fetch(presignedUrl, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+    const response = await fetch(presignedUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
     return response.ok;
   };
 
