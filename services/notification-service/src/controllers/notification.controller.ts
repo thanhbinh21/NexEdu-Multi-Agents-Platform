@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
-import prisma from '../lib/prisma.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { AdminGuard, AuthGuard, InternalGuard } from '../common/guards/request.guards.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
@@ -16,6 +16,8 @@ const ALLOWED_INTERNAL_TYPES = new Set([
 
 @Controller()
 export class NotificationController {
+  constructor(private readonly prisma: PrismaService) {}
+
   @Get(['health', 'livez', 'readyz'])
   health(@Res() res: Response): void {
     const response: ApiResponse<{ service: string }> = {
@@ -40,7 +42,7 @@ export class NotificationController {
     try {
       const [notifications, unreadCount] = await withRetry(() =>
         Promise.all([
-          prisma.notification.findMany({
+          this.prisma.notification.findMany({
             where: {
               userId,
               ...(unreadOnly ? { readAt: null } : {}),
@@ -49,7 +51,7 @@ export class NotificationController {
             take: limit + 1,
             ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
           }),
-          prisma.notification.count({ where: { userId, readAt: null } }),
+          this.prisma.notification.count({ where: { userId, readAt: null } }),
         ]),
       );
 
@@ -91,7 +93,7 @@ export class NotificationController {
 
     try {
       const updated = await withRetry(() =>
-        prisma.notification.updateMany({
+        this.prisma.notification.updateMany({
           where: { id, userId, readAt: null },
           data: { readAt: new Date() },
         }),
@@ -126,7 +128,7 @@ export class NotificationController {
 
     try {
       const updated = await withRetry(() =>
-        prisma.notification.updateMany({
+        this.prisma.notification.updateMany({
           where: { userId, readAt: null },
           data: { readAt: new Date() },
         }),
@@ -173,13 +175,13 @@ export class NotificationController {
 
       const [items, total] = await withRetry(() =>
         Promise.all([
-          prisma.notification.findMany({
+          this.prisma.notification.findMany({
             where,
             orderBy: { createdAt: 'desc' },
             skip: (page - 1) * limit,
             take: limit,
           }),
-          prisma.notification.count({ where }),
+          this.prisma.notification.count({ where }),
         ]),
       );
 
@@ -249,7 +251,7 @@ export class NotificationController {
     try {
       const notification = await withRetry(() => {
         if (body.eventId) {
-          return prisma.notification.upsert({
+          return this.prisma.notification.upsert({
             where: { eventId: body.eventId },
             create: {
               userId: body.userId!,
@@ -267,7 +269,7 @@ export class NotificationController {
           });
         }
 
-        return prisma.notification.create({
+        return this.prisma.notification.create({
           data: {
             userId: body.userId!,
             type: type as never,

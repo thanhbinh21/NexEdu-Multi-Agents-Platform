@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import { Controller, Delete, Get, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
-import prisma from '../lib/prisma.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { getStorageProvider } from '../storage/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, LocalUploadRoutesGuard, Roles, RolesGuard } from '../common/guards/request.guards.js';
 
@@ -15,7 +15,26 @@ function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
 
 @Controller()
 export class MediaController {
-  @Get('api/media/file/:storageKey(*)')
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
+  @Get(['health', 'livez', 'readyz'])
+  health(@Req() req: Request, @Res() res: Response): Response {
+    const response: ApiResponse<{ service: string; status: string }> = {
+      success: true,
+      code: 200,
+      message: 'Media Service is healthy',
+      data: {
+        service: 'media-service',
+        status: 'ok',
+      },
+      trace_id: (req.headers['x-trace-id'] as string) || 'health-check',
+    };
+    return res.status(200).json(response);
+  }
+
+  @Get('api/media/file/*storageKey')
   @UseGuards(LocalUploadRoutesGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const storageKey = decodeURIComponent(req.params.storageKey);
@@ -40,7 +59,7 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
     try {
-      const assets = await prisma.mediaAsset.findMany({
+      const assets = await this.prisma.mediaAsset.findMany({
         where: {
           lessonId: req.params.lessonId,
           status: 'UPLOADED',
@@ -81,7 +100,7 @@ export class MediaController {
     const userId = res.locals.userId as string;
 
     try {
-      const assets = await prisma.mediaAsset.findMany({
+      const assets = await this.prisma.mediaAsset.findMany({
         where: {
           courseId: req.params.courseId,
           uploaderId: userId,
@@ -122,7 +141,7 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
     try {
-      const media = await prisma.mediaAsset.findUnique({
+      const media = await this.prisma.mediaAsset.findUnique({
         where: { id: req.params.id },
         select: {
           id: true,
@@ -174,7 +193,7 @@ export class MediaController {
     const userRole = res.locals.userRole as string;
 
     try {
-      const media = await prisma.mediaAsset.findUnique({ where: { id: req.params.id } });
+      const media = await this.prisma.mediaAsset.findUnique({ where: { id: req.params.id } });
 
       if (!media) {
         const notFound: ApiResponse<null> = {
@@ -194,14 +213,14 @@ export class MediaController {
         return res.status(403).json(forbidden);
       }
 
-      const storage = getStorageProvider();
+      const storage = this.storage.getProvider();
       try {
         await storage.deleteFile(media.storageKey);
       } catch {
         // Orphan file acceptable.
       }
 
-      await prisma.mediaAsset.delete({ where: { id: req.params.id } });
+      await this.prisma.mediaAsset.delete({ where: { id: req.params.id } });
 
       const response: ApiResponse<null> = {
         success: true, code: 200,

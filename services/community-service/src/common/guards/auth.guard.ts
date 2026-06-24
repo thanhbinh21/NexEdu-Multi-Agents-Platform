@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
-import { type CommunityRequest, type HeaderValue, readHeaderValue } from '../http.js';
+import { type HeaderValue, readHeaderValue } from '../http';
+import { Request } from 'express';
 
 interface GatewayUserContext {
   userId: string;
@@ -51,8 +52,8 @@ function readUserContextFromHeaders(headers: Record<string, HeaderValue>): Gatew
 @Injectable()
 export class AuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
-    const req = context.switchToHttp().getRequest<CommunityRequest>();
-    const headers = req.headers;
+    const req = context.switchToHttp().getRequest<Request & { user?: GatewayUserContext }>();
+    const headers = req.headers as Record<string, HeaderValue>;
     const user = readUserContextFromHeaders(headers);
 
     if (!user.userId) {

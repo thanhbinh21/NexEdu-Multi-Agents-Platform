@@ -13,7 +13,7 @@ import {
   type KafkaTopic,
   type PaymentOrderCompletedEvent,
 } from '@lms/kafka-client';
-import prisma from './lib/prisma.js';
+import { PrismaService } from './prisma/prisma.service.js';
 import { getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from './lib/mailer.js';
 import { getUserData } from './lib/user.js';
 
@@ -23,6 +23,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   private readonly consumers: Array<Awaited<ReturnType<typeof createConsumer>>> = [];
   private producer: Awaited<ReturnType<typeof createProducer>> | null = null;
   private startPromise: Promise<void> | null = null;
+
+  constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit(): void {
     if (!process.env.KAFKA_BROKER) return;
@@ -72,14 +74,14 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       }
       await sendEmail(params.to, params.subject, params.html);
       await withRetry(() =>
-        prisma.notification.update({
+        this.prisma.notification.update({
           where: { id: params.notificationId },
           data: { status: 'SENT', sentAt: new Date() },
         }),
       );
     } catch (err) {
       await withRetry(() =>
-        prisma.notification.update({
+        this.prisma.notification.update({
           where: { id: params.notificationId },
           data: { status: 'FAILED' },
         }),
@@ -96,7 +98,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       const { order_id, user_id, course_id, amount, currency } = event.data;
 
       const notification = await withRetry(() =>
-        prisma.notification.upsert({
+        this.prisma.notification.upsert({
           where: { eventId: event.event_id },
           create: {
             userId: user_id,
@@ -159,7 +161,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       const { user_id, course_id, order_id } = event.data;
 
       const notification = await withRetry(() =>
-        prisma.notification.upsert({
+        this.prisma.notification.upsert({
           where: { eventId: event.event_id },
           create: {
             userId: user_id,
