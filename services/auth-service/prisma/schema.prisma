@@ -10,19 +10,19 @@ datasource db {
 }
 
 model User {
-  id            String         @id @default(uuid())
-  email         String         @unique
-  password      String
-  name          String
-  username      String?        @unique
-  role          UserRole       @default(STUDENT)
-  becameInstructorAt DateTime? @map("became_instructor_at")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
-  lastLoginAt   DateTime?      @map("last_login_at")
-  sourceType    String         @default("CREDENTIALS") @map("source_type")
-  status        UserStatus     @default(ACTIVE)
-  refreshTokens RefreshToken[]
+  id                 String         @id @default(uuid())
+  email              String         @unique
+  password           String
+  name               String
+  role               UserRole       @default(STUDENT)
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+  sourceType         String         @default("CREDENTIALS") @map("source_type")
+  lastLoginAt        DateTime?      @map("last_login_at")
+  status             UserStatus     @default(ACTIVE)
+  becameInstructorAt DateTime?      @map("became_instructor_at")
+  username           String?        @unique
+  refreshTokens      RefreshToken[]
 
   @@map("users")
 }
@@ -47,7 +47,7 @@ model AuditLog {
   resourceType String?  @map("resource_type")
   resourceId   String?  @map("resource_id")
   targetLabel  String?  @map("target_label")
-  payload      Json?    @db.JsonB
+  payload      Json?
   traceId      String?  @map("trace_id")
   createdAt    DateTime @default(now()) @map("created_at")
 
@@ -61,7 +61,7 @@ model AuditLog {
 model SystemConfig {
   id          String   @id @default(uuid())
   key         String   @unique
-  value       Json     @db.JsonB
+  value       Json
   description String?
   updatedBy   String?  @map("updated_by")
   createdAt   DateTime @default(now()) @map("created_at")
@@ -75,7 +75,7 @@ model SupportTicket {
   id          String                @id @default(uuid())
   userId      String                @map("user_id")
   subject     String
-  description String                @db.Text
+  description String
   category    SupportTicketCategory @default(OTHER)
   status      SupportTicketStatus   @default(OPEN)
   priority    SupportTicketPriority @default(NORMAL)
@@ -92,18 +92,54 @@ model SupportTicket {
 }
 
 model SupportTicketReply {
-  id        String        @id @default(uuid())
-  ticketId  String        @map("ticket_id")
-  authorId  String        @map("author_id")
-  authorRole String       @map("author_role")
-  message   String        @db.Text
-  createdAt DateTime      @default(now()) @map("created_at")
-  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  id         String        @id @default(uuid())
+  ticketId   String        @map("ticket_id")
+  authorId   String        @map("author_id")
+  authorRole String        @map("author_role")
+  message    String
+  createdAt  DateTime      @default(now()) @map("created_at")
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([ticketId])
   @@index([authorId])
   @@index([createdAt(sort: Desc)])
   @@map("support_ticket_replies")
+}
+
+model InstructorRequest {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  fullName          String    @map("full_name")
+  phone             String
+  email             String
+  dateOfBirth       DateTime? @map("date_of_birth")
+  address           String?
+  expertise         String
+  specialization    String
+  experienceYears   Int       @map("experience_years")
+  currentJob        String?   @map("current_job")
+  bio               String
+  github            String?
+  linkedin          String?
+  website           String?
+  youtube           String?
+  cvFile            String?   @map("cv_file")
+  certificateFile   String?   @map("certificate_file")
+  identityCard      String?   @map("identity_card")
+  avatar            String?
+  courseTitle       String    @map("course_title")
+  courseCategory    String    @map("course_category")
+  courseDescription String    @map("course_description")
+  targetStudents    String?   @map("target_students")
+  status            String    @default("pending")
+  reviewedBy        String?   @map("reviewed_by")
+  reviewedAt        DateTime? @map("reviewed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  rejectionReason   String?   @map("rejection_reason")
+
+  @@index([userId])
+  @@index([status])
+  @@map("instructor_requests")
 }
 
 enum UserRole {
@@ -137,41 +173,4 @@ enum SupportTicketPriority {
   LOW
   NORMAL
   HIGH
-}
-
-// Don xin tro thanh giang vien — do auth-service quan ly vi lien quan den User domain
-model InstructorRequest {
-  id                String    @id @default(uuid())
-  userId            String    @map("user_id")
-  fullName          String    @map("full_name")
-  phone             String
-  email             String
-  dateOfBirth       DateTime? @map("date_of_birth")
-  address           String?
-  expertise         String
-  specialization    String
-  experienceYears   Int       @map("experience_years")
-  currentJob        String?   @map("current_job")
-  bio               String
-  github            String?
-  linkedin          String?
-  website           String?
-  youtube           String?
-  cvFile            String?   @map("cv_file")
-  certificateFile   String?   @map("certificate_file")
-  identityCard      String?   @map("identity_card")
-  avatar            String?
-  courseTitle       String    @map("course_title")
-  courseCategory    String    @map("course_category")
-  courseDescription String    @map("course_description")
-  targetStudents    String?   @map("target_students")
-  status            String    @default("pending")
-  rejectionReason   String?   @map("rejection_reason")
-  reviewedBy        String?   @map("reviewed_by")
-  reviewedAt        DateTime? @map("reviewed_at")
-  createdAt         DateTime  @default(now()) @map("created_at")
-
-  @@index([userId])
-  @@index([status])
-  @@map("instructor_requests")
 }

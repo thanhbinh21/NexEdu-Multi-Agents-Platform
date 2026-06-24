@@ -54,4 +54,4 @@ async function bootstrap() {
   process.on('unhandledRejection', (err) => { logger.fatal(err, 'Unhandled rejection'); process.exit(1); });
 }
 
-bootstrap();
+bootstrap(); // Reloaded for new .env settings
