@@ -89,5 +89,5 @@ output/
 .eslintcache
 Thumbs.db
 
-#folder
-plan/*
+apps/
+ideas/
