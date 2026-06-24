@@ -1,30 +1,15 @@
 import { HttpException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { Request } from 'express';
 
 export type HeaderValue = string | string[] | undefined;
-
-export interface CommunityUserContext {
-  userId: string;
-  userRole: string;
-  userEmail: string;
-}
-
-export interface CommunityRequest {
-  headers: Record<string, HeaderValue>;
-  query: Record<string, unknown>;
-  body?: unknown;
-  params: Record<string, string>;
-  method?: string;
-  url?: string;
-  user?: CommunityUserContext;
-}
 
 export function readHeaderValue(value: HeaderValue): string {
   if (Array.isArray(value)) return value[0] || '';
   return value || '';
 }
 
-export function getTraceId(req: Pick<CommunityRequest, 'headers'>): string {
+export function getTraceId(req: Request | { headers: Record<string, HeaderValue> }): string {
   return readHeaderValue(req.headers['x-trace-id']) || randomUUID();
 }
 

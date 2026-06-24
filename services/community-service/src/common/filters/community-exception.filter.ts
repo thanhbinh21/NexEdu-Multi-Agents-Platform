@@ -1,7 +1,8 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { ApiResponse } from '@lms/types';
-import { getTraceId, type CommunityRequest } from '../http.js';
+import { getTraceId } from '../http';
+import { Request } from 'express';
 
 function hasApiResponseShape(value: unknown): value is ApiResponse<unknown> {
   return (
@@ -20,7 +21,7 @@ export class CommunityExceptionFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
-    const req = ctx.getRequest<CommunityRequest>();
+    const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<unknown>();
     const traceId = getTraceId(req);
 

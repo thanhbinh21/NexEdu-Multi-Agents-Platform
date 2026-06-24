@@ -20,6 +20,17 @@ services:
     write_timeout: 5000
     retries: 0
     routes:
+      - name: gateway-health-route
+        paths:
+          - /health
+        strip_path: true
+        methods: [GET]
+        plugins:
+          - name: request-termination
+            config:
+              status_code: 200
+              content_type: application/json
+              body: '{"success":true,"code":200,"message":"Gateway is healthy"}'
       - name: auth-public-route
         paths:
           - /auth
@@ -228,6 +239,9 @@ services:
               access:
                 - |
                   local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if method == "GET" then
                     if path == "/course/health"
@@ -309,6 +323,10 @@ services:
             config:
               access:
                 - |
+                  local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if path == "/learning/health"
                     or path == "/learning/livez"
@@ -382,6 +400,10 @@ services:
             config:
               access:
                 - |
+                  local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if path == "/community/health"
                     or path == "/community/livez"
@@ -457,6 +479,9 @@ services:
               access:
                 - |
                   local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if path == "/payment/health"
                     or path == "/payment/livez"
@@ -535,6 +560,9 @@ services:
               access:
                 - |
                   local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if path == "/media/health"
                     or path == "/media/livez"
@@ -618,6 +646,10 @@ services:
             config:
               access:
                 - |
+                  local method = kong.request.get_method()
+                  if method == "OPTIONS" then
+                    return
+                  end
                   local path = kong.request.get_path()
                   if path == "/notification/health"
                     or path == "/notification/livez"

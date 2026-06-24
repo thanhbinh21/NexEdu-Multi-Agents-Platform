@@ -1,0 +1,252 @@
+@import "tailwindcss";
+
+:root {
+  --background: 0 0% 100%;
+  --foreground: 0 0% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 10%;
+  --primary: 221 83% 53%; /* vibrant blue */
+  --primary-foreground: 0 0% 100%;
+  --secondary: 220 24% 94%;
+  --secondary-foreground: 223 24% 20%;
+  --muted: 220 24% 95%;
+  --muted-foreground: 215 16% 47%;
+  --accent: 220 32% 92%;
+  --accent-foreground: 223 24% 20%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 214 32% 91%;
+  --input: 214 32% 91%;
+  --ring: 228 84% 57%;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --font-sans: var(--font-be-vietnam-pro);
+  --font-mono: var(--font-geist-mono);
+}
+
+/* Dark mode is disabled manually as per requirement for White Theme */
+
+body {
+  background:
+    radial-gradient(60% 60% at 12% 8%, rgba(184, 212, 248, 0.48), transparent 72%),
+    radial-gradient(55% 55% at 92% 12%, rgba(214, 232, 255, 0.42), transparent 70%),
+    linear-gradient(145deg, #b8d4f8 0%, #d6e8ff 36%, #e8f2ff 68%, #c8dcf8 100%);
+  color: #071a45;
+  font-family: var(--font-be-vietnam-pro), sans-serif;
+}
+
+.hero-glow {
+  background:
+    radial-gradient(58% 46% at 18% 20%, hsl(var(--primary) / 0.32), transparent 64%),
+    radial-gradient(45% 40% at 85% 12%, hsl(var(--primary) / 0.2), transparent 70%);
+}
+
+.glass-page {
+  background:
+    radial-gradient(50% 50% at 90% -5%, rgba(184, 212, 248, 0.55), transparent 68%),
+    radial-gradient(58% 58% at -10% 42%, rgba(214, 232, 255, 0.48), transparent 70%),
+    linear-gradient(rgba(50, 100, 220, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(50, 100, 220, 0.1) 1px, transparent 1px),
+    linear-gradient(145deg, #b8d4f8 0%, #d6e8ff 36%, #e8f2ff 68%, #c8dcf8 100%);
+  background-size: auto, auto, 40px 40px, 40px 40px, auto;
+}
+
+.glass-panel {
+  background: rgba(200, 224, 255, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(28px) saturate(220%);
+  -webkit-backdrop-filter: blur(28px) saturate(220%);
+  box-shadow:
+    0 10px 48px rgba(29, 78, 216, 0.22),
+    0 2px 8px rgba(0, 0, 0, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 48%;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.glass-navbar {
+  background: rgba(180, 210, 255, 0.35);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(20px) saturate(200%);
+  -webkit-backdrop-filter: blur(20px) saturate(200%);
+}
+
+.gradient-hero {
+  background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary) / 0.85));
+}
+
+.token-page-title {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.token-section-title {
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.token-body {
+  font-size: 0.875rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.animate-fade-up {
+  animation: fade-up 600ms ease-out both;
+}
+
+.animate-fade-up-delayed {
+  animation: fade-up 700ms ease-out 130ms both;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(200, 220, 255, 0.25) 0%,
+    rgba(220, 235, 255, 0.55) 40%,
+    rgba(200, 220, 255, 0.25) 80%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+  border-radius: 0.5rem;
+}
+
+.glass-card-hover {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-card-hover:hover {
+  transform: translateY(-4px);
+  box-shadow:
+    0 16px 48px rgba(29, 78, 216, 0.18),
+    0 4px 12px rgba(0, 0, 0, 0.06),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1);
+}
+
+.workspace-shell {
+  width: 100%;
+}
+
+.workspace-page {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1280px;
+  padding: 1.5rem;
+}
+
+.workspace-page-tight {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1120px;
+  padding: 1.5rem;
+}
+
+.workspace-page-header {
+  margin-bottom: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.workspace-page-title {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.workspace-page-description {
+  max-width: 48rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+.workspace-content-card {
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.5);
+  backdrop-filter: blur(10px);
+}
+
+.workspace-state {
+  display: flex;
+  min-height: 10rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.875rem;
+  border: 1px dashed hsl(var(--border));
+  background: rgba(255, 255, 255, 0.45);
+  padding: 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+@media (min-width: 768px) {
+  .workspace-page,
+  .workspace-page-tight {
+    padding: 2rem;
+  }
+
+  .workspace-page-header {
+    flex-direction: row;
+    align-items: end;
+    justify-content: space-between;
+  }
+}
