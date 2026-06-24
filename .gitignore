@@ -89,5 +89,10 @@ output/
 .eslintcache
 Thumbs.db
 
+<<<<<<< HEAD
 apps/
 ideas/
+=======
+#folder
+plan/*
+>>>>>>> 34d6ab944a8ac2206593756dfc6bf9e762388e95
