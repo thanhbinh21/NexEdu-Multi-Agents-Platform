@@ -52,10 +52,6 @@ export const TOPICS = {
   ENROLLMENT_CREATED_RETRY_5S: 'learning.enrollment.created.retry-5s',
   ENROLLMENT_CREATED_RETRY_1M: 'learning.enrollment.created.retry-1m',
 
-  // Legacy / future
-  LESSON_COMPLETED: 'learning.lesson.completed',
-  COURSE_COMPLETED: 'learning.course.completed',
-
   // Dead letter (Phase 15)
   DEAD_LETTER: 'system.dead-letter',
   /** Admin / catalog: course lifecycle (publish, archive, reopen). */
@@ -193,8 +189,6 @@ export interface TopicEventMap {
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
   [TOPICS.DEAD_LETTER]: unknown;
-  [TOPICS.LESSON_COMPLETED]: unknown;
-  [TOPICS.COURSE_COMPLETED]: unknown;
   [TOPICS.COURSE_CATALOG_STATUS_CHANGED]: unknown;
   [TOPICS.COURSE_PUBLISHED]: CourseCatalogEvent;
   [TOPICS.COURSE_UPDATED]: CourseCatalogEvent;

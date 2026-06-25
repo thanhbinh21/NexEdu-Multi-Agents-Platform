@@ -21,18 +21,6 @@ import { QuizService } from './quiz.service';
 export class QuizController {
   constructor(private readonly quizService: QuizService) {}
 
-  @Post('generate')
-  @HttpCode(201)
-  async generate(
-    @Body() body: any,
-    @UserId() userId: string,
-    @TraceId() traceId: string,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const response = await this.quizService.generateQuiz(body, userId, traceId);
-    res.status(response.code);
-    return response;
-  }
 
   @Post('submit')
   @HttpCode(200)
