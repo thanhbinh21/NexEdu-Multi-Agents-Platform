@@ -278,9 +278,6 @@ importers:
       rxjs:
         specifier: ^7.8.1
         version: 7.8.2
-      uuid:
-        specifier: ^9.0.1
-        version: 9.0.1
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -300,9 +297,6 @@ importers:
       '@types/node':
         specifier: ^20.14.0
         version: 20.19.39
-      '@types/uuid':
-        specifier: ^9.0.8
-        version: 9.0.8
       prisma:
         specifier: ^6.6.0
         version: 6.19.3(typescript@5.9.3)
@@ -424,9 +418,6 @@ importers:
       '@lms/env-validator':
         specifier: workspace:*
         version: link:../../packages/env-validator
-      '@lms/kafka-client':
-        specifier: workspace:*
-        version: link:../../packages/kafka-client
       '@lms/logger':
         specifier: workspace:*
         version: link:../../packages/logger
@@ -579,9 +570,6 @@ importers:
       '@prisma/client':
         specifier: ^6.6.0
         version: 6.19.3(prisma@6.19.3)(typescript@5.9.3)
-      axios:
-        specifier: ^1.6.7
-        version: 1.16.0
       helmet:
         specifier: ^8.1.0
         version: 8.1.0

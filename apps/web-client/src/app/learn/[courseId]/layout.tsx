@@ -4,9 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2, Menu, X } from 'lucide-react';
-import { getCourseQuizStatusAction } from '@/app/actions/ai';
 import { enrollFreeAction, getLearnDataAction, type LearnDataDto } from '@/app/actions/learning';
-import { FinalQuizBanner } from '@/components/ai/quiz/final-quiz-banner';
 import { CurriculumSidebar } from '@/components/learning/curriculum-sidebar';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -23,34 +21,18 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const [enrolling, setEnrolling] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [quizStatus, setQuizStatus] = useState<{
-    bestScore?: number;
-    attemptCount?: number;
-    serviceAvailable: boolean;
-  } | null>(null);
+
 
   const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
 
-    const [learnDataResult, quizStatusResult] = await Promise.allSettled([
-      getLearnDataAction(courseId),
-      getCourseQuizStatusAction(courseId),
-    ]);
-
-    const learnData = learnDataResult.status === 'fulfilled' ? learnDataResult.value : null;
-    if (learnData?.success && learnData.data) {
-      setData(learnData.data);
+    const learnDataResult = await getLearnDataAction(courseId);
+    if (learnDataResult?.success && learnDataResult.data) {
+      setData(learnDataResult.data);
     } else {
-      setError(learnData?.message || 'Không thể tải dữ liệu khóa học.');
+      setError(learnDataResult?.message || 'Không thể tải dữ liệu khóa học.');
     }
-
-    const quiz = quizStatusResult.status === 'fulfilled' ? quizStatusResult.value : null;
-    setQuizStatus(
-      quiz?.success && quiz.data
-        ? { bestScore: quiz.data.bestScore, attemptCount: quiz.data.attemptCount, serviceAvailable: true }
-        : { serviceAvailable: false },
-    );
 
     setLoading(false);
   }, [courseId]);
@@ -188,16 +170,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
         </header>
 
         <div className="flex-1 px-4 py-6 md:px-8 lg:px-12">
-          <div className="mb-4">
-            <FinalQuizBanner
-              courseId={courseId}
-              progressPercent={data.progressPercent}
-              quizBestScore={quizStatus?.bestScore}
-              quizAttemptCount={quizStatus?.attemptCount}
-              serviceAvailable={quizStatus?.serviceAvailable ?? false}
-              onStartFinalQuiz={() => router.push(`/learn/${courseId}/quiz`)}
-            />
-          </div>
+
           {children}
         </div>
       </main>
