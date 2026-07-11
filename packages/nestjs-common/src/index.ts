@@ -1,0 +1,32 @@
+// HTTP helpers
+export {
+  decodeJwtPayload,
+  isDirectJwtFallbackAllowed,
+  readHeaderValue,
+  readTraceId,
+  readUserContextFromHeaders,
+  type GatewayUserContext,
+  type HeaderValue,
+} from './http/headers';
+
+// Guards
+export { AuthGuard } from './guards/auth.guard';
+export { InternalGuard } from './guards/internal.guard';
+export {
+  AdminGuard,
+  InstructorGuard,
+  Roles,
+  RolesGuard,
+  ROLES_METADATA_KEY,
+} from './guards/roles.guard';
+
+// Filters
+export { ApiExceptionFilter, HttpExceptionFilter } from './filters/api-exception.filter';
+
+// Middleware
+export { LoggingMiddleware } from './middleware/logging.middleware';
+
+// Decorators
+export { UserId } from './decorators/user-id.decorator';
+export { UserRole } from './decorators/user-role.decorator';
+export { TraceId } from './decorators/trace-id.decorator';
