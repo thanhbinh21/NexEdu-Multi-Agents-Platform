@@ -9,7 +9,7 @@ import { InternalModule } from './internal/internal.module';
 import { InstructorRequestModule } from './instructor-request/instructor-request.module';
 import { SupportModule } from './support/support.module';
 import { CleanupModule } from './cleanup/cleanup.module';
-import { LoggingMiddleware } from './common/middleware/logging.middleware';
+import { LoggingMiddleware } from '@lms/nestjs-common';
 
 @Module({
   imports: [

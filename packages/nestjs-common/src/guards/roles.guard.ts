@@ -33,9 +33,11 @@ export class RolesGuard implements CanActivate {
     const headers = request.headers as Record<string, HeaderValue>;
     const traceId = readTraceId(headers);
 
+    const response = context.switchToHttp().getResponse<{ locals?: { userRole?: string } }>();
     const userRole = (
       request.userRole
       || request.user?.userRole
+      || response?.locals?.userRole
       || readUserContextFromHeaders(headers).userRole
       || readHeaderValue(headers['x-user-role'])
     ).toLowerCase();

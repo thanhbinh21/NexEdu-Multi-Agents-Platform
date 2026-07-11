@@ -10,10 +10,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { AuthGuard } from '../common/guards/auth.guard';
-import { InternalGuard } from '../common/guards/internal.guard';
-import { UserId } from '../common/decorators/user-id.decorator';
-import { TraceId } from '../common/decorators/trace-id.decorator';
+import { AuthGuard, InternalGuard, TraceId, UserId } from '@lms/nestjs-common';
 import { QuizService } from './quiz.service';
 
 @Controller('api/quiz')

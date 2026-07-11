@@ -19,6 +19,8 @@ export {
   RolesGuard,
   ROLES_METADATA_KEY,
 } from './guards/roles.guard';
+/** Alias used by course/learning controllers during migration. */
+export { RolesGuard as RoleGuard } from './guards/roles.guard';
 
 // Filters
 export { ApiExceptionFilter, HttpExceptionFilter } from './filters/api-exception.filter';

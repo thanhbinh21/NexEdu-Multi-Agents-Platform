@@ -78,6 +78,36 @@ AI flow:
 - ai-service -> learning-service `/internal/enrollment/check` va `/internal/courses/:courseId/completion`
 - learning-service -> ai-service `/internal/quiz/check` de gate certificate when configured
 
+## course-service process model
+
+| Process | Script | Responsibility |
+|---|---|---|
+| HTTP API | `start` (`dist/main.js`) | Nest routes, cache for discovery reads |
+| Enrollment consumer | `start:enrollment-consumer` | `learning.enrollment.created` → enrollmentCount |
+| Read-model consumer | `start:read-model-consumer` | `course.catalog.*` → Redis read model |
+| Transcript worker | `start:transcript-worker` | STT / transcript jobs (optional) |
+
+- Production compose sets `COURSE_EMBEDDED_WORKERS=false` and runs worker containers separately.
+- Local default embeds kafka/read-model in HTTP when `NODE_ENV` is not production (override with `COURSE_EMBEDDED_WORKERS`).
+- payment/learning outbox workers remain in-process (light poll).
+
+## Local DX (Phase 7)
+
+- `pnpm prepare:dev` / `pnpm dev:kill-ports` — Node scripts (Windows/macOS/Linux), not PowerShell-only
+- Redis client standard: **`redis` (node-redis v4)** for cache/session/seed; do not add `ioredis` for new code
+- Helmet: major **8.x** across services
+- Service entry: `start` → `node dist/main.js` for all Nest services
+
+## Testing quality gate
+
+| Command | Scope |
+|---|---|
+| `pnpm test` / `pnpm test:unit` | Turbo unit tests (nestjs-common, auth, payment, learning, media, notification, …) |
+| `pnpm test:smoke` | Live Gateway/service contract smoke (`tests/integration`, needs stack up) |
+| `tests/k6/*` | Optional load / rate-limit scripts |
+
+Critical unit coverage focus: gateway header/auth guards, payment revenue/order fold, learning payment→enrollment idempotency.
+
 ## BFF Pattern
 
 Next.js Server Actions in `apps/web-client/src/app/actions/*`:

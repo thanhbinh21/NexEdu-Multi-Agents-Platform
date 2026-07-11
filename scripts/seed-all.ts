@@ -31,7 +31,7 @@ import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Redis } from 'ioredis';
+import { createClient, type RedisClientType } from 'redis';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -262,8 +262,8 @@ async function clearOldData() {
     // 7. Redis
     const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/course-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
     if (redisUrl) {
-      const redis = new Redis(redisUrl);
-      await redis.flushall();
+      const redis = await connectRedis(redisUrl);
+      await redis.flushAll();
       await redis.quit();
     }
 
@@ -1887,6 +1887,18 @@ async function updateCourseAggregates(courses: any[]) {
   }
 }
 
+async function connectRedis(redisUrl: string): Promise<RedisClientType> {
+  const client = createClient({
+    url: redisUrl,
+    socket: {
+      tls: redisUrl.startsWith('rediss://'),
+      rejectUnauthorized: false,
+    },
+  }) as RedisClientType;
+  await client.connect();
+  return client;
+}
+
 async function warmCourseDiscoveryReadModel() {
   const redisUrl = readEnvVarFromFile(path.join(projectRoot, 'services/course-service/.env'), 'CACHE_REDIS_URL') || process.env.CACHE_REDIS_URL;
   if (!redisUrl) {
@@ -1895,14 +1907,11 @@ async function warmCourseDiscoveryReadModel() {
   }
 
   try {
-    const redis = new Redis(redisUrl);
+    const redis = await connectRedis(redisUrl);
     const keys: string[] = [];
-    let cursor = '0';
-    do {
-      const [nextCursor, batch] = await redis.scan(cursor, 'MATCH', 'course:*', 'COUNT', '250');
-      cursor = nextCursor;
-      keys.push(...batch);
-    } while (cursor !== '0');
+    for await (const key of redis.scanIterator({ MATCH: 'course:*', COUNT: 250 })) {
+      keys.push(key);
+    }
     if (keys.length > 0) await redis.del(keys);
 
     const publishedCourses = await coursePrisma.course.findMany({
@@ -1954,14 +1963,14 @@ async function warmCourseDiscoveryReadModel() {
       };
       await Promise.all([
         redis.set(`course:read:${course.id}`, JSON.stringify(model)),
-        redis.sadd('course:filter:status:published', course.id),
-        model.categorySlug ? redis.sadd(`course:filter:category:${model.categorySlug}`, course.id) : Promise.resolve(0),
-        redis.sadd(`course:filter:level:${model.level}`, course.id),
-        redis.zadd('course:sort:newest', Date.parse(model.createdAt), course.id),
-        redis.zadd('course:sort:popular', model.enrollmentCount, course.id),
-        redis.zadd('course:sort:rating', model.averageRating, course.id),
-        redis.zadd('course:sort:price_asc', model.price, course.id),
-        redis.zadd('course:sort:price_desc', -model.price, course.id),
+        redis.sAdd('course:filter:status:published', course.id),
+        model.categorySlug ? redis.sAdd(`course:filter:category:${model.categorySlug}`, course.id) : Promise.resolve(0),
+        redis.sAdd(`course:filter:level:${model.level}`, course.id),
+        redis.zAdd('course:sort:newest', { score: Date.parse(model.createdAt), value: course.id }),
+        redis.zAdd('course:sort:popular', { score: model.enrollmentCount, value: course.id }),
+        redis.zAdd('course:sort:rating', { score: model.averageRating, value: course.id }),
+        redis.zAdd('course:sort:price_asc', { score: model.price, value: course.id }),
+        redis.zAdd('course:sort:price_desc', { score: -model.price, value: course.id }),
       ]);
     }
 

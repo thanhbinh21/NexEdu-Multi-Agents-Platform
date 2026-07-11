@@ -1,6 +1,6 @@
+import { createClient, type RedisClientType } from 'redis';
 import { logger } from './logger';
 import { AI_SERVICE_ENV } from './env';
-import { Redis } from 'ioredis';
 
 interface CacheEntry<T> {
   value: T;
@@ -10,43 +10,64 @@ interface CacheEntry<T> {
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 const memoryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function getRedisClient() {
+let redisClient: RedisClientType | null = null;
+let redisReady = false;
+
+function createRedisClient(): RedisClientType | null {
   const redisUrl = AI_SERVICE_ENV.CACHE_REDIS_URL || AI_SERVICE_ENV.REDIS_URL;
   if (!redisUrl) return null;
   try {
-    return new Redis(redisUrl, {
-      lazyConnect: true,
-      maxRetriesPerRequest: 2,
-      enableReadyCheck: false,
+    const client = createClient({
+      url: redisUrl,
+      socket: {
+        tls: redisUrl.startsWith('rediss://'),
+        rejectUnauthorized: false,
+      },
+    }) as RedisClientType;
+
+    client.on('error', (err: Error) => {
+      logger.warn({ err: err.message }, '[CACHE] Redis error');
+      redisReady = false;
     });
+    client.on('ready', () => {
+      redisReady = true;
+    });
+    return client;
   } catch {
     return null;
   }
 }
 
-const redis = getRedisClient();
-
 async function initRedis(): Promise<void> {
-  if (redis) {
-    try {
-      await redis.connect();
-      logger.info('[CACHE] Redis connected');
-    } catch (err) {
-      logger.warn({ err }, '[CACHE] Redis connect failed — using memory cache');
-    }
+  if (redisClient) return;
+  redisClient = createRedisClient();
+  if (!redisClient) return;
+
+  try {
+    await redisClient.connect();
+    redisReady = true;
+    logger.info('[CACHE] Redis connected');
+  } catch (err) {
+    redisReady = false;
+    logger.warn({ err }, '[CACHE] Redis connect failed — using memory cache');
   }
 }
 
 async function closeRedis(): Promise<void> {
-  if (redis) {
-    await redis.quit().catch(() => {});
+  if (!redisClient) return;
+  try {
+    await redisClient.quit();
+  } catch {
+    // ignore
   }
+  redisClient = null;
+  redisReady = false;
 }
 
 async function cacheGet<T>(key: string): Promise<T | null> {
-  if (redis) {
+  if (redisClient && redisReady) {
     try {
-      const raw = await redis.get(key);
+      const raw = await redisClient.get(key);
       if (raw) {
         const parsed = JSON.parse(raw) as T;
         logger.debug({ key }, '[CACHE] Redis hit');
@@ -69,9 +90,9 @@ async function cacheGet<T>(key: string): Promise<T | null> {
 }
 
 async function cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
-  if (redis) {
+  if (redisClient && redisReady) {
     try {
-      await redis.setex(key, ttlSeconds, JSON.stringify(value));
+      await redisClient.setEx(key, ttlSeconds, JSON.stringify(value));
       return;
     } catch {
       // fall through to memory
@@ -81,11 +102,9 @@ async function cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<v
   const expiresAt = Date.now() + ttlSeconds * 1000;
   memoryCache.set(key, { value, expiresAt });
 
-  // Clean up old timer
   const existing = memoryTimers.get(key);
   if (existing) clearTimeout(existing);
 
-  // Auto-evict
   const timer = setTimeout(() => {
     memoryCache.delete(key);
     memoryTimers.delete(key);
@@ -94,9 +113,9 @@ async function cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<v
 }
 
 async function cacheInvalidate(key: string): Promise<void> {
-  if (redis) {
+  if (redisClient && redisReady) {
     try {
-      await redis.del(key);
+      await redisClient.del(key);
     } catch {
       // ignore
     }
@@ -110,18 +129,21 @@ async function cacheInvalidate(key: string): Promise<void> {
 }
 
 async function cacheInvalidatePattern(pattern: string): Promise<void> {
-  if (redis) {
+  if (redisClient && redisReady) {
     try {
-      const keys = await redis.keys(pattern);
+      const keys: string[] = [];
+      for await (const key of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+        keys.push(key);
+      }
       if (keys.length > 0) {
-        await redis.del(...keys);
+        await redisClient.del(keys);
       }
     } catch {
       // ignore
     }
   }
-  // Memory pattern invalidation
-  const regex = new RegExp('^' + pattern.replace(/\*/g, '.*') + '$');
+
+  const regex = new RegExp(`^${pattern.replace(/\*/g, '.*')}$`);
   for (const key of memoryCache.keys()) {
     if (regex.test(key)) {
       memoryCache.delete(key);
@@ -135,9 +157,9 @@ async function cacheInvalidatePattern(pattern: string): Promise<void> {
 }
 
 async function cachePing(): Promise<boolean> {
-  if (!redis) return false;
+  if (!redisClient || !redisReady) return false;
   try {
-    const result = await redis.ping();
+    const result = await redisClient.ping();
     return result === 'PONG';
   } catch {
     return false;
