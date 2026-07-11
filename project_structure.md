@@ -3,10 +3,9 @@
 ## Monorepo Layout
 
 ```text
-/lms-platform
+/nexedu (lms-platform)
 |-- apps
-|   |-- web-client          # Next.js 15 (Student + Instructor UI)
-|   |-- admin-dashboard     # React/Vite (Admin)
+|   |-- web-client          # Next.js App Router (Student + Instructor + Admin UI, BFF Server Actions)
 |
 |-- services
 |   |-- auth-service
@@ -19,12 +18,23 @@
 |   |-- ai-service
 |
 |-- packages
-|   |-- db-prisma
-|   |-- kafka-client
-|   |-- logger
-|   |-- ui
+|   |-- types               # ApiResponse, domain DTOs, gateway headers
+|   |-- logger              # pino wrapper
+|   |-- env-validator       # Zod env schemas per service
+|   |-- kafka-client        # producer/consumer, topics, retry/DLQ
+|   |-- cache               # Redis cache client (Upstash-ready)
+|   |-- db-prisma           # Prisma client helper + retry
+|   |-- nestjs-common       # shared Nest guards/filters/middleware/decorators
 |
+|-- tests
+|   |-- integration         # smoke tests via Gateway
+|   |-- k6                  # load / rate-limit scripts
+|
+|-- scripts                 # seed, prisma helpers, deploy
 |-- docker-compose.yml
+|-- docker-compose.production.yml
+|-- kong.yml
+|-- Dockerfile.service
 ```
 
 ## Infrastructure
@@ -55,7 +65,7 @@
 Client -> API Gateway  
 Gateway -> Microservices  
 Microservices -> Neon PostgreSQL (serverless)  
-Payment -> Kafka -> Course/Notification  
+Payment -> Kafka -> Learning/Notification/Course  
 
 Media flow:
 - Upload/Image/Video URL: Web Client -> Gateway -> Media Service -> Cloudinary Free
@@ -63,16 +73,19 @@ Media flow:
 
 AI flow:
 - Web Client -> Kong `/ai/*` -> ai-service
-- ai-service -> course-service `/internal/lessons/:id/ai-context-status`
+- ai-service owns quiz sessions (`AiQuizSession`) and uses course/lesson context via internal APIs
+- ai-service -> course-service `/internal/lessons/:id/ai-context-status` (and related context endpoints)
 - ai-service -> learning-service `/internal/enrollment/check` va `/internal/courses/:courseId/completion`
-- learning-service -> ai-service `/internal/quiz/check` de gate certificate
+- learning-service -> ai-service `/internal/quiz/check` de gate certificate when configured
 
 ## BFF Pattern
 
-Next.js Server Actions:
-- getStudentDashboard()
-- fetch multiple services in parallel
-- merge data before returning to UI
+Next.js Server Actions in `apps/web-client/src/app/actions/*`:
+- Call Kong Gateway with cookie/token handling
+- Compose data from multiple services for dashboards
+- UI never queries service databases directly
+
+Admin UI lives under `apps/web-client/src/app/(admin)/admin/*` (same Next app; no separate Vite admin app).
 
 ## Kafka Topics
 
@@ -80,6 +93,8 @@ Next.js Server Actions:
 - payment.order.completed.retry-5s
 - payment.order.completed.retry-30s
 - payment.order.completed.retry-1m
+- learning.enrollment.created (+ retry topics)
+- course.catalog.* (+ retry topics)
 - system.dead-letter
 
 ## Database Rules
@@ -91,10 +106,12 @@ Next.js Server Actions:
 
 ## Security Rules
 
-- JWT only verified at Gateway
-- Rate limit: 100 req/min
+- JWT verified at Kong Gateway for public protected routes
+- Services trust Gateway-injected `x-user-id` / `x-user-role` headers
+- Direct JWT decode fallback is for local/dev only (`ALLOW_DIRECT_JWT_FALLBACK` / non-production)
+- Rate limit: 100 req/min (Kong)
 - VNPay checksum required
-- Use JSONB audit logs
+- Use JSONB audit logs where applicable
 - DB connections use SSL (sslmode=require)
 - Internal service calls require `x-internal-secret`
 
@@ -103,4 +120,4 @@ Next.js Server Actions:
 - Default provider: Cloudinary Free
 - Keep provider abstraction in media-service de co the doi provider sau nay
 - Local provider chi dung cho dev/test, khong la production path
-- S3/VideoCipher khong con la provider uu tien trong roadmap hien tai
+- Uploads under `services/media-service/uploads/` are local-only and gitignored

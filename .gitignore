@@ -58,6 +58,10 @@ coverage
 # Prisma generated client (auto-generated, do not commit)
 **/src/generated/
 
+# Local media uploads (dev fallback storage — do not commit binaries)
+services/media-service/uploads/**
+!services/media-service/uploads/.gitkeep
+
 # Secrets & Keys
 *.pem
 *.key
