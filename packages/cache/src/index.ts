@@ -1,4 +1,5 @@
 import { createClient, type RedisClientType } from 'redis';
+import { logger } from '@lms/logger';
 
 // Redis client dung rieng cho cache (tach biet voi session Redis cua auth-service).
 // Key prefix 'cache:' ngan tranh xung dot voi session keys ('session:').
@@ -20,17 +21,17 @@ export async function initCache(redisUrl: string): Promise<void> {
 
   cacheClient.on('error', (err: Error) => {
     // Log loi nhung khong throw — cache loi khong duoc crash service
-    console.error('[Cache] Redis error:', err.message);
+    logger.error({ err: err.message }, '[Cache] Redis error');
     isConnected = false;
   });
 
   cacheClient.on('connect', () => {
-    console.info('[Cache] Redis connected');
+    logger.info('[Cache] Redis connected');
     isConnected = true;
   });
 
   cacheClient.on('reconnecting', () => {
-    console.warn('[Cache] Redis reconnecting...');
+    logger.warn('[Cache] Redis reconnecting...');
   });
 
   cacheClient.on('ready', () => {
@@ -60,7 +61,7 @@ export async function cacheGet<T>(
   try {
     const cached = await cacheClient.get(key);
     if (cached !== null) {
-      console.log(`[Cache] HIT: ${key}`);
+      logger.debug({ key }, '[Cache] HIT');
       return JSON.parse(cached) as T;
     }
   } catch {
@@ -68,7 +69,7 @@ export async function cacheGet<T>(
   }
 
   // Cache miss → goi source function
-  console.log(`[Cache] MISS: ${key}`);
+  logger.debug({ key }, '[Cache] MISS');
   const result = await fn();
 
   // Ghi cache non-blocking de khong lam cham response

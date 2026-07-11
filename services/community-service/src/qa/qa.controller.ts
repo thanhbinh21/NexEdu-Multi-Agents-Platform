@@ -1,11 +1,8 @@
 import { Controller, Delete, Get, HttpCode, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { z } from 'zod';
-import { AuthGuard } from '../common/guards/auth.guard';
+import { AuthGuard, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { QaService } from './qa.service';
-import { UserId } from '../common/decorators/user-id.decorator';
-import { UserRole } from '../common/decorators/user-role.decorator';
-import { TraceId } from '../common/decorators/trace-id.decorator';
 import { respond, rethrowHttpException } from '../common/http';
 import { logger } from '@lms/logger';
 

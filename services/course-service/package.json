@@ -7,9 +7,13 @@
     "postinstall": "node ../../scripts/prisma-postinstall.cjs",
     "dev": "nest start --watch",
     "dev:transcript-worker": "tsx watch src/workers/transcript.worker.ts",
+    "dev:enrollment-consumer": "tsx watch src/workers/enrollment.worker.ts",
+    "dev:read-model-consumer": "tsx watch src/workers/read-model.worker.ts",
     "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",
-    "start": "node dist/index.js",
+    "start": "node dist/main.js",
     "start:transcript-worker": "node dist/workers/transcript.worker.js",
+    "start:enrollment-consumer": "node dist/workers/enrollment.worker.js",
+    "start:read-model-consumer": "node dist/workers/read-model.worker.js",
     "transcript:backfill": "cross-env NODE_ENV=production tsx src/scripts/backfill-ai-context.ts",
     "ai-context:backfill": "cross-env NODE_ENV=production tsx src/scripts/backfill-ai-context.ts",
     "read-model:warmup": "tsx src/scripts/warmup-course-read-model.ts",
@@ -21,6 +25,7 @@
     "prisma:studio": "prisma studio"
   },
   "dependencies": {
+    "@lms/nestjs-common": "workspace:*",
     "@lms/cache": "workspace:*",
     "@lms/db-prisma": "workspace:*",
     "@lms/kafka-client": "workspace:*",

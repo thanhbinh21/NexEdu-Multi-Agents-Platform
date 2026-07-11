@@ -1,0 +1,11 @@
+import { Module } from '@nestjs/common';
+import { AuthGuard, RolesGuard } from '@lms/nestjs-common';
+import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
+import { UploadController } from '../upload/upload.controller.js';
+import { MediaController } from './media.controller.js';
+
+@Module({
+  controllers: [MediaController, UploadController],
+  providers: [AuthGuard, RolesGuard, LocalUploadRoutesGuard],
+})
+export class MediaModule {}

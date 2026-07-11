@@ -1,12 +1,23 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import type { ApiResponse } from '@lms/types';
-import { readHeaderValue, readTraceId, type HeaderValue } from '../http/headers';
+import {
+  readHeaderValue,
+  readTraceId,
+  readUserContextFromHeaders,
+  type HeaderValue,
+} from '../http/headers';
 
 @Injectable()
 export class InternalGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest<Request>();
+    const request = context.switchToHttp().getRequest<Request & {
+      userId?: string;
+      userRole?: string;
+      userEmail?: string;
+      user?: { userId: string; userRole: string; userEmail: string };
+      internalCaller?: string;
+    }>();
     const headers = request.headers as Record<string, HeaderValue>;
     const traceId = readTraceId(headers);
     const providedSecret = readHeaderValue(headers['x-internal-secret']);
@@ -23,6 +34,15 @@ export class InternalGuard implements CanActivate {
       throw new HttpException(body, HttpStatus.FORBIDDEN);
     }
 
+    // Optional user context when internal caller also forwards gateway headers.
+    const user = readUserContextFromHeaders(headers);
+    if (user.userId) {
+      request.userId = user.userId;
+      request.userRole = user.userRole;
+      request.userEmail = user.userEmail;
+      request.user = user;
+    }
+    request.internalCaller = readHeaderValue(headers['x-internal-call']);
     return true;
   }
 }

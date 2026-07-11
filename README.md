@@ -725,6 +725,10 @@ pnpm docker:health
 # Build shared packages
 pnpm build:shared
 
+# Free common dev ports + clear Next lock (cross-platform Node)
+pnpm prepare:dev
+# or: pnpm dev:kill-ports
+
 # Run web-focused local development stack
 pnpm dev:web
 
@@ -734,8 +738,13 @@ pnpm dev:web:lite
 # Build all workspaces
 pnpm build
 
-# Run tests
+# Unit tests (packages + services that define "test")
 pnpm test
+# alias
+pnpm test:unit
+
+# Smoke / contract tests (requires stack: docker:up + services running)
+pnpm test:smoke
 
 # Run lint
 pnpm lint
