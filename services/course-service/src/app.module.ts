@@ -1,31 +1,30 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { AuthGuard, InternalGuard, RoleGuard } from './common/guards/request.guards.js';
-import { FaultInjectionMiddleware, LoggingMiddleware } from './common/middleware/request.middleware.js';
+import { LoggingMiddleware } from '@lms/nestjs-common';
+import { AdminModule } from './admin/admin.module.js';
+import { CategoryModule } from './category/category.module.js';
+import { ChapterModule } from './chapter/chapter.module.js';
+import { FaultInjectionMiddleware } from './common/middleware/fault-injection.middleware.js';
+import { CourseModule } from './course/course.module.js';
+import { DlqModule } from './dlq/dlq.module.js';
+import { HealthController } from './health/health.controller.js';
+import { InstructorModule } from './instructor/instructor.module.js';
+import { InternalModule } from './internal/internal.module.js';
+import { LessonModule } from './lesson/lesson.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { AdminController } from './controllers/admin.controller.js';
-import { CategoryController } from './controllers/category.controller.js';
-import { ChapterController } from './controllers/chapter.controller.js';
-import { CourseController } from './controllers/course.controller.js';
-import { DlqController } from './controllers/dlq.controller.js';
-import { InstructorController } from './controllers/instructor.controller.js';
-import { InternalController } from './controllers/internal.controller.js';
-import { LessonController } from './controllers/lesson.controller.js';
-import { HealthController } from './controllers/health.controller.js';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [
-    AdminController,
-    CategoryController,
-    ChapterController,
-    CourseController,
-    DlqController,
-    InstructorController,
-    InternalController,
-    LessonController,
-    HealthController,
+  imports: [
+    PrismaModule,
+    CourseModule,
+    ChapterModule,
+    LessonModule,
+    CategoryModule,
+    InstructorModule,
+    AdminModule,
+    InternalModule,
+    DlqModule,
   ],
-  providers: [AuthGuard, InternalGuard, RoleGuard],
+  controllers: [HealthController],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

@@ -1,6 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
-import { InternalGuard } from '../common/guards/internal.guard';
-import { TraceId } from '../common/decorators/trace-id.decorator';
+import { InternalGuard, TraceId } from '@lms/nestjs-common';
 import { InternalService } from './internal.service';
 
 @Controller('internal')

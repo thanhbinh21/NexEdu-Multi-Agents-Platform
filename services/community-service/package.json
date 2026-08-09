@@ -15,8 +15,8 @@
     "prisma:studio": "prisma studio"
   },
   "dependencies": {
+    "@lms/nestjs-common": "workspace:*",
     "@lms/env-validator": "workspace:*",
-    "@lms/kafka-client": "workspace:*",
     "@lms/logger": "workspace:*",
     "@lms/types": "workspace:*",
     "@nestjs/common": "^11.0.0",

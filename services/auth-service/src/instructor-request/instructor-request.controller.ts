@@ -1,8 +1,5 @@
 import { Controller, Get, Post, Put, Param, Body, Query, UseGuards } from '@nestjs/common';
-import { AuthGuard } from '../common/guards/auth.guard';
-import { AdminGuard } from '../common/guards/admin.guard';
-import { UserId } from '../common/decorators/user-id.decorator';
-import { TraceId } from '../common/decorators/trace-id.decorator';
+import { AdminGuard, AuthGuard, TraceId, UserId } from '@lms/nestjs-common';
 import { InstructorRequestService } from './instructor-request.service';
 
 @Controller()

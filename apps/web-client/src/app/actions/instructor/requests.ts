@@ -1,0 +1,149 @@
+'use server';
+
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { callApi, type ApiResponse } from '@/lib/api-client';
+import type {
+  BecomeInstructorInput,
+  InstructorRequestDto,
+  InstructorRequestStatsDto,
+  CourseDto,
+  ChapterDto,
+  LessonDto,
+  MediaUploadDto,
+  MediaUploadRequestInput,
+  PresignedUploadDto,
+  CourseCurriculumDto,
+  CourseCategoryDto,
+  InstructorProfileDto,
+  PublicInstructorCardDto,
+  InstructorCourseSummaryDto,
+  InstructorPublicProfileDto,
+  CertificateTemplateDto,
+  PublishGuardDto,
+  InstructorEarningDto,
+  InstructorEarningsSummary,
+  InstructorPayoutProfileDto,
+  InstructorPayoutDto,
+  TranscriptDto,
+} from './types';
+
+export async function createInstructorRequestAction(data: BecomeInstructorInput): Promise<{ success: boolean; message: string }> {
+  const result = await callApi<unknown>(
+    '/auth/instructor/request',
+    {
+      method: 'POST',
+      body: JSON.stringify(data),
+    },
+    true,
+  );
+
+  return {
+    success: result.success,
+    message:
+      result.message ||
+      (result.success
+        ? 'Đã gửi hồ sơ thành công. Admin sẽ xem xét trong thời gian sớm nhất.'
+        : 'Không thể gửi hồ sơ ứng tuyển giảng viên.'),
+  };
+}
+
+export async function getMyPendingInstructorRequestAction(): Promise<{
+  success: boolean;
+  message: string;
+  request: InstructorRequestDto | null;
+}> {
+  const result = await callApi<{ request: InstructorRequestDto | null }>(
+    '/auth/instructor/my-request',
+    { method: 'GET' },
+    true,
+  );
+
+  return {
+    success: result.success,
+    message: result.message,
+    request: result.success && result.data ? result.data.request : null,
+  };
+}
+
+export async function getInstructorRequestStatsAction(): Promise<{
+  success: boolean;
+  message: string;
+  stats: InstructorRequestStatsDto | null;
+}> {
+  const result = await callApi<InstructorRequestStatsDto>(
+    '/auth/admin/instructor/requests/stats',
+    { method: 'GET' },
+    true,
+  );
+
+  return {
+    success: result.success,
+    message: result.message,
+    stats: result.success && result.data ? result.data : null,
+  };
+}
+
+export async function listInstructorRequestsAdminAction(): Promise<{
+  success: boolean;
+  message: string;
+  requests: InstructorRequestDto[];
+}> {
+  const result = await callApi<InstructorRequestDto[] | { requests: InstructorRequestDto[] }>(
+    '/auth/admin/instructor/requests',
+    { method: 'GET' },
+    true,
+  );
+
+  const requests = Array.isArray(result.data)
+    ? result.data
+    : Array.isArray(result.data?.requests)
+      ? result.data.requests
+      : [];
+
+  return {
+    success: result.success,
+    message: result.message,
+    requests: result.success ? requests : [],
+  };
+}
+
+export async function getInstructorRequestByIdAdminAction(id: string): Promise<{
+  success: boolean;
+  message: string;
+  request: InstructorRequestDto | null;
+}> {
+  const result = await callApi<InstructorRequestDto>(`/auth/admin/instructor/requests/${id}`, { method: 'GET' }, true);
+
+  return {
+    success: result.success,
+    message: result.message,
+    request: result.success && result.data ? result.data : null,
+  };
+}
+
+export async function approveInstructorRequestAction(id: string): Promise<{ success: boolean; message: string }> {
+  const result = await callApi<unknown>(`/auth/admin/instructor/approve/${id}`, { method: 'PUT' }, true);
+  if (result.success) {
+    revalidatePath('/profile');
+    revalidatePath('/admin/instructor-requests');
+    revalidatePath(`/admin/instructor-requests/${id}`);
+  }
+  return { success: result.success, message: result.message };
+}
+
+export async function rejectInstructorRequestAction(id: string, reason: string): Promise<{ success: boolean; message: string }> {
+  const result = await callApi<unknown>(
+    `/auth/admin/instructor/reject/${id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ reason }),
+    },
+    true,
+  );
+  if (result.success) {
+    revalidatePath('/profile');
+    revalidatePath('/admin/instructor-requests');
+    revalidatePath(`/admin/instructor-requests/${id}`);
+  }
+  return { success: result.success, message: result.message };
+}

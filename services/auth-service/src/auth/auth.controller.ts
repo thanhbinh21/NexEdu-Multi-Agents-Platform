@@ -1,8 +1,6 @@
 import { Body, Controller, HttpCode, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { AuthGuard } from '../common/guards/auth.guard';
-import { AdminGuard } from '../common/guards/admin.guard';
-import { TraceId } from '../common/decorators/trace-id.decorator';
+import { AdminGuard, AuthGuard, TraceId } from '@lms/nestjs-common';
 import { AuthService } from './auth.service';
 
 @Controller()

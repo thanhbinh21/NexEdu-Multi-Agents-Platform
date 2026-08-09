@@ -1,15 +1,10 @@
 import { cookies } from 'next/headers';
+import type { ApiResponse } from '@lms/types';
+
+export type { ApiResponse };
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
-
-export interface ApiResponse<T> {
-  success: boolean;
-  code: number;
-  message: string;
-  data: T | null;
-  trace_id: string;
-}
 
 interface AccessTokenPayload {
   userId: string;

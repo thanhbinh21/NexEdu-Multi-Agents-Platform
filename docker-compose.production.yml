@@ -70,11 +70,70 @@ services:
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
       COURSE_FAULT_DELAY_MS: ${COURSE_FAULT_DELAY_MS:-0}
+      # HTTP-only: workers run as sibling containers below
+      COURSE_EMBEDDED_WORKERS: "false"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3002/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # course-service Kafka: learning.enrollment.created → enrollmentCount
+  course-enrollment-worker:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/course-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
+    environment:
+      <<: *service-environment
+      AUTH_SERVICE_URL: http://auth-service:3101
+      LEARNING_SERVICE_URL: http://learning-service:3006
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+    command: ["sh", "-c", "pnpm --filter @lms/course-service start:enrollment-consumer"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      course-service:
+        condition: service_healthy
+
+  # course-service Kafka: course.catalog.* → Redis read model
+  course-read-model-worker:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/course-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
+    environment:
+      <<: *service-environment
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+    command: ["sh", "-c", "pnpm --filter @lms/course-service start:read-model-consumer"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      course-service:
+        condition: service_healthy
+
+  # Optional STT transcript worker (enable via env + profile/transcript flags)
+  course-transcript-worker:
+    <<: *service-defaults
+    profiles: ["transcript"]
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/course-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
+    environment:
+      <<: *service-environment
+      TRANSCRIPT_WORKER_ENABLED: ${TRANSCRIPT_WORKER_ENABLED:-true}
+      TRANSCRIPT_AUTO_STT_ENABLED: ${TRANSCRIPT_AUTO_STT_ENABLED:-false}
+      TRANSCRIPT_STT_PROVIDER: ${TRANSCRIPT_STT_PROVIDER:-disabled}
+    command: ["sh", "-c", "pnpm --filter @lms/course-service start:transcript-worker"]
+    depends_on:
+      course-service:
+        condition: service_healthy
 
   payment-service:
     <<: *service-defaults

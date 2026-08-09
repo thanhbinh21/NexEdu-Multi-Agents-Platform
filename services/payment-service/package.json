@@ -7,7 +7,7 @@
     "postinstall": "node ../../scripts/prisma-postinstall.cjs",
     "dev": "nest start --watch",
     "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",
-    "start": "node dist/index.js",
+    "start": "node dist/main.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
@@ -18,6 +18,7 @@
     "test": "vitest run --exclude \"dist/**\""
   },
   "dependencies": {
+    "@lms/nestjs-common": "workspace:*",
     "@lms/env-validator": "workspace:*",
     "@lms/kafka-client": "workspace:*",
     "@lms/logger": "workspace:*",

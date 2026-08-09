@@ -23,8 +23,8 @@ out
 # Sensitive files 
 .codex/
 .vscode/
-.claude/
-.idea/
+
+
 # Logs
 logs
 *.log
@@ -45,7 +45,7 @@ lerna-debug.log*
 *.swo
 *~
 .DS_Store
-AGENTS.md
+
 # Testing
 coverage
 .nyc_output
@@ -57,6 +57,10 @@ coverage
 
 # Prisma generated client (auto-generated, do not commit)
 **/src/generated/
+
+# Local media uploads (dev fallback storage — do not commit binaries)
+services/media-service/uploads/**
+!services/media-service/uploads/.gitkeep
 
 # Secrets & Keys
 *.pem
@@ -83,11 +87,12 @@ Agent Skill/
 *.tsbuildinfo
 temp/
 tmp/
-plan/
-output/
-.agents/
+
+
+
 .eslintcache
 Thumbs.db
 
-apps/
-ideas/
+
+
+

@@ -3,7 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { HttpExceptionFilter } from '@lms/nestjs-common';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { logger } from './lib/logger';
 import { validateAiServiceEnv } from './lib/env';
