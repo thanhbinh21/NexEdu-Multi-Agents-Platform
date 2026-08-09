@@ -1,0 +1,131 @@
+'use server';
+
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { callApi, type ApiResponse } from '@/lib/api-client';
+import type {
+  BecomeInstructorInput,
+  InstructorRequestDto,
+  InstructorRequestStatsDto,
+  CourseDto,
+  ChapterDto,
+  LessonDto,
+  MediaUploadDto,
+  MediaUploadRequestInput,
+  PresignedUploadDto,
+  CourseCurriculumDto,
+  CourseCategoryDto,
+  InstructorProfileDto,
+  PublicInstructorCardDto,
+  InstructorCourseSummaryDto,
+  InstructorPublicProfileDto,
+  CertificateTemplateDto,
+  PublishGuardDto,
+  InstructorEarningDto,
+  InstructorEarningsSummary,
+  InstructorPayoutProfileDto,
+  InstructorPayoutDto,
+  TranscriptDto,
+} from './types';
+
+export async function requestLessonUploadAction(params: {
+  filename: string;
+  mimeType: string;
+  size: number;
+  courseId: string;
+  lessonId: string;
+}) {
+  return requestMediaUploadAction({
+    filename: params.filename,
+    mimeType: params.mimeType,
+    size: params.size,
+    type: 'VIDEO',
+    courseId: params.courseId,
+    lessonId: params.lessonId,
+  });
+}
+
+export async function requestCourseThumbnailUploadAction(params: {
+  filename: string;
+  mimeType: string;
+  size: number;
+  courseId: string;
+}) {
+  return requestMediaUploadAction({
+    filename: params.filename,
+    mimeType: params.mimeType,
+    size: params.size,
+    type: 'IMAGE',
+    courseId: params.courseId,
+  });
+}
+
+export async function requestMediaUploadAction(params: MediaUploadRequestInput) {
+  const payload: Record<string, string | number> = {
+    filename: params.filename,
+    mimeType: params.mimeType,
+    size: params.size,
+    type: params.type,
+  };
+
+  if (params.courseId) {
+    payload.courseId = params.courseId;
+  }
+
+  if (params.lessonId) {
+    payload.lessonId = params.lessonId;
+  }
+
+  return callApi<PresignedUploadDto>(
+    `/media/api/upload/presigned`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true,
+  );
+}
+
+export async function confirmLessonUploadAction(mediaId: string) {
+  return confirmMediaUploadAction(mediaId);
+}
+
+export async function confirmMediaUploadAction(mediaId: string) {
+  return callApi<MediaUploadDto>(
+    `/media/api/upload/complete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ mediaId }),
+    },
+    true,
+  );
+}
+
+export async function registerYoutubeMediaAction(params: {
+  title: string;
+  youtubeUrl: string;
+  courseId: string;
+  lessonId: string;
+}) {
+  return callApi<MediaUploadDto>(
+    `/media/api/upload/external`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: params.title,
+        sourceType: 'YOUTUBE',
+        externalUrl: params.youtubeUrl,
+        courseId: params.courseId,
+        lessonId: params.lessonId,
+      }),
+    },
+    true,
+  );
+}
+
+export async function getLessonPlaybackAction(lessonId: string, requireAuth = false) {
+  return callApi<{ lessonId: string; courseId: string; videoUrl: string; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
+    `/course/api/lessons/${lessonId}/playback`,
+    { method: 'GET' },
+    requireAuth,
+  );
+}

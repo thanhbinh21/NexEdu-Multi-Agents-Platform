@@ -23,8 +23,8 @@ out
 # Sensitive files 
 .codex/
 .vscode/
-.claude/
-.idea/
+
+
 # Logs
 logs
 *.log
@@ -45,7 +45,7 @@ lerna-debug.log*
 *.swo
 *~
 .DS_Store
-AGENTS.md
+
 # Testing
 coverage
 .nyc_output
@@ -87,14 +87,12 @@ Agent Skill/
 *.tsbuildinfo
 temp/
 tmp/
-plan/
-output/
-.agents/
+
+
+
 .eslintcache
 Thumbs.db
 
 
-apps/
-ideas/
 
-plan/*
+
