@@ -1,0 +1,281 @@
+export interface BecomeInstructorInput {
+  fullName: string;
+  phone: string;
+  expertise: string;
+  specialization?: string;
+  experienceYears: number;
+  bio: string;
+  courseTitle: string;
+  courseCategory: string;
+  courseDescription: string;
+  email?: string;
+  dateOfBirth?: string;
+  address?: string;
+  currentJob?: string;
+  github?: string;
+  linkedin?: string;
+  website?: string;
+  youtube?: string;
+  cvFile?: string;
+  certificateFile?: string;
+  identityCard?: string;
+  avatar?: string;
+  targetStudents?: string;
+}
+
+export interface InstructorRequestDto {
+  id: string;
+  userId: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  dateOfBirth?: string | null;
+  address?: string | null;
+  expertise: string;
+  specialization: string;
+  experienceYears: number;
+  currentJob?: string | null;
+  bio: string;
+  github?: string | null;
+  linkedin?: string | null;
+  website?: string | null;
+  youtube?: string | null;
+  cvFile?: string | null;
+  certificateFile?: string | null;
+  identityCard?: string | null;
+  avatar?: string | null;
+  courseTitle: string;
+  courseCategory: string;
+  courseDescription: string;
+  targetStudents?: string | null;
+  status: string;
+  rejectionReason?: string | null;
+  createdAt: string;
+}
+
+export interface InstructorRequestStatsDto {
+  total: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+}
+
+export interface CourseDto {
+  id: string;
+  title: string;
+  slug: string;
+  description?: string | null;
+  thumbnail?: string | null;
+  price: number;
+  level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  categoryId?: string | null;
+  status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  instructorId: string;
+  totalLessons: number;
+  totalDuration: number;
+  createdAt: string;
+  updatedAt?: string;
+  _count?: {
+    chapters: number;
+    enrollments: number;
+  };
+}
+
+export interface ChapterDto {
+  id: string;
+  title: string;
+  order: number;
+  isPublished: boolean;
+  lessons: LessonDto[];
+}
+
+export interface LessonDto {
+  id: string;
+  title: string;
+  order: number;
+  duration: number;
+  videoUrl?: string | null;
+  content?: string | null;
+  sourceType: 'UPLOAD' | 'YOUTUBE';
+  isPublished: boolean;
+  isFree: boolean;
+}
+
+export interface MediaUploadDto {
+  id: string;
+  filename: string;
+  sourceType: 'UPLOAD' | 'YOUTUBE';
+  status: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
+  url?: string | null;
+  lessonId?: string | null;
+}
+
+
+export interface PresignedUploadDto {
+  mediaId: string;
+  presignedUrl: string;
+  storageKey: string;
+  expiresAt: string;
+  uploadMethod?: 'POST_FORM';
+  uploadFields?: Record<string, string>;
+}
+
+export interface MediaUploadRequestInput {
+  filename: string;
+  mimeType: string;
+  size: number;
+  type: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
+  courseId?: string;
+  lessonId?: string;
+}
+
+export interface CourseCurriculumDto {
+  id: string;
+  title: string;
+  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  slug?: string;
+  description?: string | null;
+  price?: number;
+  level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  instructorId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  instructor?: {
+    id: string;
+    displayName: string;
+    bio?: string | null;
+    avatar?: string | null;
+    slug?: string | null;
+  } | null;
+  relatedCourses?: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    thumbnail?: string | null;
+    price: number;
+    averageRating?: number;
+    ratingCount?: number;
+  }>;
+  chapters: ChapterDto[];
+}
+
+export interface CourseCategoryDto {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface InstructorProfileDto {
+  id: string;
+  instructorId: string;
+  slug: string;
+  displayName: string;
+  headline?: string | null;
+  bio?: string | null;
+  avatar?: string | null;
+  socialLinks: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicInstructorCardDto {
+  id: string;
+  instructorId: string;
+  slug: string;
+  displayName: string;
+  headline?: string | null;
+  bio?: string | null;
+  avatar?: string | null;
+  socialLinks: Record<string, string>;
+  courseCount: number;
+  averageRating: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InstructorCourseSummaryDto {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string | null;
+  thumbnail?: string | null;
+  price: number;
+  level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  averageRating: number;
+  ratingCount: number;
+  enrollmentCount: number;
+  createdAt: string;
+}
+
+export interface InstructorPublicProfileDto {
+  profile: InstructorProfileDto;
+  courseCount: number;
+  averageRating: number;
+  courses: InstructorCourseSummaryDto[];
+}
+
+export interface CertificateTemplateDto {
+  id: string;
+  name: string;
+  description?: string | null;
+  previewUrl?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublishGuardDto {
+  hasThumbnail: boolean;
+  hasAtLeastOneLesson: boolean;
+  priceValidForPaidCourse: boolean;
+  lessonCount: number;
+  paidLessonCount: number;
+}
+
+export interface InstructorEarningDto {
+  id: string;
+  orderId: string;
+  courseId: string;
+  grossAmount: number;
+  platformFee: number;
+  netAmount: number;
+  revenueSharePct: number;
+  platformFeePct: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface InstructorEarningsSummary {
+  totalEarned: number;
+  availableBalance: number;
+  withdrawnBalance: number;
+  totalOrders: number;
+}
+
+export interface InstructorPayoutProfileDto {
+  bankName: string;
+  bankAccountMasked: string;
+  accountHolder: string;
+  updatedAt: string;
+}
+
+export interface InstructorPayoutDto {
+  id: string;
+  instructorId: string;
+  amount: number;
+  bankAccountMasked: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+  adminNote?: string | null;
+  processedAt?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface TranscriptDto {
+  id: string;
+  lessonId: string;
+  sourceType: string;
+  status: string;
+  fullText: string | null;
+  segments: unknown[];
+  language: string | null;
+}

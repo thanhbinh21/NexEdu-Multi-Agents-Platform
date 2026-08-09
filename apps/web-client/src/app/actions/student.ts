@@ -1,19 +1,11 @@
 'use server';
 
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { callApi } from './instructor';
+import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 const COURSE_PREFIX = process.env.NEXT_PUBLIC_COURSE_PREFIX || '/course';
-
-interface ApiResponse<T> {
-  success: boolean;
-  code: number;
-  message: string;
-  data: T | null;
-  trace_id?: string;
-}
 
 export interface CourseReviewDto {
   id: string;
@@ -70,7 +62,7 @@ export async function enrollCourseAction(courseId: string): Promise<ApiResponse<
     }
     return res;
   } catch (error) {
-    return { success: false, code: 500, message: 'Loi he thong khi ghi danh', data: null };
+    return { success: false, code: 500, message: 'Loi he thong khi ghi danh', data: null, trace_id: '' };
   }
 }
 
@@ -83,7 +75,7 @@ export async function getMyEnrollmentsAction(): Promise<ApiResponse<any>> {
     );
     return res;
   } catch (error) {
-    return { success: false, code: 500, message: 'Loi khi lay danh sach khoa hoc cua toi', data: null };
+    return { success: false, code: 500, message: 'Loi khi lay danh sach khoa hoc cua toi', data: null, trace_id: '' };
   }
 }
 
@@ -96,7 +88,7 @@ export async function getCourseProgressAction(courseId: string): Promise<ApiResp
     );
     return res;
   } catch (error) {
-    return { success: false, code: 500, message: 'Loi lay tien do khoa hoc', data: null };
+    return { success: false, code: 500, message: 'Loi lay tien do khoa hoc', data: null, trace_id: '' };
   }
 }
 
@@ -121,7 +113,7 @@ export async function updateLessonProgressAction(
     // Không revalidate path ở đây tránh giật frontend video
     return res;
   } catch (error) {
-    return { success: false, code: 500, message: 'Loi cap nhat tien do bai hoc', data: null };
+    return { success: false, code: 500, message: 'Loi cap nhat tien do bai hoc', data: null, trace_id: '' };
   }
 }
 
@@ -143,7 +135,7 @@ export async function getCourseReviewsAction(
       { method: 'GET' },
     );
   } catch {
-    return { success: false, code: 500, message: 'Loi lay danh gia khoa hoc', data: null };
+    return { success: false, code: 500, message: 'Loi lay danh gia khoa hoc', data: null, trace_id: '' };
   }
 }
 
@@ -157,7 +149,7 @@ export async function getMyCourseReviewAction(
       true,
     );
   } catch {
-    return { success: false, code: 500, message: 'Loi lay danh gia cua ban', data: null };
+    return { success: false, code: 500, message: 'Loi lay danh gia cua ban', data: null, trace_id: '' };
   }
 }
 
@@ -182,6 +174,6 @@ export async function upsertCourseReviewAction(
     }
     return result;
   } catch {
-    return { success: false, code: 500, message: 'Loi luu danh gia khoa hoc', data: null };
+    return { success: false, code: 500, message: 'Loi luu danh gia khoa hoc', data: null, trace_id: '' };
   }
 }

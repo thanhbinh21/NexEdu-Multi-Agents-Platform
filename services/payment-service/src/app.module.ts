@@ -1,25 +1,23 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { LoggingMiddleware } from '@lms/nestjs-common';
+import { EarningsModule } from './earnings/earnings.module.js';
+import { EventHistoryModule } from './event-history/event-history.module.js';
+import { HealthController } from './health/health.controller.js';
+import { OrderModule } from './order/order.module.js';
+import { PayoutModule } from './payout/payout.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { HealthController } from './controllers/health.controller.js';
-import { EarningsController } from './controllers/earnings.controller.js';
-import { EventHistoryController } from './controllers/event-history.controller.js';
-import { OrderController } from './controllers/order.controller.js';
-import { PayoutController } from './controllers/payout.controller.js';
-import { VNPayController } from './controllers/vnpay.controller.js';
-import { AdminGuard, AuthGuard, InstructorGuard } from './common/guards/request.guards.js';
-import { LoggingMiddleware } from './common/middleware/logging.middleware.js';
+import { VNPayModule } from './vnpay/vnpay.module.js';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [
-    HealthController,
-    EarningsController,
-    EventHistoryController,
-    OrderController,
-    PayoutController,
-    VNPayController,
+  imports: [
+    PrismaModule,
+    OrderModule,
+    VNPayModule,
+    PayoutModule,
+    EarningsModule,
+    EventHistoryModule,
   ],
-  providers: [AuthGuard, AdminGuard, InstructorGuard],
+  controllers: [HealthController],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

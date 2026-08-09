@@ -5,7 +5,7 @@ import { InternalApiModule } from './lib/internal-api.module';
 import { HealthController } from './health/health.controller';
 import { CommunityModule } from './community/community.module';
 import { QaModule } from './qa/qa.module';
-import { LoggingMiddleware } from './common/middleware/logging.middleware';
+import { LoggingMiddleware } from '@lms/nestjs-common';
 
 @Module({
   imports: [

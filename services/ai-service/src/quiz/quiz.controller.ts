@@ -10,10 +10,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { AuthGuard } from '../common/guards/auth.guard';
-import { InternalGuard } from '../common/guards/internal.guard';
-import { UserId } from '../common/decorators/user-id.decorator';
-import { TraceId } from '../common/decorators/trace-id.decorator';
+import { AuthGuard, InternalGuard, TraceId, UserId } from '@lms/nestjs-common';
 import { QuizService } from './quiz.service';
 
 @Controller('api/quiz')
@@ -21,18 +18,6 @@ import { QuizService } from './quiz.service';
 export class QuizController {
   constructor(private readonly quizService: QuizService) {}
 
-  @Post('generate')
-  @HttpCode(201)
-  async generate(
-    @Body() body: any,
-    @UserId() userId: string,
-    @TraceId() traceId: string,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const response = await this.quizService.generateQuiz(body, userId, traceId);
-    res.status(response.code);
-    return response;
-  }
 
   @Post('submit')
   @HttpCode(200)
