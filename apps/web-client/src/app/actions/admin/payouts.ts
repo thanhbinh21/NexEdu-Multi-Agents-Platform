@@ -1,0 +1,45 @@
+'use server';
+
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { callApi, type ApiResponse } from '@/lib/api-client';
+import type {
+  AdminCategoryDto,
+  AdminPayoutDto,
+  AdminAuditLogDto,
+  AdminRevenueAnalyticsDto,
+  AdminNotificationHistoryDto,
+  AdminSystemConfigDto,
+  AdminOrderDto,
+  OrderEventHistoryDto,
+} from './types';
+
+export async function getAdminPayoutsAction(params: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  instructorId?: string;
+}): Promise<ApiResponse<{ items: AdminPayoutDto[]; pagination: any }>> {
+  const query = new URLSearchParams();
+  if (params.page) query.set('page', String(params.page));
+  if (params.limit) query.set('limit', String(params.limit));
+  if (params.status) query.set('status', params.status);
+  if (params.instructorId) query.set('instructorId', params.instructorId);
+
+  return callApi<{ items: AdminPayoutDto[]; pagination: any }>(
+    `/payment/api/admin/payouts?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function updateAdminPayoutAction(
+  payoutId: string,
+  status: 'APPROVED' | 'REJECTED' | 'PAID',
+  adminNote?: string,
+): Promise<ApiResponse<AdminPayoutDto>> {
+  return callApi<AdminPayoutDto>(
+    `/payment/api/admin/payouts/${payoutId}`,
+    { method: 'PATCH', body: JSON.stringify({ status, adminNote }) },
+    true,
+  );
+}
