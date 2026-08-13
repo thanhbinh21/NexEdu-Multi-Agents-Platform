@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Eye, FileEdit, List, XCircle } from 'lucide-react';
@@ -114,7 +115,7 @@ export default function InstructorCourseDetailPage() {
   }, [courseId]);
 
   useEffect(() => {
-    setIsPreviewExpanded(false);
+    return scheduleTask(() => setIsPreviewExpanded(false));
   }, [selectedLessonId]);
 
   if (loading) {

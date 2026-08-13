@@ -1,5 +1,7 @@
 # Kế hoạch FULL AUDIT + CLEANUP Repository LMS Microservices
 
+> **Execution status:** hoàn tất Phase 0–7 ngày 2026-08-13. Kết quả cuối và các handoff ngoài repository nằm tại [`audit/07-final-state.md`](audit/07-final-state.md).
+
 > Loại tài liệu: Master implementation plan cho phase ổn định nền tảng
 >
 > Phạm vi: Toàn bộ repository LMS hiện tại
@@ -356,9 +358,9 @@ Các chuẩn bắt buộc phải được xác minh, không tự ý thiết kế
 ```ts
 interface ApiResponse<T> {
   success: boolean;
-  code: string;
+  code: number;
   message: string;
-  data: T;
+  data: T | null;
   trace_id: string;
 }
 ```

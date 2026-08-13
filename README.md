@@ -2,16 +2,15 @@
 
 ## Overview
 
-NexEdu Multi Agents Platform là nền tảng học trực tuyến được xây dựng theo kiến trúc microservices và event-driven. Hệ thống hỗ trợ ba nhóm người dùng chính: học viên, giảng viên và quản trị viên, với các luồng nghiệp vụ xoay quanh khóa học, thanh toán, học tập, chứng chỉ, cộng đồng và trợ lý AI.
+NexEdu Multi Agents Platform là nền tảng học trực tuyến được xây dựng theo kiến trúc microservices và event-driven. Hệ thống hỗ trợ ba nhóm người dùng chính: học viên, giảng viên và quản trị viên, với các luồng nghiệp vụ xoay quanh khóa học, thanh toán, học tập, chứng chỉ và cộng đồng. Tên repository được giữ nguyên, nhưng runtime hiện tại chưa triển khai agent orchestration hoặc trợ lý AI end-to-end.
 
 Dự án sử dụng Next.js App Router làm web client kiêm BFF thông qua Server Actions, Kong Gateway làm entry point và security boundary, các backend service Node.js/TypeScript độc lập, PostgreSQL Neon Serverless theo mô hình database per service, Kafka cho luồng bất đồng bộ, Redis/Upstash cho cache/rate limit/read model, Cloudinary cho media và VNPay cho thanh toán.
 
-Trọng tâm kỹ thuật của hệ thống là tách rõ boundary giữa các service, không truy cập chéo database, chuẩn hóa response API, xử lý payment an toàn, enrollment idempotent, retry/DLQ cho Kafka, transactional outbox cho sự kiện quan trọng và tích hợp AI vào workflow học tập bằng context của khóa học/bài học.
+Trọng tâm kỹ thuật của hệ thống là tách rõ boundary giữa các service, không truy cập chéo database, chuẩn hóa response API, xử lý payment an toàn, enrollment idempotent, retry/DLQ cho Kafka và transactional outbox cho sự kiện quan trọng. `ai-service` hiện chỉ giữ một phần API/DB cho quiz session và chưa được web client tích hợp.
 
 ## Table of Contents
 
 - [Overview](#overview)
-- [Screenshots](#screenshots)
 - [Product Scope](#product-scope)
 - [Technical Highlights](#technical-highlights)
 - [Features](#features)
@@ -26,51 +25,17 @@ Trọng tâm kỹ thuật của hệ thống là tách rõ boundary giữa các 
 - [API Convention](#api-convention)
 - [Development Commands](#development-commands)
 - [Testing and Demo Data](#testing-and-demo-data)
+- [Documentation Status](#documentation-status)
 - [Deployment Notes](#deployment-notes)
-
-## Screenshots
-
-### Landing Page
-<!-- TODO: Paste landing page screenshot here -->
-
-### Authentication
-<!-- TODO: Paste authentication screenshot here -->
-
-### Course Discovery
-<!-- TODO: Paste course discovery screenshot here -->
-
-### Course Detail
-<!-- TODO: Paste course detail screenshot here -->
-
-### Student Dashboard
-<!-- TODO: Paste student dashboard screenshot here -->
-
-### Learning Page
-<!-- TODO: Paste learning page screenshot here -->
-
-### Instructor Studio
-<!-- TODO: Paste instructor studio screenshot here -->
-
-### Admin Dashboard
-<!-- TODO: Paste admin dashboard screenshot here -->
-
-### Payment Flow
-<!-- TODO: Paste payment flow screenshot here -->
-
-### Community and Q&A
-<!-- TODO: Paste community/Q&A screenshot here -->
-
-### AI Chat and Quiz
-<!-- TODO: Paste AI features screenshot here -->
 
 ## Product Scope
 
-Hệ thống không chỉ dừng ở CRUD khóa học. Repository này mô phỏng một nền tảng LMS đầy đủ với nhiều vai trò, nhiều service backend và các workflow có trạng thái dài như thanh toán, ghi danh, học tập, chứng chỉ, doanh thu, hỗ trợ người dùng và AI học tập.
+Hệ thống không chỉ dừng ở CRUD khóa học. Repository này mô phỏng một nền tảng LMS với nhiều vai trò, nhiều service backend và các workflow có trạng thái dài như thanh toán, ghi danh, học tập, chứng chỉ, doanh thu và hỗ trợ người dùng.
 
 | Role | Main Capabilities |
 |---|---|
 | Guest | Xem landing page, danh sách khóa học, chi tiết khóa học, giảng viên và đánh giá public |
-| Student | Đăng ký/đăng nhập, ghi danh khóa học, thanh toán, học bài, theo dõi tiến độ, nhận chứng chỉ, đặt câu hỏi, dùng AI quiz theo context bài học |
+| Student | Đăng ký/đăng nhập, ghi danh khóa học, thanh toán, học bài, theo dõi tiến độ, nhận chứng chỉ và đặt câu hỏi |
 | Instructor | Tạo khóa học, quản lý curriculum, upload media, quản lý hồ sơ giảng viên, theo dõi Q&A, xem earning và gửi payout request |
 | Admin | Quản trị user, khóa học, danh mục, review, support ticket, community, order, revenue, payout, notification, audit log và DLQ |
 
@@ -84,7 +49,7 @@ Phạm vi nghiệp vụ chính:
 - Community: global feed, reply, reaction, moderation.
 - Q&A: question/answer theo khóa học, upvote, accepted answer và instructor workflow.
 - Notification: in-app notification, unread state, admin notification history, SMTP-ready email log.
-- AI: lesson/course context-aware quiz generation, quiz submission/scoring, provider fallback và rate limit.
+- AI quiz session: submit/scoring, history và status API cho session đã tồn tại; chưa có generation route hoặc frontend consumer.
 - Operations: health/readiness, Kafka retry/DLQ, seed data, smoke/rate-limit tests, production compose.
 
 ## Technical Highlights
@@ -132,13 +97,12 @@ Phạm vi nghiệp vụ chính:
 - Có script warmup read model từ dữ liệu hiện có.
 - Course catalog event giúp đồng bộ read model mà không ép mọi request public phải query toàn bộ relational schema.
 
-### AI in Learning Flow
+### AI Service Current State
 
-- AI tập trung vào quiz theo ngữ cảnh học (khóa học/bài học), không phải chatbot conversation độc lập.
-- ai-service lấy context từ course-service (transcript/subtitle/auto context khi có) và kiểm tra enrollment/completion qua learning-service.
-- Quiz session (câu hỏi client-safe + đáp án server-side) được lưu trong `ai_db`.
-- Provider fallback giúp đổi hoặc sắp thứ tự provider mà không đổi contract frontend.
-- Rate limit AI dùng Redis khi có cấu hình, fallback in-memory cho local development.
+- `ai-service` đọc, chấm điểm và liệt kê quiz session trong `ai_db`.
+- Repository chưa có producer/route tạo `AiQuizSession`; web client cũng chưa gọi route `/ai`.
+- Source hiện không gọi course-service, learning-service hoặc LLM provider từ `ai-service`.
+- Vì vậy AI quiz chưa phải một workflow end-to-end; roadmap generation/context/provider vẫn là công việc tương lai, không phải capability hiện hữu.
 
 ### Admin and Governance
 
@@ -219,12 +183,9 @@ Phạm vi nghiệp vụ chính:
 
 ### AI Features
 
-- AI quiz theo bài học/khóa học (generate, submit, scoring, lịch sử session).
-- Context loader lấy dữ liệu khóa học, bài học, transcript hoặc auto context từ course-service.
-- Kiểm tra enrollment/completion qua learning-service trước các luồng AI cần quyền học tập.
-- Provider fallback theo cấu hình như OpenRouter, Groq, DeepSeek hoặc provider tương thích OpenAI API.
-- Rate limit AI bằng Redis/Upstash nếu cấu hình, có fallback in-memory cho development.
-- (Hiện tại chưa có AI chat conversation CRUD độc lập — scope hiện tại là quiz + context.)
+- Submit/scoring cho quiz session đã tồn tại, gồm ownership, expiry và duplicate-submit checks.
+- History, lesson result, course final-quiz status và internal pass-check API.
+- Chưa có quiz generation, context loader runtime, provider call, rate-limit implementation hoặc AI chat conversation CRUD.
 
 ### Admin Operations
 
@@ -243,7 +204,7 @@ Phạm vi nghiệp vụ chính:
 | Web Client | Next.js App Router, React | Giao diện học viên, giảng viên, admin và BFF layer |
 | UI | Tailwind CSS, Shadcn UI, Radix UI, Lucide React | Component, layout, form và icon |
 | BFF | Next.js Server Actions | Gọi nhiều microservice qua Gateway và tổng hợp dữ liệu cho UI |
-| Backend | Node.js, Express | HTTP API cho các service độc lập |
+| Backend | Node.js, NestJS | HTTP API cho các service độc lập |
 | API Gateway | Kong Gateway DB-less | Routing, CORS, JWT boundary, rate limit và trace header |
 | Database | PostgreSQL Neon Serverless | Database per service với kết nối SSL |
 | ORM | Prisma ORM | Schema, migration và type-safe database access |
@@ -252,7 +213,7 @@ Phạm vi nghiệp vụ chính:
 | Payment | VNPay | Tạo payment URL, return callback, IPN và checksum verification |
 | Media | Cloudinary, local fallback | Upload và phân phối media cho khóa học/bài học |
 | Notification | In-app notification, SMTP/Nodemailer | Thông báo trong app và email khi cấu hình |
-| AI Provider | OpenRouter, Groq, DeepSeek hoặc provider tương thích | Quiz và context dựa trên course/lesson |
+| AI Service | NestJS, Prisma | Quiz session submit/history/status; generation/provider integration chưa triển khai |
 | DevOps | Docker Compose, production compose override, deploy script | Local infrastructure và triển khai production-like |
 | Shared Packages | `packages/*` | Types, logger, env validator, Prisma helper, cache và Kafka client |
 
@@ -287,7 +248,6 @@ flowchart LR
   AI --> AIDB[(ai_db)]
 
   Course --> Redis[(Redis/Upstash)]
-  AI --> Redis
   Auth --> Redis
 
   Payment --> Kafka[Kafka]
@@ -299,9 +259,6 @@ flowchart LR
   Media --> Cloudinary[Cloudinary]
   Payment --> VNPay[VNPay]
 
-  AI --> AIProvider[LLM Provider]
-  AI --> Course
-  AI --> Learning
 ```
 
 ## Services
@@ -315,7 +272,7 @@ flowchart LR
 | `payment-service` | 3003 | `payment_db` | VNPay order, audit, order event sourcing, payment outbox, earning, payout |
 | `media-service` | 3004 | `media_db` | Media asset, upload request, Cloudinary/local storage provider, external media |
 | `notification-service` | 3005 | `notification_db` | In-app notification, Kafka notification consumer, SMTP/email history |
-| `ai-service` | 3008 | `ai_db` | AI quiz session, course/lesson context integration, provider fallback |
+| `ai-service` | 3008 | `ai_db` | Quiz session submit, history, lesson result và course pass status |
 
 ## Service Boundary Details
 
@@ -334,7 +291,7 @@ auth-service là identity and governance service của hệ thống. Service nà
 
 ### course-service
 
-course-service sở hữu course catalog và curriculum. Đây là service trung tâm cho dữ liệu khóa học public, dữ liệu instructor và context phục vụ AI.
+course-service sở hữu course catalog và curriculum. Đây là service trung tâm cho dữ liệu khóa học public, dữ liệu instructor và transcript/context metadata.
 
 Điểm đáng chú ý:
 
@@ -342,7 +299,7 @@ course-service sở hữu course catalog và curriculum. Đây là service trung
 - Public course discovery hỗ trợ search/filter/sort/pagination.
 - Instructor APIs quản lý course lifecycle, publish guard, chapter/lesson ordering và certificate template.
 - Review có điều kiện nghiệp vụ, gắn với course và user.
-- Lesson transcript/context phục vụ AI quiz, có manual/subtitle/auto context flow.
+- Lesson transcript/context có manual/subtitle/auto context flow; `ai-service` hiện chưa gọi các API này.
 - Redis read model giúp tối ưu course listing, có fallback Prisma khi cache unavailable.
 - Consumer `learning.enrollment.created` cập nhật enrollment signal/read model mà không đọc learning database.
 
@@ -355,7 +312,7 @@ learning-service sở hữu trạng thái học tập của học viên. Service
 - Enrollment idempotent cho cả khóa miễn phí và khóa thanh toán.
 - Lesson progress dùng upsert để cập nhật trạng thái xem bài và hoàn thành bài.
 - Certificate được phát hành dựa trên completion state.
-- Internal API cho ai-service/payment-related flow kiểm tra enrollment và completion.
+- Internal API cung cấp enrollment/completion checks cho các service được phép gọi bằng internal secret.
 - Kafka consumer xử lý `payment.order.completed` và tạo enrollment.
 - Failed event/DLQ được persist vào `learning_db` để admin retry/resolve.
 - Learning outbox phát `learning.enrollment.created` cho notification/course read model.
@@ -415,16 +372,14 @@ community-service tách social interaction khỏi course-service. Service này x
 
 ### ai-service
 
-ai-service sở hữu AI quiz session và tích hợp context học tập. Service này phụ thuộc vào course/learning context qua internal API thay vì tự lưu bản sao học liệu đầy đủ.
+ai-service hiện sở hữu dữ liệu quiz session. Boundary này chưa tích hợp runtime với course-service, learning-service, Redis hoặc LLM provider.
 
 Điểm đáng chú ý:
 
-- Quiz generation, submit, history và status theo lesson/course.
-- Access control dựa trên enrollment/completion từ learning-service.
-- Course/lesson context lấy từ course-service và được rút gọn trước khi gửi provider.
-- Provider fallback theo `AI_PROVIDER_ORDER`.
-- Rate limit có Redis backend và in-memory fallback.
-- Input guard và quiz quality validation giúp giảm response kém chất lượng từ LLM.
+- Submit quiz kiểm tra schema, ownership, expiry, trạng thái và số lượng câu trả lời.
+- Scoring và session update chạy trong transaction.
+- Có history, lesson result, course final status và internal pass-check.
+- Không có route/producer tạo session, outbound internal client, provider adapter hoặc frontend consumer trong source hiện tại.
 
 ### web-client
 
@@ -444,10 +399,10 @@ Các package dùng chung giúp microservices giữ contract nhất quán mà kh�
 
 | Package | Responsibility |
 |---|---|
-| `@lms/types` | `ApiResponse<T>`, response helpers, auth middleware factories và shared type contracts |
+| `@lms/types` | `ApiResponse<T>`, response helpers và shared order/payment/enrollment contracts |
 | `@lms/logger` | Structured logger dùng chung cho service logs |
 | `@lms/env-validator` | Zod-based environment validation cho service runtime |
-| `@lms/db-prisma` | Prisma helper và retry wrapper cho lỗi kết nối/cold start |
+| `@lms/db-prisma` | Retry wrapper cho lỗi kết nối/cold start |
 | `@lms/kafka-client` | Kafka producer/consumer, typed envelope, Zod event validation, retry policy và DLQ |
 | `@lms/cache` | Redis/cache abstraction dùng cho read model, rate limit hoặc cache theo service |
 
@@ -481,14 +436,12 @@ Các package dùng chung giúp microservices giữ contract nhất quán mà kh�
 3. Khi Redis không khả dụng, API fallback về Prisma query trực tiếp.
 4. Script warmup có thể rebuild read model từ dữ liệu hiện có.
 
-### AI Chat and Quiz
+### AI Quiz Session (Partial)
 
-1. Web client gọi ai-service qua Kong route `/ai`.
-2. ai-service kiểm tra quyền học tập qua learning-service khi cần.
-3. ai-service lấy context khóa học/bài học từ course-service internal API.
-4. Provider AI được gọi theo thứ tự cấu hình.
-5. Conversation, message và quiz session được lưu trong `ai_db`.
-6. Rate limit dùng Redis/Upstash nếu cấu hình, fallback in-memory cho development.
+1. Kong đã có route `/ai`, nhưng web client hiện không gọi route này.
+2. Nếu một `AiQuizSession` đã tồn tại, API có thể submit/chấm điểm hoặc đọc history/status.
+3. Repository chưa có flow tạo session, gọi provider, tải context hoặc lưu conversation/message.
+4. Certificate gate đang phụ thuộc final-quiz result, trong khi producer tạo session còn thiếu; xem audit finding `AI-001` trước khi coi flow này là usable.
 
 ## Reliability, Security and Operations
 
@@ -559,7 +512,7 @@ nexedu/
 |   |-- payment-service/            # VNPay, order, outbox, earning, payout
 |   |-- media-service/              # Upload and media provider abstraction
 |   |-- notification-service/       # In-app and email notification
-|   `-- ai-service/                 # AI quiz + lesson/course context
+|   `-- ai-service/                 # Partial quiz session API; no generator yet
 |-- packages/
 |   |-- cache/
 |   |-- db-prisma/
@@ -569,7 +522,9 @@ nexedu/
 |   |-- nestjs-common/              # Shared Nest guards/filters/middleware
 |   `-- types/
 |-- tests/
-|-- scripts/
+|-- scripts/                        # Dev/ops/manual scripts; see scripts/README.md
+|-- plan/                           # Active audit evidence + historical plans
+|-- ideas/                          # Unapproved thesis/design proposals
 |-- docker-compose.yml
 |-- docker-compose.production.yml
 |-- kong.yml
@@ -589,7 +544,7 @@ nexedu/
 - Redis/Upstash URL nếu bật session/cache/rate limit/read model.
 - Cloudinary account nếu dùng upload media production-like.
 - VNPay sandbox/production credentials nếu test thanh toán.
-- AI provider API key nếu dùng chatbot/quiz bằng LLM thật.
+- `ai-service` hiện không gọi LLM provider; các provider key trong example chỉ dành cho một phase tính năng được phê duyệt sau này.
 
 ### Environment Setup
 
@@ -614,10 +569,10 @@ Các nhóm biến quan trọng:
 - `INTERNAL_SERVICE_SECRET` dùng chung cho internal API.
 - `KAFKA_BROKER` cho Kafka.
 - `REDIS_URL` hoặc `CACHE_REDIS_URL` cho Redis/Upstash.
-- `JWT_SECRET` hoặc secret tương ứng giữa auth-service và Kong config.
+- Root `KONG_JWT_SECRET` phải trùng `services/auth-service/.env` `JWT_SECRET`; `pnpm docker:up` render file Kong local bị ignore từ giá trị này.
 - `CLOUDINARY_URL` hoặc `STORAGE_PROVIDER=local` cho media-service.
 - `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_RETURN_URL`, `VNPAY_IPN_URL` cho payment-service.
-- `AI_PROVIDER_ORDER` và API key/model của provider AI cho ai-service.
+- Các biến provider/context trong `services/ai-service/.env.example` hiện là cấu hình dự kiến; source runtime chưa consume để gọi provider.
 
 ### Local Setup
 
@@ -769,6 +724,8 @@ pnpm seed:dlq-demo
 
 Repository có test và seed theo hướng phục vụ cả phát triển lẫn demo kiến trúc.
 
+`pnpm test` chỉ chạy các workspace có task test thật; `pnpm lint` hiện chạy lint của web-client. `pnpm build` là gate TypeScript/production cho toàn bộ 16 workspace. Smoke runtime yêu cầu Docker, Kong và các service đang chạy; config discovery không được tính là runtime PASS.
+
 ### Automated Checks
 
 | Scope | Files / Commands | Purpose |
@@ -808,7 +765,15 @@ Sau khi cấu hình env và seed dữ liệu, hệ thống có thể demo các n
 - Outbox retry, Kafka retry topics, DLQ persist và admin retry.
 - Admin operations: user, course, order, payout, support, audit, notification, DLQ.
 - Community feed và Q&A theo khóa học.
-- AI quiz dùng context bài học/khóa học.
+- Đọc/submit quiz session đã tồn tại qua API partial của `ai-service`; repository hiện chưa có flow tạo session hoặc tích hợp frontend/LLM end-to-end.
+
+## Documentation Status
+
+- Trạng thái sau audit/cleanup: [`plan/audit/07-final-state.md`](plan/audit/07-final-state.md).
+- Findings và validation: [`plan/audit/02-findings-register.md`](plan/audit/02-findings-register.md), [`plan/audit/06-validation-report.md`](plan/audit/06-validation-report.md).
+- Phân loại plan hiện hành/lịch sử: [`plan/README.md`](plan/README.md).
+- Script prerequisites và mức độ side effect: [`scripts/README.md`](scripts/README.md).
+- `ideas/` là đề xuất/thesis reference, không phải feature đã triển khai; xem [`ideas/README.md`](ideas/README.md).
 
 ## Deployment Notes
 

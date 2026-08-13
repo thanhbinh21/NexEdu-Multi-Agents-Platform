@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Loader2, Search, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -60,7 +61,7 @@ export default function AdminSupportPage() {
   }
 
   useEffect(() => {
-    void loadTickets();
+    return scheduleTask(() => void loadTickets());
   }, [statusFilter, categoryFilter]);
 
   const selectedTicket = useMemo(

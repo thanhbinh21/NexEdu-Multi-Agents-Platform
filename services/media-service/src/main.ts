@@ -4,7 +4,6 @@ import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validateMediaServiceEnv } from '@lms/env-validator';
-import { closeCache, initCache } from '@lms/cache';
 import { AppModule } from './app.module.js';
 import { MediaExceptionFilter } from './common/filters/media-exception.filter.js';
 
@@ -24,14 +23,6 @@ async function bootstrap(): Promise<void> {
   app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
   app.useGlobalFilters(new MediaExceptionFilter());
 
-  if (process.env.CACHE_REDIS_URL) {
-    initCache(process.env.CACHE_REDIS_URL).catch((err) => {
-      logger.warn({ err }, '[MEDIA-SERVICE] Cache Redis init failed - se chay khong co cache');
-    });
-  } else {
-    logger.warn('CACHE_REDIS_URL chua set - bo qua cache layer');
-  }
-
   await app.listen(PORT);
   logger.info(
     { port: PORT, storage: process.env.STORAGE_PROVIDER || 'local' },
@@ -44,7 +35,6 @@ async function bootstrap(): Promise<void> {
 
     try {
       await app.close();
-      await closeCache();
       clearTimeout(forceExitTimer);
       logger.info('Server closed');
       process.exit(0);

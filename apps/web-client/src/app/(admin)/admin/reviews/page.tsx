@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { ChevronLeft, ChevronRight, Flag, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import { getAdminReviews, flagAdminReview, deleteAdminReview } from '@/app/actions/admin';
+import type { AdminReviewDto, PaginationDto } from '@/app/actions/admin/types';
 
 function StarRating({ rating }: { rating: number }) {
   return (
@@ -21,8 +23,8 @@ function StarRating({ rating }: { rating: number }) {
 }
 
 export default function AdminReviewsPage() {
-  const [reviews, setReviews] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
+  const [reviews, setReviews] = useState<AdminReviewDto[]>([]);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [flagFilter, setFlagFilter] = useState('');
@@ -55,11 +57,11 @@ export default function AdminReviewsPage() {
   }, [page, flagFilter]);
 
   useEffect(() => {
-    fetchReviews();
+    return scheduleTask(() => void fetchReviews());
   }, [fetchReviews]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [flagFilter]);
 
   const handleToggleFlag = (reviewId: string, currentFlagged: boolean) => {

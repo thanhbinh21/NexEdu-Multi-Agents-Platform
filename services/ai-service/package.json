@@ -17,8 +17,6 @@
   },
   "dependencies": {
     "@lms/nestjs-common": "workspace:*",
-    "@lms/cache": "workspace:*",
-    "@lms/logger": "workspace:*",
     "@lms/types": "workspace:*",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.0",

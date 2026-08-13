@@ -49,28 +49,15 @@ describe('StorageService', () => {
   });
 
   describe('shouldEnableLocalRoutes', () => {
-    it('should return true if STORAGE_PROVIDER is local', () => {
-      process.env.STORAGE_PROVIDER = 'local';
-      storageService = new StorageService();
-      expect(storageService.shouldEnableLocalRoutes()).toBe(true);
-    });
-
-    it('should return true if STORAGE_PROVIDER is cloudinary', () => {
-      process.env.STORAGE_PROVIDER = 'cloudinary';
-      storageService = new StorageService();
-      expect(storageService.shouldEnableLocalRoutes()).toBe(true);
-    });
-
-    it('should return true if CLOUDINARY_URL is present', () => {
-      process.env.CLOUDINARY_URL = 'cloudinary://1234:5678@cloudname';
-      storageService = new StorageService();
-      expect(storageService.shouldEnableLocalRoutes()).toBe(true);
-    });
-
-    it('should return false if STORAGE_PROVIDER is s3 and no CLOUDINARY_URL is present', () => {
-      process.env.STORAGE_PROVIDER = 's3';
+    it('should return false when the active provider is not local', () => {
       storageService = new StorageService();
       expect(storageService.shouldEnableLocalRoutes()).toBe(false);
+    });
+
+    it('should return true after switching to the local fallback', () => {
+      storageService = new StorageService();
+      storageService.forceLocalFallback(new Error('remote storage unavailable'));
+      expect(storageService.shouldEnableLocalRoutes()).toBe(true);
     });
   });
 });

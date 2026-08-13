@@ -78,6 +78,7 @@ credentials/
 # Docker
 docker-compose.override.yml
 /kong.production.yml
+/kong.local.yml
 
 # Local agent skills (not part of the LMS codebase)
 Agent Skill/
