@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { StatusMessage } from '@/components/ui/status-message';
 
@@ -10,11 +11,12 @@ export function InstructorRequestFlash() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    if (searchParams.get('instructorSubmitted') === '1') {
+    if (searchParams.get('instructorSubmitted') !== '1') return;
+    return scheduleTask(() => {
       setVisible(true);
       const path = window.location.pathname;
       router.replace(path, { scroll: false });
-    }
+    });
   }, [searchParams, router]);
 
   if (!visible) return null;

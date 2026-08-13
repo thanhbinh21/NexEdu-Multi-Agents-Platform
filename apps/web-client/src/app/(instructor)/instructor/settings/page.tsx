@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import {
   ArrowDownToLine,
   Bell,
@@ -109,7 +110,7 @@ export default function InstructorChannelSettingsPage() {
   }
 
   useEffect(() => {
-    void loadData();
+    return scheduleTask(() => void loadData());
   }, []);
 
   const hasPendingPayout = useMemo(() => payouts.some((item) => item.status === 'PENDING'), [payouts]);

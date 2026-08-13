@@ -7,6 +7,7 @@
     "dev": "nest start --watch",
     "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",
     "start": "node dist/main.js",
+    "test": "vitest run --exclude \"dist/**\"",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
@@ -16,7 +17,6 @@
   },
   "dependencies": {
     "@lms/nestjs-common": "workspace:*",
-    "@lms/env-validator": "workspace:*",
     "@lms/logger": "workspace:*",
     "@lms/types": "workspace:*",
     "@nestjs/common": "^11.0.0",
@@ -37,6 +37,7 @@
     "prisma": "^6.6.0",
     "ts-loader": "^9.5.1",
     "tsx": "^4.7.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0"
   }
 }

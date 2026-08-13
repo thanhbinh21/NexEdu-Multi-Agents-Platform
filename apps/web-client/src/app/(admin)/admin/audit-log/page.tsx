@@ -1,15 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { getAdminAuditLogsAction, type AdminAuditLogDto } from '@/app/actions/admin';
+import type { PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminAuditLogPage() {
   const [items, setItems] = useState<AdminAuditLogDto[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [actionFilter, setActionFilter] = useState('');
@@ -33,11 +35,11 @@ export default function AdminAuditLogPage() {
   };
 
   useEffect(() => {
-    void fetchLogs();
+    return scheduleTask(() => void fetchLogs());
   }, [page, actionFilter, resourceTypeFilter, actorFilter]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [actionFilter, resourceTypeFilter, actorFilter]);
 
   return (

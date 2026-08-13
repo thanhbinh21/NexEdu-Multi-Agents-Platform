@@ -5,15 +5,15 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { MessageSquare } from 'lucide-react';
 import { getQaCountAction } from '@/app/actions/qa';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 export function QaNavItem() {
   const pathname = usePathname();
   const [count, setCount] = useState(0);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const active = pathname === '/instructor/qa' || pathname.startsWith('/instructor/qa/');
 
   useEffect(() => {
-    setMounted(true);
     async function loadCount() {
       const res = await getQaCountAction();
       if (res.success && res.data) {

@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UploadController } from './upload.controller.js';
 
-const { mockFs, mockGetAbsolutePath } = vi.hoisted(() => {
+const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
+  const fileHandle = {
+    write: vi.fn(),
+    close: vi.fn(),
+  };
   const fsMethods = {
     mkdir: vi.fn(),
+    open: vi.fn().mockResolvedValue(fileHandle),
     rename: vi.fn(),
+    unlink: vi.fn().mockResolvedValue(undefined),
     writeFile: vi.fn(),
   };
   return {
@@ -12,6 +18,7 @@ const { mockFs, mockGetAbsolutePath } = vi.hoisted(() => {
       ...fsMethods,
       default: fsMethods,
     },
+    mockFileHandle: fileHandle,
     mockGetAbsolutePath: vi.fn().mockReturnValue('/mock/uploads/path/file.mp4'),
   };
 });
@@ -50,7 +57,11 @@ describe('UploadController', () => {
     prismaMock = {
       mediaAsset: {
         create: vi.fn(),
-        findUnique: vi.fn(),
+        findUnique: vi.fn().mockResolvedValue({
+          status: 'PENDING',
+          presignedExp: new Date(Date.now() + 60_000),
+          presignedUrl: 'http://localhost:8000/media/api/upload/local/test-key.mp4',
+        }),
         update: vi.fn(),
         updateMany: vi.fn(),
       },
@@ -417,6 +428,10 @@ describe('UploadController', () => {
       };
 
       await uploadController.uploadLocalFile(req, res, undefined);
+      expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledWith({
+        where: { storageKey: 'test-key.mp4' },
+        select: { status: true, presignedExp: true, presignedUrl: true },
+      });
       expect(res.status).toHaveBeenCalledWith(400);
       expect(jsonMock).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -448,6 +463,65 @@ describe('UploadController', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
+    it('should reject an unknown local upload key and clean up multipart temp file', async () => {
+      const req: any = {
+        headers: { 'content-type': 'multipart/form-data; boundary=...' },
+        params: { storageKey: '../outside.txt' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+      };
+      const mockFile: any = { path: '/temp/uploads/temp-unsafe', size: 10 };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(null);
+
+      await uploadController.uploadLocalFile(req, res, mockFile);
+
+      expect(mockFs.unlink).toHaveBeenCalledWith('/temp/uploads/temp-unsafe');
+      expect(mockGetAbsolutePath).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    it('should reject expired local upload targets', async () => {
+      const req: any = {
+        headers: { 'content-type': 'application/octet-stream' },
+        params: { storageKey: 'test-key.mp4' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        status: 'PENDING',
+        presignedExp: new Date(Date.now() - 1),
+        presignedUrl: 'http://localhost:8000/media/api/upload/local/test-key.mp4',
+      });
+
+      await uploadController.uploadLocalFile(req, res, undefined);
+
+      expect(res.status).toHaveBeenCalledWith(410);
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('should reject an oversized raw upload before reading the body', async () => {
+      const req: any = {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(100 * 1024 * 1024 + 1),
+        },
+        params: { storageKey: 'test-key.mp4' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+      };
+
+      await uploadController.uploadLocalFile(req, res, undefined);
+
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+
     it('should write chunks to file if non-multipart upload body is provided', async () => {
       const chunks = [Buffer.from('hello '), Buffer.from('world')];
       const req: any = {
@@ -465,10 +539,10 @@ describe('UploadController', () => {
       };
 
       await uploadController.uploadLocalFile(req, res, undefined);
-      expect(mockFs.writeFile).toHaveBeenCalledWith(
-        '/mock/uploads/path/file.mp4',
-        Buffer.from('hello world'),
-      );
+      expect(mockFs.open).toHaveBeenCalledWith('/mock/uploads/path/file.mp4', 'w');
+      expect(mockFileHandle.write).toHaveBeenNthCalledWith(1, Buffer.from('hello '));
+      expect(mockFileHandle.write).toHaveBeenNthCalledWith(2, Buffer.from('world'));
+      expect(mockFileHandle.close).toHaveBeenCalledTimes(1);
       expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith({
         where: { storageKey: 'test-key.mp4' },
         data: { size: 11 },

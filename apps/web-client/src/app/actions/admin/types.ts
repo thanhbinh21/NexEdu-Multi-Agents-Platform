@@ -1,3 +1,84 @@
+export interface PaginationDto {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface AdminCourseDto {
+  id: string;
+  title: string;
+  status: string;
+  price: number | null;
+  createdAt: string;
+  category?: string | { name?: string | null } | null;
+  categoryName?: string | null;
+  enrollmentCount?: number;
+  _count?: { enrollments?: number };
+}
+
+export interface AdminReviewDto {
+  id: string;
+  rating: number;
+  comment?: string | null;
+  isFlagged: boolean;
+  createdAt: string;
+  course?: { title?: string | null } | null;
+  courseTitle?: string | null;
+  user?: { name?: string | null } | null;
+  userName?: string | null;
+}
+
+export interface AdminUserDto {
+  id: string;
+  email: string;
+  username?: string | null;
+  fullName?: string | null;
+  name?: string | null;
+  role: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminUserStatsDto {
+  totalUsers: number;
+  activeUsers: number;
+  studentCount: number;
+  instructorCount: number;
+  adminCount: number;
+  usersByRole: Record<string, number>;
+  usersByStatus: Record<string, number>;
+  newUsersThisMonth: number;
+}
+
+export interface AdminCourseStatsDto {
+  totalCourses: number;
+  publishedCourses: number;
+  draftCourses: number;
+  archivedCourses: number;
+  coursesByStatus: Record<string, number>;
+  totalEnrollments: number;
+  totalReviews: number;
+  flaggedReviews: number;
+}
+
+export interface AdminFailedEventDto {
+  id: string;
+  topic: string;
+  status: string;
+  retryCount?: number;
+  error?: string | null;
+  errorMessage?: string | null;
+  payload?: unknown;
+  createdAt: string;
+}
+
+export interface AdminFailedEventStatsDto {
+  pendingCount: number;
+  byStatus?: Record<string, number>;
+  byTopic?: Record<string, number>;
+}
+
 export interface AdminCategoryDto {
   id: string;
   name: string;

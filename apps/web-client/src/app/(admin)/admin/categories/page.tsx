@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Edit3, Plus, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -53,7 +54,7 @@ export default function AdminCategoriesPage() {
   };
 
   useEffect(() => {
-    void fetchCategories();
+    return scheduleTask(() => void fetchCategories());
   }, []);
 
   const filtered = categories.filter((category) => {

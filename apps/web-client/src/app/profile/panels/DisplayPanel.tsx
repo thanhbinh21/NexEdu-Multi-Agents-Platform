@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import {
   Card,
   CardContent,
@@ -47,7 +48,7 @@ export function DisplayPanel() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    setPrefs(loadPrefs());
+    return scheduleTask(() => setPrefs(loadPrefs()));
   }, []);
 
   const update = <K extends keyof Preferences>(key: K, value: Preferences[K]) => {

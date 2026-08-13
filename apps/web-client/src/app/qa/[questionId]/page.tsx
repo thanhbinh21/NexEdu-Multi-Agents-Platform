@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { ArrowLeft, CheckCircle2, ThumbsUp, BookOpen, HelpCircle } from 'lucide-react';
 import { acceptAnswerAction, createAnswerAction, deleteAnswerAction, getQuestionDetailAction, updateAnswerAction, upvoteAnswerAction, upvoteQuestionAction, type QuestionDetail } from '@/app/actions/qa';
 import { SharedNavbar } from '@/components/shared/shared-navbar';
@@ -23,7 +24,7 @@ export default function QuestionDetailPage() {
     const res = await getQuestionDetailAction(questionId);
     setQuestion(res.success ? (res.data ?? null) : null);
   };
-  useEffect(() => { void reload(); }, [questionId]);
+  useEffect(() => scheduleTask(() => void reload()), [questionId]);
 
   if (!question) {
     return (
