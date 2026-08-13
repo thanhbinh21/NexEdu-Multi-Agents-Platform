@@ -16,6 +16,7 @@ import { createOrderAction } from '@/app/actions/payment';
 import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useEffect } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 
 interface EnrollButtonProps {
   courseId: string;
@@ -193,7 +194,7 @@ export function CourseReviewPanel({
   };
 
   useEffect(() => {
-    void loadReviews(sortBy);
+    return scheduleTask(() => void loadReviews(sortBy));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, sortBy, isAuthenticated, isEnrolled, search, ratingFilter, page]);
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { BookOpen, CheckCircle2, HelpCircle, Loader2, MessageSquare, Plus, Search, Send, ThumbsUp, X } from 'lucide-react';
 import { createQuestionAction, listQuestionsAction, type QuestionListItem } from '@/app/actions/qa';
@@ -84,11 +85,13 @@ export function QaTab({ courseId: forcedCourseId, lessonId: forcedLessonId, show
   }, [search, status, selectedCourseId, forcedLessonId]);
 
   useEffect(() => {
-    if (!forcedCourseId) {
-      void loadEnrolledCourses();
-    } else {
-      setCourseLoading(false);
-    }
+    return scheduleTask(() => {
+      if (!forcedCourseId) {
+        void loadEnrolledCourses();
+      } else {
+        setCourseLoading(false);
+      }
+    });
   }, [forcedCourseId]);
 
   const stats = useMemo(() => ({

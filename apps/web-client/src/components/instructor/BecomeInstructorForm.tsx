@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -92,10 +93,12 @@ export default function BecomeInstructorForm() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setForm((current) => ({
-      ...current,
-      fullName: current.fullName || user?.name || '',
-    }));
+    return scheduleTask(() => {
+      setForm((current) => ({
+        ...current,
+        fullName: current.fullName || user?.name || '',
+      }));
+    });
   }, [user?.name]);
 
   useEffect(() => {

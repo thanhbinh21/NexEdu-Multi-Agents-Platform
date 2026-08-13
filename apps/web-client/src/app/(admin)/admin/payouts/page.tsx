@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { CheckCircle2, Loader2, Search, Wallet, XCircle } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminStatCard } from '@/components/admin/AdminStatCard';
@@ -11,12 +12,13 @@ import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { StatusBadge } from '@/components/admin/StatusBadge';
 import { toast } from '@/components/ui/toast';
 import { getAdminPayoutsAction, updateAdminPayoutAction, type AdminPayoutDto } from '@/app/actions/admin';
+import type { PaginationDto } from '@/app/actions/admin/types';
 
 type PayoutAction = 'APPROVED' | 'REJECTED' | 'PAID';
 
 export default function AdminPayoutsPage() {
   const [items, setItems] = useState<AdminPayoutDto[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
@@ -49,11 +51,11 @@ export default function AdminPayoutsPage() {
   }
 
   useEffect(() => {
-    void fetchPayouts();
+    return scheduleTask(() => void fetchPayouts());
   }, [page, statusFilter, instructorFilter]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [statusFilter, instructorFilter]);
 
   const summary = useMemo(() => {

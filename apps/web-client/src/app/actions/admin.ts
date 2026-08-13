@@ -1,5 +1,3 @@
-'use server';
-
 export * from './admin/types';
 export * from './admin/users';
 export * from './admin/courses';

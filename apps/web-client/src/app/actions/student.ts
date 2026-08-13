@@ -2,6 +2,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/api-client';
+import type { LessonProgressDto, MyCourseSummary } from './learning';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
@@ -66,9 +67,9 @@ export async function enrollCourseAction(courseId: string): Promise<ApiResponse<
   }
 }
 
-export async function getMyEnrollmentsAction(): Promise<ApiResponse<any>> {
+export async function getMyEnrollmentsAction(): Promise<ApiResponse<MyCourseSummary[]>> {
   try {
-    const res = await callApi<any[]>(
+    const res = await callApi<MyCourseSummary[]>(
       `${LEARNING_API_PREFIX}/my-enrollments`,
       { method: 'GET' },
       true
@@ -79,9 +80,9 @@ export async function getMyEnrollmentsAction(): Promise<ApiResponse<any>> {
   }
 }
 
-export async function getCourseProgressAction(courseId: string): Promise<ApiResponse<any>> {
+export async function getCourseProgressAction(courseId: string): Promise<ApiResponse<LessonProgressDto[]>> {
   try {
-    const res = await callApi<any>(
+    const res = await callApi<LessonProgressDto[]>(
       `${LEARNING_API_PREFIX}/courses/${courseId}/progress`,
       { method: 'GET' },
       true
@@ -96,9 +97,9 @@ export async function updateLessonProgressAction(
   lessonId: string, 
   isCompleted: boolean, 
   lastWatched: number
-): Promise<ApiResponse<any>> {
+): Promise<ApiResponse<LessonProgressDto>> {
   try {
-    const res = await callApi<any>(
+    const res = await callApi<LessonProgressDto>(
       `${LEARNING_API_PREFIX}/lessons/${lessonId}/progress`,
       {
         method: 'POST',

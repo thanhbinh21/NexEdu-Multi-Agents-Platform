@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Clapperboard, LayoutDashboard, PlayCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 interface HomeAuthActionsProps {
   context: 'hero' | 'cta';
@@ -12,13 +12,9 @@ interface HomeAuthActionsProps {
 
 export function HomeAuthActions({ context }: HomeAuthActionsProps) {
   const { isAuthenticated, isLoading, user } = useAppSelector((state) => state.auth);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
 
   // Tránh hydration mismatch bằng cách chỉ render role-aware actions sau khi đã mount trên client.
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
   const showRoleAware = mounted && !isLoading && isAuthenticated && user;
 
   const normalizedRole = (user?.role || '').toUpperCase();

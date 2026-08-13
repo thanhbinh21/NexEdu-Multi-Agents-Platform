@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,10 +10,11 @@ import { StatusBadge } from '@/components/admin/StatusBadge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import { getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
+import type { AdminCourseDto, PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminCoursesPage() {
-  const [courses, setCourses] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
+  const [courses, setCourses] = useState<AdminCourseDto[]>([]);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -51,15 +53,15 @@ export default function AdminCoursesPage() {
   }, [page, search, statusFilter]);
 
   useEffect(() => {
-    void fetchCourses();
+    return scheduleTask(() => void fetchCourses());
   }, [fetchCourses]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [search, statusFilter]);
 
   useEffect(() => {
-    clearSelection();
+    return scheduleTask(clearSelection);
   }, [page, search, statusFilter]);
 
   function toggleCourseSelection(courseId: string) {

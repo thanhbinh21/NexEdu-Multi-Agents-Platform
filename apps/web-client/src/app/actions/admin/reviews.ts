@@ -11,6 +11,8 @@ import type {
   AdminSystemConfigDto,
   AdminOrderDto,
   OrderEventHistoryDto,
+  AdminReviewDto,
+  PaginationDto,
 } from './types';
 
 export async function getAdminReviews(params: {
@@ -19,7 +21,7 @@ export async function getAdminReviews(params: {
   isFlagged?: boolean;
   courseId?: string;
   search?: string;
-}): Promise<ApiResponse<{ reviews: any[]; pagination: any }>> {
+}): Promise<ApiResponse<{ reviews: AdminReviewDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
@@ -27,7 +29,7 @@ export async function getAdminReviews(params: {
   if (params.courseId) query.set('courseId', params.courseId);
   if (params.search) query.set('search', params.search);
 
-  return callApi<{ reviews: any[]; pagination: any }>(
+  return callApi<{ reviews: AdminReviewDto[]; pagination: PaginationDto }>(
     `/course/api/admin/reviews?${query.toString()}`,
     { method: 'GET' },
     true,
@@ -37,8 +39,8 @@ export async function getAdminReviews(params: {
 export async function flagAdminReview(
   reviewId: string,
   isFlagged: boolean,
-): Promise<ApiResponse<any>> {
-  const result = await callApi<any>(
+): Promise<ApiResponse<unknown>> {
+  const result = await callApi<unknown>(
     `/course/api/admin/reviews/${reviewId}/flag`,
     { method: 'PATCH', body: JSON.stringify({ isFlagged }) },
     true,
@@ -53,8 +55,8 @@ export async function flagAdminReview(
 
 export async function deleteAdminReview(
   reviewId: string,
-): Promise<ApiResponse<any>> {
-  const result = await callApi<any>(
+): Promise<ApiResponse<unknown>> {
+  const result = await callApi<unknown>(
     `/course/api/admin/reviews/${reviewId}`,
     { method: 'DELETE' },
     true,

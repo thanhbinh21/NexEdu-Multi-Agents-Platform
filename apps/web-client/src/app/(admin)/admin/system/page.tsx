@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { AlertTriangle, ChevronLeft, ChevronRight, Eye, Play, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,6 +15,7 @@ import {
   resolveAdminFailedEvent,
   retryAdminFailedEvent,
 } from '@/app/actions/admin';
+import type { AdminFailedEventDto, AdminFailedEventStatsDto, PaginationDto } from '@/app/actions/admin/types';
 
 const TOPIC_OPTIONS = [
   'payment.order.completed',
@@ -25,9 +27,9 @@ const TOPIC_OPTIONS = [
 ];
 
 export default function AdminSystemEventsPage() {
-  const [events, setEvents] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
-  const [stats, setStats] = useState<any>(null);
+  const [events, setEvents] = useState<AdminFailedEventDto[]>([]);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
+  const [stats, setStats] = useState<AdminFailedEventStatsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
@@ -35,7 +37,7 @@ export default function AdminSystemEventsPage() {
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
-  const [payloadModal, setPayloadModal] = useState<{ isOpen: boolean; event: any | null }>({ isOpen: false, event: null });
+  const [payloadModal, setPayloadModal] = useState<{ isOpen: boolean; event: AdminFailedEventDto | null }>({ isOpen: false, event: null });
   const [payloadLoading, setPayloadLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -64,11 +66,11 @@ export default function AdminSystemEventsPage() {
   }, [page, statusFilter, topicFilter]);
 
   useEffect(() => {
-    void fetchEvents();
+    return scheduleTask(() => void fetchEvents());
   }, [fetchEvents]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [statusFilter, topicFilter]);
 
   useEffect(() => {
