@@ -6,6 +6,47 @@ import type { StorageProvider } from './storage.interface.js';
 
 const DEFAULT_UPLOAD_DIR = './uploads';
 
+export class InvalidLocalStorageKeyError extends Error {
+  constructor() {
+    super('Invalid local storage key');
+    this.name = 'InvalidLocalStorageKeyError';
+  }
+}
+
+/**
+ * Resolve a storage key below the configured upload root.
+ * Storage keys are URL-visible, so never trust them as filesystem paths.
+ */
+export function resolveLocalStoragePath(uploadDir: string, storageKey: string): string {
+  if (!storageKey || storageKey.includes('\0')) {
+    throw new InvalidLocalStorageKeyError();
+  }
+
+  const portableKey = storageKey.replace(/\\/g, '/');
+  const segments = portableKey.split('/');
+  if (
+    path.posix.isAbsolute(portableKey)
+    || path.win32.isAbsolute(storageKey)
+    || segments.some((segment) => (
+      !segment
+      || segment === '.'
+      || segment === '..'
+      || !/^[A-Za-z0-9._-]+$/.test(segment)
+    ))
+  ) {
+    throw new InvalidLocalStorageKeyError();
+  }
+
+  const uploadRoot = path.resolve(uploadDir);
+  const resolvedPath = path.resolve(uploadRoot, ...segments);
+  const relativePath = path.relative(uploadRoot, resolvedPath);
+  if (!relativePath || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+    throw new InvalidLocalStorageKeyError();
+  }
+
+  return resolvedPath;
+}
+
 /**
  * Storage provider dung file system local cho moi truong dev.
  * Thay vi presigned URL cua S3, provider nay:
@@ -31,9 +72,9 @@ export class LocalStorageProvider implements StorageProvider {
     const ext = mime.extension(params.mimeType) || path.extname(params.filename).slice(1) || 'bin';
     const storageKey = `${params.folder}/${uuidv4()}.${ext}`;
 
-    // Dam bao thu muc ton tai
-    const fullDir = path.join(this.uploadDir, params.folder);
-    await fs.mkdir(fullDir, { recursive: true });
+    // Resolve the complete generated key before touching the filesystem.
+    const fullPath = this.getAbsolutePath(storageKey);
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
 
     // Voi local dev, "presigned URL" la endpoint upload local
     const presignedUrl = `${this.baseUrl}/api/upload/local/${encodeURIComponent(storageKey)}`;
@@ -47,7 +88,7 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async deleteFile(storageKey: string): Promise<void> {
-    const fullPath = path.join(this.uploadDir, storageKey);
+    const fullPath = this.getAbsolutePath(storageKey);
     try {
       await fs.unlink(fullPath);
     } catch (err: unknown) {
@@ -57,7 +98,7 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async fileExists(storageKey: string): Promise<boolean> {
-    const fullPath = path.join(this.uploadDir, storageKey);
+    const fullPath = this.getAbsolutePath(storageKey);
     try {
       await fs.access(fullPath);
       return true;
@@ -68,6 +109,6 @@ export class LocalStorageProvider implements StorageProvider {
 
   /** Lay duong dan tuyet doi toi file (cho local serve) */
   getAbsolutePath(storageKey: string): string {
-    return path.resolve(this.uploadDir, storageKey);
+    return resolveLocalStoragePath(this.uploadDir, storageKey);
   }
 }

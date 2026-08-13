@@ -51,6 +51,7 @@ export function VideoPlayer({
   const [completing, setCompleting] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [watchedSeconds, setWatchedSeconds] = useState(0);
 
   const syncProgress = useCallback(async () => {
     if (sourceType === 'YOUTUBE') return;
@@ -73,11 +74,15 @@ export function VideoPlayer({
   }, [syncProgress]);
 
   useEffect(() => {
-    setIsCompleted(initialCompleted);
-    setCanComplete(sourceType === 'YOUTUBE');
-    watchedRef.current = 0;
-    positionRef.current = lastPosition;
-    setCompletionMessage('');
+    const timer = window.setTimeout(() => {
+      setIsCompleted(initialCompleted);
+      setCanComplete(sourceType === 'YOUTUBE');
+      watchedRef.current = 0;
+      positionRef.current = lastPosition;
+      setWatchedSeconds(0);
+      setCompletionMessage('');
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [lessonId, initialCompleted, lastPosition, sourceType]);
 
   // Apply playback speed to video element
@@ -94,6 +99,7 @@ export function VideoPlayer({
 
     positionRef.current = el.currentTime;
     watchedRef.current = Math.max(watchedRef.current, el.currentTime);
+    setWatchedSeconds(watchedRef.current);
     onPositionChange?.(el.currentTime);
 
     if (!isCompleted && duration > 0 && watchedRef.current >= duration * COMPLETION_THRESHOLD) {
@@ -141,7 +147,7 @@ export function VideoPlayer({
 
   const youtubeId = sourceType === 'YOUTUBE' ? extractYoutubeId(videoUrl) : null;
   const watchedPercent = duration > 0
-    ? Math.min(100, Math.round((watchedRef.current / duration) * 100))
+    ? Math.min(100, Math.round((watchedSeconds / duration) * 100))
     : 0;
 
   return (

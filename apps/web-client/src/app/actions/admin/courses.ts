@@ -11,6 +11,9 @@ import type {
   AdminSystemConfigDto,
   AdminOrderDto,
   OrderEventHistoryDto,
+  AdminCourseDto,
+  AdminCourseStatsDto,
+  PaginationDto,
 } from './types';
 
 export async function getAdminCourses(params: {
@@ -18,14 +21,14 @@ export async function getAdminCourses(params: {
   limit?: number;
   status?: string;
   search?: string;
-}): Promise<ApiResponse<{ courses: any[]; pagination: any }>> {
+}): Promise<ApiResponse<{ courses: AdminCourseDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.status) query.set('status', params.status);
   if (params.search) query.set('search', params.search);
 
-  return callApi<{ courses: any[]; pagination: any }>(
+  return callApi<{ courses: AdminCourseDto[]; pagination: PaginationDto }>(
     `/course/api/admin/courses?${query.toString()}`,
     { method: 'GET' },
     true,
@@ -35,8 +38,8 @@ export async function getAdminCourses(params: {
 export async function updateAdminCourseStatus(
   courseId: string,
   status: string,
-): Promise<ApiResponse<any>> {
-  const result = await callApi<any>(
+): Promise<ApiResponse<unknown>> {
+  const result = await callApi<unknown>(
     `/course/api/admin/courses/${courseId}/status`,
     { method: 'PATCH', body: JSON.stringify({ status }) },
     true,
@@ -51,8 +54,8 @@ export async function updateAdminCourseStatus(
   return result;
 }
 
-export async function getAdminCourseStats(): Promise<ApiResponse<any>> {
-  const res = await callApi<any>(
+export async function getAdminCourseStats(): Promise<ApiResponse<AdminCourseStatsDto>> {
+  const res = await callApi<AdminCourseStatsDto>(
     `/course/api/admin/stats`,
     { method: 'GET' },
     true,

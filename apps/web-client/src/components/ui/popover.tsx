@@ -3,6 +3,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
+import { useHydrated } from "@/hooks/use-hydrated"
 
 type PopoverAlign = "start" | "center" | "end"
 type PopoverSide = "top" | "right" | "bottom" | "left"
@@ -65,12 +66,16 @@ function PopoverTrigger({ asChild = false, children, onClick, ...props }: Popove
   }
 
   if (asChild && React.isValidElement(children)) {
-    return React.cloneElement(children as React.ReactElement<any>, {
+    const child = children as React.ReactElement<React.AriaAttributes & {
+      ref?: React.Ref<HTMLElement>
+      onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void
+    }>
+    return React.cloneElement(child, {
       ref: (node: HTMLElement | null) => {
         triggerRef.current = node
       },
       onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-        ;(children as React.ReactElement<any>).props.onClick?.(event)
+        child.props.onClick?.(event)
         handleClick(event)
       },
       "aria-expanded": open,
@@ -123,10 +128,8 @@ const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentProps>(
   ({ className, align = "center", side = "bottom", sideOffset = 4, style, ...props }, ref) => {
     const { open, setOpen, triggerRef, anchorRef } = usePopoverContext()
     const contentRef = React.useRef<HTMLDivElement | null>(null)
-    const [mounted, setMounted] = React.useState(false)
+    const mounted = useHydrated()
     const [position, setPosition] = React.useState<{ top: number; left: number }>({ top: 0, left: 0 })
-
-    React.useEffect(() => setMounted(true), [])
 
     React.useEffect(() => {
       if (!open) return

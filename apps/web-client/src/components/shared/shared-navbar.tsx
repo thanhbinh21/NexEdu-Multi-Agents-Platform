@@ -22,6 +22,7 @@ import { logout } from '@/lib/redux/authSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { NotificationBell } from './notification-bell';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 const navItems = [
   { label: 'Trang chủ', href: '/' },
@@ -54,13 +55,9 @@ export function SharedNavbar() {
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
 
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
   const showRoleAware = mounted && isAuthenticated && user;
 
   const normalizedRole = (user?.role || '').toUpperCase();

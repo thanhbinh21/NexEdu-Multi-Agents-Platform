@@ -21,7 +21,7 @@ const redisEnvSchema = z.object({
   REDIS_URL: z.string().url('REDIS_URL must be valid URL'),
 });
 
-// Cache Redis — Upstash cho course-service, media-service
+// Cache Redis — Upstash cho course-service
 // Dung chung 1 Upstash instance, phan biet bang key prefix 'cache:'
 const cacheRedisEnvSchema = z.object({
   CACHE_REDIS_URL: z.string().url('CACHE_REDIS_URL must be valid URL'),
@@ -140,9 +140,9 @@ export const validatePaymentServiceEnv = () =>
     internalServiceEnvSchema,
   );
 
-// Media-service: Storage provider + Upstash Redis cache
+// Media-service: Storage provider; service hiện không có cache consumer
 export const validateMediaServiceEnv = () =>
-  validateEnv(baseEnvSchema, databaseEnvSchema, storageEnvSchema, cacheRedisEnvSchema);
+  validateEnv(baseEnvSchema, databaseEnvSchema, storageEnvSchema);
 
 export const validateNotificationServiceEnv = () =>
   validateEnv(

@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { QaNavItem } from '@/components/instructor/qa-nav-item';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 interface NavLink {
   label: string;
@@ -82,11 +83,10 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
     if (isLoading) return;
 
     if (!isAuthenticated) {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { CheckCircle2, MessageSquare, ThumbsUp, BookOpen, HelpCircle, Plus, X, Loader2 } from 'lucide-react';
 import { getCourseQuestionsAction, upvoteQuestionAction, createQuestionAction, type QuestionListItem } from '@/app/actions/qa';
@@ -61,7 +62,7 @@ export function CourseQaSection({
   };
 
   useEffect(() => {
-    void loadQuestions(1);
+    return scheduleTask(() => void loadQuestions(1));
   }, [status, courseId, lessonId]);
 
   const handleUpvote = async (questionId: string) => {

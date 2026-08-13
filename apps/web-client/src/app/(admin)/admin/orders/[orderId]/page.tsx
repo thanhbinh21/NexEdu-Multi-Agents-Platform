@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { use } from 'react';
 import {
@@ -256,7 +257,8 @@ export default function AdminOrderEventPage({ params }: PageProps) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setLoading(true);
+    return scheduleTask(() => {
+      setLoading(true);
     getAdminOrderEventHistoryAction(orderId).then((result) => {
       if (result.success && result.data) {
         setData(result.data);
@@ -265,6 +267,7 @@ export default function AdminOrderEventPage({ params }: PageProps) {
         setError(result.message || 'Không thể tải event history.');
       }
       setLoading(false);
+    });
     });
   }, [orderId]);
 
