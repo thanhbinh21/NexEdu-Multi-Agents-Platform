@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import type { ReactNode } from 'react';
 import { Bell, Bot, CreditCard, Loader2, Lock, Percent, RotateCcw, Save, Wallet } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
@@ -298,7 +299,7 @@ export default function AdminSystemConfigPage() {
   }
 
   useEffect(() => {
-    void loadConfigs();
+    return scheduleTask(() => void loadConfigs());
   }, []);
 
   const configMap = useMemo(() => new Map(configs.map((item) => [item.key, item])), [configs]);

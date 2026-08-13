@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveInstructorRequestAction,
   getInstructorRequestByIdAdminAction,
@@ -103,17 +104,10 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   }
 
   useEffect(() => {
-    if (!requestId) void loadList();
+    if (!requestId) return scheduleTask(() => void loadList());
   }, [requestId]);
 
   useEffect(() => {
-    if (!requestId) {
-      setDetail(null);
-      setDetailError('');
-      setRejectReason('');
-      return;
-    }
-
     let cancelled = false;
     async function loadDetail() {
       setLoadingDetail(true);
@@ -129,9 +123,18 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       }
       setLoadingDetail(false);
     }
-    void loadDetail();
+    const cancelScheduled = scheduleTask(() => {
+      if (!requestId) {
+        setDetail(null);
+        setDetailError('');
+        setRejectReason('');
+        return;
+      }
+      void loadDetail();
+    });
     return () => {
       cancelled = true;
+      cancelScheduled();
     };
   }, [requestId]);
 

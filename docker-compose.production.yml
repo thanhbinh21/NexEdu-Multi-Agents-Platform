@@ -171,6 +171,7 @@ services:
     environment:
       <<: *service-environment
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:?Set MEDIA_STORAGE_PROVIDER in .env.production}
       MEDIA_PUBLIC_BASE_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/media
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3004/readyz"]

@@ -44,6 +44,7 @@
     "prisma": "^6.6.0",
     "ts-loader": "^9.5.1",
     "tsx": "^4.7.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0"
   }
 }

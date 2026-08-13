@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -101,10 +102,11 @@ function CreateCategoryModal({ open, onClose, onSuccess }: CreateCategoryModalPr
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    return scheduleTask(() => {
       setName('');
       setError('');
-    }
+    });
   }, [open]);
 
   const handleCreate = async () => {
@@ -175,7 +177,12 @@ function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateM
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) { setName(''); setDescription(''); setError(''); }
+    if (!open) return;
+    return scheduleTask(() => {
+      setName('');
+      setDescription('');
+      setError('');
+    });
   }, [open]);
 
   const handleCreate = async () => {
@@ -408,9 +415,11 @@ export default function CourseWizardPage() {
   }, [courseId, syncLessonDraftInputs]);
 
   useEffect(() => {
-    const savedLang = window.localStorage.getItem(`course-wizard-language-${courseId}`) || 'vi';
-    setLanguage(savedLang);
-    void loadWizardData(true);
+    return scheduleTask(() => {
+      const savedLang = window.localStorage.getItem(`course-wizard-language-${courseId}`) || 'vi';
+      setLanguage(savedLang);
+      void loadWizardData(true);
+    });
   }, [loadWizardData, courseId]);
 
   const stepProgressPercent = useMemo(() => ((currentStep - 1) / 4) * 100, [currentStep]);

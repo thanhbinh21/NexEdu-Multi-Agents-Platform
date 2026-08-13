@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Bell, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -100,11 +101,14 @@ export function NotificationBell() {
   };
 
   useEffect(() => {
-    void fetchNotifications();
+    const cancelInitial = scheduleTask(() => void fetchNotifications());
     const interval = setInterval(() => {
       void fetchNotifications();
     }, 60000);
-    return () => clearInterval(interval);
+    return () => {
+      cancelInitial();
+      clearInterval(interval);
+    };
   }, []);
 
   const handleOpenChange = (nextOpen: boolean) => {

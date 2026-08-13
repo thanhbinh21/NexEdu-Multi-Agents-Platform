@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { ChevronRight, Loader2, Receipt, RotateCcw, Search } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
@@ -79,7 +80,7 @@ export default function AdminOrdersPage() {
     setLoading(false);
   }, [page, statusFilter, search]);
 
-  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
+  useEffect(() => scheduleTask(() => void fetchOrders()), [fetchOrders]);
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -67,7 +68,7 @@ export default function DashboardSupportPage() {
   }
 
   useEffect(() => {
-    void loadTickets();
+    return scheduleTask(() => void loadTickets());
   }, []);
 
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedId) || tickets[0] || null;

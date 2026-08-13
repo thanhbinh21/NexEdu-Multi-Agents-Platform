@@ -35,7 +35,7 @@ describe('MediaController', () => {
     prismaMock = {
       mediaAsset: {
         findMany: vi.fn(),
-        findUnique: vi.fn(),
+        findUnique: vi.fn().mockResolvedValue({ status: 'UPLOADED' }),
         delete: vi.fn(),
       },
     };
@@ -86,8 +86,26 @@ describe('MediaController', () => {
       mockFs.access.mockResolvedValue(undefined); // File exists
 
       await mediaController.getLocalFile(req, res);
+      expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledWith({
+        where: { storageKey: 'test/file.mp4' },
+        select: { status: true },
+      });
       expect(mockGetAbsolutePath).toHaveBeenCalledWith('test/file.mp4');
       expect(sendFileMock).toHaveBeenCalledWith('/mock/uploads/path/file.mp4');
+    });
+
+    it('should not serve a storage key without an uploaded media asset', async () => {
+      const req: any = { params: { storageKey: '../private.txt' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(null);
+
+      await mediaController.getLocalFile(req, res);
+
+      expect(mockGetAbsolutePath).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
     });
 
     it('should return 404 if file does not exist', async () => {

@@ -11,6 +11,7 @@ import type {
   AdminSystemConfigDto,
   AdminOrderDto,
   OrderEventHistoryDto,
+  PaginationDto,
 } from './types';
 
 export async function getAdminRevenueAnalyticsAction(params?: {
@@ -33,13 +34,13 @@ export async function getAdminNotificationHistoryAction(params?: {
   limit?: number;
   type?: string;
   status?: string;
-}): Promise<ApiResponse<{ items: AdminNotificationHistoryDto[]; pagination: any }>> {
+}): Promise<ApiResponse<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params?.page) query.set('page', String(params.page));
   if (params?.limit) query.set('limit', String(params.limit));
   if (params?.type) query.set('type', params.type);
   if (params?.status) query.set('status', params.status);
-  return callApi<{ items: AdminNotificationHistoryDto[]; pagination: any }>(
+  return callApi<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>(
     `/notification/api/admin/history?${query.toString()}`,
     { method: 'GET' },
     true,

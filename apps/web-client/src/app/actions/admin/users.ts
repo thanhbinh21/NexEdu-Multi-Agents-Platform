@@ -11,6 +11,9 @@ import type {
   AdminSystemConfigDto,
   AdminOrderDto,
   OrderEventHistoryDto,
+  AdminUserDto,
+  AdminUserStatsDto,
+  PaginationDto,
 } from './types';
 
 export async function getAdminUsers(params: {
@@ -19,7 +22,7 @@ export async function getAdminUsers(params: {
   search?: string;
   role?: string;
   status?: string;
-}): Promise<ApiResponse<{ users: any[]; pagination: any }>> {
+}): Promise<ApiResponse<{ users: AdminUserDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
@@ -27,7 +30,7 @@ export async function getAdminUsers(params: {
   if (params.role) query.set('role', params.role);
   if (params.status) query.set('status', params.status);
 
-  return callApi<{ users: any[]; pagination: any }>(
+  return callApi<{ users: AdminUserDto[]; pagination: PaginationDto }>(
     `/auth/admin/users?${query.toString()}`,
     { method: 'GET' },
     true,
@@ -36,8 +39,8 @@ export async function getAdminUsers(params: {
 
 export async function getAdminUser(
   userId: string,
-): Promise<ApiResponse<any>> {
-  return callApi<any>(
+): Promise<ApiResponse<AdminUserDto>> {
+  return callApi<AdminUserDto>(
     `/auth/admin/users/${userId}`,
     { method: 'GET' },
     true,
@@ -47,8 +50,8 @@ export async function getAdminUser(
 export async function updateAdminUserRole(
   userId: string,
   role: string,
-): Promise<ApiResponse<any>> {
-  return callApi<any>(
+): Promise<ApiResponse<AdminUserDto>> {
+  return callApi<AdminUserDto>(
     `/auth/admin/users/${userId}/role`,
     { method: 'PATCH', body: JSON.stringify({ role }) },
     true,
@@ -58,8 +61,8 @@ export async function updateAdminUserRole(
 export async function updateAdminUserStatus(
   userId: string,
   status: string,
-): Promise<ApiResponse<any>> {
-  return callApi<any>(
+): Promise<ApiResponse<AdminUserDto>> {
+  return callApi<AdminUserDto>(
     `/auth/admin/users/${userId}/status`,
     { method: 'PATCH', body: JSON.stringify({ status }) },
     true,
@@ -77,8 +80,8 @@ export async function updateAdminUserPassword(
   );
 }
 
-export async function getAdminUserStats(): Promise<ApiResponse<any>> {
-  const res = await callApi<any>(
+export async function getAdminUserStats(): Promise<ApiResponse<AdminUserStatsDto>> {
+  const res = await callApi<AdminUserStatsDto>(
     `/auth/admin/stats`,
     { method: 'GET' },
     true,

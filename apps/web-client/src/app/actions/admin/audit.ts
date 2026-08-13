@@ -11,6 +11,7 @@ import type {
   AdminSystemConfigDto,
   AdminOrderDto,
   OrderEventHistoryDto,
+  PaginationDto,
 } from './types';
 
 export async function getAdminAuditLogsAction(params: {
@@ -19,7 +20,7 @@ export async function getAdminAuditLogsAction(params: {
   action?: string;
   resourceType?: string;
   actorId?: string;
-}): Promise<ApiResponse<{ items: AdminAuditLogDto[]; pagination: any }>> {
+}): Promise<ApiResponse<{ items: AdminAuditLogDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
@@ -27,7 +28,7 @@ export async function getAdminAuditLogsAction(params: {
   if (params.resourceType) query.set('resourceType', params.resourceType);
   if (params.actorId) query.set('actorId', params.actorId);
 
-  return callApi<{ items: AdminAuditLogDto[]; pagination: any }>(
+  return callApi<{ items: AdminAuditLogDto[]; pagination: PaginationDto }>(
     `/auth/admin/audit-logs?${query.toString()}`,
     { method: 'GET' },
     true,

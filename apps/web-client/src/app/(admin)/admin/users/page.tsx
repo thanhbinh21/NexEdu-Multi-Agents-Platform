@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import { ChevronLeft, ChevronRight, KeyRound, Search, UserCog, X } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminStatCard } from '@/components/admin/AdminStatCard';
@@ -16,10 +17,11 @@ import {
   updateAdminUserRole,
   updateAdminUserStatus,
 } from '@/app/actions/admin';
+import type { AdminUserDto, PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminUsersPage() {
-  const [users, setUsers] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<any>(null);
+  const [users, setUsers] = useState<AdminUserDto[]>([]);
+  const [pagination, setPagination] = useState<PaginationDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
@@ -63,11 +65,11 @@ export default function AdminUsersPage() {
   }, [page, search, roleFilter, statusFilter]);
 
   useEffect(() => {
-    void fetchUsers();
+    return scheduleTask(() => void fetchUsers());
   }, [fetchUsers]);
 
   useEffect(() => {
-    setPage(1);
+    return scheduleTask(() => setPage(1));
   }, [search, roleFilter, statusFilter]);
 
   const summary = useMemo(() => {

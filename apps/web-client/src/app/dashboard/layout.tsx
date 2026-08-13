@@ -1,19 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
-  const [isMounted, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
+  const isMounted = useHydrated();
 
   const normalizedRole = (user?.role || '').toUpperCase();
   const isBlockedRole = normalizedRole === 'ADMIN';

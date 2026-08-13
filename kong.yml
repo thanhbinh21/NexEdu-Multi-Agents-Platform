@@ -1,6 +1,9 @@
 _format_version: "3.0"
 _transform: true
 
+# Template only. Local and production workflows render this placeholder into
+# ignored kong.local.yml / kong.production.yml files from KONG_JWT_SECRET.
+
 # JWT consumer for access token verification (HS256)
 consumers:
   - username: lms-access-consumer
@@ -10,7 +13,7 @@ jwt_secrets:
   - consumer: lms-access-consumer
     key: access
     algorithm: HS256
-    secret: lms-dev-gateway-secret-2026-min-32chars
+    secret: __KONG_JWT_SECRET__
 
 services:
   - name: auth-service
@@ -30,7 +33,7 @@ services:
             config:
               status_code: 200
               content_type: application/json
-              body: '{"success":true,"code":200,"message":"Gateway is healthy"}'
+              body: '{"success":true,"code":200,"message":"Gateway is healthy","data":{"service":"kong-gateway"},"trace_id":""}'
       - name: auth-public-route
         paths:
           - /auth
