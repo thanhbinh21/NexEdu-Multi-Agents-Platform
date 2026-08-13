@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 export type ToastType = 'success' | 'error' | 'info';
 
@@ -73,10 +74,9 @@ function ToastItemComponent({ item, onRemove }: { item: ToastItem; onRemove: (id
 
 export function ToastContainer() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
 
   useEffect(() => {
-    setMounted(true);
     const listener = (item: ToastItem) => {
       setToasts((prev) => [...prev.slice(-4), item]);
     };

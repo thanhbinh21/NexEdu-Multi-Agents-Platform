@@ -27,6 +27,7 @@ import {
 
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 interface NavLink {
   label: string;
@@ -180,11 +181,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
     if (isLoading) return;
     if (!isAuthenticated) {
       router.push('/login');
@@ -194,10 +194,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       router.push('/dashboard');
     }
   }, [user, isAuthenticated, isLoading, router]);
-
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [pathname]);
 
   if (!mounted || isLoading || !user) return null;
   if (user.role !== 'ADMIN') return null;

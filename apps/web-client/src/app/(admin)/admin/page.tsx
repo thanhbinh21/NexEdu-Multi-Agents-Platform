@@ -12,6 +12,7 @@ import {
   getAdminPayoutsAction,
 } from '@/app/actions/admin';
 import { getAdminSupportTicketsAction } from '@/app/actions/support';
+import type { AdminCourseStatsDto, AdminFailedEventStatsDto, AdminUserStatsDto } from '@/app/actions/admin/types';
 
 interface StatCard {
   label: string;
@@ -23,9 +24,9 @@ interface StatCard {
 }
 
 export default function AdminDashboardPage() {
-  const [userStats, setUserStats] = useState<any>(null);
-  const [courseStats, setCourseStats] = useState<any>(null);
-  const [dlqStats, setDlqStats] = useState<any>(null);
+  const [userStats, setUserStats] = useState<AdminUserStatsDto | null>(null);
+  const [courseStats, setCourseStats] = useState<AdminCourseStatsDto | null>(null);
+  const [dlqStats, setDlqStats] = useState<AdminFailedEventStatsDto | null>(null);
   const [supportStats, setSupportStats] = useState<{ open: number; inProgress: number }>({ open: 0, inProgress: 0 });
   const [payoutStats, setPayoutStats] = useState<{ pending: number }>({ pending: 0 });
   const [loading, setLoading] = useState(true);

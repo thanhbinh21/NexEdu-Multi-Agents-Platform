@@ -38,11 +38,18 @@ export class MediaController {
   @Get('api/media/file/*storageKey')
   @UseGuards(LocalUploadRoutesGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
-    const storageKey = decodeURIComponent(req.params.storageKey);
-    const localStorage = new LocalStorageProvider();
-    const filePath = localStorage.getAbsolutePath(storageKey);
-
     try {
+      const storageKey = decodeURIComponent(req.params.storageKey);
+      const asset = await this.prisma.mediaAsset.findUnique({
+        where: { storageKey },
+        select: { status: true },
+      });
+      if (!asset || asset.status !== 'UPLOADED') {
+        throw new Error('Local media asset is not available');
+      }
+
+      const localStorage = new LocalStorageProvider();
+      const filePath = localStorage.getAbsolutePath(storageKey);
       await import('node:fs/promises').then((fs) => fs.access(filePath));
       return res.sendFile(filePath);
     } catch {

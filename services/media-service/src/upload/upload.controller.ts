@@ -41,6 +41,8 @@ const ALLOWED_MIME_TYPES: Record<string, string[]> = {
   DOCUMENT: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
 };
 
+const MAX_LOCAL_UPLOAD_BYTES = 100 * 1024 * 1024;
+
 const uploadInterceptor = FileInterceptor('file', {
   limits: { fileSize: 100 * 1024 * 1024 },
   storage: multer.diskStorage({
@@ -345,10 +347,37 @@ export class UploadController {
     @UploadedFile() file?: Express.Multer.File,
   ): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const storageKey = decodeURIComponent(req.params.storageKey);
-    const localStorage = new LocalStorageProvider();
 
     try {
+      const storageKey = decodeURIComponent(req.params.storageKey);
+      const localStorage = new LocalStorageProvider();
+      const asset = await this.prisma.mediaAsset.findUnique({
+        where: { storageKey },
+        select: { status: true, presignedExp: true, presignedUrl: true },
+      });
+      if (
+        !asset
+        || asset.status !== 'PENDING'
+        || !asset.presignedUrl?.includes('/api/upload/local/')
+      ) {
+        if (file?.path) await fs.unlink(file.path).catch(() => undefined);
+        const notFound: ApiResponse<null> = {
+          success: false, code: 404,
+          message: 'Upload target not found',
+          data: null, trace_id: traceId,
+        };
+        return res.status(404).json(notFound);
+      }
+      if (!asset.presignedExp || asset.presignedExp < new Date()) {
+        if (file?.path) await fs.unlink(file.path).catch(() => undefined);
+        const expired: ApiResponse<null> = {
+          success: false, code: 410,
+          message: 'Upload URL has expired',
+          data: null, trace_id: traceId,
+        };
+        return res.status(410).json(expired);
+      }
+
       let fileSize = 0;
       const targetPath = localStorage.getAbsolutePath(storageKey);
       const targetDir = path.dirname(targetPath);
@@ -364,24 +393,57 @@ export class UploadController {
           };
           return res.status(400).json(bad);
         }
+        if (file.size > MAX_LOCAL_UPLOAD_BYTES) {
+          await fs.unlink(file.path).catch(() => undefined);
+          const tooLarge: ApiResponse<null> = {
+            success: false, code: 413,
+            message: 'File exceeds the 100MB upload limit',
+            data: null, trace_id: traceId,
+          };
+          return res.status(413).json(tooLarge);
+        }
         await fs.rename(file.path, targetPath);
         fileSize = file.size;
       } else {
-        const chunks: Buffer[] = [];
-        for await (const chunk of req) {
-          chunks.push(chunk as Buffer);
-        }
-        const fileBuffer = Buffer.concat(chunks);
-        if (fileBuffer.length === 0) {
-          const bad: ApiResponse<null> = {
-            success: false, code: 400,
-            message: 'Empty file body provided',
+        const declaredLength = Number(req.headers['content-length']);
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_LOCAL_UPLOAD_BYTES) {
+          const tooLarge: ApiResponse<null> = {
+            success: false, code: 413,
+            message: 'File exceeds the 100MB upload limit',
             data: null, trace_id: traceId,
           };
-          return res.status(400).json(bad);
+          return res.status(413).json(tooLarge);
         }
-        await fs.writeFile(targetPath, fileBuffer);
-        fileSize = fileBuffer.length;
+
+        const targetFile = await fs.open(targetPath, 'w');
+        let keepTarget = false;
+        try {
+          for await (const chunk of req) {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+            fileSize += buffer.length;
+            if (fileSize > MAX_LOCAL_UPLOAD_BYTES) {
+              const tooLarge: ApiResponse<null> = {
+                success: false, code: 413,
+                message: 'File exceeds the 100MB upload limit',
+                data: null, trace_id: traceId,
+              };
+              return res.status(413).json(tooLarge);
+            }
+            await targetFile.write(buffer);
+          }
+          if (fileSize === 0) {
+            const bad: ApiResponse<null> = {
+              success: false, code: 400,
+              message: 'Empty file body provided',
+              data: null, trace_id: traceId,
+            };
+            return res.status(400).json(bad);
+          }
+          keepTarget = true;
+        } finally {
+          await targetFile.close();
+          if (!keepTarget) await fs.unlink(targetPath).catch(() => undefined);
+        }
       }
 
       await this.prisma.mediaAsset.updateMany({
@@ -397,6 +459,7 @@ export class UploadController {
       };
       return res.status(200).json(response);
     } catch (err) {
+      if (file?.path) await fs.unlink(file.path).catch(() => undefined);
       const { logger } = await import('@lms/logger');
       logger.error({ err }, 'local upload error');
       const serverError: ApiResponse<null> = {

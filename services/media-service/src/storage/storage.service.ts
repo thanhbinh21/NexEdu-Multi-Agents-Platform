@@ -24,9 +24,7 @@ export class StorageService {
   }
 
   shouldEnableLocalRoutes(): boolean {
-    const configuredProvider = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
-    const hasCloudinaryUrl = Boolean((process.env.CLOUDINARY_URL || '').trim());
-    return configuredProvider === 'local' || configuredProvider === 'cloudinary' || hasCloudinaryUrl;
+    return this.activeStorage === 'local';
   }
 
   forceLocalFallback(err: unknown): StorageProvider {

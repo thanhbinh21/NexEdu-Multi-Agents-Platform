@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { scheduleTask } from '@/lib/schedule-task';
 import {
   Card,
   CardContent,
@@ -98,8 +99,10 @@ export function NotificationsPanel() {
   }, [filter]);
 
   useEffect(() => {
-    setItems(null);
-    load();
+    return scheduleTask(() => {
+      setItems(null);
+      void load();
+    });
   }, [load]);
 
   const handleMarkOne = async (id: string) => {
