@@ -98,24 +98,6 @@ services:
       course-service:
         condition: service_healthy
 
-  # course-service Kafka: course.catalog.* → Redis read model
-  course-read-model-worker:
-    <<: *service-defaults
-    build:
-      context: .
-      dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/course-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
-    environment:
-      <<: *service-environment
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-    command: ["sh", "-c", "pnpm --filter @lms/course-service start:read-model-consumer"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-      course-service:
-        condition: service_healthy
-
   # Optional STT transcript worker (enable via env + profile/transcript flags)
   course-transcript-worker:
     <<: *service-defaults
@@ -206,7 +188,6 @@ services:
     environment:
       <<: *service-environment
       COURSE_SERVICE_URL: http://course-service:3002
-      AI_SERVICE_URL: http://ai-service:3008
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
@@ -230,27 +211,6 @@ services:
       AUTH_SERVICE_URL: http://auth-service:3101
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3007/readyz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  ai-service:
-    <<: *service-defaults
-    build:
-      context: .
-      dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/ai-service" }
-    env_file: ${AI_ENV_FILE:-./services/ai-service/.env}
-    environment:
-      <<: *service-environment
-      COURSE_SERVICE_URL: http://course-service:3002
-      LEARNING_SERVICE_URL: http://learning-service:3006
-      AUTH_SERVICE_URL: http://auth-service:3101
-      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-      OPENROUTER_APP_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3008/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3

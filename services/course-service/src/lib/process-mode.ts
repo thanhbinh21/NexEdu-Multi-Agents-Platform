@@ -4,11 +4,10 @@
  * - HTTP (`main.ts`): API only unless embedded workers enabled.
  * - Separate processes:
  *   - enrollment consumer (`workers/enrollment.worker.ts`)
- *   - read-model consumer (`workers/read-model.worker.ts`)
  *   - transcript worker (`workers/transcript.worker.ts`)
  *
  * COURSE_EMBEDDED_WORKERS:
- *   - "true"  → HTTP process also runs kafka + read-model (+ transcript if flags allow)
+ *   - "true"  → HTTP process also runs kafka enrollment (+ transcript if flags allow)
  *   - "false" → HTTP process never starts those workers
  *   - unset   → embed in non-production (local DX), separate in production
  */

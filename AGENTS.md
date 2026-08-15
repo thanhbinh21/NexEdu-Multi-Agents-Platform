@@ -26,17 +26,41 @@ Repository-local skills can be invoked explicitly with either:
 
 When a task explicitly invokes a repository-local skill, read that `SKILL.md` before planning or modifying files, then state which skill is being applied. If the requested skill path does not exist, inspect `.agents/skills` for the closest matching skill and report the mismatch.
 
-Use the most specific skill when the task clearly matches one of these areas:
+### Auto-Triggered Skills (read automatically based on context)
 
-- Frontend or Next.js work -> `frontend-nextjs-workflow`
-- Backend service work -> `backend-service-workflow`
-- Prisma or database work -> `database-prisma-workflow`
-- Kong, internal API, Kafka, outbox, DLQ, cache, or cross-service flow -> `service-integration-workflow`
-- Security audit, authorization, IDOR, payment trust boundary, or secret handling -> `security-hardening-audit`
-- Tests, validation, CI quality gate, smoke test, or load test -> `testing-quality-gate`
-- Documentation, report, README, runbook, ADR, RCA, or explanation output -> `documentation-output-workflow`
-- Express/Fastify to NestJS migration -> `express-to-nestjs-migration`
-- Mixed or unclear task -> `general-task-workflow`
+These skills activate **without explicit invocation** when the task matches:
+
+| Context / Trigger | Skill to Auto-Apply |
+|---|---|
+| Frontend or Next.js work | `frontend-ui-engineering` → `frontend-nextjs-workflow` |
+| Backend service work | `backend-service-workflow` |
+| Prisma or database work | `database-prisma-workflow` |
+| Kong, internal API, Kafka, outbox, DLQ, cache, cross-service | `service-integration-workflow` |
+| Security audit, authorization, IDOR, payment, secret handling | `security-and-hardening` → `security-hardening-audit` |
+| Tests, validation, CI quality gate, smoke test, load test | `test-driven-development` → `testing-quality-gate` |
+| Documentation, README, ADR, runbook, RCA, report | `documentation-and-adrs` → `documentation-output-workflow` |
+| Designing an API, module boundary, or public interface | `api-and-interface-design` |
+| New feature or project (requirements unclear or new) | `spec-driven-development` |
+| Any multi-file implementation task | `incremental-implementation` |
+| Planning phase, breaking down tasks | `planning-and-task-breakdown` |
+| Tests fail, build breaks, unexpected errors | `debugging-and-error-recovery` |
+| Code review before merging | `code-review-and-quality` |
+| Performance complaints or Core Web Vitals issues | `performance-optimization` |
+| Git workflow, committing, branching, releases | `git-workflow-and-versioning` |
+| Deploying to production, launch checklist | `shipping-and-launch` |
+| Express/Fastify to NestJS migration | `express-to-nestjs-migration` |
+| Mixed or unclear task | `general-task-workflow` |
+
+### Default Skill Stack for Any Non-Trivial Task
+
+For any task touching more than 1-2 files, **always apply in this order**:
+
+1. **`spec-driven-development`** — Clarify requirements before coding (if spec unclear)
+2. **`planning-and-task-breakdown`** — Break into verifiable tasks (save to `tasks/`)
+3. **Domain skill** — Apply the most specific domain skill from the table above
+4. **`incremental-implementation`** — Build in thin slices, test each slice
+5. **`test-driven-development`** — Write failing tests first, then implement
+6. **`code-review-and-quality`** — Review before considering done
 
 If multiple skills match, prefer the most specific skill and state which skill is being applied.
 

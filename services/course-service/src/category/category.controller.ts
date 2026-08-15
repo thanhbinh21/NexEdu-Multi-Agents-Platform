@@ -7,7 +7,6 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { writeAuditLog } from '../lib/audit.js';
-import { publishCourseCatalogEvent } from '../lib/course-catalog-events.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
 const createCategorySchema = z.object({
@@ -230,15 +229,6 @@ export class CategoryController {
       });
 
       await invalidateCategoryRelatedCaches();
-      if (category.name !== existing.name || category.slug !== existing.slug) {
-        const affectedCourses = await this.prisma.course.findMany({
-          where: { categoryId: id, status: 'PUBLISHED' },
-          select: { id: true },
-        });
-        await Promise.all(
-          affectedCourses.map((course) => publishCourseCatalogEvent(course.id, 'updated', traceId)),
-        );
-      }
 
       const response: ApiResponse<typeof category> = {
         success: true,
