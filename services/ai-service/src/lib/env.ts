@@ -41,35 +41,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   DIRECT_URL: z.string().url(),
 
-  // Redis
-  REDIS_URL: z.string().optional(),
-  CACHE_REDIS_URL: z.string().optional(),
-
-  // LLM Providers
-  AI_PROVIDER_ORDER: z.string().optional(),
-
-  DEEPSEEK_API_KEY: z.string().optional(),
-  DEEPSEEK_MODEL: z.string().optional(),
-
-  GROQ_API_KEY: z.string().optional(),
-  GROQ_MODEL: z.string().optional(),
-
-  OPENROUTER_API_KEY: z.string().optional(),
-  OPENROUTER_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
-  OPENROUTER_MODEL: z.string().optional(),
-  OPENROUTER_APP_URL: z.string().optional(),
-  OPENROUTER_APP_NAME: z.string().optional(),
-
-  AI_STRICT_CONTEXT_GATE: z.string().default('false'),
-  AI_DEMO_FALLBACK_QUIZ: z.string().default('false'),
-
   // Internal auth
   INTERNAL_SERVICE_SECRET: z.string().min(1),
-
-  // Service URLs
-  COURSE_SERVICE_URL: z.string().url().default('http://localhost:3002'),
-  LEARNING_SERVICE_URL: z.string().url().default('http://localhost:3006'),
-  AUTH_SERVICE_URL: z.string().url().default('http://localhost:3101'),
 });
 
 export function validateAiServiceEnv(): void {

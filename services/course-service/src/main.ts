@@ -8,7 +8,6 @@ import { initCache, closeCache } from '@lms/cache';
 import prisma from './lib/prisma.js';
 import { disconnectProducer } from './lib/kafka-producer.js';
 import { startKafkaConsumers } from './lib/kafka-consumer.js';
-import { startReadModelConsumer } from './lib/read-model-consumer.js';
 import {
   isCourseEmbeddedWorkersEnabled,
   isTranscriptWorkerEnabled,
@@ -27,7 +26,6 @@ let transcriptWorker: ReturnType<typeof startTranscriptWorker> | null = null;
  * Optional background work inside the HTTP process (local DX / COURSE_EMBEDDED_WORKERS=true).
  * Production should set COURSE_EMBEDDED_WORKERS=false and run:
  *   - start:enrollment-consumer
- *   - start:read-model-consumer
  *   - start:transcript-worker (when STT enabled)
  */
 function startEmbeddedBackgroundServices(): void {
@@ -35,7 +33,6 @@ function startEmbeddedBackgroundServices(): void {
     logger.info(
       {
         enrollment: 'pnpm --filter @lms/course-service start:enrollment-consumer',
-        readModel: 'pnpm --filter @lms/course-service start:read-model-consumer',
         transcript: 'pnpm --filter @lms/course-service start:transcript-worker',
       },
       '[COURSE-SERVICE] HTTP-only mode — background workers run as separate processes',
@@ -44,7 +41,7 @@ function startEmbeddedBackgroundServices(): void {
   }
 
   logger.warn(
-    '[COURSE-SERVICE] COURSE_EMBEDDED_WORKERS enabled — kafka/read-model/transcript may run in HTTP process',
+    '[COURSE-SERVICE] COURSE_EMBEDDED_WORKERS enabled — kafka/transcript may run in HTTP process',
   );
 
   if (isTranscriptWorkerEnabled()) {
@@ -70,21 +67,6 @@ function startEmbeddedBackgroundServices(): void {
     });
   } else {
     logger.warn('KAFKA_BROKER chua set - bo qua enrollment consumer (enrollmentCount se khong cap nhat)');
-  }
-
-  if (process.env.KAFKA_BROKER && process.env.CACHE_REDIS_URL) {
-    setTimeout(() => {
-      startReadModelConsumer().catch((err) => {
-        logger.error({ err }, '[COURSE-SERVICE] Read model consumer start failed - se thu lai sau 10s');
-        setTimeout(() => {
-          startReadModelConsumer().catch((retryErr) =>
-            logger.error({ err: retryErr }, '[COURSE-SERVICE] Read model consumer retry failed'),
-          );
-        }, 10_000);
-      });
-    }, 2_000);
-  } else if (process.env.KAFKA_BROKER) {
-    logger.warn('[COURSE-SERVICE] CACHE_REDIS_URL chua set - bo qua course read model consumer');
   }
 }
 

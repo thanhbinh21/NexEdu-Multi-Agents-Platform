@@ -1,0 +1,188 @@
+# CLAUDE.md
+
+> Claude Code reads this file at every session start for project context, rules, and conventions.
+
+## Project
+
+**LMS Microservices Platform** — `lms-platform` (pnpm monorepo, Node v20)
+
+```
+apps/
+  web-client/          # Next.js App Router frontend
+services/
+  auth-service/
+  course-service/
+  learning-service/
+  community-service/
+  media-service/
+  notification-service/
+  payment-service/
+  ai-service/
+packages/
+  types/               # @lms/types — shared TypeScript types
+  logger/              # @lms/logger
+  kafka-client/        # @lms/kafka-client
+  nestjs-common/       # @lms/nestjs-common
+  db-prisma/           # @lms/db-prisma
+  cache/               # @lms/cache
+  env-validator/       # @lms/env-validator
+```
+
+## Before Modifying Files
+
+- Inspect the current source code first; treat it as the source of truth.
+- If `.claude` guidance conflicts with source code, follow source code and report the mismatch.
+- Make a short plan before changing files.
+- Keep changes minimal and scoped.
+- Preserve API contracts unless explicitly asked to change them.
+- Never read, print, modify, or commit real secrets. Use `.env.example`, config schemas, and documentation instead.
+
+## Validation
+
+Run these after any code change:
+
+```bash
+pnpm build          # Full monorepo build (via Turborepo)
+pnpm lint           # Lint all packages
+pnpm test           # Unit + integration tests
+pnpm prisma generate  # If Prisma schema changed
+```
+
+If validation cannot be run, explain why and provide manual steps.
+
+## Git Rules
+
+- **Do not commit automatically.**
+- Do not install packages unless explicitly asked.
+- Do not run database migrations unless explicitly asked.
+
+---
+
+## Architecture Rules
+
+- Client calls backend through **Kong Gateway**.
+- Kong verifies JWT and injects `x-user-id` and `x-user-role` into every request.
+- Services trust Gateway-injected headers for normal protected routes.
+- Internal APIs under `/internal/*` must require `x-internal-secret`.
+- Services must **not** access another service's database directly.
+- Prisma schema and migrations are owned by each service.
+- Kafka consumers must be **idempotent**.
+- Payment-critical events must use **transactional outbox**, retry, and DLQ.
+
+### ApiResponse\<T\> — mandatory for ALL API responses
+
+```typescript
+interface ApiResponse<T> {
+  success: boolean;
+  code: number;      // HTTP status code: 200, 400, 404, 500, …
+  message: string;   // Human-readable
+  data: T | null;
+  trace_id: string;
+}
+```
+
+---
+
+## Skill Policy
+
+Skills live in `.claude/skills/`. Claude Code discovers them automatically.
+
+### Slash Commands (quick access)
+
+| Command | What it does |
+|---------|--------------|
+| `/plan` | Break task into ordered vertical slices → `tasks/plan.md` + `tasks/todo.md` |
+| `/build` | Implement next unchecked task from `tasks/todo.md` (TDD cycle) |
+| `/test` | Write tests for current feature or reproduce a bug as a failing test |
+| `/review` | Five-axis code review (Critical / Required / Optional / Nit) |
+
+### Auto-Triggered Skills
+
+These activate **without explicit invocation** when the task matches:
+
+| Context / Trigger | Skill |
+|---|---|
+| Frontend or Next.js work | `frontend-ui-engineering` |
+| Backend NestJS service work | `incremental-implementation` |
+| Prisma or database work | `incremental-implementation` |
+| Kong, Kafka, outbox, DLQ, cross-service | `api-and-interface-design` |
+| Security audit, authorization, IDOR, secrets | `security-and-hardening` |
+| Tests, CI quality gate, smoke/load test | `test-driven-development` |
+| Documentation, README, ADR, runbook | `documentation-and-adrs` |
+| Designing a new API or module boundary | `api-and-interface-design` |
+| New feature or unclear requirements | `spec-driven-development` |
+| Any multi-file implementation | `incremental-implementation` |
+| Planning / breaking down tasks | `planning-and-task-breakdown` |
+| Tests fail, build breaks, unexpected errors | `debugging-and-error-recovery` |
+| Code review before merging | `code-review-and-quality` |
+| Performance / Core Web Vitals issues | `performance-optimization` |
+| Git workflow, branching, releases | `git-workflow-and-versioning` |
+| Deploying to production, launch checklist | `shipping-and-launch` |
+
+### Default Stack for Any Non-Trivial Task (> 1–2 files)
+
+Apply in this order:
+
+1. **`spec-driven-development`** — clarify requirements (if spec unclear)
+2. **`planning-and-task-breakdown`** — break into verifiable slices → save to `tasks/`
+3. **Domain skill** — most specific skill from the table above
+4. **`incremental-implementation`** — build thin slices, test each
+5. **`test-driven-development`** — failing test first, then implementation
+6. **`code-review-and-quality`** — review before considering done
+
+### All Available Skills
+
+```
+api-and-interface-design      browser-testing-with-devtools
+ci-cd-and-automation          code-review-and-quality
+code-simplification           context-engineering
+debugging-and-error-recovery  deprecation-and-migration
+documentation-and-adrs        doubt-driven-development
+frontend-ui-engineering       git-workflow-and-versioning
+idea-refine                   incremental-implementation
+interview-me                  observability-and-instrumentation
+performance-optimization      planning-and-task-breakdown
+security-and-hardening        shipping-and-launch
+source-driven-development     spec-driven-development
+test-driven-development       using-agent-skills
+```
+
+Reference checklists: `.claude/references/`
+
+---
+
+## Conventions
+
+### TypeScript
+
+- Strict mode enabled. No `any` unless explicitly justified with a comment.
+- Prefer `zod` for runtime validation at service boundaries.
+- Export types from `@lms/types` for cross-service contracts.
+
+### NestJS Services
+
+- One module per domain feature.
+- Controllers only handle HTTP; logic lives in services.
+- Use `@lms/nestjs-common` interceptors for consistent `ApiResponse<T>` wrapping.
+
+### Next.js Frontend (`web-client`)
+
+- App Router. Server Components by default — add `'use client'` only when needed.
+- Use Next.js `Image` for all images.
+- Every page needs a `loading.tsx` and `error.tsx`.
+
+### Prisma
+
+- Each service owns its own schema and migrations.
+- Run `pnpm prisma generate` after schema changes.
+- Never run `prisma migrate deploy` in dev without explicit instruction.
+
+### ADRs
+
+Store architectural decisions in `docs/decisions/ADR-NNN-title.md`.
+Template: see `.claude/skills/documentation-and-adrs/SKILL.md`.
+
+### Task Files
+
+`/plan` saves to `tasks/plan.md` and `tasks/todo.md`.
+`/build` reads from `tasks/todo.md` and checks off items as they are implemented.

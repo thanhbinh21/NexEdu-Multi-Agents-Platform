@@ -6,9 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseCurriculum } from '../lib/course-client.js';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
-
-const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3008').replace(/\/$/, '');
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
+import { AssessmentService } from '../assessment/assessment.service.js';
 
 function createCertificateNumber(): string {
   const today = new Date();
@@ -21,7 +19,10 @@ function createCertificateNumber(): string {
 
 @Controller()
 export class LearningController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly assessmentService: AssessmentService,
+  ) {}
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -32,32 +33,15 @@ export class LearningController {
     serviceAvailable: boolean;
   }> {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-
-      const res = await fetch(
-        `${AI_SERVICE_URL}/internal/quiz/check?userId=${userId}&courseId=${courseId}`,
-        {
-          headers: {
-            'x-internal-call': 'learning-service',
-            'x-internal-secret': INTERNAL_SERVICE_SECRET,
-          },
-          signal: controller.signal,
-        },
-      );
-
-      clearTimeout(timer);
-
-      if (!res.ok) {
-        logger.warn({ userId, courseId, status: res.status }, 'checkFinalQuizPassed: ai-service returned error');
-        return { passed: false, bestScore: 0, attemptCount: 0, serviceAvailable: false };
-      }
-
-      const json = (await res.json()) as { data?: { passed: boolean; bestScore: number; attemptCount: number } };
-      const data = json.data ?? { passed: false, bestScore: 0, attemptCount: 0 };
-      return { ...data, serviceAvailable: true };
+      const result = await this.assessmentService.evaluateCourseFinalQuiz(userId, courseId);
+      return {
+        passed: result.passed,
+        bestScore: result.bestScore,
+        attemptCount: result.attemptCount,
+        serviceAvailable: true,
+      };
     } catch (err) {
-      logger.warn({ err, userId, courseId }, 'checkFinalQuizPassed: ai-service unavailable');
+      logger.warn({ err, userId, courseId }, 'checkFinalQuizPassed: local assessment check failed');
       return { passed: false, bestScore: 0, attemptCount: 0, serviceAvailable: false };
     }
   }
@@ -100,7 +84,7 @@ export class LearningController {
         issued: false,
         certificates: [],
         completion,
-        reason: 'AI_SERVICE_UNAVAILABLE',
+        reason: 'ASSESSMENT_SERVICE_UNAVAILABLE',
         message: 'Hệ thống kiểm tra tạm thời không khả dụng. Vui lòng thử lại sau.',
         quizResult,
       };

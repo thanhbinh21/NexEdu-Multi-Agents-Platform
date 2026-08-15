@@ -663,7 +663,7 @@ services:
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: ai-service
-    url: http://host.docker.internal:3008
+    url: http://host.docker.internal:3006
     connect_timeout: 2000
     read_timeout: 5000
     write_timeout: 5000
@@ -672,7 +672,7 @@ services:
       - name: ai-protected-route
         paths:
           - /ai
-        strip_path: true
+        strip_path: false
         methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         headers:
           authorization:
@@ -710,7 +710,7 @@ services:
       - name: ai-cookie-protected-route
         paths:
           - /ai
-        strip_path: true
+        strip_path: false
         methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         headers:
           cookie:
@@ -748,7 +748,7 @@ services:
       - name: ai-public-route
         paths:
           - /ai
-        strip_path: true
+        strip_path: false
         methods: [GET, OPTIONS]
         plugins:
           - name: request-transformer
