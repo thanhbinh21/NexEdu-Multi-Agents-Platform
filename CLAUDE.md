@@ -74,9 +74,9 @@ If validation cannot be run, explain why and provide manual steps.
 ```typescript
 interface ApiResponse<T> {
   success: boolean;
-  code: string;      // Machine-readable: "OK", "VALIDATION_ERROR", …
+  code: number;      // HTTP status code: 200, 400, 404, 500, …
   message: string;   // Human-readable
-  data: T;
+  data: T | null;
   trace_id: string;
 }
 ```

@@ -130,3 +130,31 @@ model OutboxEvent {
   @@index([topic])
   @@map("outbox_events")
 }
+
+// ─── Assessment & Quiz Sessions (Merged from AI-Service) ─────────────────────────
+model AssessmentSession {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  courseId        String    @map("course_id")
+  lessonId        String?   @map("lesson_id") // null = final course quiz
+  quizType        String    @default("LESSON") @map("quiz_type") // LESSON | FINAL_COURSE
+  status          String    @default("PENDING") @map("status")   // PENDING | SUBMITTED | EXPIRED
+
+  questions       Json      @map("questions_client") // Cau hoi KHONG kem dap an
+  correctData     Json      @map("correct_data")     // Dap an (server-only)
+  contextSnapshot Json?     @map("context_snapshot")
+  qualityReport   Json?     @map("quality_report")
+
+  score           Int?
+  totalQ          Int       @map("total_questions")
+  correctQ        Int?      @map("correct_answers")
+
+  submittedAt     DateTime? @map("submitted_at")
+  expiresAt       DateTime  @map("expires_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([lessonId])
+  @@index([userId, courseId, quizType, status])
+  @@map("assessment_sessions")
+}

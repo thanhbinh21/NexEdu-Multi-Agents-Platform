@@ -4,7 +4,7 @@ import type { ApiResponse } from '@lms/types';
 
 @Controller()
 export class HealthController {
-  @Get(['health', 'livez', 'readyz'])
+  @Get(['health', 'livez', 'readyz', 'ai/health', 'ai/livez', 'ai/readyz'])
   health(@Req() req: Request): ApiResponse<{ service: string }> {
     return {
       success: true,

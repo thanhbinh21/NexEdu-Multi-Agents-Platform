@@ -10,8 +10,6 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
-import { queryCourseReadStore } from '../lib/read-store.js';
-import { publishCourseCatalogEvent } from '../lib/course-catalog-events.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
 // Schema tao khoa hoc
@@ -380,24 +378,12 @@ export class CourseController {
         ),
       ]);
 
-      const readStoreResult = await queryCourseReadStore({
-        keyword,
-        categorySlug,
-        sortBy,
-        minPrice: effectiveMinPrice,
-        maxPrice: effectiveMaxPrice,
-        minRating: effectiveMinRating,
-        level: effectiveLevel,
-        page,
-        limit,
-      });
-
       const listCacheKey = buildCacheKey('cache:courses:list', {
         keyword, categorySlug, sortBy, minPrice: effectiveMinPrice, maxPrice: effectiveMaxPrice,
         minRating: effectiveMinRating, level: effectiveLevel, page, limit,
       });
 
-      const listResult = readStoreResult ?? await cacheGet(
+      const listResult = await cacheGet(
         listCacheKey,
         async () => {
           const [c, t] = await withRetry(() =>
@@ -772,7 +758,6 @@ export class CourseController {
       };
 
       await invalidateCourseDiscoveryCaches();
-      await publishCourseCatalogEvent(courseId, 'review_changed', traceId);
 
       return res.status(200).json(response);
     } catch (err) {
@@ -1497,12 +1482,6 @@ export class CourseController {
         includeCategories: statusChanged || categoryChanged,
       });
 
-      if (updated.status === 'PUBLISHED') {
-        await publishCourseCatalogEvent(updated.id, course.status === 'PUBLISHED' ? 'updated' : 'published', traceId);
-      } else if (course.status === 'PUBLISHED') {
-        await publishCourseCatalogEvent(updated.id, 'archived', traceId);
-      }
-
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Course updated successfully',
         data: serializeCourse(updated), trace_id: traceId,
@@ -1596,7 +1575,6 @@ export class CourseController {
         includePriceRange: true,
         includeCategories: true,
       });
-      await publishCourseCatalogEvent(publishedCourse.id, 'published', traceId);
 
       const response: ApiResponse<unknown> = {
         success: true,
@@ -1655,7 +1633,6 @@ export class CourseController {
       await this.prisma.course.delete({ where: { id: req.params.id } });
 
       await invalidateCourseDiscoveryCaches();
-      await publishCourseCatalogEvent(req.params.id, 'deleted', traceId);
 
       const response: ApiResponse<null> = {
         success: true, code: 200, message: 'Course deleted successfully', data: null, trace_id: traceId,

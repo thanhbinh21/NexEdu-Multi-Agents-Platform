@@ -1,10 +1,14 @@
-# Ideas and thesis material
+# Định hướng đề tài NexEdu
 
-Files in this directory are proposals, thesis notes or registration material. They are not an implementation backlog and do not prove that a feature or architecture has been approved.
+Thư mục này chỉ giữ tài liệu làm rõ đề tài khóa luận: vấn đề cần giải quyết, giải pháp chức năng, phương pháp Multi-Agent và kết quả kỳ vọng. Không bao gồm kế hoạch triển khai hoặc thiết kế mã nguồn.
 
-- `implementation_plan.md`, `reliable_assessment_and_incident_mas_thesis.md`: future design proposals.
-- `nexedu_architect_briefing.md`, `nexedu_thesis_critical_review.md`: analysis/reference material.
-- `phieu_dang_ky_de_tai_khoa_luan.*`: thesis registration source/document.
+## Đề tài được chọn
 
-Current runtime truth lives in source code and `plan/audit/07-final-state.md`. In particular, multi-agent/agent concepts in this directory were outside the completed cleanup plan and were not implemented by it.
+> **Thiết kế và đánh giá hệ Multi-Agent tự trị cho bảo đảm chất lượng assessment và phục hồi các kết quả học tập bị ảnh hưởng trên LMS microservices.**
+
+Đề tài bắt đầu từ một vấn đề thực tế: assessment có thể sai về nội dung hoặc gặp lỗi trong quá trình vận hành, từ đó làm sai điểm, tiến độ hoặc chứng chỉ của người học. Hệ Multi-Agent được sử dụng để tự phát hiện, điều tra, xử lý và kiểm tra lại toàn bộ hậu quả mà không cần con người tham gia vào từng ca.
+
+## Tài liệu chính
+
+- [reliable_assessment_and_incident_mas_thesis.md](./reliable_assessment_and_incident_mas_thesis.md): trình bày đầy đủ vấn đề, flow chức năng, vai trò của Agents, giá trị mới và kết quả dự kiến.
 

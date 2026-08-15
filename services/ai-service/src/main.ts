@@ -7,7 +7,6 @@ import { HttpExceptionFilter } from '@lms/nestjs-common';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { logger } from './lib/logger';
 import { validateAiServiceEnv } from './lib/env';
-import { initRedis, closeRedis } from './lib/cache';
 
 async function bootstrap() {
   validateAiServiceEnv();
@@ -40,8 +39,6 @@ async function bootstrap() {
   const express = require('express');
   app.use(express.json({ limit: '1mb' }));
 
-  await initRedis();
-
   const port = process.env.PORT || 3008;
   await app.listen(port);
 
@@ -52,7 +49,6 @@ async function bootstrap() {
   const shutdown = async (signal: string) => {
     logger.info(`${signal} — dang tat ai-service`);
     await app.close();
-    await closeRedis();
     logger.info('AI service closed');
     process.exit(0);
   };
