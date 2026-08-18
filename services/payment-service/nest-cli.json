@@ -4,8 +4,6 @@
   "sourceRoot": "src",
   "entryFile": "main",
   "compilerOptions": {
-    "deleteOutDir": true,
-    "assets": ["generated/**/*"],
-    "watchAssets": true
+    "deleteOutDir": false
   }
 }

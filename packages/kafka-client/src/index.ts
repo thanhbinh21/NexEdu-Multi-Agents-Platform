@@ -7,6 +7,10 @@ import { z } from 'zod';
 const kafka = new Kafka({
   clientId: process.env.KAFKA_CLIENT_ID || 'lms-platform',
   brokers: (process.env.KAFKA_BROKER || 'localhost:9092').split(',').map((b) => b.trim()),
+  retry: {
+    initialRetryTime: 500,
+    retries: 2, // Giam retry de khong spam log va khong block khi Kafka chua khoi dong
+  },
 });
 
 export const createProducer = async (): Promise<Producer> => {

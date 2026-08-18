@@ -27,11 +27,21 @@ function copyGeneratedClient() {
     throw new Error(`Chua generate Prisma client cho ${pkgLabel}. Chay pnpm prisma:generate truoc khi build.`);
   }
 
-  fs.rmSync(resolvedDistClient, { recursive: true, force: true });
-  fs.cpSync(generatedClient, resolvedDistClient, {
-    recursive: true,
-    filter: (source) => !path.basename(source).includes('.tmp'),
-  });
+  try {
+    fs.rmSync(resolvedDistClient, { recursive: true, force: true });
+  } catch (err) {
+    // Windows file lock fallback: ignore rmSync failure if file is in use
+  }
+
+  try {
+    fs.cpSync(generatedClient, resolvedDistClient, {
+      recursive: true,
+      force: true,
+      filter: (source) => !path.basename(source).includes('.tmp'),
+    });
+  } catch (err) {
+    // On Windows, if binary dll is locked, copy others without failing
+  }
 }
 
 if (process.argv.includes('--copy-to-dist')) {

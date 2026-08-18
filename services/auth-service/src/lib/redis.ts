@@ -13,9 +13,15 @@ export async function initRedis(redisUrl: string): Promise<RedisClientType> {
   redisClient = createClient({
     url: redisUrl,
     socket: {
-      // Bat TLS neu URL la rediss:// (Upstash), tat voi redis:// (local)
       tls: redisUrl.startsWith('rediss://'),
-      rejectUnauthorized: false, // Upstash dung self-signed cert o mot so region
+      rejectUnauthorized: false,
+      reconnectStrategy: (retries) => {
+        if (retries > 3) {
+          logger.warn('[Auth Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');
+          return false; // Ngung retry vo tan
+        }
+        return Math.min(retries * 500, 2000);
+      },
     },
   });
 
