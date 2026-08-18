@@ -11,9 +11,12 @@ export interface ControllerRouteEntry {
 
 export interface Inventory {
   schemaVersion: string;
-  workspaces: Array<{ name: string; path: string; type: string; hasTests: boolean }>;
+  workspaces: Array<{ name: string; path: string; type: string; hasTests: boolean; scripts: string[] }>;
   prismaModels: Record<string, string[]>;
+  prismaMigrations: Record<string, string[]>;
   controllersAndRoutes: Record<string, ControllerRouteEntry[]>;
+  kafkaTopics: string[];
+  envExampleKeys: Record<string, string[]>;
 }
 
 export function extractControllerRoutes(content: string, filename: string): ControllerRouteEntry[] {
@@ -47,7 +50,7 @@ export function extractControllerRoutes(content: string, filename: string): Cont
 }
 
 export function scanWorkspaces(baseDir = rootDir) {
-  const workspaces: Array<{ name: string; path: string; type: string; hasTests: boolean }> = [];
+  const workspaces: Array<{ name: string; path: string; type: string; hasTests: boolean; scripts: string[] }> = [];
   const categories = ['apps', 'services', 'packages'];
   for (const cat of categories) {
     const catDir = path.join(baseDir, cat);
@@ -64,6 +67,7 @@ export function scanWorkspaces(baseDir = rootDir) {
               path: `${cat}/${entry.name}`,
               type: cat,
               hasTests: !!pkg.scripts?.test,
+              scripts: Object.keys(pkg.scripts || {}).sort(),
             });
           } catch {
             // ignore malformed pkg json
@@ -90,6 +94,69 @@ export function scanPrismaModels(baseDir = rootDir) {
     }
   }
   return modelsMap;
+}
+
+export function scanPrismaMigrations(baseDir = rootDir) {
+  const migrationsMap: Record<string, string[]> = {};
+  const servicesDir = path.join(baseDir, 'services');
+  if (!fs.existsSync(servicesDir)) return migrationsMap;
+  const services = fs.readdirSync(servicesDir, { withFileTypes: true });
+  for (const s of services) {
+    if (!s.isDirectory()) continue;
+    const migrationsDir = path.join(servicesDir, s.name, 'prisma', 'migrations');
+    if (fs.existsSync(migrationsDir)) {
+      const entries = fs.readdirSync(migrationsDir, { withFileTypes: true });
+      migrationsMap[s.name] = entries
+        .filter(e => e.isDirectory() && fs.existsSync(path.join(migrationsDir, e.name, 'migration.sql')))
+        .map(e => e.name)
+        .sort();
+    } else {
+      migrationsMap[s.name] = [];
+    }
+  }
+  return migrationsMap;
+}
+
+export function scanKafkaTopics(baseDir = rootDir): string[] {
+  const kafkaClientPath = path.join(baseDir, 'packages/kafka-client/src/index.ts');
+  if (!fs.existsSync(kafkaClientPath)) return [];
+  const content = fs.readFileSync(kafkaClientPath, 'utf8');
+  const match = content.match(/export const TOPICS = \{([\s\S]*?)\} as const;/);
+  if (!match) return [];
+  const topicsBlock = match[1];
+  const topicValues = topicsBlock.match(/:\s*['"`](.*?)['"`]/g) || [];
+  return topicValues.map(v => v.replace(/^:\s*['"`]/, '').replace(/['"`]$/, '')).sort();
+}
+
+export function scanEnvExampleKeys(baseDir = rootDir): Record<string, string[]> {
+  const envMap: Record<string, string[]> = {};
+  const rootEnvPath = path.join(baseDir, '.env.example');
+  if (fs.existsSync(rootEnvPath)) {
+    const lines = fs.readFileSync(rootEnvPath, 'utf8').split('\n');
+    envMap['root'] = lines
+      .map(l => l.trim())
+      .filter(l => l && !l.startsWith('#') && l.includes('='))
+      .map(l => l.split('=')[0].trim())
+      .sort();
+  }
+
+  const servicesDir = path.join(baseDir, 'services');
+  if (fs.existsSync(servicesDir)) {
+    const services = fs.readdirSync(servicesDir, { withFileTypes: true });
+    for (const s of services) {
+      if (!s.isDirectory()) continue;
+      const sEnvPath = path.join(servicesDir, s.name, '.env.example');
+      if (fs.existsSync(sEnvPath)) {
+        const lines = fs.readFileSync(sEnvPath, 'utf8').split('\n');
+        envMap[s.name] = lines
+          .map(l => l.trim())
+          .filter(l => l && !l.startsWith('#') && l.includes('='))
+          .map(l => l.split('=')[0].trim())
+          .sort();
+      }
+    }
+  }
+  return envMap;
 }
 
 export function scanControllers(baseDir = rootDir) {
@@ -124,10 +191,13 @@ export function scanControllers(baseDir = rootDir) {
 
 export function generateInventory(baseDir = rootDir): Inventory {
   return {
-    schemaVersion: '1.0.0',
+    schemaVersion: '1.1.0',
     workspaces: scanWorkspaces(baseDir),
     prismaModels: scanPrismaModels(baseDir),
+    prismaMigrations: scanPrismaMigrations(baseDir),
     controllersAndRoutes: scanControllers(baseDir),
+    kafkaTopics: scanKafkaTopics(baseDir),
+    envExampleKeys: scanEnvExampleKeys(baseDir),
   };
 }
 

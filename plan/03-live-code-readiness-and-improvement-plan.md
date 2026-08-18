@@ -1,5 +1,7 @@
 # NexEdu Live-Code Readiness and Improvement Plan
 
+> **SUPERSEDED 2026-08-19:** current HEAD đã khác audit này; không dùng unchecked items làm current backlog. Dùng [canonical finding registry](../docs/discovery/04-finding-registry.md) và [master roadmap](../docs/discovery/06-master-roadmap.md).
+
 > Ngày audit: 2026-08-15  
 > Mục tiêu: đưa working tree sau Plan 01 và Plan 02 về một baseline build được, kiểm chứng được và phản ánh đúng kiến trúc trước khi phân tích rồi triển khai đề tài khóa luận.  
 > Nguồn sự thật: live code, test, route/config, Prisma schema/migration và fresh command output; tài liệu cũ chỉ là context.

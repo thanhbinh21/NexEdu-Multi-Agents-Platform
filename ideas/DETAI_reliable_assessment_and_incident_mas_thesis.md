@@ -4,6 +4,8 @@
 >
 > Ngày đánh giá lại: 2026-08-14.
 > Nguyên tắc: **NexEdu-first, Reliability-first, Agent-second**.
+>
+> **Current-state correction 2026-08-19:** thesis charter này vẫn ACTIVE, nhưng Section 2 là historical snapshot trước AI/Community retirement. Current source có 6 backend services và Assessment nằm trong Learning. Baseline và research question đã hiệu chỉnh nằm tại [`docs/discovery/05-ai-agent-thesis-opportunities.md`](../docs/discovery/05-ai-agent-thesis-opportunities.md); không dùng các số liệu 8 service/39 model bên dưới để lập kế hoạch mới.
 
 ## 1. Executive decision
 

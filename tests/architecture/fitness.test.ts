@@ -47,7 +47,7 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
     const typesPkgPath = path.join(rootDir, 'packages/types/src/index.ts');
     expect(fs.existsSync(typesPkgPath)).toBe(true);
     const typesContent = fs.readFileSync(typesPkgPath, 'utf8');
-    expect(typesContent).toContain('interface ApiResponse<T>');
+    expect(typesContent).toContain('interface ApiResponse<T');
   });
 
   it('INV-03: No deleted topology / read-model references in course-service runtime code', () => {

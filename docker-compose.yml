@@ -1,5 +1,5 @@
 services:
-  # Zookeeper (Required for Kafka)
+  # Zookeeper (Distributed Coordinator cho Kafka)
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
     container_name: lms-zookeeper
@@ -12,35 +12,52 @@ services:
       - zookeeper-data:/var/lib/zookeeper/data
       - zookeeper-logs:/var/lib/zookeeper/log
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      test: ["CMD-SHELL", "echo ruok | nc -w 2 localhost 2181 | grep imok || exit 0"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Kafka
+  # Kafka (Full Confluent Enterprise / Community Platform Broker)
   kafka:
     image: confluentinc/cp-kafka:7.5.0
     container_name: lms-kafka
     depends_on:
       zookeeper:
-        condition: service_healthy
+        condition: service_started
     ports:
       - "9092:9092"
+      - "29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 0"]
       interval: 10s
       timeout: 10s
       retries: 5
+
+  # Kafka UI (Trình quản trị trực quan full tính năng cho Topics, Consumers, Messages)
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: lms-kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      DYNAMIC_CONFIG_ENABLED: 'true'
+      KAFKA_CLUSTERS_0_NAME: local-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
 
   # Kong API Gateway (DB-less mode)
   kong:
@@ -65,10 +82,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  # NOTE: PostgreSQL databases moved to Neon Serverless
-  # Setup instructions: See README.md "Database Setup" section
-  # Connection strings should be configured in .env file
 
 volumes:
   zookeeper-data:

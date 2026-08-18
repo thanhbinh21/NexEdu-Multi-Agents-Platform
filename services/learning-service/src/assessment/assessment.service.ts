@@ -22,6 +22,12 @@ export class AssessmentService {
   constructor(private readonly prisma: PrismaService) {}
 
   async submitQuiz(body: SubmitQuizDto, userId: string, traceId: string) {
+    if (!body?.sessionId || !Array.isArray(body?.answers)) {
+      throw new HttpException(
+        createErrorResponse('Missing or invalid sessionId or answers', 400, traceId),
+        HttpStatus.BAD_REQUEST,
+      );
+    }
     const { sessionId, answers } = body;
 
     const result = await this.prisma.$transaction(async (tx) => {
