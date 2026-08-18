@@ -1,5 +1,7 @@
 # Bản đồ tham chiếu các giai đoạn khóa luận NexEdu
 
+> **REFERENCE, không phải execution plan (2026-08-19):** dependency roadmap canonical và phase gates hiện nằm tại [`docs/discovery/06-master-roadmap.md`](../docs/discovery/06-master-roadmap.md).
+
 > Vai trò: roadmap tham chiếu cấp cao cho toàn bộ quá trình phân tích và thực hiện khóa luận.
 > Định hướng đề tài: [DETAI_reliable_assessment_and_incident_mas_thesis.md](./DETAI_reliable_assessment_and_incident_mas_thesis.md).
 > Nguyên tắc xuyên suốt: **NexEdu-first, Reliability-first, Agent-second**.  
