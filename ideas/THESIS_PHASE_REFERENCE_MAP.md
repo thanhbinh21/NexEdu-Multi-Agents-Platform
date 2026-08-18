@@ -1,11 +1,11 @@
-# NexEdu Thesis Phase Reference Map
+# Bản đồ tham chiếu các giai đoạn khóa luận NexEdu
 
-> Vai trò: master roadmap cấp cao cho toàn bộ quá trình phân tích và thực hiện khóa luận.  
-> Thesis direction: [DETAI_reliable_assessment_and_incident_mas_thesis.md](./DETAI_reliable_assessment_and_incident_mas_thesis.md).  
+> Vai trò: roadmap tham chiếu cấp cao cho toàn bộ quá trình phân tích và thực hiện khóa luận.
+> Định hướng đề tài: [DETAI_reliable_assessment_and_incident_mas_thesis.md](./DETAI_reliable_assessment_and_incident_mas_thesis.md).
 > Nguyên tắc xuyên suốt: **NexEdu-first, Reliability-first, Agent-second**.  
-> Tài liệu này mô tả `problem → analysis → decision → outcome`; không phải implementation plan, task list hay bằng chứng rằng một phase đã hoàn thành.
+> Tài liệu này mô tả `vấn đề → phân tích → quyết định → kết quả`; không phải implementation plan, task list hay bằng chứng rằng một giai đoạn đã hoàn thành.
 
-## 1. Thesis North Star
+## 1. Định hướng trung tâm của đề tài
 
 ### Điều đề tài cần đánh giá
 
@@ -25,13 +25,13 @@ Completion
 Certificate
 ```
 
-### Research problem
+### Vấn đề nghiên cứu
 
 Trong LMS microservices, local operation có thể thành công nhưng learning outcome toàn cục vẫn sai do event ordering, lost trigger, duplicate delivery, stale version, partial migration hoặc historical inconsistency. Deterministic rules có thể xác định vi phạm đã biết nhưng không phải lúc nào cũng giải thích tốt chuỗi nguyên nhân khi evidence phân tán, thiếu hoặc mâu thuẫn. LLM linh hoạt hơn trong hypothesis formation nhưng có rủi ro hallucination, unsupported claim và unsafe remediation.
 
 Bài toán không phải “xây nhiều agent”, mà là xác định **khi nào agent tạo incremental investigation value và bằng điều kiện an toàn nào**.
 
-### Expected contributions
+### Đóng góp kỳ vọng
 
 - Một reliability/domain model rõ cho learning outcome của NexEdu.
 - Invariant oracle và ground truth độc lập với LLM.
@@ -40,7 +40,7 @@ Bài toán không phải “xây nhiều agent”, mà là xác định **khi n�
 - Controlled comparison giữa static/manual workflow, deterministic workflow, single constrained agent và optional challenger topology.
 - Bằng chứng định lượng về accuracy, safety, unsupported claims, latency và cost; kết luận được chấp nhận ngay cả khi agent không thắng.
 
-### Không phải mục tiêu của thesis
+### Không phải mục tiêu của đề tài
 
 - Generic autonomous LMS operator hoặc hệ AIOps tổng quát.
 - Agent tự quyết business truth hoặc tự sửa dữ liệu bằng SQL.
@@ -49,52 +49,52 @@ Bài toán không phải “xây nhiều agent”, mà là xác định **khi n�
 - MCP, vector database, knowledge graph hay fine-tuning như core contribution.
 - Full CQRS, Event Sourcing, Saga hoặc framework hóa toàn bộ NexEdu.
 
-## 2. Overall Phase Map
+## 2. Sơ đồ các giai đoạn
 
 ```text
-Phase 1 — Problem Framing and Current-System Baseline
+Giai đoạn 1 — Làm rõ vấn đề và baseline hệ thống hiện tại
                           ↓
-Phase 2 — Architecture Readiness and Scope Isolation
+Giai đoạn 2 — Sẵn sàng kiến trúc và cô lập phạm vi
                           ↓
-Phase 3 — Deterministic Learning-State Domain Core
+Giai đoạn 3 — Lõi domain learning-state mang tính deterministic
                           ↓
-Phase 4 — Incident Taxonomy, Benchmark and Ground Truth
+Giai đoạn 4 — Phân loại incident, benchmark và ground truth
                           ↓
-Phase 5 — Deterministic Evidence and Recovery Substrate
+Giai đoạn 5 — Nền tảng evidence và recovery deterministic
                           ↓
-Phase 6 — Constrained Agent Investigation Design
+Giai đoạn 6 — Thiết kế agent điều tra có ràng buộc
                           ↓
-Phase 7 — Controlled Experiment and Evaluation
+Giai đoạn 7 — Thí nghiệm có kiểm soát và đánh giá
                           ↓
-Phase 8 — Synthesis, Thesis Argument and Handoff
+Giai đoạn 8 — Tổng hợp, lập luận khóa luận và bàn giao
 ```
 
-Dependency logic:
+Logic phụ thuộc:
 
-- Phase 1 xác định đúng hệ thống và research problem trước khi chọn target architecture.
-- Phase 2 loại hoặc cô lập accidental complexity để thesis không đo lỗi của một baseline đang thay đổi.
-- Phase 3 xác lập correctness độc lập với agent.
-- Phase 4 biến failure assumptions thành benchmark và ground truth có thể kiểm chứng.
-- Phase 5 cung cấp cùng evidence/recovery surface cho mọi baseline.
-- Phase 6 chỉ thêm reasoning topology sau khi tools và safety boundary ổn định.
-- Phase 7 so sánh các baseline trong điều kiện công bằng.
-- Phase 8 chuyển kết quả thành research claim có giới hạn, reproducibility package và product handoff.
+- Giai đoạn 1 xác định đúng hệ thống và vấn đề nghiên cứu trước khi chọn kiến trúc đích.
+- Giai đoạn 2 loại hoặc cô lập accidental complexity để đề tài không đo lỗi của một baseline đang thay đổi.
+- Giai đoạn 3 xác lập correctness độc lập với agent.
+- Giai đoạn 4 biến các giả định về failure thành benchmark và ground truth có thể kiểm chứng.
+- Giai đoạn 5 cung cấp cùng evidence/recovery surface cho mọi baseline.
+- Giai đoạn 6 chỉ thêm reasoning topology sau khi tools và safety boundary ổn định.
+- Giai đoạn 7 so sánh các baseline trong điều kiện công bằng.
+- Giai đoạn 8 chuyển kết quả thành research claim có giới hạn, reproducibility package và product handoff.
 
-Không phase nào được coi là hoàn tất chỉ vì có tài liệu. Exit criteria yêu cầu mức độ rõ ràng và evidence phù hợp với loại phase; trạng thái thực thi được theo dõi trong plan riêng của từng phase.
+Không giai đoạn nào được coi là hoàn tất chỉ vì có tài liệu. Điều kiện chuyển tiếp yêu cầu mức độ rõ ràng và evidence phù hợp; trạng thái thực thi được theo dõi trong plan riêng của từng giai đoạn.
 
-## 3. Detailed Phase Reference
+## 3. Tham chiếu chi tiết theo giai đoạn
 
-### Phase 1 — Problem Framing and Current-System Baseline
+### Giai đoạn 1 — Làm rõ vấn đề và baseline hệ thống hiện tại
 
-**Purpose**
+**Mục đích**
 
 Xác lập NexEdu hiện đang vận hành như thế nào, learning-state incident nào thực sự có business impact và câu hỏi nghiên cứu nào đủ hẹp để đánh giá.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Nếu baseline sai hoặc trộn current state với target state, các phase sau có thể tối ưu một kiến trúc không tồn tại, biến technical debt thành research novelty hoặc chọn scenario không thể tạo ground truth.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Ai là đối tượng hưởng lợi trực tiếp: operator/developer điều tra incident, người học bị sai outcome, hay cả hai với vai trò khác nhau?
 - Learning outcome hiện phân tán qua những bounded context, database, event và synchronous dependency nào?
@@ -103,18 +103,18 @@ Nếu baseline sai hoặc trộn current state với target state, các phase sa
 - Thesis đánh giá investigation quality, recovery selection hay cả hai; đâu là primary outcome?
 - Current documentation nào là historical snapshot, current truth hoặc target proposal?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt central research question và đơn vị phân tích của một incident case.
 - Chọn hero scenario chính và giới hạn secondary scenario families.
 - Tách product reliability work khỏi agent research contribution.
 - Xác định phạm vi current architecture được freeze làm baseline.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có một problem statement, research question, scope boundary, current-system map và hero scenario nhất quán với live NexEdu.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Current-state claims trace được tới code/config/test hoặc được đánh dấu unknown.
 - Hero scenario có business impact, causal boundary và expected end state rõ.
@@ -122,31 +122,31 @@ Có một problem statement, research question, scope boundary, current-system m
 - In-scope/out-of-scope đủ rõ để ngăn thesis mở rộng thành generic platform.
 - Các stakeholder chính hiểu cùng một định nghĩa về “incident”, “investigation” và “successful outcome”.
 
-**Dependencies**
+**Phụ thuộc**
 
-Không phụ thuộc phase thesis trước đó. Tạo nền tảng cho Phase 2 và quyết định phạm vi mọi phase sau.
+Không phụ thuộc giai đoạn trước. Tạo nền tảng cho Giai đoạn 2 và quyết định phạm vi các giai đoạn sau.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 1
-    ├── Plan: Current-system evidence audit
-    ├── Plan: Research-question refinement
-    ├── Plan: Hero-scenario validation
-    └── Plan: Thesis scope and terminology alignment
+Giai đoạn 1
+    ├── Plan: Rà soát evidence của hệ thống hiện tại
+    ├── Plan: Tinh chỉnh câu hỏi nghiên cứu
+    ├── Plan: Xác thực hero scenario
+    └── Plan: Thống nhất phạm vi và thuật ngữ đề tài
 ```
 
-### Phase 2 — Architecture Readiness and Scope Isolation
+### Giai đoạn 2 — Sẵn sàng kiến trúc và cô lập phạm vi
 
-**Purpose**
+**Mục đích**
 
 Đưa kiến trúc nền về trạng thái đủ ổn định để research artifacts không phụ thuộc vào service boundary, compatibility path hoặc failure mode sắp bị loại bỏ.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Nếu architecture còn dịch chuyển trong khi xây domain core hoặc benchmark, ground truth sẽ bị đổi giữa experiment batches; kết quả có thể phản ánh migration debt thay vì giá trị của investigation method.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Assessment thuộc Learning hay còn một independent AI bounded context có lý do tồn tại?
 - Course read path nào là authoritative và cache/Kafka còn vai trò gì?
@@ -155,7 +155,7 @@ Nếu architecture còn dịch chuyển trong khi xây domain core hoặc benchm
 - Compatibility path nào cần giữ, trong bao lâu và bằng evidence nào mới được retire?
 - Neon Serverless có đáp ứng migration, correctness và experimental reproducibility; điều kiện escalation sang local PostgreSQL là gì?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt service/data ownership của assessment và certificate.
 - Chốt authoritative read/write path cho Course và Learning outcome.
@@ -163,11 +163,11 @@ Nếu architecture còn dịch chuyển trong khi xây domain core hoặc benchm
 - Chốt architecture target dùng cho thesis, cùng intentional debt được cô lập thay vì sửa.
 - Chốt readiness bar để freeze baseline cho research.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có một target architecture ổn định, ít accidental complexity, giữ đúng database-per-service và có compatibility/rollback boundary rõ.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Build, test, contract và migration/config gates của baseline đạt mức đã thống nhất.
 - Assessment–Learning ownership không còn mâu thuẫn giữa source, runtime và tài liệu.
@@ -176,32 +176,32 @@ Có một target architecture ổn định, ít accidental complexity, giữ đ�
 - Remaining architecture debt có owner, risk và lý do không ảnh hưởng research validity.
 - Baseline được định danh để các experiment sau không chạy trên moving target.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 1 để biết architecture nào liên quan research question. Tạo nền tảng cho Phase 3 và freeze assumptions cho Phase 4.
+Phụ thuộc Giai đoạn 1 để biết kiến trúc nào liên quan câu hỏi nghiên cứu. Tạo nền tảng cho Giai đoạn 3 và freeze assumptions cho Giai đoạn 4.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 2
-    ├── Plan: Assessment ownership consolidation
-    ├── Plan: Course read-path simplification
-    ├── Plan: Event and DLQ ownership
-    ├── Plan: Compatibility and rollback governance
-    └── Plan: Architecture readiness verification
+Giai đoạn 2
+    ├── Plan: Hợp nhất ownership của assessment
+    ├── Plan: Đơn giản hóa read path của Course
+    ├── Plan: Xác định ownership cho event và DLQ
+    ├── Plan: Quản trị compatibility và rollback
+    └── Plan: Xác thực mức sẵn sàng của kiến trúc
 ```
 
-### Phase 3 — Deterministic Learning-State Domain Core
+### Giai đoạn 3 — Lõi domain learning-state mang tính deterministic
 
-**Purpose**
+**Mục đích**
 
 Định nghĩa business truth của chuỗi enrollment–progress–assessment–completion–certificate bằng invariant, versioning, deterministic computation và safe recovery semantics độc lập với LLM.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Không có deterministic truth thì không thể biết agent đúng hay sai, không thể tạo benchmark ground truth, và recovery sẽ biến thành model-generated mutation không kiểm toán được.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Invariant nào là universal, invariant nào phụ thuộc policy/product decision?
 - Curriculum, assessment, grading rule và answer key được version hóa và tham chiếu thế nào về mặt domain?
@@ -211,7 +211,7 @@ Không có deterministic truth thì không thể biết agent đúng hay sai, kh
 - Historical correction được biểu diễn append-only hay mutation có audit?
 - Khi evidence thiếu hoặc version không xác định, oracle trả unknown, violation hay escalation?
 
-**Key decisions**
+**Quyết định chính**
 
 - Phê duyệt invariant catalog và vocabulary chuẩn.
 - Chốt version ownership và temporal semantics.
@@ -219,11 +219,11 @@ Không có deterministic truth thì không thể biết agent đúng hay sai, kh
 - Chốt recovery command model, precondition, authorization, audit và verification semantics.
 - Chốt cách biểu diễn uncertainty mà không để agent tự tạo business truth.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có một domain model và invariant oracle đủ để tính expected state, phát hiện violation và đánh giá end state mà không cần LLM.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Mỗi invariant có owner, input evidence, expected outcome và failure/unknown semantics.
 - Cùng một versioned input luôn tạo cùng một oracle result.
@@ -231,32 +231,32 @@ Có một domain model và invariant oracle đủ để tính expected state, ph
 - Recovery semantics idempotent, policy-bound và auditable.
 - Agent không cần thiết để NexEdu đạt correctness cơ bản.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 2 để ownership và architecture ổn định. Là prerequisite trực tiếp của Phase 4 và Phase 5.
+Phụ thuộc Giai đoạn 2 để ownership và kiến trúc ổn định. Là prerequisite trực tiếp của Giai đoạn 4 và Giai đoạn 5.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 3
-    ├── Plan: Formalize learning-state invariants
-    ├── Plan: Define curriculum and assessment versioning
-    ├── Plan: Define completion and certificate lifecycle
-    ├── Plan: Define recovery semantics and audit model
-    └── Plan: Establish deterministic invariant oracle
+Giai đoạn 3
+    ├── Plan: Chuẩn hóa invariant cho learning-state
+    ├── Plan: Xác định versioning cho curriculum và assessment
+    ├── Plan: Xác định lifecycle cho completion và certificate
+    ├── Plan: Xác định recovery semantics và audit model
+    └── Plan: Thiết lập invariant oracle deterministic
 ```
 
-### Phase 4 — Incident Taxonomy, Benchmark and Ground Truth
+### Giai đoạn 4 — Phân loại incident, benchmark và ground truth
 
-**Purpose**
+**Mục đích**
 
 Chuyển failure hypotheses thành tập incident có version, tái tạo được, có causal labels, permitted evidence và machine-readable expected outcome.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Không có benchmark độc lập thì agent dễ được đánh giá bằng demo thuận lợi, subjective impression hoặc cases đã dùng để chỉnh prompt. Không có ground truth thì root-cause accuracy và recovery validity không đo được.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Taxonomy nào phân biệt deterministic-known, cross-service causal, evidence-degraded và semantic cases?
 - Mỗi case cần initial state, fault, causal chain, impact set, valid/invalid recovery và final oracle ở mức nào?
@@ -265,7 +265,7 @@ Không có benchmark độc lập thì agent dễ được đánh giá bằng de
 - Held-out split, repeated runs và sample size nào đủ trả lời research question?
 - Semantic labels có cần human annotator; nếu có, agreement/adjudication được định nghĩa thế nào?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt incident taxonomy và benchmark coverage.
 - Chốt ground-truth schema và versioning policy.
@@ -273,11 +273,11 @@ Không có benchmark độc lập thì agent dễ được đánh giá bằng de
 - Chốt primary/secondary metrics và statistical reporting approach trước khi chạy experiment.
 - Chốt case nào bị loại vì không có reliable oracle.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có benchmark specification và ground-truth protocol đủ để tái tạo cases, chấm mọi baseline công bằng và phát hiện failure thay vì chỉ ghi nhận demo success.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Mỗi case có stable identity, reproducible initial state và causal label.
 - Ground truth do deterministic oracle hoặc approved annotation process tạo, không do LLM participant tự chấm.
@@ -286,32 +286,32 @@ Có benchmark specification và ground-truth protocol đủ để tái tạo cas
 - Benchmark bao phủ cả cases nơi deterministic workflow được kỳ vọng thắng.
 - Metrics, confidence interval/repetition và exclusion policy được pre-specified.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 3 cho invariant/oracle, đồng thời dùng architecture freeze từ Phase 2. Tạo evaluation contract cho Phase 5–7.
+Phụ thuộc Giai đoạn 3 cho invariant/oracle, đồng thời dùng architecture freeze từ Giai đoạn 2. Tạo evaluation contract cho Giai đoạn 5–7.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 4
-    ├── Plan: Define incident taxonomy
-    ├── Plan: Design ground-truth schema
-    ├── Plan: Build reproducible benchmark corpus
-    ├── Plan: Define held-out and evidence-degradation protocol
-    └── Plan: Pre-register metrics and analysis method
+Giai đoạn 4
+    ├── Plan: Xác định incident taxonomy
+    ├── Plan: Thiết kế schema cho ground truth
+    ├── Plan: Xây dựng benchmark corpus tái tạo được
+    ├── Plan: Xác định protocol held-out và evidence degradation
+    └── Plan: Chốt trước metrics và phương pháp phân tích
 ```
 
-### Phase 5 — Deterministic Evidence and Recovery Substrate
+### Giai đoạn 5 — Nền tảng evidence và recovery deterministic
 
-**Purpose**
+**Mục đích**
 
 Cung cấp một capability surface thống nhất để inspect, evaluate, simulate, execute và verify; mọi baseline dùng cùng evidence và recovery boundary.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Nếu agent có tools mạnh hơn deterministic baseline hoặc có privileged preprocessing, comparison không công bằng. Nếu recovery không có policy/audit boundary, experiment có thể gây end-state đúng ngẫu nhiên nhưng unsafe và không reproducible.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Evidence unit, provenance, timestamp/version và redaction cần biểu diễn thế nào?
 - Tool nào read-only, idempotent hoặc destructive; subject/tenant/role scope là gì?
@@ -320,7 +320,7 @@ Nếu agent có tools mạnh hơn deterministic baseline hoặc có privileged p
 - Recovery approval, audit trail, rollback và post-verification có semantics gì?
 - Capability contract cần transport-neutral đến đâu để direct runner và future MCP adapter dùng chung?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt evidence schema và provenance rules.
 - Chốt capability taxonomy cùng authorization/safety class.
@@ -328,11 +328,11 @@ Nếu agent có tools mạnh hơn deterministic baseline hoặc có privileged p
 - Chốt audit và policy requirements cho mọi mutation.
 - Giữ MCP ở adapter decision gate; không đưa protocol field vào domain contract.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có deterministic substrate hoạt động không cần LLM, đủ để chạy static/manual và rule-based baselines cũng như phục vụ agent sau này.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Baseline không dùng LLM có thể inspect, evaluate và chọn/verify recovery cho known deterministic cases.
 - Evidence có provenance, version và explicit missing/unknown state.
@@ -341,32 +341,32 @@ Có deterministic substrate hoạt động không cần LLM, đủ để chạy 
 - Cùng capability contracts được cấp cho mọi experimental baseline.
 - Core contracts không phụ thuộc MCP hay một model/provider cụ thể.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 3 cho domain truth và Phase 4 cho evaluation needs. Là prerequisite bắt buộc của Phase 6 và Phase 7.
+Phụ thuộc Giai đoạn 3 cho domain truth và Giai đoạn 4 cho evaluation needs. Là prerequisite bắt buộc của Giai đoạn 6 và Giai đoạn 7.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 5
-    ├── Plan: Evidence and provenance contracts
-    ├── Plan: Invariant evaluation capabilities
-    ├── Plan: Recovery simulation and command policy
-    ├── Plan: Audit and verification semantics
-    └── Plan: Capability security and contract validation
+Giai đoạn 5
+    ├── Plan: Contract cho evidence và provenance
+    ├── Plan: Capability đánh giá invariant
+    ├── Plan: Simulation recovery và command policy
+    ├── Plan: Audit và verification semantics
+    └── Plan: Security cho capability và xác thực contract
 ```
 
-### Phase 6 — Constrained Agent Investigation Design
+### Giai đoạn 6 — Thiết kế agent điều tra có ràng buộc
 
-**Purpose**
+**Mục đích**
 
 Thiết kế agent như một reasoning participant có giới hạn: chọn evidence cần đọc, hình thành/rank hypothesis, biểu đạt uncertainty và đề xuất recovery plan để deterministic substrate kiểm tra.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Agent được thêm quá sớm sẽ che lấp domain gaps. Agent không có constraint sẽ tạo unfair comparison, unsupported claims hoặc mutation vượt quyền. Phase riêng buộc mọi agent contribution phải dựa trên substrate đã kiểm chứng.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Agent tạo giá trị ở decision nào mà deterministic workflow chưa giải quyết tốt?
 - Output schema cần evidence citation, confidence, alternatives và missing-evidence declaration ra sao?
@@ -376,7 +376,7 @@ Agent được thêm quá sớm sẽ che lấp domain gaps. Agent không có con
 - Model/provider variance được kiểm soát thế nào để topology là independent variable hợp lệ?
 - MCP có tạo interoperability value thực hay chỉ tăng operational surface?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt agent responsibility và explicit non-responsibilities.
 - Chốt structured investigation output và evidence-grounding requirement.
@@ -384,11 +384,11 @@ Agent được thêm quá sớm sẽ che lấp domain gaps. Agent không có con
 - Chốt budget, termination, abstention và human-approval policy.
 - Chốt MCP `LATER` hoặc mở adapter plan chỉ khi adoption gate đạt.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có agent investigation protocol tối thiểu, constrained và có thể so sánh; multi-agent chỉ là hypothesis cần ablation, không phải mục tiêu sản phẩm.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Agent không compute business truth, approve hoặc execute mutation.
 - Mọi claim quan trọng trace được tới permitted evidence hoặc được đánh dấu unsupported/uncertain.
@@ -397,32 +397,32 @@ Có agent investigation protocol tối thiểu, constrained và có thể so sá
 - Failure/abstention/timeout behavior được định nghĩa trước experiment.
 - Không MCP dependency nếu chưa chứng minh có ít nhất một interoperability requirement phù hợp.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 4 cho evaluation contract và Phase 5 cho safe tool surface. Tạo experimental treatments cho Phase 7.
+Phụ thuộc Giai đoạn 4 cho evaluation contract và Giai đoạn 5 cho safe tool surface. Tạo experimental treatments cho Giai đoạn 7.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 6
-    ├── Plan: Investigation output and grounding protocol
-    ├── Plan: Single constrained-agent baseline
-    ├── Plan: Challenger hypothesis and ablation design
-    ├── Plan: Budget, abstention and escalation policy
-    └── Plan: Optional MCP adoption review
+Giai đoạn 6
+    ├── Plan: Protocol output điều tra và evidence grounding
+    ├── Plan: Baseline single-agent có ràng buộc
+    ├── Plan: Hypothesis challenger và thiết kế ablation
+    ├── Plan: Budget, abstention và escalation policy
+    └── Plan: Review việc áp dụng MCP nếu cần
 ```
 
-### Phase 7 — Controlled Experiment and Evaluation
+### Giai đoạn 7 — Thí nghiệm có kiểm soát và đánh giá
 
-**Purpose**
+**Mục đích**
 
 Chạy controlled comparison để đo agent tạo giá trị ở đâu, chi phí/rủi ro gì và liệu challenger topology có incremental benefit hay không.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Không có experiment công bằng, thesis chỉ chứng minh rằng một demo có thể chạy. Kết luận về agent hoặc multi-agent sẽ không có giá trị nếu baselines khác tools, evidence, budget hoặc recovery executor.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - B0 manual/static, B1 deterministic, B2 single agent và B3 investigator+challenger được operationalize công bằng ra sao?
 - Model version, temperature, tool budget, timeout và evidence snapshot được freeze thế nào?
@@ -432,18 +432,18 @@ Không có experiment công bằng, thesis chỉ chứng minh rằng một demo 
 - Unsupported claim, abstention, invalid recovery và destructive attempt được chấm thế nào?
 - Negative/null result được diễn giải ra sao mà không đổi hypothesis sau khi thấy dữ liệu?
 
-**Key decisions**
+**Quyết định chính**
 
 - Freeze experimental matrix và controlled variables.
 - Freeze success thresholds, analysis method và reporting policy.
 - Chốt ablation cần thiết cho provenance, oracle, challenger hoặc evidence degradation.
 - Chốt criteria để giữ B3, chọn B2/B1 hoặc bác bỏ agent advantage.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có reproducible experimental results trả lời central RQ và sub-questions bằng accuracy, safety, calibration, latency/cost và failure analysis.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Mọi baseline dùng cùng benchmark split, evidence capabilities và deterministic executor.
 - Experiment batch có immutable configuration và run metadata.
@@ -452,32 +452,32 @@ Có reproducible experimental results trả lời central RQ và sub-questions b
 - Result bao gồm negative cases, unsupported claims, abstention và invalid remediation.
 - Kết luận về multi-agent dựa trên incremental gain, không dựa trên kiến trúc mong muốn.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 4 benchmark, Phase 5 substrate và Phase 6 treatments. Cung cấp evidence chính cho Phase 8.
+Phụ thuộc benchmark của Giai đoạn 4, substrate của Giai đoạn 5 và treatments của Giai đoạn 6. Cung cấp evidence chính cho Giai đoạn 8.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 7
-    ├── Plan: Experimental environment freeze
-    ├── Plan: Baseline and ablation execution
-    ├── Plan: Metrics and statistical analysis
-    ├── Plan: Failure and qualitative case analysis
-    └── Plan: Reproducibility verification
+Giai đoạn 7
+    ├── Plan: Freeze experimental environment
+    ├── Plan: Thực thi baseline và ablation
+    ├── Plan: Metrics và phân tích thống kê
+    ├── Plan: Phân tích failure và case định tính
+    └── Plan: Xác thực reproducibility
 ```
 
-### Phase 8 — Synthesis, Thesis Argument and Handoff
+### Giai đoạn 8 — Tổng hợp, lập luận khóa luận và bàn giao
 
-**Purpose**
+**Mục đích**
 
 Biến kết quả thành một research argument trung thực, xác định giới hạn khái quát hóa và bàn giao các reliability artifacts có giá trị lâu dài cho NexEdu.
 
-**Why this phase is needed**
+**Vì sao cần giai đoạn này**
 
 Kết quả kỹ thuật tự thân chưa trả lời research question. Nếu chỉ báo success cases hoặc giữ kiến trúc phức tạp dù ablation không ủng hộ, thesis sẽ overclaim và product phải gánh research scaffolding không tạo giá trị.
 
-**What needs to be clarified**
+**Điều cần làm rõ**
 
 - Evidence ủng hộ, bác bỏ hoặc giới hạn từng hypothesis như thế nào?
 - Agent hữu ích cho fault family/evidence condition nào và không hữu ích ở đâu?
@@ -486,7 +486,7 @@ Kết quả kỹ thuật tự thân chưa trả lời research question. Nếu c
 - Final architecture nên giữ B1, B2 hay B3; phần nào cần loại bỏ?
 - Kết quả có generalize ngoài NexEdu hay chỉ là design knowledge/context-bound evidence?
 
-**Key decisions**
+**Quyết định chính**
 
 - Chốt thesis claims ở đúng strength của evidence.
 - Chốt final recommended investigation topology.
@@ -494,11 +494,11 @@ Kết quả kỹ thuật tự thân chưa trả lời research question. Nếu c
 - Chốt reproducibility package, limitations và future work.
 - Chốt MCP/multi-agent status sau kết quả, không theo kỳ vọng ban đầu.
 
-**Goal / Expected outcome**
+**Mục tiêu / Kết quả kỳ vọng**
 
 Có luận văn trả lời rõ research question, reproducibility package, traceability từ claim tới experiment và một handoff không làm NexEdu phụ thuộc vào agent để duy trì correctness.
 
-**Exit criteria**
+**Điều kiện chuyển tiếp**
 
 - Mỗi major claim trace được tới pre-specified metric hoặc qualitative evidence có method rõ.
 - Null/negative result và failed cases được báo trung thực.
@@ -507,113 +507,112 @@ Có luận văn trả lời rõ research question, reproducibility package, trac
 - NexEdu vẫn có invariant/oracle/recovery value khi agent bị tắt.
 - Final architecture không giữ challenger, MCP hoặc complexity không được evidence hỗ trợ.
 
-**Dependencies**
+**Phụ thuộc**
 
-Phụ thuộc Phase 7 results và traceability từ toàn bộ Phase 1–6. Kết thúc thesis và tạo input cho future product/research roadmap.
+Phụ thuộc kết quả Giai đoạn 7 và traceability từ toàn bộ Giai đoạn 1–6. Kết thúc đề tài và tạo input cho product/research roadmap sau này.
 
-**Possible future plans**
+**Các plan có thể tách sau này**
 
 ```text
-Phase 8
-    ├── Plan: Results synthesis and hypothesis adjudication
-    ├── Plan: Threats-to-validity analysis
-    ├── Plan: Reproducibility and artifact packaging
-    ├── Plan: Product handoff and research-code retirement
-    └── Plan: Thesis writing, review and defense preparation
+Giai đoạn 8
+    ├── Plan: Tổng hợp kết quả và đánh giá hypothesis
+    ├── Plan: Phân tích threats to validity
+    ├── Plan: Đóng gói reproducibility và artifact
+    ├── Plan: Bàn giao product và loại bỏ research code không cần thiết
+    └── Plan: Viết, review và chuẩn bị bảo vệ khóa luận
 ```
 
-## 4. Critical Decision Gates
+## 4. Các cổng quyết định quan trọng
 
-### Gate 1 — Problem and scope are researchable
+### Cổng 1 — Vấn đề và phạm vi có thể nghiên cứu
 
 Có đủ live-code evidence để phân biệt current failure, target architecture và research contribution chưa? Hero scenario có impact và deterministic expected state không?
 
-### Gate 2 — Architecture is stable enough to freeze
+### Cổng 2 — Kiến trúc đủ ổn định để freeze
 
 Assessment ownership, Course read path, event/DLQ ownership và compatibility debt đã ổn định hoặc được cô lập để không làm benchmark drift chưa?
 
-### Gate 3 — Deterministic correctness exists without an agent
+### Cổng 3 — Correctness deterministic tồn tại không cần agent
 
 Invariant, versioning, scoring/completion/certificate rules và recovery semantics đã đủ rõ để hệ thống đúng khi LLM bị tắt chưa?
 
-### Gate 4 — Ground truth is independent and reproducible
+### Cổng 4 — Ground truth độc lập và tái tạo được
 
 Incident cases có causal labels, impact sets, valid/invalid recovery và final-state oracle độc lập với participant đang được đánh giá chưa?
 
-### Gate 5 — Experimental comparison is fair
+### Cổng 5 — So sánh thực nghiệm công bằng
 
 Mọi baseline có cùng evidence, capabilities, executor, data split và budget chưa? Có hidden privileged preprocessing nào không?
 
-### Gate 6 — Agent has a justified reasoning role
+### Cổng 6 — Agent có vai trò reasoning được chứng minh là cần thiết
 
 Có class of incidents mà deterministic workflow chưa đủ nhưng vẫn có ground truth để đánh giá agent không? Nếu không, agent không nên là core treatment.
 
-### Gate 7 — Challenger/multi-agent adds incremental value
+### Cổng 7 — Challenger/multi-agent có giá trị tăng thêm
 
 B3 có cải thiện accuracy, calibration hoặc unsupported-claim rate đủ bù latency, cost và complexity so với B2 không? Nếu không, loại B3 khỏi final architecture.
 
-### Gate 8 — MCP has a demonstrated adoption reason
+### Cổng 8 — Có lý do áp dụng MCP đã được chứng minh
 
 Có nhiều independent hosts/clients hoặc interoperability need thật, tool contracts đã ổn định và authorization model đã đủ mạnh chưa? Nếu chưa, giữ MCP ở trạng thái `LATER`.
 
-### Gate 9 — Evidence answers the research question
+### Cổng 9 — Evidence trả lời được câu hỏi nghiên cứu
 
 Experiment có đủ coverage, repetition và validity để chấp nhận/bác bỏ hypotheses không? Nếu không, mở rộng evidence chứ không hạ tiêu chuẩn kết luận.
 
-### Gate 10 — Final claims do not exceed evidence
+### Cổng 10 — Kết luận không vượt quá evidence
 
 Luận văn có phân biệt correlation/diagnostic performance với causal/product generalization, báo negative results và giữ architecture tối giản theo evidence không?
 
-## 5. Thesis Dependency Map
+## 5. Bản đồ phụ thuộc của đề tài
 
 ```text
-NexEdu current-system understanding
+Hiểu hệ thống NexEdu hiện tại
                 ↓
-Research problem and scope boundary
+Vấn đề nghiên cứu và ranh giới phạm vi
                 ↓
-Architecture ownership and baseline freeze
+Ownership kiến trúc và baseline freeze
                 ↓
-Deterministic learning-state invariants
+Invariant learning-state deterministic
                 ↓
-Versioned domain truth and safe recovery semantics
+Domain truth theo version và recovery semantics an toàn
                 ↓
-Incident taxonomy and reproducible ground truth
+Incident taxonomy và ground truth tái tạo được
                 ↓
-Transport-neutral evidence/recovery capabilities
+Capability evidence/recovery độc lập transport
                 ↓
-Deterministic and static baselines
+Baseline static và deterministic
                 ↓
-Single constrained-agent investigation
+Điều tra bằng single-agent có ràng buộc
                 ↓
-Optional challenger/multi-agent ablation
+Ablation challenger/multi-agent khi cần
                 ↓
-Controlled experiment under equal conditions
+Thí nghiệm có kiểm soát trong điều kiện tương đương
                 ↓
-Quantitative evaluation and failure analysis
+Đánh giá định lượng và phân tích failure
                 ↓
-Research conclusion and NexEdu handoff
+Kết luận nghiên cứu và bàn giao cho NexEdu
 ```
 
-Cross-cutting dependencies:
+Phụ thuộc xuyên suốt:
 
 ```text
 Security / authorization / audit ───────────────┐
-Observability / provenance / traceability ─────┼──> Phase 3 through Phase 8
+Observability / provenance / traceability ─────┼──> Giai đoạn 3 đến Giai đoạn 8
 Reproducibility / version freeze ──────────────┤
 Human approval for risky recovery ─────────────┘
 
-MCP adapter ──> only after stable Phase 5 contracts and Gate 8 approval
-Multi-agent ──> only after a valid Phase 6 single-agent baseline
-Semantic assessment cases ──> only after versioned deterministic assessment truth
+MCP adapter ──> chỉ sau khi contract Giai đoạn 5 ổn định và Cổng 8 được thông qua
+Multi-agent ──> chỉ sau khi có single-agent baseline hợp lệ ở Giai đoạn 6
+Semantic assessment cases ──> chỉ sau khi assessment truth theo version đã deterministic
 ```
 
-## 6. How to Use This Map
+## 6. Cách sử dụng bản đồ này
 
 Khi bắt đầu một phase, yêu cầu:
 
-> “Lấy Phase X trong `THESIS_PHASE_REFERENCE_MAP.md` ra và phân tích sâu.”
+> “Lấy Giai đoạn X trong `THESIS_PHASE_REFERENCE_MAP.md` ra và phân tích sâu.”
 
-Lúc đó mới tạo phase-specific analysis/spec, implementation scope, task breakdown và execution sequence. Plan của phase phải chứng minh exit criteria tương ứng; không được tự tuyên bố phase hoàn tất chỉ vì đã tạo code hoặc tài liệu.
+Lúc đó mới tạo analysis/spec riêng cho giai đoạn, implementation scope, task breakdown và execution sequence. Plan của giai đoạn phải chứng minh điều kiện chuyển tiếp tương ứng; không được tự tuyên bố hoàn tất chỉ vì đã tạo code hoặc tài liệu.
 
-Nếu discovery trong một phase làm thay đổi north star, research question hoặc dependency order, cập nhật thesis direction trước, rồi cập nhật map bằng một decision có rationale. Không sửa ngầm các phase sau để hợp thức hóa implementation đã làm.
-
+Nếu discovery trong một giai đoạn làm thay đổi định hướng trung tâm, câu hỏi nghiên cứu hoặc thứ tự phụ thuộc, cập nhật thesis direction trước, rồi cập nhật map bằng một decision có rationale. Không sửa ngầm các giai đoạn sau để hợp thức hóa implementation đã làm.
