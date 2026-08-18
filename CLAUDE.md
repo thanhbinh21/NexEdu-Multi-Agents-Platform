@@ -12,12 +12,10 @@ apps/
 services/
   auth-service/
   course-service/
-  learning-service/
-  community-service/
+  learning-service/    # Includes Assessment module (absorbed ai-service)
   media-service/
   notification-service/
   payment-service/
-  ai-service/
 packages/
   types/               # @lms/types — shared TypeScript types
   logger/              # @lms/logger

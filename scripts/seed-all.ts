@@ -20,7 +20,6 @@ import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generat
 import { PrismaClient as PaymentPrisma } from '../services/payment-service/src/generated/prisma/index.js';
 import { PrismaClient as NotificationPrisma } from '../services/notification-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';
-import { PrismaClient as CommunityPrisma } from '../services/community-service/src/generated/prisma/index.js';
 import {
   buildAutoContextText,
   buildAutoContextTranscriptId,
@@ -123,7 +122,6 @@ const courseDbUrl = getDbUrl('course');
 const paymentDbUrl = getDbUrl('payment');
 const notificationDbUrl = getDbUrl('notification');
 const learningDbUrl = getDbUrl('learning');
-const communityDbUrl = getDbUrl('community');
 
 if (!authDbUrl || !courseDbUrl || !paymentDbUrl || !notificationDbUrl) {
   throw new Error('Missing database URLs. Ensure all services have .env files with DATABASE_URL.');
@@ -137,7 +135,6 @@ const coursePrisma = new CoursePrisma({ datasources: { db: { url: courseDbUrl } 
 const paymentPrisma = new PaymentPrisma({ datasources: { db: { url: paymentDbUrl } } });
 const notificationPrisma = new NotificationPrisma({ datasources: { db: { url: notificationDbUrl } } });
 const learningPrisma = new LearningPrisma({ datasources: { db: { url: learningDbUrl || courseDbUrl } } });
-const communityPrisma = new CommunityPrisma({ datasources: { db: { url: communityDbUrl || courseDbUrl } } });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -218,14 +215,7 @@ async function clearOldData() {
     const payoutProfileModel = getOptionalModel(paymentPrisma, 'instructorPayoutProfile', 'InstructorPayoutProfile');
     if (payoutProfileModel) await payoutProfileModel.deleteMany();
 
-    // 3. Community (community-service)
-    await communityPrisma.answerUpvote.deleteMany();
-    await communityPrisma.questionUpvote.deleteMany();
-    await communityPrisma.answer.deleteMany();
-    await communityPrisma.question.deleteMany();
-    await communityPrisma.communityPost.deleteMany();
-
-    // 4. Learning (learning-service)
+    // 3. Learning (learning-service)
     const learningOutboxModel = getOptionalModel(learningPrisma, 'outboxEvent', 'OutboxEvent');
     if (learningOutboxModel) await learningOutboxModel.deleteMany();
     await learningPrisma.lessonProgress.deleteMany();
@@ -620,9 +610,14 @@ async function seedCourses(instructorIds: string[], categoryIds: string[]) {
   console.log('\n📚 BƯỚC 5: TẠO 15 KHÓA HỌC & CHƯƠNG TRÌNH HỌC...');
 
   const lessonVideoUrls = [
-    'https://youtu.be/GDVNkenmIHU?si=S-C-B0StdUQo9leN',
-    'https://youtu.be/bl2m9eXfm_A?si=V7Zqivtc6Cozy31y',
-    'https://youtu.be/oPVTQEP_5B0?si=Zq0AebEFY-_8NDpv',
+    'https://www.youtube.com/watch?v=oxEmHmx4jm4', // Next.js 15 & TypeScript Full Course
+    'https://www.youtube.com/watch?v=TtPXvEcE11E', // React 19 Full Course Beginner to Pro
+    'https://www.youtube.com/watch?v=AdY_s6JZiWw', // FullStack Next.js, Golang, PostgreSQL
+    'https://www.youtube.com/watch?v=jBf7of9JTV8', // Golang & React Full Stack
+    'https://www.youtube.com/watch?v=Sp6Nrz-61go', // NestJS Microservices Deployment
+    'https://www.youtube.com/watch?v=diLjk_1PfaQ', // Kubernetes & Docker Cloud Deployment
+    'https://www.youtube.com/watch?v=zuYmRY4X0rg', // Flutter & Go AI Agent
+    'https://www.youtube.com/watch?v=P6Mm-iSqPGg', // Python, LangChain, React & FastAPI
   ];
 
   const courses: any[] = [];
@@ -706,46 +701,6 @@ async function seedCourses(instructorIds: string[], categoryIds: string[]) {
   return courses;
 }
 
-// Step 6: Global Community Feed (community-service)
-
-async function seedCommunityFeed(instructors: any[]) {
-  console.log('\nBUOC 6: TAO COMMUNITY FEED...');
-
-  const author = instructors[0];
-  if (!author) return;
-
-  const welcomePost = await communityPrisma.communityPost.create({
-    data: {
-      authorId: author.id,
-      content: 'Chao mung moi nguoi den voi cong dong chung cua Zync. Day la noi moi user trong he thong co the chia se kinh nghiem hoc tap, dat chu de thao luan va ket noi voi nhau.',
-      likeCount: randomInt(5, 20),
-    },
-  });
-
-  await communityPrisma.communityPost.create({
-    data: {
-      authorId: author.id,
-      parentId: welcomePost.id,
-      content: 'Hay giu trao doi van minh va tap trung vao viec hoc tap.',
-      likeCount: randomInt(1, 5),
-    },
-  });
-
-  await communityPrisma.communityPost.update({
-    where: { id: welcomePost.id },
-    data: { replyCount: 1 },
-  });
-
-  await communityPrisma.communityPost.create({
-    data: {
-      authorId: author.id,
-      content: 'Ban dang hoc ky nang gi tuan nay? Chia se muc tieu de cung nhau theo doi tien do nhe.',
-      likeCount: randomInt(2, 8),
-    },
-  });
-
-  console.log('Da tao bai viet mau cho community feed.');
-}
 // Step 7: Enrollments, Learning Progress & Certificates ────────────────────
 
 async function seedLearningData(students: any[], courses: any[]) {
@@ -1426,86 +1381,6 @@ async function seedInstructorRequests(accounts: any[], admin: any) {
   return [pending, rejected, approved];
 }
 
-async function seedQaDemo(students: any[], instructors: any[], courses: any[]) {
-  console.log('\nBUOC 12: TAO Q&A THEO KHOA HOC...');
-  const student = students.find((item) => item.email === 'student@nexedu.vn') || students[0];
-  const student2 = students.find((item) => item.email === 'student2@nexedu.vn') || students[1];
-  const instructor1 = instructors.find((item) => item.email === 'instructor@nexedu.vn') || instructors[0];
-  const instructor2 = instructors.find((item) => item.email === 'instructor2@nexedu.vn') || instructors[1];
-  const course1 = findSeedCourse(courses, 'ReactJS Pro Mastery');
-  const course2 = findSeedCourse(courses, 'Next.js 15 Fullstack');
-  const [lesson1] = await getCourseLessons(course1.id);
-  const [lesson2] = await getCourseLessons(course2.id);
-
-  const unanswered = await communityPrisma.question.create({
-    data: {
-      courseId: course1.id,
-      lessonId: lesson1?.id,
-      authorId: student.id,
-      title: 'Khi nao nen tach component trong React?',
-      content: 'Em muon biet dau la dau hieu nen tach component va truyen props nhu the nao de tranh phuc tap.',
-      upvoteCount: 2,
-    },
-  });
-  const answered = await communityPrisma.question.create({
-    data: {
-      courseId: course1.id,
-      lessonId: lesson1?.id,
-      authorId: student2.id,
-      title: 'useMemo khac useCallback o diem nao?',
-      content: 'Hai hook nay deu toi uu render, em nen dung trong truong hop nao?',
-      upvoteCount: 4,
-    },
-  });
-  await communityPrisma.answer.create({
-    data: {
-      questionId: answered.id,
-      authorId: instructor1.id,
-      content: 'useMemo ghi nho gia tri tinh toan, useCallback ghi nho function reference. Chi dung khi co do luong render hoac prop reference that su gay re-render.',
-      upvoteCount: 3,
-    },
-  });
-  const resolved = await communityPrisma.question.create({
-    data: {
-      courseId: course1.id,
-      lessonId: lesson1?.id,
-      authorId: student.id,
-      title: 'Lam sao xu ly state form nhieu field?',
-      content: 'Nen dung useState rieng tung field hay gom thanh object?',
-      isResolved: true,
-      upvoteCount: 5,
-    },
-  });
-  await communityPrisma.answer.create({
-    data: {
-      questionId: resolved.id,
-      authorId: instructor1.id,
-      content: 'Voi form nho co the dung useState tung field. Voi form lon nen gom object hoac dung form library de validation va error state ro rang hon.',
-      isAccepted: true,
-      upvoteCount: 6,
-    },
-  });
-  const otherInstructorQuestion = await communityPrisma.question.create({
-    data: {
-      courseId: course2.id,
-      lessonId: lesson2?.id,
-      authorId: student.id,
-      title: 'Server Actions co thay the API route khong?',
-      content: 'Trong Next.js App Router, khi nao dung Server Actions va khi nao van nen giu API route?',
-      upvoteCount: 1,
-    },
-  });
-  await communityPrisma.answer.create({
-    data: {
-      questionId: otherInstructorQuestion.id,
-      authorId: instructor2.id,
-      content: 'Server Actions phu hop form/action noi bo BFF. API route van huu ich khi can public endpoint, webhook hoac client ben ngoai goi truc tiep.',
-    },
-  });
-
-  return { unanswered, answered, resolved, otherInstructorQuestion };
-}
-
 async function seedSupportTickets(admin: any, students: any[]) {
   console.log('\nBUOC 13: TAO SUPPORT TICKET...');
   const student = students.find((item) => item.email === 'student@nexedu.vn') || students[0];
@@ -1754,7 +1629,6 @@ async function seedNotifications(params: {
   admin: any;
   instructors: any[];
   students: any[];
-  qa: any;
   failedEvent: any;
   instructorRequests: any[];
 }) {
@@ -1831,14 +1705,6 @@ async function seedNotifications(params: {
     body: 'Thong tin ngan hang chua khop voi chu tai khoan.',
     metadata: { route: '/instructor/settings' },
     eventId: 'seed-instructor-payout-rejected',
-  });
-  await createDemoNotification({
-    userId: instructor1.id,
-    type: 'SYSTEM',
-    title: 'Co cau hoi Q&A moi',
-    body: params.qa.unanswered.title,
-    metadata: { questionId: params.qa.unanswered.id, route: '/instructor/qa' },
-    eventId: 'seed-instructor-qa-new',
   });
 
   await createDemoNotification({
@@ -2031,18 +1897,15 @@ async function main() {
 
     const courses = await seedCourses(instructors.map(i => i.id), categoryIds);
 
-    await seedCommunityFeed(instructors);
-
     await seedLearningData(students, courses);
     await seedSystemConfigs(admin);
     await seedDeterministicLearningAndPayments(students, courses);
     await seedPayoutLifecycle(instructors);
     const instructorRequests = await seedInstructorRequests(accounts, admin);
-    const qa = await seedQaDemo(students, instructors, courses);
     await seedSupportTickets(admin, students);
     const failedEvent = await seedDlqDemo(students, courses);
     await seedAuditLogs({ admin, instructorRequests, failedEvent });
-    await seedNotifications({ admin, instructors, students, qa, failedEvent, instructorRequests });
+    await seedNotifications({ admin, instructors, students, failedEvent, instructorRequests });
     await updateCourseAggregates(courses);
     await warmCourseDiscoveryReadModel();
 
@@ -2060,7 +1923,6 @@ async function main() {
     await paymentPrisma.$disconnect();
     await notificationPrisma.$disconnect();
     await learningPrisma.$disconnect();
-    await communityPrisma.$disconnect();
   }
 }
 

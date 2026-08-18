@@ -1,5 +1,7 @@
 # NexEdu Repository Cleanup Plan
 
+> **SUPERSEDED 2026-08-19:** giữ làm provenance. Current findings và execution order nằm tại [`docs/discovery`](../docs/discovery/README.md).
+
 > Mục tiêu: tạo baseline sạch, kiểm chứng được trước architecture simplification và thesis implementation.  
 > Phạm vi: cleanup repository, contract drift, dead/stale artifacts, test/CI baseline và migration safety.  
 > Không thuộc phạm vi: gộp service, đổi business behavior, xây assessment mới, agent hoặc MCP.

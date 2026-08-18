@@ -1,5 +1,7 @@
 # Định hướng đề tài NexEdu
 
+> **Cập nhật 2026-08-19:** thesis direction vẫn ACTIVE, nhưng current-state snapshot trong thư mục này không còn canonical sau khi AI/Community services bị xóa. Đọc [../docs/discovery/05-ai-agent-thesis-opportunities.md](../docs/discovery/05-ai-agent-thesis-opportunities.md) cho re-evaluation và research gates; đọc [../docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md) cho execution order.
+
 Thư mục này giữ tài liệu làm rõ đề tài khóa luận: research problem, reliability/domain foundation, agent investigation, phương pháp đánh giá và phase reference. Không bao gồm implementation task list hoặc bằng chứng rằng một feature đã được triển khai.
 
 ## Đề tài được chọn

@@ -1,5 +1,7 @@
 # LMS Microservices Platform
 
+> **Documentation notice (2026-08-19):** README này còn chứa mô tả lịch sử của topology 8 service. Current source có **1 web client + 6 backend services**; `ai-service` đã được nhập vào Learning và `community-service` đã bị xóa, trong khi một số UI Community/Q&A chưa cut over. Current-state, risk và roadmap canonical nằm tại [docs/discovery/README.md](./docs/discovery/README.md). Khi có mâu thuẫn, dùng source và discovery baseline mới.
+
 ## Overview
 
 NexEdu Multi Agents Platform là nền tảng học trực tuyến được xây dựng theo kiến trúc microservices và event-driven. Hệ thống hỗ trợ ba nhóm người dùng chính: học viên, giảng viên và quản trị viên, với các luồng nghiệp vụ xoay quanh khóa học, thanh toán, học tập, chứng chỉ và cộng đồng. Tên repository được giữ nguyên, nhưng runtime hiện tại chưa triển khai agent orchestration hoặc trợ lý AI end-to-end.
