@@ -14,6 +14,13 @@ Before modifying files:
 - Never read, print, modify, or commit real secrets.
 - Use `.env.example`, config schemas, and documentation instead of real `.env`.
 
+## Plan and Documentation Language
+
+- Write plans, technical explanations, audits, and learning-oriented documentation primarily in clear, natural Vietnamese.
+- Preserve the requested plan type, scope, and abstraction level; do not add explanatory sections that make a roadmap, reference map, or concise plan become an implementation guide.
+- Keep standard technical terms in English when translating would reduce precision or make code/searching harder.
+- Never translate code identifiers, API routes, CLI commands, configuration keys, schema/model names, or established protocol names solely for style.
+
 ## Skill Selection Policy
 
 Before starting a task, check whether a matching skill exists under `.agents/skills`.
