@@ -6,7 +6,6 @@ import {
   ENROLLMENT_CREATED_RETRY,
   type EnrollmentCreatedEvent,
   type KafkaTopic,
-  type KafkaEventEnvelope,
   validateKafkaEvent,
   EnrollmentCreatedSchema,
 } from '@lms/kafka-client';

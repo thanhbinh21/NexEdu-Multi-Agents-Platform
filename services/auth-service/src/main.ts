@@ -34,7 +34,7 @@ async function bootstrap() {
 
   await initRedis(env.REDIS_URL);
 
-  const port = process.env.PORT || 3101;
+  const port = process.env.PORT || 3001;
   await app.listen(port);
 
   logger.info(`[AUTH-SERVICE] Da khoi dong tren port ${port}`);

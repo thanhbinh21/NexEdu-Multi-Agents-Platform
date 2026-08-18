@@ -170,6 +170,7 @@ describe('AssessmentService.submitQuiz', () => {
   });
 
   it('throws 400 when answers array has fewer than 3 items', async () => {
+    setupTx({ totalQ: 3 });
     await expect(
       service.submitQuiz({ sessionId: SESSION_ID, answers: [0] }, USER_ID, 'trace-1'),
     ).rejects.toBeInstanceOf(HttpException);

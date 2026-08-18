@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { extractControllerRoutes } from './generate-inventory.js';
+import {
+  extractControllerRoutes,
+  scanKafkaTopics,
+  scanPrismaModels,
+  scanPrismaMigrations,
+  scanWorkspaces,
+  generateInventory,
+} from './generate-inventory.js';
 
 describe('Inventory Scanner (IMP-010)', () => {
   it('should parse single string prefix in @Controller("api/health")', () => {
@@ -54,5 +61,21 @@ describe('Inventory Scanner (IMP-010)', () => {
         routes: ["@Get('health')"],
       },
     ]);
+  });
+
+  it('should scan Kafka topics from kafka-client package', () => {
+    const topics = scanKafkaTopics();
+    expect(topics).toContain('learning.enrollment.created');
+    expect(topics).toContain('payment.order.completed');
+    expect(topics).toContain('system.dead-letter');
+  });
+
+  it('should generate complete and stable inventory', () => {
+    const inv1 = generateInventory();
+    const inv2 = generateInventory();
+    expect(JSON.stringify(inv1)).toBe(JSON.stringify(inv2));
+    expect(inv1.schemaVersion).toBe('1.1.0');
+    expect(inv1.workspaces.length).toBe(14);
+    expect(inv1.kafkaTopics.length).toBeGreaterThan(0);
   });
 });

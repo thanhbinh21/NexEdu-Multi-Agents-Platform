@@ -6,7 +6,8 @@ describe('Course Service Kafka Consumer DLQ & Event Handling (IMP-030)', () => {
     const validData = {
       order_id: 'order-123',
       user_id: 'user-456',
-      course_id: 'course-789',
+      course_id: '22222222-2222-4222-8222-222222222222',
+      enrolled_at: '2026-05-23T00:00:05.000Z',
     };
 
     const validated = validateKafkaEvent(
@@ -19,7 +20,8 @@ describe('Course Service Kafka Consumer DLQ & Event Handling (IMP-030)', () => {
     expect(validated).toBeDefined();
     expect(validated?.order_id).toBe('order-123');
     expect(validated?.user_id).toBe('user-456');
-    expect(validated?.course_id).toBe('course-789');
+    expect(validated?.course_id).toBe('22222222-2222-4222-8222-222222222222');
+    expect(validated?.enrolled_at).toBe('2026-05-23T00:00:05.000Z');
   });
 
   it('should reject malformed learning.enrollment.created event data', () => {
