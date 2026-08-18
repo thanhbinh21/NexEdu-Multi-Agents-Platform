@@ -1,69 +1,41 @@
-# Task Plan — NexEdu Live-Code Readiness and Improvement
+# Task Plan — Discovery & Planning Baseline
 
-> Source of Truth: [plan/03-live-code-readiness-and-improvement-plan.md](plan/03-live-code-readiness-and-improvement-plan.md)  
-> Managed via `/plan` and `/build` with `/incremental-implementation` and `/test-driven-development`.
+> Canonical source: [docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md)
+> Status: planning baseline complete; implementation not authorized by this task.
 
-## Goal
+## Completed planning slices
 
-Restore working tree baseline to a buildable, testable state adhering to architecture rules before starting thesis implementation.
+1. Repository/docs/source/schema/test/infra inventory.
+2. Current-state capability and actor-journey audit.
+3. Domain lifecycle, business-rule and failure-mode audit.
+4. Security, reliability, data-integrity, scale, observability, testing and UX audit.
+5. Canonical finding registry with priority/dependency/decision.
+6. Product thesis and AI/Agent/MCP re-evaluation.
+7. Master roadmap and Phase 1 high-level plan.
+8. Canonicality update and fresh validation evidence.
 
-## Vertical Slices
+## Phase 1 detailed planning — 2026-08-19
 
-### Wave 0 — Restore a trustworthy build baseline
+Detailed implementation plan đã được tách thành [docs/phases/phase-01/README.md](../docs/phases/phase-01/README.md). Tài liệu này định nghĩa finding ownership, dependency graph, migration gates, vertical slices, acceptance criteria, Definition of Done và Exit Gate. Đây vẫn là planning-only cho tới khi được review/approve.
 
-#### Slice 1: IMP-001 — Fix Course Compile Blocker
-- **Outcome:** Fix Kafka consumer Prisma JSON serialization type error in course-service without unsafe casts. Pass unit serialization tests and allow `course-service` to build cleanly.
-- **Files touched:**
-  - `services/course-service/src/lib/kafka-consumer.ts`
-  - `services/course-service/src/lib/kafka-consumer.test.ts`
-- **Tests:** Serialization and DLQ payload formatting unit tests.
+## Next decision gate
 
-#### Slice 2: IMP-002 — Restore smoke-test discovery and CI contract
-- **Outcome:** Restore `vitest.smoke.config.ts`, ensure `pnpm test:smoke -- --list` discovers integration suites cleanly.
-- **Files touched:**
-  - `vitest.smoke.config.ts`
-  - `.github/workflows/ci.yml`
-  - `package.json`
+Review and approve:
 
-#### Slice 3: IMP-003 — Synchronize dependency metadata
-- **Outcome:** Ensure `pnpm-lock.yaml` has `zod` for `@lms/learning-service` and `--frozen-lockfile` succeeds.
-- **Files touched:**
-  - `pnpm-lock.yaml`
+- Phase 1 scope/owners/acceptance gates;
+- payout allocation direction;
+- versioned curriculum/assessment/completion contracts;
+- Q&A ownership recommendation;
+- `/ai` compatibility retirement policy.
 
-#### Slice 4: IMP-004 — Split and categorize dirty working tree
-- **Outcome:** Categorize changed files into allowlists (cleanup, architecture, thesis-doc, user-owned deletion).
+Only after approval should the tasks already decomposed in the Phase 1 plan move from `PLANNED` to implementation, following TDD and the documented migration safeguards.
 
----
+## Final product/Edu/AI delta audit — 2026-08-19
 
-### Wave 1 — Restore repository truth and enforceable checks
-- **IMP-010:** Complete machine-readable inventory generator.
-- **IMP-011:** Reconcile current-state documentation and stale references.
-- **IMP-012:** Add architecture fitness checks (`tests/architecture/*`).
-- **IMP-013:** Convert lint warnings into managed budget.
+> Scope: audit and canonical documentation only; no code, schema, migration, package or commit.
 
-### Wave 2 — Complete AI-to-Learning cutover safely
-- **IMP-020:** Harden assessment compatibility contracts and Zod DTOs.
-- **IMP-021:** Add Learning assessment additive migration.
-- **IMP-022:** Audited one-off data copy & parity tool.
-- **IMP-023:** Shadow, cut over, and observe telemetry.
-- **IMP-024:** Retire AI deployable and database ownership safely.
-
-### Wave 3 — Course & DLQ Simplification
-- **IMP-030:** Enforce single DLQ ownership model.
-- **IMP-031:** Complete Course cache-aside cleanup.
-- **IMP-032:** Course performance baseline and verification.
-
-### Wave 4 — Reliability, Reconciliation & Failure Drills
-- **IMP-040:** Freeze minimal event catalog.
-- **IMP-041:** Implement Payment-Learning reconciliation.
-- **IMP-042:** Architecture failure drills.
-
----
-
-## Definition of Done
-
-- [ ] All slices implemented incrementally with failing tests first
-- [ ] `pnpm build` succeeds across all workspaces
-- [ ] `pnpm test` succeeds across all workspaces
-- [ ] `pnpm lint` passes
-- [ ] Code reviewed according to skill guidelines
+1. Verify Student, Instructor and Admin journeys across UI, actions, API, source, schema and tests.
+2. Compare product expectations with targeted official LMS, accessibility and AI guidance.
+3. Classify deltas as repository-confirmed problem, research-derived opportunity or inference.
+4. Update the existing canonical discovery set without creating a competing roadmap.
+5. Review finding dependencies and Phase 1 scope, then freeze the baseline for Phase 1 review.

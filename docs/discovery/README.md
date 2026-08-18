@@ -1,0 +1,90 @@
+# NexEdu Discovery & Planning Baseline
+
+**Trạng thái:** CANONICAL — baseline frozen for Phase 1 review
+
+**Mốc khảo sát:** 2026-08-19
+
+**Phạm vi:** product, architecture, education domain, AI/Agent research, NFR và roadmap
+
+**Giới hạn:** audit và planning; chưa cho phép triển khai feature, migration hay thay đổi contract
+
+## 1. Cách đọc baseline
+
+Baseline này tách ba lớp sự thật:
+
+1. **Intended:** mục tiêu/ý định được nêu trong README, ADR, thesis và plan.
+2. **Implemented:** hành vi có thể chứng minh từ source, schema, route, test và config tại `HEAD e68ec45`.
+3. **Observed:** hành vi đã chạy hoặc gọi thực tế trong môi trường audit ngày 2026-08-19.
+
+Không được suy luận `Implemented = production-ready`. Một capability chỉ được coi là end-to-end khi đủ contract, authorization, lifecycle, persistence, UI state, test và đường vận hành.
+
+## 2. Bộ tài liệu canonical
+
+| Tài liệu | Vai trò |
+|---|---|
+| [01-current-state-and-journeys.md](./01-current-state-and-journeys.md) | System map, capability map, actor journeys và broken journeys |
+| [02-domain-and-business-rules.md](./02-domain-and-business-rules.md) | Domain lifecycle hiện tại, invariant thiếu và target domain model |
+| [03-non-functional-audit.md](./03-non-functional-audit.md) | Security, reliability, data integrity, scale, observability, delivery và UX |
+| [04-finding-registry.md](./04-finding-registry.md) | Registry chuẩn hóa cho mọi finding và quyết định KEEP/IMPROVE/REPLACE/REMOVE |
+| [05-ai-agent-thesis-opportunities.md](./05-ai-agent-thesis-opportunities.md) | Product thesis, AI/Agent/MCP opportunity map và research gates |
+| [06-master-roadmap.md](./06-master-roadmap.md) | Master roadmap, phase dependencies, exit criteria và Phase 1 plan |
+
+Detailed plan đang chờ review cho Phase 1: [Phase 1 — Containment, product truth, Product Core contract & delivery](../phases/phase-01/README.md). Tài liệu này chưa authorize code hoặc migration cho tới khi review gate được phê duyệt.
+
+## 3. Canonicality của tài liệu cũ
+
+| Khu vực | Trạng thái sau audit | Quy tắc sử dụng |
+|---|---|---|
+| `README.md` | PARTIAL / cần đồng bộ | Dùng để onboarding kỹ thuật sau khi đã đối chiếu baseline này |
+| `plan/audit/*` | HISTORICAL snapshot 2026-08-13 | Giữ làm provenance; không dùng để mô tả current state |
+| `plan/01-*`, `02-*`, `03-*` | SUPERSEDED as execution plan | Các quyết định đã làm một phần; backlog còn lại phải đi qua roadmap mới |
+| `plan/ke_hoach_phan_tich_va_roadmap_de_tai.md` | SUPERSEDED | Chỉ dùng tham khảo lịch sử phân tích thesis |
+| `ideas/DETAI_*` | ACTIVE research charter, PARTIAL current-state drift | Thesis direction còn giá trị; current-state claims được thay bởi tài liệu 05 |
+| `ideas/THESIS_PHASE_REFERENCE_MAP.md` | REFERENCE | Không phải execution roadmap; dùng tra cứu research artifacts |
+| `docs/decisions/ADR-*` | ACTIVE decision record | ADR vẫn có hiệu lực nếu không mâu thuẫn source; baseline ghi rõ phần thực thi dang dở |
+| `tasks/plan.md`, `tasks/todo.md` | Rebased to planning baseline | Không phải authorization để code |
+
+Khi có mâu thuẫn: **source/schema/runtime evidence → ADR còn hiệu lực → baseline này → README/plan lịch sử**.
+
+## 4. Kết luận điều hành
+
+NexEdu hiện là monorepo buildable với một Next.js web client, sáu NestJS services, sáu database owner và bảy shared packages. Payment/enrollment đã có nền tảng outbox + retry/DLQ đáng giữ; assessment đã được nhập vào Learning đúng hướng ADR. Tuy nhiên sản phẩm chưa có một core learning journey đáng tin cậy từ đầu đến cuối.
+
+Năm root problem chi phối roadmap:
+
+1. **Product surface lớn hơn capability thật:** 64 page, 30 action module và nhiều menu cho Community/Q&A/settings, nhưng backend/gateway tương ứng thiếu hoặc là UI giả lập.
+2. **Core learning invariants chưa được model hóa:** curriculum không versioned, assessment không lưu answer evidence, completion dựa trên mutable counters và certificate có trigger không đầy đủ.
+3. **Trust boundary có lỗ hổng:** role escalation, paid-content access và public media metadata/URL thiếu authorization đúng resource.
+4. **Delivery truth không thống nhất:** docs/env/deploy vẫn gọi service đã xóa; CI workflow không tồn tại; smoke runtime không có môi trường self-contained.
+5. **Edu/product loop chưa hoàn chỉnh:** course promise thiếu outcomes/completion contract; assessment không có author/start/review/retry flow; transcript pipeline chưa thành learner caption; admin thiếu casework cho core incidents; AI marketing đi trước capability.
+
+Vì vậy recommendation là **reliability-first product core**, chưa mở rộng feature surface và chưa đưa autonomous agent vào write path.
+
+Finding registry sau final delta audit có **38 findings**: giữ nguyên 31 finding technical/domain trước đó và thêm 7 finding product/Edu/AI có repository evidence. Notes/bookmark, wishlist, clone/content library, Question Bank/QTI, LTI và Open Badges không bị biến thành defect; chúng được defer/reject theo evidence hiện có.
+
+## 5. Evidence và mức xác minh
+
+Đã chạy mới tại current state:
+
+- `pnpm inventory`: 14 workspaces; 1 app, 6 services, 7 packages.
+- `pnpm test:architecture`: 1 file, 3/3 tests pass.
+- `pnpm test`: 21 test files trong workspace packages/services, 114 tests pass; không có frontend test.
+- `pnpm lint`: exit 0, 0 errors, 238 warnings (toàn bộ được báo từ web client).
+- `pnpm build`: 14/14 Turbo tasks pass; Next.js sinh 64 page routes.
+- `pnpm test:smoke`: 1/9 pass; service ports `3001/3002/3003/3004/3006` không chạy, và hai gateway 401 responses thiếu `data`.
+- Gateway trực tiếp: `/community/...` = 404, `/qa/...` = 404, `/ai/...` = 401, `/course/...` và `/learning/...` = 502 do upstream không chạy.
+- Compose merge/config chưa xác minh được vì `APP_ORIGIN` bắt buộc nhưng thiếu trong audit environment. Không đọc `.env` thật.
+
+Runtime behavior cần database, Kafka, storage provider và VNPay sandbox được ghi là **NOT OBSERVED**, dù source/test có thể chứng minh phần triển khai.
+
+Final delta audit còn dùng official LMS/Edu docs, WCAG, 1EdTech standards, learning-science papers và UNESCO/NIST AI guidance để tìm capability category; external feature không được dùng làm bằng chứng rằng NexEdu có defect hoặc để tự động tăng priority.
+
+## 6. Freeze rule
+
+Cho tới khi Phase 1 được phê duyệt:
+
+- Không bổ sung feature mới.
+- Không thêm service, database, topic hay agent tool.
+- Không dùng AI để che failure mode của deterministic core.
+- Không chạy migration.
+- Mọi thay đổi tương lai phải liên kết finding ID, phase, invariant và verification gate trong baseline này.

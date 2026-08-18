@@ -1,5 +1,7 @@
 # NexEdu Architecture Simplification Plan
 
+> **SUPERSEDED 2026-08-19:** giữ làm provenance. Current topology và roadmap nằm tại [`docs/discovery`](../docs/discovery/README.md).
+
 > Mục tiêu: giảm distributed complexity trước khi xây deterministic assessment core và agent experiment.  
 > Tiền điều kiện: Cleanup Plan exit gate đã đạt hoặc mọi exception được chấp nhận.  
 > Nguyên tắc: preserve behavior/contracts, migrate incrementally, rollback được, không big-bang.

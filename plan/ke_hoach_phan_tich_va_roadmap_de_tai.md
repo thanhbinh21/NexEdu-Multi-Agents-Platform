@@ -1,5 +1,7 @@
 # Kế hoạch phân tích và triển khai đề tài khóa luận
 
+> **HISTORICAL 2026-08-19:** kế hoạch này được giữ làm tham khảo. Thesis re-evaluation và roadmap canonical nằm tại [`docs/discovery`](../docs/discovery/README.md).
+
 ## 1. Thông tin tài liệu
 
 - **Đề tài:** Thiết kế và đánh giá hệ Multi-Agent có cổng bằng chứng cho phục hồi có kiểm soát các sự cố nghiệp vụ phát sinh từ assessment trên LMS microservices.
