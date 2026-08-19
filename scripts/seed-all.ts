@@ -188,8 +188,8 @@ function getOptionalModel(client: any, ...names: string[]) {
   return null;
 }
 
-function buildDemoPayUrl(txnRef: string) {
-  return `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=${txnRef}&vnp_Amount=demo`;
+function buildDemoPaymentQr(paymentCode: string) {
+  return `https://vietqr.app/img?acc=demo&bank=VPBank&amount=demo&des=${encodeURIComponent(paymentCode)}&template=compact2`;
 }
 
 // ─── Step 1: Clear Data ───────────────────────────────────────────────────────
@@ -209,8 +209,10 @@ async function clearOldData() {
     if (orderEventModel) await orderEventModel.deleteMany();
     await paymentPrisma.payout.deleteMany();
     await paymentPrisma.instructorEarning.deleteMany();
-    const vnpAuditModel = getOptionalModel(paymentPrisma, 'vNPayAudit', 'VNPayAudit');
-    if (vnpAuditModel) await vnpAuditModel.deleteMany();
+    const providerTransactionModel = getOptionalModel(paymentPrisma, 'paymentProviderTransaction', 'PaymentProviderTransaction');
+    if (providerTransactionModel) await providerTransactionModel.deleteMany();
+    const webhookAuditModel = getOptionalModel(paymentPrisma, 'paymentWebhookAudit', 'PaymentWebhookAudit');
+    if (webhookAuditModel) await webhookAuditModel.deleteMany();
     await paymentPrisma.order.deleteMany();
     const payoutProfileModel = getOptionalModel(paymentPrisma, 'instructorPayoutProfile', 'InstructorPayoutProfile');
     if (payoutProfileModel) await payoutProfileModel.deleteMany();
@@ -375,8 +377,8 @@ const COURSE_SEEDS: CourseSeed[] = [
     level: 'ADVANCED',
     audience: 'backend developer muon tach he thong thanh service doc lap va giao tiep bang API/Kafka.',
     outcomes: ['thiet ke service boundary', 'dung message broker cho async flow', 'xu ly retry va DLQ', 'ap dung CQRS/read model cho truy van nhanh'],
-    keywords: ['nodejs', 'microservices', 'express', 'kafka', 'event-driven', 'retry', 'dlq', 'cqrs', 'redis', 'vnpay', 'service boundary', 'observability'],
-    project: 'xay dung flow order -> VNPay payment -> Kafka -> enrollment voi idempotency, retry topic, dead letter queue va Redis read model.',
+    keywords: ['nodejs', 'microservices', 'express', 'kafka', 'event-driven', 'retry', 'dlq', 'cqrs', 'redis', 'sepay', 'service boundary', 'observability'],
+    project: 'xay dung flow order -> SePay payment -> Kafka -> enrollment voi idempotency, retry topic, dead letter queue va Redis read model.',
     chapters: ['Tu monolith den microservices', 'Giao tiep dong bo va bat dong bo', 'Reliability, retry va observability'],
   },
   {
@@ -749,9 +751,9 @@ async function seedLearningData(students: any[], courses: any[]) {
             courseTitle: course.title,
             amount: course.price,
             status: 'COMPLETED',
-            paymentMethod: 'VNPAY',
-            vnpTxnRef: `VNP${Date.now()}${randomInt(1000, 9999)}`,
-            vnpTransactionNo: `TR${randomInt(100000, 999999)}`,
+            paymentMethod: 'SEPAY',
+            paymentCode: `NEXEDU-${Date.now()}${randomInt(1000, 9999)}`,
+            providerTransactionId: `SEPAY-${randomInt(100000, 999999)}`,
             paidAt: enrolledAt,
             expiresAt: new Date(enrolledAt.getTime() + 15 * 60 * 1000),
           }
@@ -880,7 +882,7 @@ async function createOrderHistory(orderId: string, events: Array<{ eventType: st
   });
 }
 
-async function createVnpAudits(params: {
+async function createSePayAudits(params: {
   orderId: string;
   txnRef: string;
   amount: number;
@@ -890,39 +892,38 @@ async function createVnpAudits(params: {
   valid: boolean;
   includeIpn?: boolean;
 }) {
-  const vnpAuditModel = getOptionalModel(paymentPrisma, 'vNPayAudit', 'VNPayAudit');
-  if (!vnpAuditModel) return;
+  const webhookAuditModel = getOptionalModel(paymentPrisma, 'paymentWebhookAudit', 'PaymentWebhookAudit');
+  if (!webhookAuditModel) return;
 
   const basePayload = {
-    vnp_TxnRef: params.txnRef,
-    vnp_Amount: params.amount * 100,
-    vnp_ResponseCode: params.responseCode,
-    vnp_TransactionNo: params.transactionNo,
-    checksumResult: params.valid,
+    paymentCode: params.txnRef,
+    providerTransactionId: params.transactionNo,
     amount: params.amount,
     responseCode: params.responseCode,
     transactionNo: params.transactionNo,
     traceId: params.traceId,
   };
 
-  await vnpAuditModel.createMany({
+  await webhookAuditModel.createMany({
     data: [
       {
         orderId: params.orderId,
-        kind: 'RETURN',
+        provider: 'sepay',
+        providerTransactionId: params.transactionNo ?? null,
         payload: { ...basePayload, callbackType: 'RETURN' },
-        signature: params.valid ? `seed-signature-${params.txnRef}` : 'invalid-seed-signature',
-        valid: params.valid,
-        note: params.valid ? 'Seed VNPay return accepted' : 'Seed VNPay return failed checksum/response',
+        signatureValid: params.valid,
+        outcome: params.valid ? 'COMPLETED' : 'SIGNATURE_INVALID',
+        note: params.valid ? 'Seed SePay callback accepted' : 'Seed SePay callback rejected',
       },
       ...(params.includeIpn
         ? [{
             orderId: params.orderId,
-            kind: 'IPN',
+            provider: 'sepay',
+            providerTransactionId: params.transactionNo ?? null,
             payload: { ...basePayload, callbackType: 'IPN' },
-            signature: `seed-ipn-signature-${params.txnRef}`,
-            valid: params.valid,
-            note: 'Seed VNPay IPN payload',
+            signatureValid: params.valid,
+            outcome: 'DUPLICATE_COMPLETED',
+            note: 'Seed SePay duplicate callback payload',
           }]
         : []),
     ],
@@ -956,12 +957,12 @@ async function createPaymentOrder(params: {
       amount,
       currency: 'VND',
       status: params.status,
-      paymentMethod: 'VNPAY',
-      vnpTxnRef: txnRef,
-      vnpPayUrl: params.status === 'PENDING' ? buildDemoPayUrl(txnRef) : null,
-      vnpTransactionNo: params.transactionNo ?? null,
-      vnpBankCode: 'NCB',
-      vnpResponseCode: params.responseCode ?? null,
+      paymentMethod: 'SEPAY',
+      paymentCode: txnRef,
+      paymentQrUrl: params.status === 'PENDING' ? buildDemoPaymentQr(txnRef) : null,
+      providerTransactionId: params.transactionNo ?? null,
+      providerBankCode: 'SEPAY',
+      providerResponseCode: params.responseCode ?? null,
       failureReason: params.failureReason ?? null,
       paidAt: params.paidAt ?? null,
       expiresAt: params.expiresAt ?? null,
@@ -975,10 +976,10 @@ async function createPaymentOrder(params: {
       courseTitle: params.course.title,
       amount,
       status: params.status,
-      vnpPayUrl: params.status === 'PENDING' ? buildDemoPayUrl(txnRef) : null,
-      vnpTransactionNo: params.transactionNo ?? null,
-      vnpBankCode: 'NCB',
-      vnpResponseCode: params.responseCode ?? null,
+      paymentQrUrl: params.status === 'PENDING' ? buildDemoPaymentQr(txnRef) : null,
+      providerTransactionId: params.transactionNo ?? null,
+      providerBankCode: 'SEPAY',
+      providerResponseCode: params.responseCode ?? null,
       failureReason: params.failureReason ?? null,
       paidAt: params.paidAt ?? null,
       expiresAt: params.expiresAt ?? null,
@@ -996,8 +997,8 @@ async function createPaymentOrder(params: {
   ];
   if (params.status === 'PENDING') {
     events.push({
-      eventType: 'PAYMENT_URL_GENERATED',
-      payload: { orderId: order.id, vnpTxnRef: txnRef, expiresAt: params.expiresAt?.toISOString() ?? null },
+      eventType: 'PAYMENT_INSTRUCTIONS_GENERATED',
+      payload: { orderId: order.id, paymentCode: txnRef, expiresAt: params.expiresAt?.toISOString() ?? null },
       traceId: params.traceId,
       occurredAt: params.createdAt,
     });
@@ -1005,20 +1006,20 @@ async function createPaymentOrder(params: {
   if (params.status === 'COMPLETED') {
     events.push(
       {
-        eventType: 'VNPAY_CALLBACK_RECEIVED',
-        payload: { orderId: order.id, vnpTxnRef: txnRef, responseCode: params.responseCode ?? '00', transactionNo: params.transactionNo, callbackType: 'RETURN' },
+        eventType: 'PAYMENT_CALLBACK_RECEIVED',
+        payload: { orderId: order.id, paymentCode: txnRef, responseCode: params.responseCode ?? '00', providerTransactionId: params.transactionNo },
         traceId: params.traceId,
         occurredAt: new Date((params.paidAt ?? params.createdAt).getTime() - 2000),
       },
       {
         eventType: 'PAYMENT_VERIFIED',
-        payload: { orderId: order.id, vnpTxnRef: txnRef, transactionNo: params.transactionNo, verified: true },
+        payload: { orderId: order.id, paymentCode: txnRef, providerTransactionId: params.transactionNo, verified: true },
         traceId: params.traceId,
         occurredAt: new Date((params.paidAt ?? params.createdAt).getTime() - 1000),
       },
       {
         eventType: 'ORDER_COMPLETED',
-        payload: { orderId: order.id, vnpTxnRef: txnRef, transactionNo: params.transactionNo, paidAt: params.paidAt?.toISOString() },
+        payload: { orderId: order.id, paymentCode: txnRef, providerTransactionId: params.transactionNo, paidAt: params.paidAt?.toISOString() },
         traceId: params.traceId,
         occurredAt: params.paidAt ?? params.createdAt,
       },
@@ -1027,8 +1028,8 @@ async function createPaymentOrder(params: {
   if (params.status === 'FAILED' || params.status === 'EXPIRED') {
     events.push(
       {
-        eventType: 'VNPAY_CALLBACK_RECEIVED',
-        payload: { orderId: order.id, vnpTxnRef: txnRef, responseCode: params.responseCode ?? '24', transactionNo: null, callbackType: 'RETURN' },
+        eventType: 'PAYMENT_CALLBACK_RECEIVED',
+        payload: { orderId: order.id, paymentCode: txnRef, responseCode: params.responseCode ?? '24', providerTransactionId: null },
         traceId: params.traceId,
         occurredAt: new Date((params.expiresAt ?? params.createdAt).getTime() - 500),
       },
@@ -1042,7 +1043,7 @@ async function createPaymentOrder(params: {
   }
   await createOrderHistory(order.id, events);
 
-  await createVnpAudits({
+  await createSePayAudits({
     orderId: order.id,
     txnRef,
     amount,
@@ -1175,8 +1176,8 @@ async function seedSystemConfigs(admin: any) {
     { key: 'instructor_share_pct', value: 70, description: 'Alias demo cho ty le chia se doanh thu giang vien.' },
     { key: 'payout_min_amount_vnd', value: 100000, description: 'So tien rut toi thieu cho giang vien.' },
     { key: 'min_payout_amount', value: 100000, description: 'Alias demo cho so tien payout toi thieu.' },
-    { key: 'payment_provider', value: 'VNPAY', description: 'Cong thanh toan mac dinh.' },
-    { key: 'vnpay_enabled', value: true, description: 'Bat/tat thanh toan VNPay.' },
+    { key: 'payment_provider', value: 'SEPAY', description: 'Cong thanh toan mac dinh.' },
+    { key: 'sepay_enabled', value: true, description: 'Bat/tat thanh toan SePay.' },
   ];
 
   const systemConfigModel = getOptionalModel(authPrisma, 'systemConfig', 'SystemConfig');
@@ -1257,7 +1258,7 @@ async function seedDeterministicLearningAndPayments(students: any[], courses: an
     course: findSeedCourse(courses, 'Tieng Anh cho Developers'),
     status: 'FAILED',
     createdAt: daysAgo(4),
-    failureReason: 'VNPay response code 24 - customer cancelled payment',
+    failureReason: 'SePay payment expired before completion',
     responseCode: '24',
     traceId: 'trace-demo-order-failed',
   });
@@ -1499,9 +1500,9 @@ async function seedDlqDemo(students: any[], courses: any[]) {
       instructor_id: course.instructorId,
       amount: Number(course.price),
       currency: 'VND',
-      payment_method: 'vnpay',
-      vnp_txn_ref: order.vnpTxnRef,
-      vnp_transaction_no: order.vnpTransactionNo || 'TRDLQ000001',
+      payment_method: 'sepay',
+      payment_reference: order.paymentCode,
+      provider_transaction_id: order.providerTransactionId || 'TRDLQ000001',
       paid_at: paidAt.toISOString(),
       instructor_share_ratio: INSTRUCTOR_SHARE_RATIO,
       platform_fee_ratio: PLATFORM_FEE_RATIO,
@@ -1597,7 +1598,7 @@ async function seedAuditLogs(params: {
         action: 'PAYMENT_CALLBACK_PROCESSED',
         resourceType: 'PAYMENT_ORDER',
         resourceId: 'demo-order-student-react-completed',
-        targetLabel: 'VNPay RETURN/IPN',
+        targetLabel: 'SePay webhook',
         payload: { responseCode: '00', checksumResult: true },
         traceId: 'trace-demo-order-student-react-completed',
       },
@@ -1643,7 +1644,7 @@ async function seedNotifications(params: {
     userId: student.id,
     type: 'PAYMENT_SUCCESS',
     title: 'Thanh toan thanh cong',
-    body: 'Don hang ReactJS Pro Mastery da thanh toan thanh cong qua VNPay.',
+    body: 'Don hang ReactJS Pro Mastery da thanh toan thanh cong qua SePay.',
     metadata: { orderId: 'demo-order-student-react-completed', route: '/dashboard/orders' },
     eventId: 'seed-student-payment-success',
   });

@@ -16,7 +16,37 @@
 
 Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected behavior, impact, root cause, category, priority, dependencies, thesis relevance, AI opportunity và decision.
 
-## 2. P0 findings
+## 2. Post-Phase-1 status overlay
+
+> **As of:** 2026-08-19 · live baseline `HEAD 0f40953`. Nội dung finding gốc bên dưới được giữ làm provenance tại `HEAD e68ec45`; bảng này là current lifecycle state. Evidence chi tiết nằm trong [Phase 1 closeout](../phases/phase-01/README.md#144-closeout-evidence-và-finding-registry), [Phase 2 plan](../phases/phase-02/README.md) và [Phase 3 plan](../phases/phase-03/README.md).
+
+| State | Findings | Ghi chú current |
+|---|---|---|
+| `CLOSED` by Phase 1 | SEC-001, AUTH-001, SEC-002, SEC-003, MEDIA-001, PROD-002, AI-002, UX-001, UX-003, API-001, OPS-001, DOC-001, OPS-002 | Giữ regression gates; không reopen trừ khi có live regression evidence. |
+| `CLOSED in repository / rollout safe-off` | FIN-001 | Payout enablement vẫn cần production data-readiness approval riêng. |
+| `CONTAINED; RESTORE in Phase 3` | PROD-001 | Broken Q&A surface đã bị remove/redirect; minimal Learning-owned Q&A là Phase 3 scope. |
+| `PARTIAL` | TEST-001 | Phase 1 đã restore CI/API smoke và critical containment tests; Course/version/migration/browser/a11y coverage vẫn thuộc Phase 2/3. |
+| `PARTIAL` | MEDIA-002 | Phase 1 đã close access/ownership containment, nhưng durable provider URL/reference/confirm semantics còn thuộc Phase 2. |
+| `OPEN — Phase 2 owner` | EDU-001, EDU-002, EDU-003, EDU-004, COURSE-001, COURSE-002, LEARN-001, CERT-001, PROD-003 | Versioned definition/evidence/completion lifecycle plan tại Phase 2. |
+| `OPEN — Phase 2 foundation, Phase 3 learner value` | MEDIA-003 | Provenance/readiness contract ở Phase 2; transcript review/caption/player/accessibility ở Phase 3. |
+| `OPEN — Phase 3 owner` | AUTHOR-001, ADMIN-001 | Golden author/support journeys và bounded commands. |
+| `OPEN/PARTIAL — Phase 3 then Phase 4` | PAY-001, NOTIF-001, OBS-001, UX-002 | Phase 3 chỉ làm pilot journey/core event/case evidence; platform reconciliation/observability rộng vẫn Phase 4. |
+
+Plan approval không đổi finding state. Chỉ close khi implementation evidence, rollback và residual risk đã được ghi trong phase closeout.
+
+### 2.1 Phase 2/3 implementation checkpoint — 2026-08-20
+
+> Baseline `HEAD 2328cdd` + working tree hiện tại. Đây là implementation overlay, chưa phải closeout; migration/browser/SLO gates còn mở.
+
+| State | Findings | Evidence/residual |
+|---|---|---|
+| `IMPLEMENTED — EXIT GATE PENDING` | EDU-001, EDU-002, EDU-003, EDU-004, COURSE-001, COURSE-002, LEARN-001, CERT-001, PROD-003, MEDIA-002, MEDIA-003 | CourseVersion, pinned enrollment, evidence/evaluator, assessment, certificate, signed media và approved transcript đã có; chưa chạy migration/backfill/migrated-stack rollback gate. |
+| `PARTIALLY IMPLEMENTED` | AUTHOR-001 | reorder/upload progress/transcript/publish có; server revision/autosave/local recovery/two-tab conflict còn thiếu. |
+| `PARTIALLY IMPLEMENTED` | ADMIN-001 | ba bounded owner commands/audit có; evidence aggregation/timeline/operator UI còn thiếu. |
+| `RESTORED — VERIFICATION PENDING` | PROD-001 | minimal Learning-owned Q&A có ownership/moderation; browser actor matrix và notification coverage còn thiếu. |
+| `PARTIAL — PHASE 3/4` | PAY-001, NOTIF-001, OBS-001, UX-002, TEST-001 | core events/UX nền có; browser/a11y/SLO và broad reconciliation/observability thuộc gates còn mở/Phase 4. |
+
+## 3. P0 findings
 
 ### SEC-001 — Student có thể tự cấp role INSTRUCTOR
 
@@ -102,7 +132,7 @@ Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected 
 - **Thesis relevance / AI opportunity:** bắt buộc cho deterministic vs agent comparison / **HIGH** after evidence substrate.
 - **Decision:** **REPLACE** model; không mở rộng JSON session.
 
-## 3. P1 findings
+## 4. P1 findings
 
 ### AUTH-001 — BANNED/SUSPENDED vẫn login/refresh được
 
@@ -272,7 +302,7 @@ Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected 
 - **Thesis relevance / AI opportunity:** invalid system description undermines thesis / **NONE**.
 - **Decision:** **REPLACE** current-state docs; retain history.
 
-## 4. P2/P3 findings
+## 5. P2/P3 findings
 
 ### UX-001 — Fake settings/recovery success states
 
@@ -394,7 +424,7 @@ Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected 
 - **Thesis relevance / AI opportunity:** central sequencing decision / **DEFER**.
 - **Decision:** **KEEP MCP out of MVP; gate later**.
 
-## 5. Product/Edu/AI delta findings
+## 6. Product/Edu/AI delta findings
 
 ### UX-003 — Login/register làm mất intent quay lại course
 
@@ -501,7 +531,7 @@ Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected 
 - **Thesis relevance:** cần tách product AI khỏi reliability research agent để không làm loãng experiment.
 - **Decision:** **REMOVE/DEACTIVATE current promises/config**, rồi **BUILD gated proposals later**.
 
-## 6. Root problems and coverage map
+## 7. Root problems and coverage map
 
 | Root problem | Findings explained |
 |---|---|

@@ -57,3 +57,17 @@ What happens as a result.
 - Selecting an authentication or authorization strategy
 - Any decision that would be expensive to reverse
 - Changing a public API or cross-service contract
+
+## Index of ADRs
+
+- [ADR-001: Consolidate AI Quiz and Assessment into Learning Service](ADR-001-consolidate-ai-into-learning-service.md)
+- [ADR-002: Simplify Course Read Architecture](ADR-002-simplify-course-read-architecture.md)
+- [ADR-003: Narrow Kafka Scope and Outbox DLQ](ADR-003-narrow-kafka-scope-and-outbox-dlq.md)
+- [ADR-004: Payment Model Reframing and Reconciliation](ADR-004-payment-model-reframing-reconciliation.md)
+- [ADR-005: Defer MCP Adoption Gate](ADR-005-defer-mcp-adoption-gate.md)
+- [ADR-006: Course Versioning Aggregate and Sole Publish Command](ADR-006-course-versioning-and-publish-command.md)
+- [ADR-007: Enrollment Pinning and Version-Bound Learner Evidence](ADR-007-enrollment-pinning-and-learner-evidence.md)
+- [ADR-008: Assessment Lifecycle and Deterministic Grading Engine](ADR-008-assessment-lifecycle-and-grading-engine.md)
+- [ADR-009: CompletionDecision Reconciler, Certificate Lifecycle, and Media/Transcript Contracts](ADR-009-completion-decision-certificate-media-contracts.md)
+- [ADR-010: Tách Lesson AI Context khỏi Transcript và Caption](ADR-010-lesson-ai-context-boundary.md)
+- [ADR-011: SePay Payment and Google OAuth Boundaries](ADR-011-sepay-and-google-oauth-boundaries.md)

@@ -44,8 +44,8 @@ function CourseAction({ course, isEnrolled }: { course: DiscoveryCourse; isEnrol
     const result = await createOrderAction(course.id);
     setBuying(false);
 
-    if (result.success && result.data?.payUrl) {
-      window.location.href = result.data.payUrl;
+    if (result.success && result.data?.paymentInfo) {
+      window.open(result.data.paymentInfo.qrCodeUrl, '_blank', 'noopener,noreferrer');
       return;
     }
     if (result.code === 409) {

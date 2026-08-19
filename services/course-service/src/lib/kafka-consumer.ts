@@ -51,7 +51,7 @@ export async function startKafkaConsumers(): Promise<void> {
           );
           if (!validated) throw new Error('Invalid learning.enrollment.created payload');
 
-          const { order_id, user_id, course_id } = validated;
+          const { order_id, user_id, course_id, course_version_id } = validated;
 
           logger.info(
             { orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
@@ -65,6 +65,7 @@ export async function startKafkaConsumers(): Promise<void> {
                   orderId: order_id,
                   userId: user_id,
                   courseId: course_id,
+                  courseVersionId: course_version_id,
                 },
               }),
               prisma.course.update({
@@ -88,4 +89,3 @@ export async function startKafkaConsumers(): Promise<void> {
     }),
   );
 }
-

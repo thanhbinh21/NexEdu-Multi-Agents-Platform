@@ -7,6 +7,7 @@ describe('Course Service Kafka Consumer DLQ & Event Handling (IMP-030)', () => {
       order_id: 'order-123',
       user_id: 'user-456',
       course_id: '22222222-2222-4222-8222-222222222222',
+      course_version_id: '33333333-3333-4333-8333-333333333333',
       enrolled_at: '2026-05-23T00:00:05.000Z',
     };
 

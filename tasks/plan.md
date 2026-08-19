@@ -1,41 +1,42 @@
-# Task Plan — Discovery & Planning Baseline
+# Task Plan — Phase execution pointers
 
-> Canonical source: [docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md)
-> Status: planning baseline complete; implementation not authorized by this task.
+> Canonical roadmap: [docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md)
+> Detailed plans are the execution source; this file is only a status/pointer index.
 
-## Completed planning slices
+## Current state — 2026-08-20
 
-1. Repository/docs/source/schema/test/infra inventory.
-2. Current-state capability and actor-journey audit.
-3. Domain lifecycle, business-rule and failure-mode audit.
-4. Security, reliability, data-integrity, scale, observability, testing and UX audit.
-5. Canonical finding registry with priority/dependency/decision.
-6. Product thesis and AI/Agent/MCP re-evaluation.
-7. Master roadmap and Phase 1 high-level plan.
-8. Canonicality update and fresh validation evidence.
+| Phase | Status | Plan | Execution gate |
+|---|---|---|---|
+| Phase 1 | `CLOSED` | [phase-01/README.md](../docs/phases/phase-01/README.md) | Closeout evidence recorded at `HEAD 0f40953` |
+| Phase 2 | `IMPLEMENTED — EXIT GATE PENDING` | [phase-02/README.md](../docs/phases/phase-02/README.md) | Migration/backfill, migrated-stack smoke, checksum và rollback evidence còn thiếu |
+| Phase 3 | `IMPLEMENTED — EXIT GATE PENDING` | [phase-03/README.md](../docs/phases/phase-03/README.md) | Migrated browser/a11y/SLO evidence còn thiếu; phụ thuộc Phase 2 closeout |
+| Phase 4 | `PROPOSED — DEPENDENCY-LOCKED` | [phase-04/README.md](../docs/phases/phase-04/README.md) | Không implementation trước khi Phase 3 `CLOSED` |
 
-## Phase 1 detailed planning — 2026-08-19
+## Current execution state
 
-Detailed implementation plan đã được tách thành [docs/phases/phase-01/README.md](../docs/phases/phase-01/README.md). Tài liệu này định nghĩa finding ownership, dependency graph, migration gates, vertical slices, acceptance criteria, Definition of Done và Exit Gate. Đây vẫn là planning-only cho tới khi được review/approve.
+1. Phase 2 canonical runtime và additive migration/backfill artifacts đã được implement.
+2. Phase 3 actor workflows đã được implement; runtime/browser/a11y/SLO Exit Gates được ghi tại walkthrough.
+3. Full test/build/architecture/lint/Prisma/diff gate đã pass; không chạy migration/backfill, không cài browser package, không deploy hoặc commit khi chưa có approval riêng.
+4. Phase 4 chỉ có dependency-locked plan; chưa authorize implementation.
 
-## Next decision gate
+## Corrective track ưu tiên — Payment/Auth và Lesson Context
 
-Review and approve:
+Track này được user authorize sau Phase 2/3 implementation và phải hoàn tất trước các task Phase 4 khác. Nó không thay đổi trạng thái Exit Gate của Phase 2–4.
 
-- Phase 1 scope/owners/acceptance gates;
-- payout allocation direction;
-- versioned curriculum/assessment/completion contracts;
-- Q&A ownership recommendation;
-- `/ai` compatibility retirement policy.
+1. Audit Web → Kong → Payment/Auth và viết RED tests cho SePay/OAuth.
+2. [x] Thay VNPay bằng SePay theo lát dọc: order + QR/payment info → authenticated webhook/provider verification → transaction/idempotency/outbox/enrollment/audit → Web UI/caller cleanup.
+3. [x] Hoàn thiện Google OAuth: canonical callback tại Kong, state/nonce, callback exchange, account-link/conflict và account-status policy.
+4. [x] Research và chuẩn hóa boundary `Transcript`/`Caption`/`ASR Transcript`/`Instructor Content`/`Context Fallback`/`Lesson AI Context`; không thêm ASR/STT provider trước decision record.
+5. [x] Chạy targeted + full verification, stale-reference audit, security/idempotency/code review; cập nhật docs/findings/ADR.
 
-Only after approval should the tasks already decomposed in the Phase 1 plan move from `PLANNED` to implementation, following TDD and the documented migration safeguards.
+## Recovery execution order — 2026-08-20
 
-## Final product/Edu/AI delta audit — 2026-08-19
+1. Hoàn thiện sole publish command tạo immutable `CourseVersion` snapshot và expose version reads.
+2. Pin enrollment vào published version thật; không fallback/fabricate `v1`.
+3. Cut over lesson evidence, assessment attempts/grading, `CompletionDecision` và certificate lifecycle.
+4. Bổ sung additive migration/backfill/cutover artifacts; không chạy migration trên DB khi chưa có approval.
+5. Chạy full verification và close Phase 2 bằng linked evidence.
+6. Rebase P3-00, hoàn thiện golden journeys còn thiếu, rồi close Phase 3.
+7. Lập Phase 4 plan từ live source và residual risks sau closeout.
 
-> Scope: audit and canonical documentation only; no code, schema, migration, package or commit.
-
-1. Verify Student, Instructor and Admin journeys across UI, actions, API, source, schema and tests.
-2. Compare product expectations with targeted official LMS, accessibility and AI guidance.
-3. Classify deltas as repository-confirmed problem, research-derived opportunity or inference.
-4. Update the existing canonical discovery set without creating a competing roadmap.
-5. Review finding dependencies and Phase 1 scope, then freeze the baseline for Phase 1 review.
+Không close hoặc production-rollout Phase 3 khi Phase 2 migration/runtime Exit Gate chưa hoàn tất.

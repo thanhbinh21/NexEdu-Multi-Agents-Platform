@@ -7,7 +7,7 @@ Accepted
 2026-08-15
 
 ## Context
-The documentation previously claimed full Event Sourcing for `payment-service`. In practice, the implementation uses an operational `Order` relational state alongside an append-only `OrderEvent` table and VNPay JSONB audit logs.
+The documentation previously claimed full Event Sourcing for `payment-service`. In practice, the implementation uses an operational `Order` relational state alongside an append-only `OrderEvent` table and provider-neutral webhook audit logs.
 
 ## Decision
 1. Explicitly reframe the architecture: `Order` is the operational aggregate, while `OrderEvent` provides immutable lifecycle, dispute, and audit history.

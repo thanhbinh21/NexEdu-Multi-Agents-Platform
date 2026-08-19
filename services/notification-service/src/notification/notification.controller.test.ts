@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HealthController } from '../health/health.controller.js';
 import { NotificationController } from './notification.controller.js';
 
+const mailerMocks = vi.hoisted(() => ({ sendEmail: vi.fn() }));
+vi.mock('../lib/mailer.js', () => ({
+  sendEmail: mailerMocks.sendEmail,
+  getPasswordResetTemplate: (url: string, minutes: number) => `reset:${url}:${minutes}`,
+}));
+
 describe('NotificationController', () => {
   let notificationController: NotificationController;
   let prismaMock: any;
@@ -20,6 +26,7 @@ describe('NotificationController', () => {
     };
 
     notificationController = new NotificationController(prismaMock);
+    mailerMocks.sendEmail.mockResolvedValue(undefined);
   });
 
   describe('health', () => {
@@ -146,6 +153,36 @@ describe('NotificationController', () => {
           data: { updated: 3 },
         }),
       );
+    });
+  });
+
+  describe('sendPasswordResetEmail', () => {
+    it('sends only the fixed reset template and never returns the token', async () => {
+      const token = 'a'.repeat(64);
+      const req: any = { headers: { 'x-trace-id': 'trace-reset' }, body: { email: 'USER@example.test', token, expiresInMinutes: 15 } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.sendPasswordResetEmail(req, res);
+
+      expect(mailerMocks.sendEmail).toHaveBeenCalledWith(
+        'user@example.test',
+        'Đặt lại mật khẩu LMS',
+        `reset:http://localhost:3000/reset-password?token=${token}:15`,
+      );
+      expect(res.status).toHaveBeenCalledWith(202);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ success: true, data: null }));
+    });
+
+    it('rejects malformed reset tokens before sending', async () => {
+      const req: any = { headers: {}, body: { email: 'user@example.test', token: 'bad', expiresInMinutes: 15 } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }) };
+
+      await notificationController.sendPasswordResetEmail(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mailerMocks.sendEmail).not.toHaveBeenCalled();
     });
   });
 });

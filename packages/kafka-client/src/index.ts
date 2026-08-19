@@ -55,6 +55,10 @@ export const TOPICS = {
   ENROLLMENT_CREATED: 'learning.enrollment.created',
   ENROLLMENT_CREATED_RETRY_5S: 'learning.enrollment.created.retry-5s',
   ENROLLMENT_CREATED_RETRY_1M: 'learning.enrollment.created.retry-1m',
+  COMPLETION_DECIDED: 'learning.completion.decided.v1',
+  CERTIFICATE_ISSUED: 'learning.certificate.issued.v1',
+  QA_QUESTION_CREATED: 'learning.qa.question.created.v1',
+  QA_ANSWER_CREATED: 'learning.qa.answer.created.v1',
 
   // Dead letter (Phase 15)
   DEAD_LETTER: 'system.dead-letter',
@@ -64,30 +68,85 @@ export type KafkaTopic = (typeof TOPICS)[keyof typeof TOPICS];
 
 // ─── Zod Schemas for Kafka Event Validation ───────────────────────────────────
 
-export const PaymentOrderCompletedSchema = z.object({
+const PaymentOrderCompletedCanonicalSchema = z.object({
   order_id: z.string().uuid(),
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
+  course_version_id: z.string().uuid(),
   instructor_id: z.string(),
   amount: z.number().positive(),
   currency: z.string(),
-  payment_method: z.literal('vnpay'),
-  vnp_txn_ref: z.string(),
-  vnp_transaction_no: z.string(),
+  payment_method: z.enum(['sepay', 'vnpay']),
+  payment_reference: z.string().min(1),
+  provider_transaction_id: z.string().min(1),
   paid_at: z.string().datetime(),
   instructor_share_ratio: z.number().gt(0).lt(1).optional(),
   platform_fee_ratio: z.number().gt(0).lt(1).optional(),
 });
 
+// Legacy VNPay messages already in Kafka remain consumable during rollout. New
+// producers must emit only the provider-neutral canonical fields above.
+export const PaymentOrderCompletedSchema = z.preprocess((input) => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const value = input as Record<string, unknown>;
+  if (value.payment_reference && value.provider_transaction_id) return value;
+  if (value.payment_method === 'vnpay') {
+    return {
+      ...value,
+      payment_reference: value.vnp_txn_ref,
+      provider_transaction_id: value.vnp_transaction_no,
+    };
+  }
+  return value;
+}, PaymentOrderCompletedCanonicalSchema) as z.ZodType<{
+  order_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  instructor_id: string;
+  amount: number;
+  currency: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
+  paid_at: string;
+  instructor_share_ratio?: number;
+  platform_fee_ratio?: number;
+}>;
+
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
+  course_version_id: z.string().uuid(),
   order_id: z.string(),
   enrolled_at: z.string().datetime(),
 });
 
+export const CompletionDecidedSchema = z.object({
+  enrollment_id: z.string().uuid(),
+  user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().optional(),
+  outcome: z.enum(['COMPLETED', 'INELIGIBLE']),
+  decision_fingerprint: z.string().min(1),
+  evaluated_at: z.string().datetime(),
+});
+
+export const CertificateIssuedSchema = z.object({
+  certificate_number: z.string().min(1),
+  user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().optional(),
+  enrollment_id: z.string().uuid(),
+  completion_decision_id: z.string().uuid(),
+  issued_at: z.string().datetime(),
+});
+
 export type ValidatedPaymentOrderCompleted = z.infer<typeof PaymentOrderCompletedSchema>;
 export type ValidatedEnrollmentCreated = z.infer<typeof EnrollmentCreatedSchema>;
+export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>;
+export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
+
 
 /**
  * Validate Kafka event payload against Zod schema.
@@ -125,12 +184,13 @@ export interface PaymentOrderCompletedEvent {
   order_id: string;
   user_id: string;
   course_id: string;
+  course_version_id: string;
   instructor_id: string;
   amount: number;
   currency: string;
-  payment_method: 'vnpay';
-  vnp_txn_ref: string;
-  vnp_transaction_no: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
   paid_at: string;
   instructor_share_ratio?: number;
   platform_fee_ratio?: number;
@@ -139,8 +199,51 @@ export interface PaymentOrderCompletedEvent {
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
+  course_version_id: string;
   order_id: string;
   enrolled_at: string;
+}
+
+export interface CompletionDecidedEvent {
+  enrollment_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  outcome: 'COMPLETED' | 'INELIGIBLE';
+  decision_fingerprint: string;
+  evaluated_at: string;
+}
+
+export interface CertificateIssuedEvent {
+  certificate_number: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  enrollment_id: string;
+  completion_decision_id: string;
+  issued_at: string;
+}
+
+export interface QaQuestionCreatedEvent {
+  question_id: string;
+  actor_user_id: string;
+  recipient_user_id: string;
+  course_id: string;
+  course_version_id?: string;
+  lesson_id?: string;
+  title: string;
+  created_at: string;
+}
+
+export interface QaAnswerCreatedEvent {
+  answer_id: string;
+  question_id: string;
+  actor_user_id: string;
+  recipient_user_id: string;
+  course_id: string;
+  course_version_id?: string;
+  lesson_id?: string;
+  created_at: string;
 }
 
 // Ban do type theo topic de ep kieu khi publish/consume.
@@ -152,6 +255,10 @@ export interface TopicEventMap {
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
+  [TOPICS.COMPLETION_DECIDED]: CompletionDecidedEvent;
+  [TOPICS.CERTIFICATE_ISSUED]: CertificateIssuedEvent;
+  [TOPICS.QA_QUESTION_CREATED]: QaQuestionCreatedEvent;
+  [TOPICS.QA_ANSWER_CREATED]: QaAnswerCreatedEvent;
   [TOPICS.DEAD_LETTER]: unknown;
 }
 

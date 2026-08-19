@@ -7,14 +7,13 @@ import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import {
-  buildAutoContextText,
   computeContentHash,
-  getContentKindForSource,
-  getQualityForSource,
   pickBestTranscript,
+  pickBestVerbatimTranscript,
   type LessonForAiContext,
   type TranscriptCandidate,
 } from '../lib/transcript-context.js';
+import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
 import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
@@ -42,90 +41,22 @@ type LessonAiContextRecord = LessonForAiContext & {
   transcripts: LessonTranscriptForContext[];
 };
 
-function normalizeLessonForContext(lesson: LessonForAiContext): LessonForAiContext {
-  return {
+function buildLessonAiContextPayload(lesson: LessonAiContextRecord) {
+  return buildLessonAiContext({
     id: lesson.id,
     title: lesson.title,
     content: lesson.content,
     videoUrl: lesson.videoUrl,
     sourceType: lesson.sourceType,
     duration: lesson.duration,
-    chapterTitle: lesson.chapterTitle,
-    courseTitle: lesson.courseTitle,
-    courseDescription: lesson.courseDescription,
-    courseLevel: lesson.courseLevel,
-    courseCategory: lesson.courseCategory,
-  };
-}
-
-function buildLessonAiContextPayload(lesson: LessonAiContextRecord) {
-  const transcript = pickBestTranscript(lesson.transcripts);
-  const readyTranscript = transcript?.status === 'READY' && transcript.fullText?.trim()
-    ? transcript
-    : undefined;
-  const fallbackText = buildAutoContextText({
-    ...normalizeLessonForContext(lesson),
+    courseId: lesson.chapter.course.id,
     chapterTitle: lesson.chapter.title,
     courseTitle: lesson.chapter.course.title,
     courseDescription: lesson.chapter.course.description,
     courseLevel: lesson.chapter.course.level,
     courseCategory: lesson.chapter.course.category?.name ?? null,
+    transcripts: lesson.transcripts,
   });
-  const sourceType = readyTranscript?.sourceType ?? 'AUTO_CONTEXT';
-  const contentKind = readyTranscript?.contentKind ?? getContentKindForSource(sourceType);
-  const textContent = (sourceType === 'AUTO_CONTEXT' ? fallbackText : readyTranscript?.fullText ?? fallbackText).trim();
-  const sources = new Set<string>(['LESSON_METADATA']);
-
-  if (lesson.content?.trim()) {
-    sources.add('LESSON_CONTENT');
-  }
-  if (textContent) {
-    sources.add(sourceType);
-  }
-
-  const autoSttEnabled = process.env.TRANSCRIPT_AUTO_STT_ENABLED === 'true';
-  const processing = autoSttEnabled && lesson.transcripts.some(
-    (item) => item.sourceType === 'AUTO_STT' && ['PENDING', 'PROCESSING'].includes(item.status),
-  );
-  const failedAutoStt = autoSttEnabled && lesson.transcripts.some(
-    (item) => item.sourceType === 'AUTO_STT' && item.status === 'FAILED',
-  );
-
-  return {
-    lessonId: lesson.id,
-    courseId: lesson.chapter.course.id,
-    courseTitle: lesson.chapter.course.title,
-    lessonTitle: lesson.title,
-    available: textContent.length > 0,
-    sourceType,
-    contentKind,
-    quality: getQualityForSource(sourceType),
-    fallbackUsed: sourceType === 'AUTO_CONTEXT',
-    processing,
-    failedAutoStt,
-    transcriptStatus: readyTranscript?.status ?? transcript?.status ?? 'READY',
-    contentLength: textContent.length,
-    reason: textContent.length > 0 ? undefined : 'NO_CONTEXT',
-    textContent,
-    segments: readyTranscript?.segments ?? null,
-    language: readyTranscript?.language ?? 'vi',
-    updatedAt: readyTranscript?.updatedAt ?? null,
-    sources: Array.from(sources),
-    metadata: {
-      lessonId: lesson.id,
-      title: lesson.title,
-      content: lesson.content,
-      videoUrl: lesson.videoUrl,
-      sourceType: lesson.sourceType,
-      duration: lesson.duration,
-      chapterTitle: lesson.chapter.title,
-      courseId: lesson.chapter.course.id,
-      courseTitle: lesson.chapter.course.title,
-      courseDescription: lesson.chapter.course.description,
-      level: lesson.chapter.course.level,
-      category: lesson.chapter.course.category?.name ?? '',
-    },
-  };
 }
 
 function parseSubtitleTime(value: string): number {
@@ -198,6 +129,12 @@ export class InternalController {
           totalDuration: true,
           level: true,
           thumbnail: true,
+          versions: {
+            where: { status: 'PUBLISHED' },
+            orderBy: { versionNumber: 'desc' },
+            take: 1,
+            select: { id: true, versionNumber: true },
+          },
         },
       });
 
@@ -212,7 +149,13 @@ export class InternalController {
         return res.status(404).json(response);
       }
 
-      const serializedCourse = { ...course, price: course.price.toNumber() };
+      const activeVersion = course.versions?.[0];
+      const serializedCourse = {
+        ...course,
+        price: course.price.toNumber(),
+        activeVersionId: activeVersion?.id ?? null,
+        activeVersionNumber: activeVersion?.versionNumber ?? null,
+      };
 
       const response: ApiResponse<typeof serializedCourse> = {
         success: true,
@@ -230,6 +173,44 @@ export class InternalController {
         message: 'Internal Server Error',
         data: null,
         trace_id: traceId,
+      };
+      return res.status(500).json(response);
+    }
+  }
+
+  @Get('internal/course-versions/:id')
+  @UseGuards(InternalGuard)
+  async getCourseVersionInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id } = req.params;
+    try {
+      const version = await this.prisma.courseVersion.findUnique({
+        where: { id },
+        include: {
+          sections: {
+            orderBy: { order: 'asc' },
+            include: { lessons: { orderBy: { order: 'asc' } } },
+          },
+        },
+      });
+      if (!version || version.status === 'DRAFT') {
+        const response: ApiResponse<null> = {
+          success: false, code: 404, message: 'Course version not found', data: null, trace_id: traceId,
+        };
+        return res.status(404).json(response);
+      }
+      const response: ApiResponse<unknown> = {
+        success: true,
+        code: 200,
+        message: 'OK',
+        data: { ...version, price: Number(version.price) },
+        trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      logger.error({ err, id }, 'getCourseVersionInternal error');
+      const response: ApiResponse<null> = {
+        success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId,
       };
       return res.status(500).json(response);
     }
@@ -428,6 +409,7 @@ export class InternalController {
               fullText: true,
               segments: true,
               language: true,
+              contentHash: true,
               durationSec: true,
               confidence: true,
               errorCode: true,
@@ -452,12 +434,17 @@ export class InternalController {
 
       const response: ApiResponse<{
         available: boolean;
-        sources: string[];
+        resolution: 'VERBATIM_TRANSCRIPT' | 'CONTEXT_FALLBACK' | 'NONE';
+        sources: Array<{
+          kind: string;
+          provenance: string;
+          qualityState: string;
+          artifactId?: string;
+          contentHash?: string;
+          language?: string | null;
+        }>;
         transcriptStatus: string | null;
         contentLength?: number;
-        sourceType?: string;
-        contentKind?: string;
-        quality?: string;
         fallbackUsed?: boolean;
         processing?: boolean;
         failedAutoStt?: boolean;
@@ -466,12 +453,12 @@ export class InternalController {
         success: true, code: 200, message: 'OK',
         data: {
           available: context.available,
+          resolution: context.resolution,
           sources: context.sources,
-          transcriptStatus: context.transcriptStatus,
+          // Kept for internal status callers; null means no verbatim transcript
+          // was selected and must not be read as a caption/transcript state.
+          transcriptStatus: context.verbatimTranscript?.status ?? null,
           contentLength: context.contentLength,
-          sourceType: context.sourceType,
-          contentKind: context.contentKind,
-          quality: context.quality,
           fallbackUsed: context.fallbackUsed,
           processing: context.processing,
           failedAutoStt: context.failedAutoStt,
@@ -528,6 +515,7 @@ export class InternalController {
               fullText: true,
               segments: true,
               language: true,
+              contentHash: true,
               durationSec: true,
               confidence: true,
               errorCode: true,
@@ -565,11 +553,22 @@ export class InternalController {
   /**
    * Helper shared implementation for getLessonTranscript
    */
-  private async handleGetLessonTranscript(req: Request, res: Response, traceId: string): Promise<Response | void> {
+  private async handleGetLessonTranscript(
+    req: Request,
+    res: Response,
+    traceId: string,
+    learnerDelivery = false,
+    baseOnly = false,
+  ): Promise<Response | void> {
     const { id } = req.params;
     try {
       const transcripts = await this.prisma.lessonTranscript.findMany({
-        where: { lessonId: id },
+        where: {
+          lessonId: id,
+          ...(learnerDelivery && typeof req.query.lessonVersionId === 'string'
+            ? { lessonVersionId: req.query.lessonVersionId }
+            : baseOnly ? { lessonVersionId: null } : {}),
+        },
         orderBy: { updatedAt: 'desc' },
         take: 5,
         select: {
@@ -578,6 +577,9 @@ export class InternalController {
           sourceType: true,
           contentKind: true,
           status: true,
+          reviewStatus: true,
+          reviewedAt: true,
+          lessonVersionId: true,
           fullText: true,
           segments: true,
           language: true,
@@ -591,7 +593,9 @@ export class InternalController {
           updatedAt: true,
         },
       });
-      const transcript = pickBestTranscript(transcripts);
+      const transcript = learnerDelivery
+        ? pickBestVerbatimTranscript(transcripts)
+        : pickBestTranscript(transcripts);
 
       if (!transcript) {
         const response: ApiResponse<null> = {
@@ -624,7 +628,29 @@ export class InternalController {
   @UseGuards(AuthGuard)
   async getLessonTranscript(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    return this.handleGetLessonTranscript(req, res, traceId);
+    const userId = req.user?.userId || '';
+    const userRole = req.user?.userRole?.toLowerCase() || '';
+    const lesson = await this.prisma.lesson.findUnique({
+      where: { id: req.params.id },
+      select: { chapter: { select: { course: { select: { id: true, instructorId: true } } } } },
+    });
+    if (!lesson) {
+      return res.status(404).json({ success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId });
+    }
+    const course = lesson.chapter.course;
+    const privileged = userRole === 'admin' || course.instructorId === userId;
+    const requestedVersionId = typeof req.query.lessonVersionId === 'string' ? req.query.lessonVersionId : null;
+    if (!privileged && !requestedVersionId) {
+      return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
+    }
+    const enrollment = privileged ? { id: 'privileged' } : await this.prisma.enrollmentSignal.findFirst({
+      where: { userId, courseId: course.id, courseVersionId: requestedVersionId! },
+      select: { id: true },
+    });
+    if (!enrollment) {
+      return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
+    }
+    return this.handleGetLessonTranscript(req, res, traceId, !privileged, privileged);
   }
 
   /**
@@ -678,6 +704,9 @@ export class InternalController {
           provider: 'manual',
           language: language || 'vi',
           status: 'READY',
+          reviewStatus: 'PENDING',
+          reviewedBy: null,
+          reviewedAt: null,
           fullText,
           contentHash: computeContentHash(fullText),
           segments: segments as Prisma.InputJsonValue | undefined,
@@ -689,6 +718,9 @@ export class InternalController {
           provider: 'manual',
           language: language || 'vi',
           status: 'READY',
+          reviewStatus: 'PENDING',
+          reviewedBy: null,
+          reviewedAt: null,
           fullText,
           contentHash: computeContentHash(fullText),
           segments: segments as Prisma.InputJsonValue | undefined,
@@ -786,6 +818,9 @@ export class InternalController {
           provider: fileName ? `subtitle-upload:${fileName}` : 'subtitle-upload',
           language: language || 'vi',
           status: 'READY',
+          reviewStatus: 'PENDING',
+          reviewedBy: null,
+          reviewedAt: null,
           fullText: parsed.fullText,
           segments: parsed.segments as Prisma.InputJsonValue,
           contentHash: computeContentHash(parsed.fullText),
@@ -797,6 +832,9 @@ export class InternalController {
           provider: fileName ? `subtitle-upload:${fileName}` : 'subtitle-upload',
           language: language || 'vi',
           status: 'READY',
+          reviewStatus: 'PENDING',
+          reviewedBy: null,
+          reviewedAt: null,
           fullText: parsed.fullText,
           segments: parsed.segments as Prisma.InputJsonValue,
           contentHash: computeContentHash(parsed.fullText),
@@ -833,6 +871,36 @@ export class InternalController {
   async createSubtitleTranscript(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     return this.handleCreateSubtitleTranscript(req, res, traceId);
+  }
+
+  @Post('api/lessons/:id/transcript/review')
+  @UseGuards(AuthGuard)
+  async reviewTranscript(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const reviewerId = req.user?.userId || '';
+    const userRole = req.user?.userRole?.toLowerCase() || '';
+    const { id } = req.params;
+    const { transcriptId, decision } = req.body as { transcriptId?: string; decision?: string };
+    if (!transcriptId || !['APPROVED', 'REJECTED'].includes(decision || '')) {
+      return res.status(400).json({ success: false, code: 400, message: 'transcriptId and APPROVED|REJECTED decision are required', data: null, trace_id: traceId });
+    }
+    const lesson = await this.prisma.lesson.findUnique({
+      where: { id },
+      select: { chapter: { select: { course: { select: { instructorId: true } } } } },
+    });
+    if (!lesson) return res.status(404).json({ success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId });
+    if (userRole !== 'admin' && lesson.chapter.course.instructorId !== reviewerId) {
+      return res.status(403).json({ success: false, code: 403, message: 'Forbidden', data: null, trace_id: traceId });
+    }
+    const transcript = await this.prisma.lessonTranscript.findFirst({ where: { id: transcriptId, lessonId: id } });
+    if (!transcript || transcript.contentKind !== 'VERBATIM_TRANSCRIPT' || transcript.status !== 'READY') {
+      return res.status(409).json({ success: false, code: 409, message: 'Only ready verbatim transcripts can be reviewed', data: null, trace_id: traceId });
+    }
+    const updated = await this.prisma.lessonTranscript.update({
+      where: { id: transcript.id },
+      data: { reviewStatus: decision!, reviewedBy: reviewerId, reviewedAt: new Date() },
+    });
+    return res.status(200).json({ success: true, code: 200, message: `Transcript ${decision?.toLowerCase()}`, data: updated, trace_id: traceId });
   }
 
   /**

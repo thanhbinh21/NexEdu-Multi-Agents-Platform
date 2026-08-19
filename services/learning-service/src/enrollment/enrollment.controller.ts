@@ -36,6 +36,16 @@ export class EnrollmentController {
         };
         return res.status(400).json(response);
       }
+      if (!course.activeVersionId) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Khóa học chưa có phiên bản nội dung sẵn sàng để ghi danh',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
 
       // Idempotent: check da enroll chua
       const existing = await this.prisma.enrollment.findUnique({
@@ -61,9 +71,10 @@ export class EnrollmentController {
       }
 
       const orderId = `FREE-${randomUUID()}`;
+      const courseVersionId = course.activeVersionId;
       const outbox = await this.prisma.$transaction(async (tx) => {
         const enrollment = await tx.enrollment.create({
-          data: { userId, courseId, orderId },
+          data: { userId, courseId, courseVersionId, orderId },
         });
 
         // Enrollment va event phai atomic de downstream khong bi lech counter/notification.
@@ -72,6 +83,7 @@ export class EnrollmentController {
           {
             user_id: userId,
             course_id: courseId,
+            course_version_id: courseVersionId,
             order_id: orderId,
             enrolled_at: enrollment.enrolledAt.toISOString(),
           },

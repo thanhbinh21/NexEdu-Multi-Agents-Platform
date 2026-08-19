@@ -20,3 +20,62 @@ export const CheckQuizPassedInternalQuerySchema = z.object({
 });
 
 export type CheckQuizPassedInternalQuery = z.infer<typeof CheckQuizPassedInternalQuerySchema>;
+
+const AssessmentChoiceSchema = z.object({
+  key: z.string().trim().min(1).max(20),
+  text: z.string().trim().min(1).max(2000),
+});
+
+const AssessmentItemSchema = z.object({
+  itemKey: z.string().trim().min(1).max(100),
+  prompt: z.string().trim().min(1).max(10000),
+  choices: z.array(AssessmentChoiceSchema).min(2).max(10),
+  correctKey: z.string().trim().min(1).max(20),
+  rationale: z.string().trim().max(10000).optional(),
+  points: z.number().int().min(1).max(1000).default(1),
+});
+
+export const CreateAssessmentSchema = z.object({
+  courseId: z.string().trim().min(1),
+  scope: z.enum(['LESSON', 'FINAL_COURSE']).default('FINAL_COURSE'),
+  lessonId: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().trim().max(5000).optional(),
+  passScore: z.number().int().min(0).max(100).default(80),
+  attemptLimit: z.number().int().min(1).max(100).default(3),
+  retryDelaySec: z.number().int().min(0).max(2_592_000).default(0),
+  timeLimitSec: z.number().int().min(60).max(86_400).optional(),
+  feedbackPolicy: z.enum(['IMMEDIATE', 'ON_SUBMIT', 'AFTER_PASS']).default('ON_SUBMIT'),
+  items: z.array(AssessmentItemSchema).min(1).max(200),
+}).superRefine((value, context) => {
+  if (value.scope === 'LESSON' && !value.lessonId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['lessonId'], message: 'lessonId is required for LESSON scope' });
+  }
+  const itemKeys = new Set<string>();
+  value.items.forEach((item, index) => {
+    if (itemKeys.has(item.itemKey)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'itemKey'], message: 'itemKey must be unique' });
+    }
+    itemKeys.add(item.itemKey);
+    const choiceKeys = new Set(item.choices.map((choice) => choice.key));
+    if (choiceKeys.size !== item.choices.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'choices'], message: 'choice keys must be unique' });
+    }
+    if (!choiceKeys.has(item.correctKey)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'correctKey'], message: 'correctKey must reference a choice' });
+    }
+  });
+});
+
+export const StartAssessmentAttemptSchema = z.object({
+  assessmentVersionId: z.string().trim().min(1),
+});
+
+export const SaveAssessmentAnswerSchema = z.object({
+  itemKey: z.string().trim().min(1).max(100),
+  selectedKey: z.string().trim().min(1).max(20),
+  revision: z.number().int().min(0),
+});
+
+export type CreateAssessmentDto = z.infer<typeof CreateAssessmentSchema>;
+export type SaveAssessmentAnswerDto = z.infer<typeof SaveAssessmentAnswerSchema>;

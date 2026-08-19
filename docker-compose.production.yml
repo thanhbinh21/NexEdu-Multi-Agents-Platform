@@ -136,8 +136,7 @@ services:
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
       PAYMENT_INSTRUCTOR_SHARE_RATIO: ${PAYMENT_INSTRUCTOR_SHARE_RATIO:-0.7}
       PAYOUT_CREATION_ENABLED: "false"
-      VNPAY_RETURN_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}/payment/vnpay-return
-      VNPAY_IPN_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/payment/api/vnpay-ipn
+      SEPAY_WEBHOOK_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/payment/api/sepay/webhook
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3003/readyz"]
       interval: 30s

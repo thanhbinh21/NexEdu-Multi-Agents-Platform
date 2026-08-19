@@ -2,6 +2,8 @@
 
 **Baseline:** 2026-08-19 · `HEAD e68ec45`
 
+> **Historical snapshot notice:** tài liệu này mô tả pre-Phase-1 state. Phase 1 đã `CLOSED` tại `HEAD 0f40953`; các claim về role escalation, entitlement/media bypass, fake/dead product surfaces, CI/Kong contract và certificate issuance trigger phải được đối chiếu với [Phase 1 closeout](../phases/phase-01/README.md#144-closeout-evidence-và-finding-registry). Live Phase 2/3 reconciliation nằm trong [Phase 2 plan](../phases/phase-02/README.md) và [Phase 3 plan](../phases/phase-03/README.md).
+
 ## 1. System map thực tế
 
 ```text
@@ -36,7 +38,7 @@ Không còn `community-service` hoặc `ai-service` độc lập trong workspace
 | Course authoring | Course/chapter/lesson/media/publish | CRUD rộng; hai đường set PUBLISHED; lesson chỉ `UPLOAD/YOUTUBE` + optional content | Build pass | PARTIAL | REPLACE lifecycle |
 | Media | Direct upload, YouTube, reads | Local/S3/Cloudinary abstraction; presign/confirm/read/delete | Unit tests pass; provider runtime chưa quan sát | PARTIAL / unsafe boundary | IMPROVE |
 | Free enrollment | Idempotent enrollment | Sync create + enrollment outbox | Unit/integration logic tests pass; DB runtime chưa quan sát | IMPLEMENTED | KEEP/IMPROVE race handling |
-| Paid enrollment | VNPay → order → event → enrollment | Amount/checksum/state checks, transactional outbox, retry/DLQ | Unit tests pass; sandbox flow chưa quan sát | IMPLEMENTED, NOT E2E OBSERVED | KEEP |
+| Paid enrollment | SePay → order → event → enrollment | Amount/signature/state checks, transactional outbox, retry/DLQ | Unit tests pass; sandbox flow chưa quan sát | IMPLEMENTED, NOT E2E OBSERVED | KEEP |
 | Learning/player | Enrolled learner đọc curriculum, resume/progress | Curriculum fetch, progress upsert, complete lesson | Source có access/lifecycle gaps | PARTIAL | REPLACE critical policies |
 | Assessment | Session, submit, history, pass status | Submit/history/status cho session có sẵn; không có creator; chỉ lưu aggregate | 19 unit tests pass; không có UI | PARTIAL / unreachable | REPLACE data model/lifecycle |
 | Completion/certificate | Deterministic course completion | Certificate issue trong completeLesson, final quiz hard gate | Source chứng minh trigger thiếu; runtime chưa quan sát | BROKEN CORE | REPLACE |
@@ -166,7 +168,7 @@ Kết luận chính:
 | Discover | Tìm course phù hợp | Search, category, price, rating, level, sort, pagination có UI/API | Chưa có measurement về zero-result/query quality; recommendation chưa có evidence cần thiết | Responsive grid tĩnh; chưa browser/a11y audit | Không cần AI; cải thiện search telemetry trước | **KEEP/MEASURE** |
 | Course Detail | Biết học gì, cho ai, điều kiện hoàn thành | Curriculum, instructor, level, duration, price, review | Không có learning outcomes, prerequisites/completion policy, language/caption availability; copy hứa certificate/Q&A dù flow hỏng | Không công bố accessibility của media | AI có thể draft metadata/outcomes cho instructor, không tự xác nhận quality | **IMPROVE P2** |
 | Login/Register | Vào hệ thống rồi tiếp tục intent cũ | Credentials flow hoạt động ở source | Enroll CTA đẩy `/login`; login/register luôn về dashboard/home, làm mất course intent; recovery giả | Error có; email ownership/recovery thiếu | Không dùng AI | **IMPROVE P2** |
-| Enroll/Pay | Nhận access rõ ràng | Free enroll; VNPay order/continue/retry/history | Paid return luôn về order list; completed order có link Learn, nhưng pending entitlement không có trạng thái/SLO giải thích rõ | Notification có payment/enrollment, delivery evidence còn thiếu | Incident summary chỉ cho support sau deterministic correlate | **KEEP/IMPROVE** |
+| Enroll/Pay | Nhận access rõ ràng | Free enroll; SePay QR/order/continue/retry/history | Webhook xác nhận completion; pending entitlement cần trạng thái/SLO giải thích rõ | Notification có payment/enrollment, delivery evidence còn thiếu | Incident summary chỉ cho support sau deterministic correlate | **KEEP/IMPROVE** |
 | Start | Mở bài phù hợp đầu tiên | `/learn/:courseId` chọn lesson đầu/last lesson | Entitlement bypass P0; empty/published curriculum state chưa đáng tin | Loading/error có nhưng có copy lộ service | Không dùng AI | **FIX CORE** |
 | Learn | Xem video/text và lưu vị trí | Native video, YouTube embed, speed, 15s progress sync, text content | Manual complete bypass policy; YouTube không có watched evidence; no resource/download model | Không có caption `<track>`, transcript panel hoặc audio description contract | Lesson summary chỉ sau content grounding | **FIX CORE** |
 | Resume/Navigate | Tiếp tục đúng nơi, thấy tiến độ | My Courses, last accessed, in-progress/first-incomplete heuristic, previous/next, chapter progress | Resume heuristic có nhưng version/history không ổn định khi curriculum đổi | Keyboard/help tồn tại; chưa có focus/browser validation | Progress explanation có thể assist later | **KEEP + VERSION** |

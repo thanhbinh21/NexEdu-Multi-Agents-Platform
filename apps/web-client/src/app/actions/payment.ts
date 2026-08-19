@@ -14,17 +14,29 @@ export interface OrderDto {
   amount: number;
   currency: string;
   status: OrderStatus;
-  paymentMethod: 'vnpay';
-  vnpTxnRef: string;
-  vnpPayUrl?: string | null;
+  paymentMethod: 'sepay' | 'vnpay';
+  paymentCode: string;
+  paymentQrUrl?: string | null;
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;
 }
 
+export interface PaymentInfo {
+  provider: 'sepay';
+  paymentCode: string;
+  qrCodeUrl: string;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  amount: number;
+  currency: string;
+  expiresAt: string;
+}
+
 export interface CreateOrderResult {
   orderId: string;
-  payUrl: string;
+  paymentInfo: PaymentInfo;
   amount: number;
   currency: string;
 }
@@ -33,14 +45,14 @@ export interface ContinuePaymentResult {
   action: 'PAY' | 'LEARN';
   orderId: string;
   courseId: string;
-  payUrl: string | null;
+  paymentInfo: PaymentInfo | null;
   amount: number;
   currency: string;
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
-/** Tao order va nhan URL VNPay de redirect user. */
+/** Tao order va nhan QR/payment information; webhook la nguon xac nhan duy nhat. */
 export async function createOrderAction(courseId: string) {
   return callApi<CreateOrderResult>(
     `/payment/api/orders`,
@@ -57,7 +69,7 @@ export async function getOrderAction(orderId: string) {
   return callApi<OrderDto>(`/payment/api/orders/${orderId}`, { method: 'GET' }, true);
 }
 
-/** Tiep tuc thanh toan voi URL VNPay con han hoac order moi neu URL cu da het han. */
+/** Tiep tuc thanh toan voi SePay QR con han hoac order moi neu QR cu da het han. */
 export async function continuePaymentAction(orderId: string) {
   return callApi<ContinuePaymentResult>(
     `/payment/api/orders/${orderId}/continue`,

@@ -57,7 +57,7 @@ export async function OrderHistory() {
           </div>
           <h1 className="workspace-page-title">Lịch sử đơn hàng</h1>
           <p className="workspace-page-description">
-            Theo dõi trạng thái VNPay. Khi tiếp tục thanh toán, hệ thống luôn tạo giao dịch hợp lệ mới thay vì mở lại URL cũ.
+            Theo dõi trạng thái SePay. Khi tiếp tục thanh toán, hệ thống luôn tạo QR hợp lệ mới thay vì dùng lại thông tin đã hết hạn.
           </p>
         </div>
         <Button asChild variant="outline" className="w-full gap-2 rounded-xl font-semibold md:w-auto">
@@ -126,7 +126,7 @@ export async function OrderHistory() {
           <Card key={order.id} className="rounded-2xl border-white/60 bg-white/60 shadow-sm backdrop-blur-md">
             <CardHeader className="flex flex-col gap-3 pb-3 md:flex-row md:items-start md:justify-between">
               <div className="min-w-0">
-                <CardTitle className="truncate text-base font-bold">Đơn #{order.vnpTxnRef}</CardTitle>
+                <CardTitle className="truncate text-base font-bold">Đơn #{order.paymentCode}</CardTitle>
                 <p className="mt-1 text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
               </div>
               <span className={`w-fit rounded-full px-3 py-1 text-xs font-bold ${STATUS_COLOR[order.status]}`}>

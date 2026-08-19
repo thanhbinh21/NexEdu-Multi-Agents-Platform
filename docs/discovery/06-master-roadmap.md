@@ -98,6 +98,8 @@ Exit criteria:
 
 **Goal:** establish immutable definitions/evidence required for correctness and research.
 
+Detailed implementation plan để review: [`../phases/phase-02/README.md`](../phases/phase-02/README.md). Trạng thái hiện tại là `PROPOSED — awaiting review`; plan không authorize code hoặc migration.
+
 Scope:
 
 - CourseVersion/SectionVersion/LessonVersion and publish command.
@@ -120,6 +122,8 @@ Exit criteria:
 ### Phase 3 — End-to-end golden journeys
 
 **Goal:** ship a narrow, honest LMS core.
+
+Detailed plan đã được pre-plan theo yêu cầu tại [`../phases/phase-03/README.md`](../phases/phase-03/README.md), nhưng đang `DEPENDENCY-LOCKED`: chỉ được rebase/review để implement sau khi Phase 2 `CLOSED`.
 
 Scope:
 
