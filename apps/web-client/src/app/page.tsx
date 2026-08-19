@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, MessageSquare, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, ShieldCheck, Users } from 'lucide-react';
 import { getPublicCoursesAction } from '@/app/actions/instructor';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeAuthActions } from '@/components/home/home-auth-actions';
@@ -13,18 +13,18 @@ import { SITE_STATS } from '@/config/site-stats';
 const highlights = [
   {
     title: 'Lộ trình rõ ràng',
-    description: 'Khóa học được chia theo chương, bài học, tiến độ và bài kiểm tra cuối khóa.',
+    description: 'Khóa học được chia theo chương, bài học và tiến độ học tập.',
     icon: BookOpen,
   },
   {
-    title: 'AI hỗ trợ học tập',
-    description: 'AI Chat và quiz theo ngữ cảnh giúp học viên ôn tập ngay trong màn hình học.',
-    icon: Sparkles,
+    title: 'Tiến độ minh bạch',
+    description: 'Theo dõi các bài học đã hoàn thành trong khóa học đã ghi danh.',
+    icon: ShieldCheck,
   },
   {
-    title: 'Cộng đồng thực chiến',
-    description: 'Feed cộng đồng và Q&A theo khóa học giúp trao đổi với giảng viên và học viên khác.',
-    icon: MessageSquare,
+    title: 'Hỗ trợ rõ ràng',
+    description: 'Gửi ticket đến đội ngũ hỗ trợ khi cần trợ giúp với tài khoản hoặc khóa học.',
+    icon: Users,
   },
 ];
 
@@ -50,8 +50,7 @@ export default async function Home() {
               Học kỹ năng thực chiến cùng <span className="text-primary">NexEdu</span>
             </h1>
             <p className="max-w-2xl text-base font-medium leading-relaxed text-muted-foreground">
-              Khám phá khóa học chất lượng, theo dõi tiến độ, hỏi đáp với giảng viên và dùng AI để ôn tập
-              ngay trong từng bài học.
+              Khám phá khóa học chất lượng và theo dõi tiến độ học tập của bạn theo từng bài học.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -77,14 +76,14 @@ export default async function Home() {
               <div className="mb-5 flex items-center justify-between">
                 <div>
                   <p className="text-sm font-semibold text-primary">Không gian học tập</p>
-                  <h2 className="mt-1 text-2xl font-bold">Curriculum, Q&A, AI Chat</h2>
+                  <h2 className="mt-1 text-2xl font-bold">Curriculum và tiến độ học tập</h2>
                 </div>
                 <div className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
                   <ShieldCheck className="size-6" />
                 </div>
               </div>
               <div className="space-y-3">
-                {['Theo dõi tiến độ từng bài', 'Tạo quiz theo bài học', 'Hỏi đáp và nhận hỗ trợ nhanh'].map((item) => (
+                {['Theo dõi tiến độ từng bài', 'Tiếp tục từ bài học gần nhất', 'Gửi ticket khi cần hỗ trợ'].map((item) => (
                   <div key={item} className="flex items-center gap-3 rounded-xl bg-white/70 px-4 py-3 text-sm font-semibold">
                     <span className="size-2 rounded-full bg-primary" />
                     {item}
@@ -149,11 +148,11 @@ export default async function Home() {
           <div>
             <p className="inline-flex items-center gap-2 text-sm font-semibold text-white/80">
               <Users className="size-4" />
-              Cộng đồng NexEdu
+              Học tập cùng NexEdu
             </p>
             <h2 className="mt-2 text-3xl font-bold">Sẵn sàng xây dựng lộ trình học của bạn?</h2>
             <p className="mt-2 max-w-2xl text-sm font-medium text-white/85">
-              Tham gia cùng {SITE_STATS.totalStudentsFull} học viên, học theo tiến độ cá nhân và nhận hỗ trợ từ cộng đồng.
+              Học theo tiến độ cá nhân cùng {SITE_STATS.totalStudentsFull} học viên trên NexEdu.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">

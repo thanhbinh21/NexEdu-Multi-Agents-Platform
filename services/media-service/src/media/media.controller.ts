@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
-import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
+import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
 
 function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
   if (!url) return 'UPLOAD';
@@ -19,7 +19,15 @@ export class MediaController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly courseAuthorization: CourseAttachmentAuthorizationService,
   ) {}
+
+  private async canReadAsset(asset: { uploaderId: string; courseId?: string | null; accessClass?: string | null }, res: Response, traceId: string) {
+    return this.courseAuthorization.authorizeRead({
+      actorId: String(res.locals?.userId || ''), actorRole: String(res.locals?.userRole || ''),
+      uploaderId: asset.uploaderId, courseId: asset.courseId, accessClass: asset.accessClass, traceId,
+    });
+  }
   @Get(['health', 'livez', 'readyz'])
   health(@Req() req: Request, @Res() res: Response): Response {
     const response: ApiResponse<{ service: string; status: string }> = {
@@ -36,23 +44,36 @@ export class MediaController {
   }
 
   @Get('api/media/file/*storageKey')
-  @UseGuards(LocalUploadRoutesGuard)
+  @UseGuards(AuthGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     try {
+      const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
       const storageKey = decodeURIComponent(req.params.storageKey);
       const asset = await this.prisma.mediaAsset.findUnique({
         where: { storageKey },
-        select: { status: true },
+        select: { status: true, uploaderId: true, courseId: true, accessClass: true },
       });
       if (!asset || asset.status !== 'UPLOADED') {
         throw new Error('Local media asset is not available');
+      }
+      const decision = await this.canReadAsset(asset, res, traceId);
+      if (!decision.allowed) {
+        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
       }
 
       const localStorage = new LocalStorageProvider();
       const filePath = localStorage.getAbsolutePath(storageKey);
       await import('node:fs/promises').then((fs) => fs.access(filePath));
       return res.sendFile(filePath);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Local media asset is not available') {
+        const notFound: ApiResponse<null> = {
+          success: false, code: 404,
+          message: 'File not found',
+          data: null, trace_id: (req.headers['x-trace-id'] as string) || '',
+        };
+        return res.status(404).json(notFound);
+      }
       const notFound: ApiResponse<null> = {
         success: false, code: 404,
         message: 'File not found',
@@ -63,6 +84,7 @@ export class MediaController {
   }
 
   @Get('api/media/lesson/:lessonId')
+  @UseGuards(AuthGuard)
   async getMediaByLesson(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
@@ -79,13 +101,23 @@ export class MediaController {
           size: true,
           type: true,
           url: true,
+          courseId: true,
+          uploaderId: true,
+          accessClass: true,
           createdAt: true,
         },
         orderBy: { createdAt: 'desc' },
       });
 
-      const assetsWithSourceType = assets.map((asset) => ({
+      for (const asset of assets) {
+        const decision = await this.canReadAsset(asset, res, traceId);
+        if (!decision.allowed) {
+          return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+        }
+      }
+      const assetsWithSourceType = assets.map(({ courseId: _courseId, uploaderId: _uploaderId, accessClass, ...asset }) => ({
         ...asset,
+        url: accessClass === 'COURSE_CONTENT' ? null : asset.url,
         sourceType: inferSourceType(asset.url),
       }));
 
@@ -145,6 +177,7 @@ export class MediaController {
   }
 
   @Get('api/media/:id')
+  @UseGuards(AuthGuard)
   async getMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
@@ -162,6 +195,7 @@ export class MediaController {
           courseId: true,
           lessonId: true,
           uploaderId: true,
+          accessClass: true,
           createdAt: true,
         },
       });
@@ -174,9 +208,15 @@ export class MediaController {
         };
         return res.status(404).json(notFound);
       }
+      const decision = await this.canReadAsset(media, res, traceId);
+      if (!decision.allowed) {
+        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+      }
 
+      const { accessClass, uploaderId: _uploaderId, ...mediaWithoutPrivateFields } = media;
       const mediaWithSourceType = {
-        ...media,
+        ...mediaWithoutPrivateFields,
+        url: accessClass === 'COURSE_CONTENT' ? null : media.url,
         sourceType: inferSourceType(media.url),
       };
 

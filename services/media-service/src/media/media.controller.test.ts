@@ -28,6 +28,7 @@ describe('MediaController', () => {
   let prismaMock: any;
   let storageServiceMock: any;
   let storageProviderMock: any;
+  let courseAuthorizationMock: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -47,8 +48,9 @@ describe('MediaController', () => {
     storageServiceMock = {
       getProvider: vi.fn().mockReturnValue(storageProviderMock),
     };
+    courseAuthorizationMock = { authorizeRead: vi.fn().mockResolvedValue({ allowed: true }) };
 
-    mediaController = new MediaController(prismaMock, storageServiceMock);
+    mediaController = new MediaController(prismaMock, storageServiceMock, courseAuthorizationMock);
   });
 
   describe('health', () => {
@@ -88,7 +90,7 @@ describe('MediaController', () => {
       await mediaController.getLocalFile(req, res);
       expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledWith({
         where: { storageKey: 'test/file.mp4' },
-        select: { status: true },
+        select: { status: true, uploaderId: true, courseId: true, accessClass: true },
       });
       expect(mockGetAbsolutePath).toHaveBeenCalledWith('test/file.mp4');
       expect(sendFileMock).toHaveBeenCalledWith('/mock/uploads/path/file.mp4');
@@ -130,6 +132,26 @@ describe('MediaController', () => {
   });
 
   describe('getMediaByLesson', () => {
+    it('does not disclose paid-course metadata to a user without enrollment', async () => {
+      const req: any = { params: { lessonId: 'lesson-123' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'paid-but-unenrolled', userRole: 'STUDENT' },
+      };
+      prismaMock.mediaAsset.findMany.mockResolvedValue([
+        { id: 'private-asset', filename: 'lesson.mp4', url: 'https://provider/private', uploaderId: 'owner', courseId: 'course-123', accessClass: 'COURSE_CONTENT' },
+      ]);
+      courseAuthorizationMock.authorizeRead.mockResolvedValue({
+        allowed: false, status: 403, message: 'Forbidden - enrollment is required',
+      });
+
+      await mediaController.getMediaByLesson(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: null }));
+    });
+
     it('should return empty list when no assets found', async () => {
       const req: any = { params: { lessonId: 'lesson-123' }, headers: {} };
       const jsonMock = vi.fn();
@@ -217,6 +239,27 @@ describe('MediaController', () => {
   });
 
   describe('getMediaAsset', () => {
+    it('does not return a protected provider URL to an un-enrolled user', async () => {
+      const req: any = { params: { id: 'media-private' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'paid-but-unenrolled', userRole: 'STUDENT' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-private', filename: 'lesson.mp4', url: 'https://provider/private',
+        uploaderId: 'owner', courseId: 'course-123', accessClass: 'COURSE_CONTENT',
+      });
+      courseAuthorizationMock.authorizeRead.mockResolvedValue({
+        allowed: false, status: 403, message: 'Forbidden - enrollment is required',
+      });
+
+      await mediaController.getMediaAsset(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: null }));
+    });
+
     it('should return 404 if asset not found', async () => {
       const req: any = { params: { id: 'media-999' }, headers: {} };
       const jsonMock = vi.fn();

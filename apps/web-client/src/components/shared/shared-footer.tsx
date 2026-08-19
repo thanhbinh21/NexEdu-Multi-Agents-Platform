@@ -11,9 +11,8 @@ const footerGroups = [
     ],
   },
   {
-    title: 'Cộng đồng',
+    title: 'Nghề nghiệp',
     links: [
-      { label: 'Feed học tập', href: '/community' },
       { label: 'Trở thành giảng viên', href: '/become-instructor' },
       { label: 'Tuyển dụng', href: '/careers' },
     ],
@@ -39,7 +38,7 @@ export function SharedFooter() {
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
             Nền tảng học tập trực tuyến giúp học viên phát triển kỹ năng nghề nghiệp qua khóa học thực chiến,
-            mentor chất lượng và cộng đồng học tập tích cực.
+            mentor chất lượng và đội ngũ hỗ trợ khi cần.
           </p>
         </div>
 

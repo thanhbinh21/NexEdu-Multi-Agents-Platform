@@ -8,7 +8,6 @@ import {
   BookOpen,
   CheckCircle2,
   CircleAlert,
-  MessageSquare,
   PlusCircle,
   TrendingUp,
   Users,
@@ -194,7 +193,6 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 md:grid-cols-3">
         {[
-          { href: '/instructor/qa', title: 'Trả lời Q&A', description: 'Xem câu hỏi của học viên theo khóa học.', icon: MessageSquare },
           { href: '/instructor/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và earning thực tế.', icon: TrendingUp },
           { href: '/instructor/settings', title: 'Rút tiền', description: 'Cập nhật ngân hàng và gửi payout.', icon: ArrowDownToLine },
         ].map((item) => (

@@ -24,6 +24,12 @@ enum UploadStatus {
   FAILED     // Upload or processing failed
 }
 
+enum MediaAccessClass {
+  PUBLIC_CATALOG
+  COURSE_CONTENT
+  PRIVATE_DRAFT
+}
+
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 
@@ -35,6 +41,7 @@ model MediaAsset {
   size          Int          @default(0)          // Bytes
   type          MediaType    @default(VIDEO)
   status        UploadStatus @default(PENDING)
+  accessClass   MediaAccessClass @default(PRIVATE_DRAFT) @map("access_class")
 
   // Ownership — cross-service reference (no FK to course_db)
   uploaderId    String       @map("uploader_id")  // x-user-id from Gateway
@@ -53,5 +60,6 @@ model MediaAsset {
   @@index([courseId])
   @@index([lessonId])
   @@index([status])
+  @@index([accessClass])
   @@map("media_assets")
 }

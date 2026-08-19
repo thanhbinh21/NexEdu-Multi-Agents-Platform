@@ -7,6 +7,7 @@ const courseServiceUrl = process.env.COURSE_SERVICE_BASE_URL || 'http://localhos
 const mediaServiceUrl = process.env.MEDIA_SERVICE_BASE_URL || 'http://localhost:3004';
 const paymentServiceUrl = process.env.PAYMENT_SERVICE_BASE_URL || 'http://localhost:3003';
 const learningServiceUrl = process.env.LEARNING_SERVICE_BASE_URL || 'http://localhost:3006';
+const runServiceHealthChecks = process.env.RUN_SERVICE_SMOKE === 'true';
 
 function expectApiFailure(body: Record<string, unknown>) {
   expect(body).toMatchObject({
@@ -25,31 +26,31 @@ describe('Gateway and service smoke tests', () => {
     expect(response.body.success).toBe(true);
   });
 
-  it('auth service health should return ApiResponse success', async () => {
+  it.skipIf(!runServiceHealthChecks)('auth service health should return ApiResponse success', async () => {
     const response = await request(authServiceUrl).get('/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });
 
-  it('course service health should return ApiResponse success', async () => {
+  it.skipIf(!runServiceHealthChecks)('course service health should return ApiResponse success', async () => {
     const response = await request(courseServiceUrl).get('/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });
 
-  it('media service health should return ApiResponse success', async () => {
+  it.skipIf(!runServiceHealthChecks)('media service health should return ApiResponse success', async () => {
     const response = await request(mediaServiceUrl).get('/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });
 
-  it('payment service health should return ApiResponse success', async () => {
+  it.skipIf(!runServiceHealthChecks)('payment service health should return ApiResponse success', async () => {
     const response = await request(paymentServiceUrl).get('/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
   });
 
-  it('learning service health should return ApiResponse success', async () => {
+  it.skipIf(!runServiceHealthChecks)('learning service health should return ApiResponse success', async () => {
     const response = await request(learningServiceUrl).get('/health');
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
@@ -69,7 +70,19 @@ describe('Gateway and service smoke tests', () => {
     expectApiFailure(response.body);
   });
 
-  it('learning internal enrollment check rejects missing internal secret', async () => {
+  it('gateway fallback denial keeps the complete ApiResponse envelope', async () => {
+    const response = await request(gatewayUrl).get('/instructor/courses');
+    expect(response.status).toBe(401);
+    expectApiFailure(response.body);
+  });
+
+  it('gateway unknown route keeps the complete ApiResponse envelope', async () => {
+    const response = await request(gatewayUrl).get('/phase-1-missing-route');
+    expect(response.status).toBe(404);
+    expectApiFailure(response.body);
+  });
+
+  it.skipIf(!runServiceHealthChecks)('learning internal enrollment check rejects missing internal secret', async () => {
     const response = await request(learningServiceUrl)
       .get('/internal/enrollment/check')
       .query({ userId: 'user-1', courseId: '00000000-0000-4000-8000-000000000001' });

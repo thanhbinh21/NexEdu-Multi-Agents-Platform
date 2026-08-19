@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import type { ReactNode } from 'react';
-import { Bell, Bot, CreditCard, Loader2, Lock, Percent, RotateCcw, Save, Wallet } from 'lucide-react';
+import { Bell, CreditCard, Loader2, Lock, Percent, RotateCcw, Save, Wallet } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminStatCard } from '@/components/admin/AdminStatCard';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
@@ -161,32 +161,6 @@ const SETTING_GROUPS: SettingGroup[] = [
         description: 'Địa chỉ nhận cảnh báo sự kiện lỗi, payout và thanh toán bất thường.',
         type: 'text',
         defaultValue: 'admin@nexedu.vn',
-      },
-    ],
-  },
-  {
-    id: 'ai',
-    title: 'AI',
-    description: 'Giới hạn tính năng AI để tránh vượt quota và chi phí.',
-    icon: <Bot className="size-5" />,
-    settings: [
-      {
-        key: 'ai_features_enabled',
-        label: 'Bật tính năng AI',
-        description: 'Cho phép học viên dùng AI chat và quiz trong trang học.',
-        type: 'boolean',
-        defaultValue: true,
-      },
-      {
-        key: 'ai_monthly_quota_per_user',
-        label: 'Quota AI mỗi người dùng / tháng',
-        description: 'Số lượt gọi AI tối đa cho mỗi người dùng trong một tháng.',
-        type: 'number',
-        defaultValue: 300,
-        min: 0,
-        max: 10000,
-        step: 10,
-        unit: 'lượt',
       },
     ],
   },

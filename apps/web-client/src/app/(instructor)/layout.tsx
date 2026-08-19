@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Award,
   BarChart3,
   BookOpen,
   LayoutDashboard,
@@ -16,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { QaNavItem } from '@/components/instructor/qa-nav-item';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 
@@ -30,7 +28,6 @@ interface NavLink {
 interface NavGroup {
   title: string;
   links: NavLink[];
-  includeQa?: boolean;
 }
 
 const navGroups: NavGroup[] = [
@@ -44,13 +41,7 @@ const navGroups: NavGroup[] = [
     title: 'Nội dung khóa học',
     links: [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
-      { label: 'Chứng chỉ', description: 'Mẫu cấp sau hoàn thành', href: '/instructor/certificates', icon: Award },
     ],
-  },
-  {
-    title: 'Học viên & tương tác',
-    links: [],
-    includeQa: true,
   },
   {
     title: 'Doanh thu & thanh toán',
@@ -177,7 +168,6 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
                       </Link>
                     );
                   })}
-                  {group.includeQa && <QaNavItem />}
                 </div>
               </div>
             ))}

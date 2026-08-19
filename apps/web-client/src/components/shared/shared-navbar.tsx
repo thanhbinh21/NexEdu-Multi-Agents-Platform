@@ -28,7 +28,6 @@ const navItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Khóa học', href: '/courses' },
   { label: 'Giảng viên', href: '/instructors' },
-  { label: 'Cộng đồng', href: '/community' },
   { label: 'Hỗ trợ', href: '/support' },
 ];
 

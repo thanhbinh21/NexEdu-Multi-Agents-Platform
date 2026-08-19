@@ -1,5 +1,4 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import crypto from 'node:crypto';
 import type { Request } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -29,20 +28,10 @@ const refreshSchema = z.object({
   refreshToken: z.string().min(1, 'Refresh token la bat buoc'),
 });
 
-const updateRoleSchema = z.object({
-  userId: z.string().min(1, 'userId is required'),
-  role: z.enum(['STUDENT', 'INSTRUCTOR', 'ADMIN']),
-});
-
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
 const BCRYPT_SALT_ROUNDS = 10;
 const REFRESH_TOKEN_DAYS = 7;
-
-function readHeaderValue(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] || '';
-  return value || '';
-}
 
 @Injectable()
 export class AuthService {
@@ -115,7 +104,7 @@ export class AuthService {
 
     const user = await withRetry(() => this.prisma.user.findUnique({
       where: { email: parsed.data.email },
-      select: { id: true, email: true, password: true, name: true, username: true, role: true },
+      select: { id: true, email: true, password: true, name: true, username: true, role: true, status: true },
     }));
 
     if (!user) {
@@ -124,6 +113,8 @@ export class AuthService {
         HttpStatus.UNAUTHORIZED,
       );
     }
+
+    this.assertActiveAccount(user.status, traceId);
 
     const isPasswordValid = await bcrypt.compare(parsed.data.password, user.password);
     if (!isPasswordValid) {
@@ -181,6 +172,12 @@ export class AuthService {
         { success: false, code: 401, message: 'Refresh token not found or revoked', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.UNAUTHORIZED,
       );
+    }
+
+    if (storedToken.user.status !== 'ACTIVE') {
+      await this.prisma.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+      await deleteSession(storedToken.user.id);
+      this.assertActiveAccount(storedToken.user.status, traceId);
     }
 
     const env = getEnv();
@@ -277,119 +274,24 @@ export class AuthService {
 
   // ─── Become Educator ──────────────────────────────────────────────────────────
 
-  async becomeEducator(req: Request, traceId: string) {
-    const actorId = readHeaderValue(req.headers['x-user-id'] as string | string[] | undefined);
-    if (!actorId) {
-      throw new HttpException(
-        { success: false, code: 401, message: 'Unauthorized - missing x-user-id header', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-
-    const currentUser = await this.prisma.user.findUnique({
-      where: { id: actorId }, select: { id: true, email: true, name: true, role: true },
-    });
-
-    if (!currentUser) {
-      throw new HttpException(
-        { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.NOT_FOUND,
-      );
-    }
-
-    if (currentUser.role === 'INSTRUCTOR') {
-      throw new HttpException(
-        { success: false, code: 400, message: 'User is already an instructor', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    if (currentUser.role === 'ADMIN') {
-      throw new HttpException(
-        { success: false, code: 400, message: 'Admin account cannot use become-educator endpoint', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const upgradedAt = new Date();
-    const env = getEnv();
-    const nextTokens = generateTokenPair(
-      { userId: currentUser.id, email: currentUser.email, role: 'INSTRUCTOR' },
-      env.JWT_SECRET,
+  async becomeEducator(_req: Request, traceId: string): Promise<never> {
+    throw new HttpException(
+      { success: false, code: 403, message: 'Instructor role requires an approved instructor request or a documented admin override', data: null, trace_id: traceId } as ApiResponse<null>,
+      HttpStatus.FORBIDDEN,
     );
-
-    const refreshTokenExpiry = new Date(upgradedAt);
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: actorId }, data: { role: 'INSTRUCTOR' } });
-      await tx.$executeRaw`UPDATE "users" SET "became_instructor_at" = ${upgradedAt} WHERE "id" = ${actorId}`;
-      await tx.refreshToken.deleteMany({ where: { userId: actorId } });
-      await tx.refreshToken.create({
-        data: { token: nextTokens.refreshToken, userId: actorId, expiresAt: refreshTokenExpiry },
-      });
-    });
-
-    await setSession(actorId, { email: currentUser.email, role: 'INSTRUCTOR', upgradedAt: upgradedAt.toISOString() });
-
-    logger.info({ actorId, previousRole: currentUser.role, newRole: 'INSTRUCTOR', traceId, timestamp: upgradedAt.toISOString() }, 'Become educator role change audit');
-
-    await writeAuditLog({
-      actorId, actorRole: 'STUDENT', action: 'BECOME_INSTRUCTOR',
-      resourceType: 'USER', resourceId: actorId, targetLabel: currentUser.email,
-      payload: { previousRole: currentUser.role, nextRole: 'INSTRUCTOR' }, traceId,
-    }, this.prisma);
-
-    // Note: becomeEducator originally sets x-refresh-token header.
-    // In NestJS we return the data and let the controller/interceptor handle it.
-    // The response shape is preserved.
-    return {
-      success: true, code: 200, message: 'User upgraded to instructor successfully',
-      data: {
-        user: { id: currentUser.id, email: currentUser.email, name: currentUser.name, role: 'INSTRUCTOR' as const },
-        accessToken: nextTokens.accessToken,
-        refreshToken: nextTokens.refreshToken,
-      },
-      trace_id: traceId,
-    } as ApiResponse<any>;
   }
 
   // ─── Update Role (Admin) ─────────────────────────────────────────────────────
 
-  async updateRole(body: any, traceId: string) {
-    const parsed = updateRoleSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new HttpException(
-        { success: false, code: 400, message: parsed.error.errors[0].message, data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    try {
-      const user = await this.prisma.user.update({
-        where: { id: parsed.data.userId },
-        data: { role: parsed.data.role },
-        select: { id: true, email: true, name: true, role: true },
-      });
-
-      logger.info({ userId: user.id, role: user.role }, 'User role updated successfully');
-
-      return {
-        success: true, code: 200, message: 'User role updated successfully',
-        data: user, trace_id: traceId,
-      } as ApiResponse<any>;
-    } catch (error: any) {
-      if (error?.code === 'P2025') {
-        throw new HttpException(
-          { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
-          HttpStatus.NOT_FOUND,
-        );
-      }
-      throw error;
-    }
-  }
-
   // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+  private assertActiveAccount(status: string, traceId: string): void {
+    if (status === 'ACTIVE') return;
+    throw new HttpException(
+      { success: false, code: 403, message: 'Account is not active', data: null, trace_id: traceId } as ApiResponse<null>,
+      HttpStatus.FORBIDDEN,
+    );
+  }
 
   private async generateUniqueUsername(email: string): Promise<string> {
     const prefix = email.split('@')[0]

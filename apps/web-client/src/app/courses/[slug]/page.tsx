@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Award, BookOpen, Clock3, Lock, MessageSquare, PlayCircle, UserCircle } from 'lucide-react';
+import { ArrowLeft, BookOpen, Clock3, Lock, PlayCircle, UserCircle } from 'lucide-react';
 import { getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
@@ -102,14 +102,6 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
                 <div className="flex items-center gap-2 font-semibold text-muted-foreground">
                   <Clock3 className="size-4" />
                   Cập nhật {updatedLabel}
-                </div>
-                <div className="flex items-center gap-2 font-semibold text-muted-foreground">
-                  <Award className="size-4" />
-                  Cấp chứng chỉ sau khi hoàn thành
-                </div>
-                <div className="flex items-center gap-2 font-semibold text-muted-foreground">
-                  <MessageSquare className="size-4" />
-                  Có Q&A theo khóa học
                 </div>
               </div>
             </CardContent>

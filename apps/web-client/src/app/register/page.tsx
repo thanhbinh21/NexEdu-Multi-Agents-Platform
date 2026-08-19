@@ -25,16 +25,16 @@ export default function RegisterPage() {
               Khởi Đầu Mới Cho <br /><span className="text-primary">Sự Nghiệp</span> Của Bạn
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg pb-4">
-              Tạo tài khoản học viên để truy cập {SITE_STATS.totalCourses}+ khóa học chuẩn quốc tế, chứng chỉ doanh nghiệp và cộng đồng hỗ trợ 24/7.
+              Tạo tài khoản học viên để truy cập {SITE_STATS.totalCourses}+ khóa học và theo dõi tiến độ học tập của bạn.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-6 pt-2">
             {[
-              { title: "Lộ Trình Ưu Việt", desc: "Hệ thống AI gợi ý bài học cá nhân hóa." },
+              { title: "Lộ Trình Rõ Ràng", desc: "Theo dõi các bài học đã hoàn thành trong từng khóa học." },
               { title: "Giảng Viên Top 1%", desc: "100+ Chuyên gia đến từ các tập đoàn lớn." },
-              { title: "Chứng Chỉ Uy Tín", desc: "Hồ sơ năng lực được doanh nghiệp công nhận." },
-              { title: "Cộng Đồng Sôi Nổi", desc: "Tương tác và hỏi đáp bài tập trực tiếp." },
+              { title: "Lịch Sử Học Tập", desc: "Xem lại các khóa học và chứng chỉ đã được cấp." },
+              { title: "Hỗ Trợ Khi Cần", desc: "Gửi ticket đến đội ngũ hỗ trợ từ tài khoản của bạn." },
             ].map((item, idx) => (
               <div key={idx} className="flex flex-col gap-1 border-l-2 border-primary/30 pl-4">
                 <span className="font-bold text-foreground">{item.title}</span>
