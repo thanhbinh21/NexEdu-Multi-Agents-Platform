@@ -3,8 +3,8 @@ import prisma from './prisma.js';
 
 export const ORDER_EVENT_TYPES = {
   ORDER_CREATED: 'ORDER_CREATED',
-  PAYMENT_URL_GENERATED: 'PAYMENT_URL_GENERATED',
-  VNPAY_CALLBACK_RECEIVED: 'VNPAY_CALLBACK_RECEIVED',
+  PAYMENT_INSTRUCTIONS_GENERATED: 'PAYMENT_INSTRUCTIONS_GENERATED',
+  PAYMENT_CALLBACK_RECEIVED: 'PAYMENT_CALLBACK_RECEIVED',
   PAYMENT_VERIFIED: 'PAYMENT_VERIFIED',
   ORDER_COMPLETED: 'ORDER_COMPLETED',
   ORDER_FAILED: 'ORDER_FAILED',
@@ -23,11 +23,11 @@ export interface OrderState {
   amount: number;
   currency: string;
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
-  vnpTxnRef: string;
-  vnpPayUrl: string | null;
-  vnpTransactionNo: string | null;
-  vnpBankCode: string | null;
-  vnpResponseCode: string | null;
+  paymentCode: string;
+  paymentQrUrl: string | null;
+  providerTransactionId: string | null;
+  providerBankCode: string | null;
+  providerResponseCode: string | null;
   failureReason: string | null;
   paidAt: Date | null;
   expiresAt: Date | null;
@@ -110,11 +110,11 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
           amount: readNumber(payload, 'amount'),
           currency: readString(payload, 'currency', 'VND'),
           status: 'PENDING',
-          vnpTxnRef: readString(payload, 'vnpTxnRef'),
-          vnpPayUrl: null,
-          vnpTransactionNo: null,
-          vnpBankCode: null,
-          vnpResponseCode: null,
+          paymentCode: readString(payload, 'paymentCode', readString(payload, 'vnpTxnRef')),
+          paymentQrUrl: null,
+          providerTransactionId: null,
+          providerBankCode: null,
+          providerResponseCode: null,
           failureReason: null,
           paidAt: null,
           expiresAt: null,
@@ -123,27 +123,43 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
         };
         break;
 
-      case ORDER_EVENT_TYPES.PAYMENT_URL_GENERATED:
+      case ORDER_EVENT_TYPES.PAYMENT_INSTRUCTIONS_GENERATED:
+      // Historical event compatibility only; no new producer emits this name.
+      case 'PAYMENT_URL_GENERATED':
         if (state) {
-          state.vnpPayUrl = readNullableString(payload, 'payUrl') ?? state.vnpPayUrl;
+          state.paymentQrUrl =
+            readNullableString(payload, 'qrCodeUrl') ??
+            readNullableString(payload, 'payUrl') ??
+            state.paymentQrUrl;
           state.expiresAt = readDate(payload.expiresAt) ?? state.expiresAt;
         }
         setVersion(state, event.version);
         break;
 
-      case ORDER_EVENT_TYPES.VNPAY_CALLBACK_RECEIVED:
+      case ORDER_EVENT_TYPES.PAYMENT_CALLBACK_RECEIVED:
+      // Historical event compatibility only; no new producer emits this name.
+      case 'VNPAY_CALLBACK_RECEIVED':
         if (state) {
-          state.vnpResponseCode = readNullableString(payload, 'responseCode') ?? state.vnpResponseCode;
-          state.vnpTransactionNo = readNullableString(payload, 'transactionNo') ?? state.vnpTransactionNo;
-          state.vnpBankCode = readNullableString(payload, 'bankCode') ?? state.vnpBankCode;
+          state.providerResponseCode = readNullableString(payload, 'responseCode') ?? state.providerResponseCode;
+          state.providerTransactionId =
+            readNullableString(payload, 'providerTransactionId') ??
+            readNullableString(payload, 'transactionNo') ??
+            state.providerTransactionId;
+          state.providerBankCode = readNullableString(payload, 'bankCode') ?? state.providerBankCode;
         }
         setVersion(state, event.version);
         break;
 
       case ORDER_EVENT_TYPES.PAYMENT_VERIFIED:
         if (state) {
-          state.vnpTransactionNo = readNullableString(payload, 'vnpTransactionNo') ?? state.vnpTransactionNo;
-          state.vnpBankCode = readNullableString(payload, 'vnpBankCode') ?? state.vnpBankCode;
+          state.providerTransactionId =
+            readNullableString(payload, 'providerTransactionId') ??
+            readNullableString(payload, 'vnpTransactionNo') ??
+            state.providerTransactionId;
+          state.providerBankCode =
+            readNullableString(payload, 'providerBankCode') ??
+            readNullableString(payload, 'vnpBankCode') ??
+            state.providerBankCode;
         }
         setVersion(state, event.version);
         break;
@@ -160,7 +176,7 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
         if (state) {
           state.status = 'FAILED';
           state.failureReason = readNullableString(payload, 'reason');
-          state.vnpResponseCode = readNullableString(payload, 'responseCode') ?? state.vnpResponseCode;
+          state.providerResponseCode = readNullableString(payload, 'responseCode') ?? state.providerResponseCode;
         }
         setVersion(state, event.version);
         break;

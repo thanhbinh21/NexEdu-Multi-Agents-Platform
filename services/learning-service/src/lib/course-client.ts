@@ -17,6 +17,8 @@ export interface CourseBasicInfo {
   totalDuration: number;
   level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   instructorId: string;
+  activeVersionId?: string | null;
+  activeVersionNumber?: number | null;
 }
 
 export interface LessonBasicInfo {
@@ -41,6 +43,43 @@ export interface ChapterWithLessons {
     sourceType: string;
     duration: number;
     isFree: boolean;
+  }>;
+}
+
+export interface CourseVersionInfo {
+  id: string;
+  courseId: string;
+  versionNumber: number;
+  status: 'PUBLISHED' | 'RETIRED';
+  title: string;
+  description: string | null;
+  completionPolicy: {
+    schemaVersion: number;
+    evaluatorVersion: string;
+    requiredLessonKeys: string[];
+    requiredAssessmentKeys: string[];
+    minPassScore?: number;
+  };
+  sections: Array<{
+    id: string;
+    stableSectionKey: string;
+    title: string;
+    order: number;
+    lessons: Array<{
+      id: string;
+      stableLessonKey: string;
+      title: string;
+      order: number;
+      type: 'VIDEO' | 'ARTICLE';
+      videoSource: 'UPLOAD' | 'YOUTUBE' | null;
+      mediaAssetId: string | null;
+      videoUrl: string | null;
+      content: string | null;
+      duration: number;
+      isRequired: boolean;
+      isFree: boolean;
+      completionRule: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
+    }>;
   }>;
 }
 
@@ -89,6 +128,27 @@ export async function getCourseById(courseId: string): Promise<CourseBasicInfo |
     return json?.data ?? null;
   } catch (err) {
     logger.warn({ err, courseId }, '[learning-service] getCourseById failed');
+    return null;
+  }
+}
+
+export async function getCourseVersionById(versionId: string): Promise<CourseVersionInfo | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}`, {
+      signal: controller.signal,
+      headers: {
+        'x-internal-call': 'learning-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: CourseVersionInfo };
+    return json.data ?? null;
+  } catch (err) {
+    logger.warn({ err, versionId }, '[learning-service] getCourseVersionById failed');
     return null;
   }
 }

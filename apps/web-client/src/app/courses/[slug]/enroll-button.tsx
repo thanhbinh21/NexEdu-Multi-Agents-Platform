@@ -12,7 +12,7 @@ import {
   type CourseReviewStatsDto,
   type MyCourseReviewDto,
 } from '@/app/actions/student';
-import { createOrderAction } from '@/app/actions/payment';
+import { createOrderAction, type PaymentInfo } from '@/app/actions/payment';
 import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useEffect } from 'react';
@@ -31,6 +31,7 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
   const { isAuthenticated } = useAppSelector((state) => state.auth);
   const [isLoading, setIsLoading] = useState(false);
   const [errorStr, setErrorStr] = useState<string>('');
+  const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
 
   const handleClick = async () => {
     if (isEnrolled) {
@@ -62,11 +63,12 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
       return;
     }
 
-    // Khoa hoc tra phi: tao order -> redirect sang VNPay.
+    // Khoa hoc tra phi: tao order -> hien QR SePay. Client return khong the
+    // xac nhan thanh cong; webhook moi phat enrollment.
     const orderRes = await createOrderAction(courseId);
     setIsLoading(false);
 
-    if (!orderRes.success || !orderRes.data?.payUrl) {
+    if (!orderRes.success || !orderRes.data?.paymentInfo) {
       if (orderRes.code === 401) {
         setErrorStr('Vui lòng đăng nhập để mua khóa học');
         setTimeout(() => router.push(withReturnIntent('/login', `/learn/${courseId}`)), 1500);
@@ -79,8 +81,7 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
       return;
     }
 
-    // Redirect to VNPay sandbox
-    window.location.href = orderRes.data.payUrl;
+    setPaymentInfo(orderRes.data.paymentInfo);
   };
 
   if (isEnrolled) {
@@ -98,6 +99,17 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
           ? 'Đăng ký miễn phí'
           : `Mua khóa học — ${Number(price).toLocaleString('vi-VN')}đ`}
       </Button>
+      {paymentInfo && (
+        <div className="w-full max-w-xs rounded-xl border border-slate-200 bg-white p-3 text-left text-xs shadow-sm">
+          <p className="mb-2 font-semibold">Quét QR để chuyển khoản SePay</p>
+          <img src={paymentInfo.qrCodeUrl} alt="SePay payment QR" className="mx-auto h-44 w-44" />
+          <p className="mt-2">{paymentInfo.bankName} · {paymentInfo.accountNumber}</p>
+          <p>{paymentInfo.accountName}</p>
+          <p>Số tiền: {paymentInfo.amount.toLocaleString('vi-VN')}đ</p>
+          <p>Nội dung: <span className="font-mono font-semibold">{paymentInfo.paymentCode}</span></p>
+          <p className="mt-1 text-slate-500">Quyền truy cập được cập nhật sau khi webhook xác nhận thanh toán.</p>
+        </div>
+      )}
       {errorStr && <p className="text-xs text-red-500 font-semibold">{errorStr}</p>}
     </div>
   );

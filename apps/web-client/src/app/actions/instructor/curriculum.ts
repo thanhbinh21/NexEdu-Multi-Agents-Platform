@@ -41,7 +41,29 @@ export async function updateCurriculumOrderAction(courseId: string, orderedChapt
     true,
   );
 
-  revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  if (result.success) {
+    revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  }
+  return { success: result.success, message: result.message };
+}
+
+export async function updateLessonOrderAction(courseId: string, chapterId: string, orderedLessonIds: string[]) {
+  const payload = {
+    lessons: orderedLessonIds.map((id, order) => ({ id, order })),
+  };
+
+  const result = await callApi<null>(
+    `/course/api/courses/${courseId}/chapters/${chapterId}/lessons/reorder`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+    true,
+  );
+
+  if (result.success) {
+    revalidatePath(`/instructor/courses/${courseId}/curriculum`);
+  }
   return { success: result.success, message: result.message };
 }
 
@@ -94,6 +116,7 @@ export async function createLessonAction(
   options?: {
     sourceType?: 'UPLOAD' | 'YOUTUBE';
     videoUrl?: string | null;
+    mediaAssetId?: string | null;
     content?: string;
   },
 ) {
@@ -106,6 +129,7 @@ export async function createLessonAction(
         isFree,
         sourceType: options?.sourceType,
         videoUrl: options?.videoUrl,
+        mediaAssetId: options?.mediaAssetId,
         content: options?.content,
       }),
     },
@@ -126,6 +150,7 @@ export async function updateLessonAction(
     isPublished?: boolean;
     isFree?: boolean;
     videoUrl?: string | null;
+    mediaAssetId?: string | null;
     sourceType?: 'UPLOAD' | 'YOUTUBE';
     content?: string | null;
   },

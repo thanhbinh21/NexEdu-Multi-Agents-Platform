@@ -8,6 +8,7 @@ const authMocks = vi.hoisted(() => ({
   setSession: vi.fn(),
   deleteSession: vi.fn(),
   writeAuditLog: vi.fn(),
+  axiosPost: vi.fn(),
 }));
 
 vi.mock('bcryptjs', () => ({ default: { compare: authMocks.compare, hash: vi.fn() } }));
@@ -19,8 +20,15 @@ vi.mock('../lib/redis', () => ({
   setSession: authMocks.setSession,
   deleteSession: authMocks.deleteSession,
 }));
-vi.mock('../lib/env', () => ({ getEnv: () => ({ JWT_SECRET: 'test-secret' }) }));
+vi.mock('../lib/env', () => ({
+  getEnv: () => ({
+    JWT_SECRET: 'test-secret',
+    INTERNAL_SERVICE_SECRET: 'internal-test-secret',
+    NOTIFICATION_SERVICE_URL: 'http://localhost:3005',
+  }),
+}));
 vi.mock('../lib/audit', () => ({ writeAuditLog: authMocks.writeAuditLog }));
+vi.mock('axios', () => ({ default: { post: authMocks.axiosPost } }));
 vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => operation() }));
 
 function createPrismaMock() {
@@ -33,6 +41,11 @@ function createPrismaMock() {
       findUnique: vi.fn(),
       create: vi.fn(),
       deleteMany: vi.fn(),
+    },
+    passwordResetToken: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      updateMany: vi.fn(),
     },
     $transaction: vi.fn(),
   };
@@ -48,6 +61,8 @@ describe('AuthService containment policy', () => {
     service = new AuthService(prisma as any);
     authMocks.compare.mockResolvedValue(true);
     authMocks.generateTokenPair.mockReturnValue({ accessToken: 'access', refreshToken: 'refresh' });
+    authMocks.axiosPost.mockResolvedValue({ status: 202 });
+    prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => callback(prisma));
   });
 
   it.each(['SUSPENDED', 'BANNED'])('does not mint tokens for a %s account during login', async (status) => {
@@ -83,5 +98,48 @@ describe('AuthService containment policy', () => {
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  describe('Password Recovery flow', () => {
+    it('returns a generic non-enumerating message on forgotPassword request', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'user-1', email: 'user@example.test', status: 'ACTIVE',
+      });
+      prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
+
+      const res = await service.requestPasswordReset({ email: 'user@example.test' }, 'trace-reset');
+      expect(res.success).toBe(true);
+      expect(res.code).toBe(200);
+      expect(prisma.passwordResetToken.create).toHaveBeenCalled();
+      expect(authMocks.axiosPost).toHaveBeenCalledWith(
+        'http://localhost:3005/internal/password-reset-email',
+        expect.objectContaining({ email: 'user@example.test', token: expect.stringMatching(/^[a-f0-9]{64}$/), expiresInMinutes: 15 }),
+        expect.objectContaining({ headers: expect.objectContaining({ 'x-internal-secret': 'internal-test-secret' }) }),
+      );
+    });
+
+    it('returns the same generic response even if email does not exist', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+
+      const res = await service.requestPasswordReset({ email: 'unknown@example.test' }, 'trace-reset');
+      expect(res.success).toBe(true);
+      expect(res.code).toBe(200);
+      expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(authMocks.axiosPost).not.toHaveBeenCalled();
+    });
+
+    it('invalidates the reset token when email delivery fails without enumerating the account', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'user@example.test', status: 'ACTIVE' });
+      prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
+      authMocks.axiosPost.mockRejectedValue(new Error('notification unavailable'));
+
+      const res = await service.requestPasswordReset({ email: 'user@example.test' }, 'trace-reset');
+
+      expect(res.code).toBe(200);
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenLastCalledWith({
+        where: { tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/), usedAt: null },
+        data: { usedAt: expect.any(Date) },
+      });
+    });
   });
 });

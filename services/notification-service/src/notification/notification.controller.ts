@@ -5,6 +5,7 @@ import { withRetry } from '@lms/db-prisma';
 import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { getPasswordResetTemplate, sendEmail } from '../lib/mailer.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
   'PAYMENT_SUCCESS',
@@ -298,6 +299,62 @@ export class NotificationController {
         trace_id: traceId,
       };
       res.status(500).json(response);
+    }
+  }
+
+  @Post('internal/password-reset-email')
+  @UseGuards(InternalGuard)
+  async sendPasswordResetEmail(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = req.body as { email?: string; token?: string; expiresInMinutes?: number };
+    const email = body.email?.trim().toLowerCase() || '';
+    const expiresInMinutes = body.expiresInMinutes;
+
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      || !/^[a-f0-9]{64}$/.test(body.token || '')
+      || !Number.isInteger(expiresInMinutes)
+      || (expiresInMinutes || 0) < 1
+      || (expiresInMinutes || 0) > 60
+    ) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 400,
+        message: 'Invalid password reset email payload',
+        data: null,
+        trace_id: traceId,
+      };
+      res.status(400).json(response);
+      return;
+    }
+
+    try {
+      const webAppUrl = (process.env.WEB_APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+      const resetUrl = `${webAppUrl}/reset-password?token=${encodeURIComponent(body.token!)}`;
+      await sendEmail(
+        email,
+        'Đặt lại mật khẩu LMS',
+        getPasswordResetTemplate(resetUrl, expiresInMinutes!),
+      );
+
+      const response: ApiResponse<null> = {
+        success: true,
+        code: 202,
+        message: 'Password reset email accepted',
+        data: null,
+        trace_id: traceId,
+      };
+      res.status(202).json(response);
+    } catch (err) {
+      logger.error({ err, traceId }, 'sendPasswordResetEmail failed');
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 503,
+        message: 'Password reset email delivery unavailable',
+        data: null,
+        trace_id: traceId,
+      };
+      res.status(503).json(response);
     }
   }
 }

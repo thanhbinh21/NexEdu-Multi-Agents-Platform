@@ -16,6 +16,8 @@ export interface CourseLite {
   price: number;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   instructorId: string;
+  activeVersionId: string | null;
+  activeVersionNumber: number | null;
 }
 
 export async function fetchCourseById(
@@ -53,6 +55,8 @@ export async function fetchCourseById(
       price: Number(json.data.price || 0),
       status: json.data.status,
       instructorId: json.data.instructorId,
+      activeVersionId: json.data.activeVersionId ?? null,
+      activeVersionNumber: json.data.activeVersionNumber ?? null,
     };
   } catch (err) {
     logger.error({ err, courseId }, 'Loi goi course-service noi bo');

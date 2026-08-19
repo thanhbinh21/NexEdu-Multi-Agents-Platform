@@ -109,6 +109,31 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
         </div>
       </section>
 
+      {course.promise ? (
+        <section className="grid gap-4 md:grid-cols-2" aria-labelledby="course-promise-title">
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardHeader><CardTitle id="course-promise-title" className="text-lg">Bạn sẽ đạt được gì</CardTitle></CardHeader>
+            <CardContent>
+              <ul className="list-disc space-y-2 pl-5 text-sm text-slate-700">
+                {course.promise.outcomes.map((outcome) => <li key={outcome}>{outcome}</li>)}
+              </ul>
+            </CardContent>
+          </Card>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardHeader><CardTitle className="text-lg">Khóa học phù hợp với</CardTitle></CardHeader>
+            <CardContent className="space-y-3 text-sm text-slate-700">
+              <ul className="list-disc space-y-2 pl-5">
+                {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
+              </ul>
+              <p><strong>Khối lượng học:</strong> {course.promise.workload}</p>
+              <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
+              {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
+              {course.promise.accessibilitySummary && <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p>}
+            </CardContent>
+          </Card>
+        </section>
+      ) : null}
+
       <section className="space-y-4">
         <h2 className="text-xl font-bold">Giáo trình khóa học</h2>
         {course.chapters.length === 0 ? (

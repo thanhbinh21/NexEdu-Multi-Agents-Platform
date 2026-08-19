@@ -12,11 +12,13 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   Bell,
+  Award,
   BookOpen,
   CheckCheck,
   CircleDot,
   Info,
   Loader2,
+  MessageCircle,
   Sparkles,
   Wallet,
 } from 'lucide-react';
@@ -49,6 +51,24 @@ const TYPE_META: Record<
     icon: Sparkles,
     color: 'text-amber-600',
     bg: 'bg-amber-500/10',
+  },
+  CERTIFICATE_ISSUED: {
+    label: 'Chứng chỉ',
+    icon: Award,
+    color: 'text-violet-600',
+    bg: 'bg-violet-500/10',
+  },
+  QA_QUESTION_CREATED: {
+    label: 'Hỏi đáp',
+    icon: MessageCircle,
+    color: 'text-sky-600',
+    bg: 'bg-sky-500/10',
+  },
+  QA_ANSWER_CREATED: {
+    label: 'Hỏi đáp',
+    icon: MessageCircle,
+    color: 'text-sky-600',
+    bg: 'bg-sky-500/10',
   },
   LESSON_COMPLETED: {
     label: 'Bài học',

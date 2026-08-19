@@ -35,13 +35,13 @@ export function ContinuePaymentButton({ orderId, label = 'Tiếp tục thanh to�
       return;
     }
 
-    if (result.data.payUrl) {
-      toast('info', 'Đang chuyển sang VNPay', 'Hệ thống đã tạo giao dịch mới, không dùng lại URL cũ.');
-      window.location.href = result.data.payUrl;
+    if (result.data.paymentInfo) {
+      toast('info', 'Đã tạo QR SePay', `Nội dung chuyển khoản: ${result.data.paymentInfo.paymentCode}`);
+      window.open(result.data.paymentInfo.qrCodeUrl, '_blank', 'noopener,noreferrer');
       return;
     }
 
-    toast('error', 'Không nhận được URL thanh toán', 'Vui lòng thử lại hoặc gửi yêu cầu hỗ trợ.');
+    toast('error', 'Không nhận được thông tin thanh toán', 'Vui lòng thử lại hoặc gửi yêu cầu hỗ trợ.');
     router.refresh();
   };
 

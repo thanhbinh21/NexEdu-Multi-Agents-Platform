@@ -12,6 +12,10 @@ import {
   type KafkaEventEnvelope,
   type KafkaTopic,
   type PaymentOrderCompletedEvent,
+  type CompletionDecidedEvent,
+  type CertificateIssuedEvent,
+  type QaQuestionCreatedEvent,
+  type QaAnswerCreatedEvent,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from '../lib/mailer.js';
@@ -112,7 +116,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
               courseId: course_id,
               amount,
               currency,
-              vnpTxnRef: event.data.vnp_txn_ref,
+              paymentReference: event.data.payment_reference,
+              paymentProvider: event.data.payment_method,
             },
             eventId: event.event_id,
             traceId: event.trace_id,
@@ -215,5 +220,137 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
         logger.info({ topic }, 'Subscribed to learning.enrollment.created flow');
       }),
     );
+
+    const completionConsumer = await createConsumer('notification-service.completion.v1');
+    this.consumers.push(completionConsumer);
+    await consumeWithRetry<CompletionDecidedEvent>(completionConsumer, producer, {
+      topic: TOPICS.COMPLETION_DECIDED,
+      groupId: 'notification-service.completion.v1',
+      handler: async (event) => {
+        if (event.data.outcome !== 'COMPLETED') return;
+        await withRetry(() => this.prisma.notification.upsert({
+          where: { eventId: event.event_id },
+          create: {
+            userId: event.data.user_id,
+            type: 'COURSE_COMPLETED',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: 'Bạn đã hoàn thành khóa học',
+            body: 'Các yêu cầu của phiên bản khóa học đã được xác nhận. Chứng chỉ sẽ xuất hiện sau khi được cấp.',
+            metadata: {
+              courseId: event.data.course_id,
+              courseVersionId: event.data.course_version_id,
+              decisionFingerprint: event.data.decision_fingerprint,
+              route: '/dashboard/certificates',
+            },
+            eventId: event.event_id,
+            traceId: event.trace_id,
+            sentAt: new Date(),
+          },
+          update: {},
+        }));
+      },
+      onError: (err) => logger.error({ err }, 'Completion notification consumer failed'),
+    });
+
+    const certificateConsumer = await createConsumer('notification-service.certificate.v1');
+    this.consumers.push(certificateConsumer);
+    await consumeWithRetry<CertificateIssuedEvent>(certificateConsumer, producer, {
+      topic: TOPICS.CERTIFICATE_ISSUED,
+      groupId: 'notification-service.certificate.v1',
+      handler: async (event) => {
+        await withRetry(() => this.prisma.notification.upsert({
+          where: { eventId: event.event_id },
+          create: {
+            userId: event.data.user_id,
+            type: 'CERTIFICATE_ISSUED',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: 'Chứng chỉ đã sẵn sàng',
+            body: `Chứng chỉ ${event.data.certificate_number} đã được cấp.`,
+            metadata: {
+              courseId: event.data.course_id,
+              courseVersionId: event.data.course_version_id,
+              certificateNumber: event.data.certificate_number,
+              route: `/certificates/${encodeURIComponent(event.data.certificate_number)}`,
+            },
+            eventId: event.event_id,
+            traceId: event.trace_id,
+            sentAt: new Date(),
+          },
+          update: {},
+        }));
+      },
+      onError: (err) => logger.error({ err }, 'Certificate notification consumer failed'),
+    });
+
+    const questionConsumer = await createConsumer('notification-service.qa-question.v1');
+    this.consumers.push(questionConsumer);
+    await consumeWithRetry<QaQuestionCreatedEvent>(questionConsumer, producer, {
+      topic: TOPICS.QA_QUESTION_CREATED,
+      groupId: 'notification-service.qa-question.v1',
+      handler: async (event) => {
+        await withRetry(() => this.prisma.notification.upsert({
+          where: { eventId: event.event_id },
+          create: {
+            userId: event.data.recipient_user_id,
+            type: 'QA_QUESTION_CREATED',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: 'Có câu hỏi mới trong khóa học',
+            body: event.data.title,
+            metadata: {
+              questionId: event.data.question_id,
+              courseId: event.data.course_id,
+              courseVersionId: event.data.course_version_id ?? null,
+              lessonId: event.data.lesson_id ?? null,
+              route: event.data.lesson_id
+                ? `/learn/${encodeURIComponent(event.data.course_id)}/lesson/${encodeURIComponent(event.data.lesson_id)}`
+                : `/learn/${encodeURIComponent(event.data.course_id)}`,
+            },
+            eventId: event.event_id,
+            traceId: event.trace_id,
+            sentAt: new Date(),
+          },
+          update: {},
+        }));
+      },
+      onError: (err) => logger.error({ err }, 'Q&A question notification consumer failed'),
+    });
+
+    const answerConsumer = await createConsumer('notification-service.qa-answer.v1');
+    this.consumers.push(answerConsumer);
+    await consumeWithRetry<QaAnswerCreatedEvent>(answerConsumer, producer, {
+      topic: TOPICS.QA_ANSWER_CREATED,
+      groupId: 'notification-service.qa-answer.v1',
+      handler: async (event) => {
+        await withRetry(() => this.prisma.notification.upsert({
+          where: { eventId: event.event_id },
+          create: {
+            userId: event.data.recipient_user_id,
+            type: 'QA_ANSWER_CREATED',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: 'Câu hỏi của bạn đã có trả lời',
+            body: 'Mở bài học để xem câu trả lời mới từ giảng viên.',
+            metadata: {
+              answerId: event.data.answer_id,
+              questionId: event.data.question_id,
+              courseId: event.data.course_id,
+              courseVersionId: event.data.course_version_id ?? null,
+              lessonId: event.data.lesson_id ?? null,
+              route: event.data.lesson_id
+                ? `/learn/${encodeURIComponent(event.data.course_id)}/lesson/${encodeURIComponent(event.data.lesson_id)}?questionId=${encodeURIComponent(event.data.question_id)}`
+                : `/learn/${encodeURIComponent(event.data.course_id)}?questionId=${encodeURIComponent(event.data.question_id)}`,
+            },
+            eventId: event.event_id,
+            traceId: event.trace_id,
+            sentAt: new Date(),
+          },
+          update: {},
+        }));
+      },
+      onError: (err) => logger.error({ err }, 'Q&A answer notification consumer failed'),
+    });
   }
 }

@@ -6,13 +6,13 @@ import { HealthController } from './health/health.controller.js';
 import { OrderModule } from './order/order.module.js';
 import { PayoutModule } from './payout/payout.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { VNPayModule } from './vnpay/vnpay.module.js';
+import { SePayModule } from './sepay/sepay.module.js';
 
 @Module({
   imports: [
     PrismaModule,
     OrderModule,
-    VNPayModule,
+    SePayModule,
     PayoutModule,
     EarningsModule,
     EventHistoryModule,

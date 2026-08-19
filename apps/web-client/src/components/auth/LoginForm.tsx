@@ -73,6 +73,14 @@ export default function LoginForm() {
     }
   };
 
+  const startGoogleLogin = () => {
+    const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000';
+    const returnTo = normalizeReturnIntent(searchParams.get('returnTo'));
+    const url = new URL('/auth/google', gateway);
+    if (returnTo) url.searchParams.set('returnTo', returnTo);
+    window.location.assign(url.toString());
+  };
+
   return (
     <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl overflow-hidden relative">
       <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
@@ -185,6 +193,10 @@ export default function LoginForm() {
             </span>
           </div>
         </div>
+
+        <Button type="button" variant="outline" className="w-full rounded-xl font-semibold" disabled={isLoading} onClick={startGoogleLogin}>
+          Tiếp tục với Google
+        </Button>
 
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">

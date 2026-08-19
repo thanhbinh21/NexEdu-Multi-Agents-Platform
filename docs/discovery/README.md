@@ -1,12 +1,14 @@
 # NexEdu Discovery & Planning Baseline
 
-**Trạng thái:** CANONICAL — baseline frozen for Phase 1 review
+**Trạng thái:** CANONICAL historical baseline + living roadmap
 
 **Mốc khảo sát:** 2026-08-19
 
 **Phạm vi:** product, architecture, education domain, AI/Agent research, NFR và roadmap
 
 **Giới hạn:** audit và planning; chưa cho phép triển khai feature, migration hay thay đổi contract
+
+> **Lifecycle update — 2026-08-19:** baseline evidence trong bộ `01`–`05` được chụp tại `HEAD e68ec45` và phải được giữ như historical evidence, không được đọc như live post-Phase-1 state. Phase 1 đã `CLOSED` tại `HEAD 0f40953`. Current planning pointers là [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md); mọi implementation vẫn phải qua review/migration gate trong từng plan.
 
 ## 1. Cách đọc baseline
 
@@ -29,7 +31,7 @@ Không được suy luận `Implemented = production-ready`. Một capability ch
 | [05-ai-agent-thesis-opportunities.md](./05-ai-agent-thesis-opportunities.md) | Product thesis, AI/Agent/MCP opportunity map và research gates |
 | [06-master-roadmap.md](./06-master-roadmap.md) | Master roadmap, phase dependencies, exit criteria và Phase 1 plan |
 
-Detailed plan đang chờ review cho Phase 1: [Phase 1 — Containment, product truth, Product Core contract & delivery](../phases/phase-01/README.md). Tài liệu này chưa authorize code hoặc migration cho tới khi review gate được phê duyệt.
+Detailed plans: [Phase 1](../phases/phase-01/README.md) đã `CLOSED`; [Phase 2](../phases/phase-02/README.md) là `PROPOSED — awaiting review`; [Phase 3](../phases/phase-03/README.md) là `PROPOSED — DEPENDENCY-LOCKED` cho tới khi Phase 2 đóng và plan được rebase. Không plan nào tự authorize migration hoặc package install.
 
 ## 3. Canonicality của tài liệu cũ
 
@@ -75,11 +77,13 @@ Finding registry sau final delta audit có **38 findings**: giữ nguyên 31 fin
 - Gateway trực tiếp: `/community/...` = 404, `/qa/...` = 404, `/ai/...` = 401, `/course/...` và `/learning/...` = 502 do upstream không chạy.
 - Compose merge/config chưa xác minh được vì `APP_ORIGIN` bắt buộc nhưng thiếu trong audit environment. Không đọc `.env` thật.
 
-Runtime behavior cần database, Kafka, storage provider và VNPay sandbox được ghi là **NOT OBSERVED**, dù source/test có thể chứng minh phần triển khai.
+Runtime behavior cần database, Kafka, storage provider và SePay sandbox được ghi là **NOT OBSERVED**, dù source/test có thể chứng minh phần triển khai.
 
 Final delta audit còn dùng official LMS/Edu docs, WCAG, 1EdTech standards, learning-science papers và UNESCO/NIST AI guidance để tìm capability category; external feature không được dùng làm bằng chứng rằng NexEdu có defect hoặc để tự động tăng priority.
 
-## 6. Freeze rule
+## 6. Historical freeze rule và current gate
+
+Freeze rule dưới đây là rule tại thời điểm baseline trước Phase 1. Nó đã được thay về execution control bởi [Reusable phase extraction protocol](./06-master-roadmap.md#8-reusable-phase-extraction-protocol) và review/stop conditions của từng phase plan.
 
 Cho tới khi Phase 1 được phê duyệt:
 

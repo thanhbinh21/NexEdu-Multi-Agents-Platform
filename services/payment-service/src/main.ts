@@ -15,13 +15,16 @@ validatePaymentServiceEnv();
 const PORT = process.env.PORT || 3003;
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { logger: false });
+  // SePay signs the exact raw webhook bytes. Mount its parser before the JSON
+  // parser so signature verification is never performed over re-serialized JSON.
+  const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
 
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
     credentials: true,
   });
+  app.use('/api/sepay/webhook', express.raw({ type: 'application/json', limit: '512kb' }));
   app.use(express.json({ limit: '512kb' }));
   app.use(express.urlencoded({ extended: true, limit: '512kb' }));
   app.useGlobalFilters(new PaymentExceptionFilter());

@@ -183,7 +183,7 @@ export default function AdminOrdersPage() {
                       {order.id.slice(0, 8)}…
                     </p>
                     <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                      {order.vnpTxnRef}
+                      {order.paymentCode}
                     </p>
                   </div>
                   <div className="hidden min-w-0 flex-[1.5] sm:block">
@@ -255,8 +255,8 @@ export default function AdminOrdersPage() {
         <p className="mt-1 text-blue-700">
           Mỗi đơn hàng có một chuỗi events bất biến ghi lại toàn bộ lifecycle: từ
           <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">ORDER_CREATED</code> →
-          <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">PAYMENT_URL_GENERATED</code> →
-          <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">VNPAY_CALLBACK_RECEIVED</code> →
+          <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">PAYMENT_INSTRUCTIONS_GENERATED</code> →
+          <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">PAYMENT_CALLBACK_RECEIVED</code> →
           <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">PAYMENT_VERIFIED</code> →
           <code className="mx-1 rounded bg-blue-100 px-1 font-mono text-xs">ORDER_COMPLETED</code>.
           Click vào từng đơn để xem event timeline đầy đủ.
