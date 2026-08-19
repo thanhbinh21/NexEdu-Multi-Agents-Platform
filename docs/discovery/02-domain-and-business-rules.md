@@ -7,7 +7,7 @@
 | Auth | User, RefreshToken, InstructorRequest, SupportTicket, AuditLog, SystemConfig | Hợp lý, nhưng role/status transition chưa thống nhất |
 | Course | Course, Category, Chapter, Lesson, Review, Transcript, CertificateTemplate, InstructorProfile | Quá nhiều mutable learning-definition state; thiếu version boundary |
 | Learning | Enrollment, LessonProgress, Certificate, AssessmentSession, Outbox, FailedEvent | Đúng nơi cho learner state và assessment; model evidence chưa đủ |
-| Payment | Order, VNPayTransaction, OrderEvent, Earning, Payout, PayoutProfile, Outbox | Payment ownership hợp lý; payout-to-earning allocation thiếu |
+| Payment | Order, provider transaction, OrderEvent, Earning, Payout, PayoutProfile, Outbox | Payment ownership hợp lý; payout-to-earning allocation thiếu |
 | Media | MediaAsset | Boundary nhỏ, nhưng entitlement phụ thuộc Course/Learning chưa được thiết kế |
 | Notification | Notification | Hợp lý cho delivery/read model; event semantics còn hẹp |
 
@@ -97,7 +97,7 @@ Paid happy path hiện có nền tảng đúng:
 
 ```text
 Order PENDING
-  → verified VNPay callback
+  → verified SePay webhook
   → Order COMPLETED + OrderEvent + Outbox (same transaction)
   → payment.order.completed
   → Learning Enrollment + Outbox (same transaction)

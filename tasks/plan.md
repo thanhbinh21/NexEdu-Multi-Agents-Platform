@@ -24,10 +24,10 @@
 Track này được user authorize sau Phase 2/3 implementation và phải hoàn tất trước các task Phase 4 khác. Nó không thay đổi trạng thái Exit Gate của Phase 2–4.
 
 1. Audit Web → Kong → Payment/Auth và viết RED tests cho SePay/OAuth.
-2. Thay VNPay bằng SePay theo lát dọc: order + QR/payment info → authenticated webhook/provider verification → transaction/idempotency/outbox/enrollment/audit → Web UI/caller cleanup.
-3. Hoàn thiện Google OAuth: canonical callback tại Kong, state/nonce, callback exchange, account-link/conflict và account-status policy.
-4. Research và chuẩn hóa boundary `Transcript`/`Caption`/`ASR Transcript`/`Instructor Content`/`Context Fallback`/`Lesson AI Context`; không thêm ASR/STT provider trước decision record.
-5. Chạy targeted + full verification, stale-reference audit, security/idempotency/code review; cập nhật docs/findings/ADR.
+2. [x] Thay VNPay bằng SePay theo lát dọc: order + QR/payment info → authenticated webhook/provider verification → transaction/idempotency/outbox/enrollment/audit → Web UI/caller cleanup.
+3. [x] Hoàn thiện Google OAuth: canonical callback tại Kong, state/nonce, callback exchange, account-link/conflict và account-status policy.
+4. [x] Research và chuẩn hóa boundary `Transcript`/`Caption`/`ASR Transcript`/`Instructor Content`/`Context Fallback`/`Lesson AI Context`; không thêm ASR/STT provider trước decision record.
+5. [x] Chạy targeted + full verification, stale-reference audit, security/idempotency/code review; cập nhật docs/findings/ADR.
 
 ## Recovery execution order — 2026-08-20
 

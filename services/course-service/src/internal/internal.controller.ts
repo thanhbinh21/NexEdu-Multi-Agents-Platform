@@ -7,15 +7,13 @@ import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import {
-  buildAutoContextText,
   computeContentHash,
-  getContentKindForSource,
-  getQualityForSource,
   pickBestTranscript,
   pickBestVerbatimTranscript,
   type LessonForAiContext,
   type TranscriptCandidate,
 } from '../lib/transcript-context.js';
+import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
 import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
@@ -43,90 +41,22 @@ type LessonAiContextRecord = LessonForAiContext & {
   transcripts: LessonTranscriptForContext[];
 };
 
-function normalizeLessonForContext(lesson: LessonForAiContext): LessonForAiContext {
-  return {
+function buildLessonAiContextPayload(lesson: LessonAiContextRecord) {
+  return buildLessonAiContext({
     id: lesson.id,
     title: lesson.title,
     content: lesson.content,
     videoUrl: lesson.videoUrl,
     sourceType: lesson.sourceType,
     duration: lesson.duration,
-    chapterTitle: lesson.chapterTitle,
-    courseTitle: lesson.courseTitle,
-    courseDescription: lesson.courseDescription,
-    courseLevel: lesson.courseLevel,
-    courseCategory: lesson.courseCategory,
-  };
-}
-
-function buildLessonAiContextPayload(lesson: LessonAiContextRecord) {
-  const transcript = pickBestTranscript(lesson.transcripts);
-  const readyTranscript = transcript?.status === 'READY' && transcript.fullText?.trim()
-    ? transcript
-    : undefined;
-  const fallbackText = buildAutoContextText({
-    ...normalizeLessonForContext(lesson),
+    courseId: lesson.chapter.course.id,
     chapterTitle: lesson.chapter.title,
     courseTitle: lesson.chapter.course.title,
     courseDescription: lesson.chapter.course.description,
     courseLevel: lesson.chapter.course.level,
     courseCategory: lesson.chapter.course.category?.name ?? null,
+    transcripts: lesson.transcripts,
   });
-  const sourceType = readyTranscript?.sourceType ?? 'AUTO_CONTEXT';
-  const contentKind = readyTranscript?.contentKind ?? getContentKindForSource(sourceType);
-  const textContent = (sourceType === 'AUTO_CONTEXT' ? fallbackText : readyTranscript?.fullText ?? fallbackText).trim();
-  const sources = new Set<string>(['LESSON_METADATA']);
-
-  if (lesson.content?.trim()) {
-    sources.add('LESSON_CONTENT');
-  }
-  if (textContent) {
-    sources.add(sourceType);
-  }
-
-  const autoSttEnabled = process.env.TRANSCRIPT_AUTO_STT_ENABLED === 'true';
-  const processing = autoSttEnabled && lesson.transcripts.some(
-    (item) => item.sourceType === 'AUTO_STT' && ['PENDING', 'PROCESSING'].includes(item.status),
-  );
-  const failedAutoStt = autoSttEnabled && lesson.transcripts.some(
-    (item) => item.sourceType === 'AUTO_STT' && item.status === 'FAILED',
-  );
-
-  return {
-    lessonId: lesson.id,
-    courseId: lesson.chapter.course.id,
-    courseTitle: lesson.chapter.course.title,
-    lessonTitle: lesson.title,
-    available: textContent.length > 0,
-    sourceType,
-    contentKind,
-    quality: getQualityForSource(sourceType),
-    fallbackUsed: sourceType === 'AUTO_CONTEXT',
-    processing,
-    failedAutoStt,
-    transcriptStatus: readyTranscript?.status ?? transcript?.status ?? 'READY',
-    contentLength: textContent.length,
-    reason: textContent.length > 0 ? undefined : 'NO_CONTEXT',
-    textContent,
-    segments: readyTranscript?.segments ?? null,
-    language: readyTranscript?.language ?? 'vi',
-    updatedAt: readyTranscript?.updatedAt ?? null,
-    sources: Array.from(sources),
-    metadata: {
-      lessonId: lesson.id,
-      title: lesson.title,
-      content: lesson.content,
-      videoUrl: lesson.videoUrl,
-      sourceType: lesson.sourceType,
-      duration: lesson.duration,
-      chapterTitle: lesson.chapter.title,
-      courseId: lesson.chapter.course.id,
-      courseTitle: lesson.chapter.course.title,
-      courseDescription: lesson.chapter.course.description,
-      level: lesson.chapter.course.level,
-      category: lesson.chapter.course.category?.name ?? '',
-    },
-  };
 }
 
 function parseSubtitleTime(value: string): number {
@@ -479,6 +409,7 @@ export class InternalController {
               fullText: true,
               segments: true,
               language: true,
+              contentHash: true,
               durationSec: true,
               confidence: true,
               errorCode: true,
@@ -503,12 +434,17 @@ export class InternalController {
 
       const response: ApiResponse<{
         available: boolean;
-        sources: string[];
+        resolution: 'VERBATIM_TRANSCRIPT' | 'CONTEXT_FALLBACK' | 'NONE';
+        sources: Array<{
+          kind: string;
+          provenance: string;
+          qualityState: string;
+          artifactId?: string;
+          contentHash?: string;
+          language?: string | null;
+        }>;
         transcriptStatus: string | null;
         contentLength?: number;
-        sourceType?: string;
-        contentKind?: string;
-        quality?: string;
         fallbackUsed?: boolean;
         processing?: boolean;
         failedAutoStt?: boolean;
@@ -517,12 +453,12 @@ export class InternalController {
         success: true, code: 200, message: 'OK',
         data: {
           available: context.available,
+          resolution: context.resolution,
           sources: context.sources,
-          transcriptStatus: context.transcriptStatus,
+          // Kept for internal status callers; null means no verbatim transcript
+          // was selected and must not be read as a caption/transcript state.
+          transcriptStatus: context.verbatimTranscript?.status ?? null,
           contentLength: context.contentLength,
-          sourceType: context.sourceType,
-          contentKind: context.contentKind,
-          quality: context.quality,
           fallbackUsed: context.fallbackUsed,
           processing: context.processing,
           failedAutoStt: context.failedAutoStt,
@@ -579,6 +515,7 @@ export class InternalController {
               fullText: true,
               segments: true,
               language: true,
+              contentHash: true,
               durationSec: true,
               confidence: true,
               errorCode: true,

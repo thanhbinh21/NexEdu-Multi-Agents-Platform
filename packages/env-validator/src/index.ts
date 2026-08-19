@@ -39,13 +39,17 @@ const jwtEnvSchema = z.object({
   JWT_REFRESH_EXPIRY: z.string().default('7d'),
 });
 
-// VNPay (Phase 13-14 - payment-service)
-const vnpayEnvSchema = z.object({
-  VNPAY_TMN_CODE: z.string().min(1, 'VNPAY_TMN_CODE is required'),
-  VNPAY_HASH_SECRET: z.string().min(1, 'VNPAY_HASH_SECRET is required'),
-  VNPAY_URL: z.string().url('VNPAY_URL must be valid URL'),
-  VNPAY_RETURN_URL: z.string().url('VNPAY_RETURN_URL must be valid URL'),
-  VNPAY_IPN_URL: z.string().url('VNPAY_IPN_URL must be valid URL').optional(),
+// SePay bank transfer (payment-service)
+const paymentEnvSchema = z.object({
+  SEPAY_ACCOUNT_NUMBER: z.string().min(1, 'SEPAY_ACCOUNT_NUMBER is required'),
+  SEPAY_BANK_ACCOUNT: z.string().min(1).optional(),
+  SEPAY_BANK_NAME: z.string().min(1, 'SEPAY_BANK_NAME is required'),
+  SEPAY_ACCOUNT_NAME: z.string().min(1, 'SEPAY_ACCOUNT_NAME is required'),
+  SEPAY_WEBHOOK_SECRET: z.string().min(1, 'SEPAY_WEBHOOK_SECRET is required'),
+  SEPAY_QR_TEMPLATE: z.string().min(1).optional(),
+  SEPAY_API_URL: z.string().url('SEPAY_API_URL must be valid URL'),
+  SEPAY_API_TOKEN: z.string().min(1, 'SEPAY_API_TOKEN is required'),
+  SEPAY_VERIFY_TIMEOUT: z.string().min(1).optional(),
   PAYMENT_CURRENCY: z.string().default('VND'),
   PAYMENT_TIMEOUT: z.string().default('15'),
   PAYMENT_VERSION: z.string().default('2.1.0'),
@@ -68,6 +72,14 @@ const internalServiceEnvSchema = z.object({
   NOTIFICATION_SERVICE_URL: z.string().url('NOTIFICATION_SERVICE_URL must be valid URL').optional(),
   WEB_APP_URL: z.string().url('WEB_APP_URL must be valid URL').optional(),
   INTERNAL_SERVICE_SECRET: z.string().min(1, 'INTERNAL_SERVICE_SECRET is required'),
+});
+
+// Google OAuth is optional as a complete unit. When enabled, all values are
+// required so the callback contract cannot start in a partially configured state.
+const googleOAuthEnvSchema = z.object({
+  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+  GOOGLE_REDIRECT_URL: z.string().url('GOOGLE_REDIRECT_URL must be valid URL').optional(),
 });
 
 // Storage (Phase 6 - media-service)
@@ -113,14 +125,21 @@ export const envSchemas = {
   cacheRedis: cacheRedisEnvSchema,
   database: databaseEnvSchema,
   jwt: jwtEnvSchema,
-  vnpay: vnpayEnvSchema,
+  googleOAuth: googleOAuthEnvSchema,
+  payment: paymentEnvSchema,
   storage: storageEnvSchema,
   internalService: internalServiceEnvSchema,
 };
 
 // Helper functions for common service patterns
-export const validateAuthServiceEnv = () =>
-  validateEnv(baseEnvSchema, databaseEnvSchema, redisEnvSchema, jwtEnvSchema, internalServiceEnvSchema);
+export const validateAuthServiceEnv = () => {
+  const env = validateEnv(baseEnvSchema, databaseEnvSchema, redisEnvSchema, jwtEnvSchema, googleOAuthEnvSchema, internalServiceEnvSchema);
+  const configured = [env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URL].filter(Boolean).length;
+  if (configured > 0 && configured < 3) {
+    throw new Error('GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URL must be configured together');
+  }
+  return env;
+};
 
 // Course-service: Kafka consumer + Upstash Redis cache
 export const validateCourseServiceEnv = () =>
@@ -137,7 +156,7 @@ export const validatePaymentServiceEnv = () =>
     baseEnvSchema,
     databaseEnvSchema,
     kafkaEnvSchema,
-    vnpayEnvSchema,
+    paymentEnvSchema,
     internalServiceEnvSchema,
   );
 

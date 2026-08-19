@@ -77,7 +77,7 @@ Finding registry sau final delta audit có **38 findings**: giữ nguyên 31 fin
 - Gateway trực tiếp: `/community/...` = 404, `/qa/...` = 404, `/ai/...` = 401, `/course/...` và `/learning/...` = 502 do upstream không chạy.
 - Compose merge/config chưa xác minh được vì `APP_ORIGIN` bắt buộc nhưng thiếu trong audit environment. Không đọc `.env` thật.
 
-Runtime behavior cần database, Kafka, storage provider và VNPay sandbox được ghi là **NOT OBSERVED**, dù source/test có thể chứng minh phần triển khai.
+Runtime behavior cần database, Kafka, storage provider và SePay sandbox được ghi là **NOT OBSERVED**, dù source/test có thể chứng minh phần triển khai.
 
 Final delta audit còn dùng official LMS/Edu docs, WCAG, 1EdTech standards, learning-science papers và UNESCO/NIST AI guidance để tìm capability category; external feature không được dùng làm bằng chứng rằng NexEdu có defect hoặc để tự động tăng priority.
 

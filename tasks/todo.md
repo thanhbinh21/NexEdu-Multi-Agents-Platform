@@ -15,6 +15,6 @@
 - [x] Hoàn thiện canonical Q&A notification qua Learning outbox và Notification eventId dedupe.
 - [ ] Verify migrated browser/a11y/SLO golden journeys Phase 3.
 - [x] Viết walkthrough Phase 2/3 và plan Phase 4 từ live source.
-- [ ] Audit và thay VNPay → SePay, giữ order/outbox/enrollment/audit invariants.
-- [ ] Hoàn thiện Google OAuth qua Kong canonical callback và account-link policy.
-- [ ] Chuẩn hóa transcript/lesson AI context contract và ghi decision record; không triển khai ASR/STT lớn.
+- [x] Audit và thay VNPay → SePay, giữ order/outbox/enrollment/audit invariants.
+- [x] Hoàn thiện Google OAuth qua Kong canonical callback và account-link policy.
+- [x] Chuẩn hóa transcript/lesson AI context contract và ghi decision record; không triển khai ASR/STT lớn.

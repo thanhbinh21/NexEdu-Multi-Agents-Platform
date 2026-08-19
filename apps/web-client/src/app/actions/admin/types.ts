@@ -161,8 +161,8 @@ export interface AdminOrderDto {
   currency: string;
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
   paymentMethod: string;
-  vnpTxnRef: string;
-  vnpPayUrl: string | null;
+  paymentCode: string;
+  paymentQrUrl: string | null;
   paidAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -190,9 +190,9 @@ export interface OrderEventHistoryDto {
     instructorId: string;
     paidAt: string | null;
     expiresAt: string | null;
-    vnpTxnRef: string;
-    vnpTransactionNo: string | null;
-    vnpResponseCode: string | null;
+    paymentCode: string;
+    providerTransactionId: string | null;
+    providerResponseCode: string | null;
   };
   totalEvents: number;
   events: OrderEventItemDto[];

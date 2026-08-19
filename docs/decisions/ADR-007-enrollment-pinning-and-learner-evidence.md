@@ -12,7 +12,7 @@ Previously, `Enrollment` only referenced `(userId, courseId)`. As courses evolve
 ## Decision
 1. **Enrollment Pinning:**
    - Every `Enrollment` record must explicitly store and pin a `courseVersionId`.
-   - When a user purchases a course (via VNPay) or enrolls in a free course, the enrollment pins the active `PUBLISHED` `CourseVersion` at that moment.
+   - When a user purchases a course (via SePay) or enrolls in a free course, the enrollment pins the active `PUBLISHED` `CourseVersion` at that moment.
    - Payment order snapshots and Kafka event `learning.enrollment.created.v2` carry `course_version_id`.
    - Subsequent course republishes create new `CourseVersion` numbers but never alter existing students' pinned version or completion requirements.
 

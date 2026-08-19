@@ -7,7 +7,7 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchWithTimeout } from '../lib/http.js';
-import { upsertAutoContextAndQueueStt } from '../lib/transcript-jobs.js';
+import { queueAutoSttForLesson } from '../lib/transcript-jobs.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
 // ─── Validation Schemas ───────────────────────────────────────────────────────
@@ -153,7 +153,7 @@ export class LessonController {
         },
       });
 
-      await upsertAutoContextAndQueueStt({
+      await queueAutoSttForLesson({
         ...lesson,
         chapterTitle: ownership.chapter?.title ?? null,
         courseTitle: ownership.course?.title ?? null,
@@ -228,7 +228,7 @@ export class LessonController {
         data: validated,
       });
 
-      await upsertAutoContextAndQueueStt({
+      await queueAutoSttForLesson({
         ...lesson,
         chapterTitle: ownership.chapter?.title ?? null,
         courseTitle: ownership.course?.title ?? null,

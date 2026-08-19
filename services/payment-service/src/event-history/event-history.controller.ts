@@ -69,9 +69,9 @@ export class EventHistoryController {
           instructorId: string;
           paidAt: string | null;
           expiresAt: string | null;
-          vnpTxnRef: string;
-          vnpTransactionNo: string | null;
-          vnpResponseCode: string | null;
+          paymentCode: string;
+          providerTransactionId: string | null;
+          providerResponseCode: string | null;
         };
         totalEvents: number;
         events: Array<{
@@ -99,9 +99,9 @@ export class EventHistoryController {
             instructorId: currentState.instructorId,
             paidAt: currentState.paidAt?.toISOString() ?? null,
             expiresAt: currentState.expiresAt?.toISOString() ?? null,
-            vnpTxnRef: currentState.vnpTxnRef,
-            vnpTransactionNo: currentState.vnpTransactionNo,
-            vnpResponseCode: currentState.vnpResponseCode,
+            paymentCode: currentState.paymentCode,
+            providerTransactionId: currentState.providerTransactionId,
+            providerResponseCode: currentState.providerResponseCode,
           },
           totalEvents: events.length,
           events: events.map((event) => ({

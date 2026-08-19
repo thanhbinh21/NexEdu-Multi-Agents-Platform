@@ -11,6 +11,12 @@ import { setSession, deleteSession } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
 import { withRetry } from '@lms/db-prisma';
+import { randomBytes } from 'node:crypto';
+import {
+  createGoogleAuthorizationRequest,
+  hashOAuthSecret,
+  verifyGoogleIdToken,
+} from './google-oauth.js';
 
 // ─── Schemas ────────────────────────────────────────────────────────────────────
 
@@ -43,6 +49,19 @@ const resetPasswordSchema = z.object({
 const BCRYPT_SALT_ROUNDS = 10;
 const REFRESH_TOKEN_DAYS = 7;
 const RESET_TOKEN_MINUTES = 15;
+const OAUTH_STATE_MINUTES = 10;
+const OAUTH_HANDOFF_MINUTES = 2;
+
+type GoogleOAuthIntent = 'LOGIN' | 'LINK';
+
+type OAuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  username: string | null;
+  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  status: string;
+};
 
 @Injectable()
 export class AuthService {
@@ -425,9 +444,295 @@ export class AuthService {
     } as ApiResponse<null>;
   }
 
+  // ─── Google OAuth ────────────────────────────────────────────────────────────
+
+  async startGoogleAuthorization(params: {
+    intent: GoogleOAuthIntent;
+    userId?: string;
+    returnTo?: string;
+    traceId: string;
+  }): Promise<{ authorizationUrl: string; codeVerifier: string }> {
+    const config = this.getGoogleOAuthConfig(params.traceId);
+    if (params.intent === 'LINK') {
+      if (!params.userId) {
+        throw this.oauthException(401, 'Authentication is required to link a Google account', params.traceId);
+      }
+      const user = await this.prisma.user.findUnique({ where: { id: params.userId } }) as OAuthUser | null;
+      if (!user) throw this.oauthException(404, 'User not found', params.traceId);
+      this.assertActiveAccount(user.status, params.traceId);
+    }
+
+    const request = createGoogleAuthorizationRequest({
+      clientId: config.clientId,
+      redirectUrl: config.redirectUrl,
+    });
+    const expiresAt = new Date(Date.now() + OAUTH_STATE_MINUTES * 60_000);
+    await this.prisma.googleOAuthState.create({
+      data: {
+        stateHash: hashOAuthSecret(request.state),
+        nonceHash: hashOAuthSecret(request.nonce),
+        codeVerifierHash: hashOAuthSecret(request.codeVerifier),
+        intent: params.intent,
+        userId: params.intent === 'LINK' ? params.userId : null,
+        returnTo: this.safeOAuthReturnTo(params.returnTo),
+        expiresAt,
+      },
+    });
+
+    logger.info({ event: 'auth.google.authorization_started', intent: params.intent, userId: params.userId, traceId: params.traceId }, 'auth.google.authorization_started');
+    return { authorizationUrl: request.authorizationUrl, codeVerifier: request.codeVerifier };
+  }
+
+  async completeGoogleCallback(params: {
+    code: string;
+    state: string;
+    codeVerifier: string;
+    traceId: string;
+  }): Promise<{ redirectUrl: string }> {
+    const config = this.getGoogleOAuthConfig(params.traceId);
+    const stateHash = hashOAuthSecret(params.state);
+    const savedState = await this.prisma.googleOAuthState.findUnique({ where: { stateHash } });
+    const now = new Date();
+    if (!savedState || savedState.consumedAt || savedState.expiresAt <= now) {
+      throw this.oauthException(400, 'Google authorization state is invalid or expired', params.traceId);
+    }
+
+    const consumed = await this.prisma.googleOAuthState.updateMany({
+      where: { id: savedState.id, consumedAt: null, expiresAt: { gt: now } },
+      data: { consumedAt: now },
+    });
+    if (consumed.count !== 1) {
+      throw this.oauthException(409, 'Google authorization state was already used', params.traceId);
+    }
+    if (hashOAuthSecret(params.codeVerifier) !== savedState.codeVerifierHash) {
+      throw this.oauthException(400, 'Google authorization verifier is invalid', params.traceId);
+    }
+
+    const idToken = await this.exchangeGoogleCode({
+      code: params.code,
+      codeVerifier: params.codeVerifier,
+      clientId: config.clientId,
+      clientSecret: config.clientSecret,
+      redirectUrl: config.redirectUrl,
+      traceId: params.traceId,
+    });
+    const claims = await verifyGoogleIdToken(idToken, {
+      clientId: config.clientId,
+      expectedNonceHash: savedState.nonceHash,
+    });
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const existingIdentity = await tx.googleOAuthIdentity.findUnique({
+        where: { provider_providerSubject: { provider: 'GOOGLE', providerSubject: claims.sub } },
+      });
+
+      if (existingIdentity) {
+        if (savedState.intent === 'LINK' && existingIdentity.userId !== savedState.userId) {
+          throw this.oauthException(409, 'This Google account is already linked to another user', params.traceId);
+        }
+        const identityUser = await tx.user.findUnique({ where: { id: existingIdentity.userId } }) as OAuthUser | null;
+        if (!identityUser) throw this.oauthException(404, 'Linked user not found', params.traceId);
+        this.assertActiveAccount(identityUser.status, params.traceId);
+        return identityUser;
+      }
+
+      if (savedState.intent === 'LINK') {
+        if (!savedState.userId) throw this.oauthException(400, 'Google link state is invalid', params.traceId);
+        const target = await tx.user.findUnique({ where: { id: savedState.userId } }) as OAuthUser | null;
+        if (!target) throw this.oauthException(404, 'User not found', params.traceId);
+        this.assertActiveAccount(target.status, params.traceId);
+        const emailOwner = await tx.user.findUnique({ where: { email: claims.email } }) as OAuthUser | null;
+        if (emailOwner && emailOwner.id !== target.id) {
+          throw this.oauthException(409, 'Google email belongs to a different NexEdu account', params.traceId);
+        }
+        await tx.googleOAuthIdentity.create({
+          data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: target.id, email: claims.email },
+        });
+        return target;
+      }
+
+      const emailUser = await tx.user.findUnique({ where: { email: claims.email } }) as OAuthUser | null;
+      if (emailUser) {
+        this.assertActiveAccount(emailUser.status, params.traceId);
+        await tx.googleOAuthIdentity.create({
+          data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: emailUser.id, email: claims.email },
+        });
+        return emailUser;
+      }
+
+      const created = await tx.user.create({
+        data: {
+          email: claims.email,
+          password: await bcrypt.hash(randomBytes(32).toString('hex'), BCRYPT_SALT_ROUNDS),
+          name: claims.name?.trim().slice(0, 200) || claims.email.split('@')[0] || 'Google user',
+          username: await this.generateUniqueUsername(claims.email),
+          role: 'STUDENT',
+          sourceType: 'GOOGLE',
+          lastLoginAt: new Date(),
+        },
+      }) as OAuthUser;
+      await tx.googleOAuthIdentity.create({
+        data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: created.id, email: claims.email },
+      });
+      return created;
+    });
+
+    const handoff = randomBytes(32).toString('base64url');
+    await this.prisma.googleOAuthHandoff.create({
+      data: {
+        codeHash: hashOAuthSecret(handoff),
+        userId: user.id,
+        returnTo: savedState.returnTo,
+        expiresAt: new Date(Date.now() + OAUTH_HANDOFF_MINUTES * 60_000),
+      },
+    });
+
+    logger.info({ event: 'auth.google.callback_completed', userId: user.id, traceId: params.traceId }, 'auth.google.callback_completed');
+    return { redirectUrl: this.webOAuthUrl('/auth/google/callback', { handoff }) };
+  }
+
+  async exchangeGoogleHandoff(params: {
+    handoff: string;
+    traceId: string;
+  }): Promise<ApiResponse<{
+    user: { id: string; email: string; name: string; username: string | null; role: string };
+    accessToken: string;
+    refreshToken: string;
+    returnTo: string | null;
+  }>> {
+    const handoff = await this.prisma.googleOAuthHandoff.findUnique({
+      where: { codeHash: hashOAuthSecret(params.handoff) },
+    });
+    const now = new Date();
+    if (!handoff || handoff.consumedAt || handoff.expiresAt <= now) {
+      throw this.oauthException(400, 'Google sign-in handoff is invalid or expired', params.traceId);
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.googleOAuthHandoff.updateMany({
+        where: { id: handoff.id, consumedAt: null, expiresAt: { gt: now } },
+        data: { consumedAt: now },
+      });
+      if (claimed.count !== 1) {
+        throw this.oauthException(409, 'Google sign-in handoff was already used', params.traceId);
+      }
+      const user = await tx.user.findUnique({ where: { id: handoff.userId } }) as OAuthUser | null;
+      if (!user) throw this.oauthException(404, 'User not found', params.traceId);
+      this.assertActiveAccount(user.status, params.traceId);
+
+      const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, getEnv().JWT_SECRET);
+      const refreshTokenExpiry = new Date();
+      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+      await tx.refreshToken.create({ data: { token: tokens.refreshToken, userId: user.id, expiresAt: refreshTokenExpiry } });
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
+      return { user, tokens };
+    });
+
+    await setSession(result.user.id, { email: result.user.email, role: result.user.role, loginAt: now.toISOString() });
+    return {
+      success: true,
+      code: 200,
+      message: 'Google sign-in successful',
+      data: {
+        user: {
+          id: result.user.id,
+          email: result.user.email,
+          name: result.user.name,
+          username: result.user.username,
+          role: result.user.role,
+        },
+        accessToken: result.tokens.accessToken,
+        refreshToken: result.tokens.refreshToken,
+        returnTo: handoff.returnTo ?? null,
+      },
+      trace_id: params.traceId,
+    };
+  }
+
+  googleFailureRedirect(reason: 'cancelled' | 'callback_failed'): string {
+    return this.webOAuthUrl('/login', { oauthError: reason });
+  }
+
   // ─── Update Role (Admin) ─────────────────────────────────────────────────────
 
   // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+  private getGoogleOAuthConfig(traceId: string): { clientId: string; clientSecret: string; redirectUrl: string } {
+    const env = getEnv();
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URL || !env.WEB_APP_URL) {
+      throw new HttpException(
+        { success: false, code: 503, message: 'Google OAuth is not configured', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    return {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+      redirectUrl: env.GOOGLE_REDIRECT_URL,
+    };
+  }
+
+  private async exchangeGoogleCode(params: {
+    code: string;
+    codeVerifier: string;
+    clientId: string;
+    clientSecret: string;
+    redirectUrl: string;
+    traceId: string;
+  }): Promise<string> {
+    let response: Response;
+    try {
+      response = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code: params.code,
+          client_id: params.clientId,
+          client_secret: params.clientSecret,
+          redirect_uri: params.redirectUrl,
+          grant_type: 'authorization_code',
+          code_verifier: params.codeVerifier,
+        }),
+      });
+    } catch (err) {
+      logger.warn({ err, event: 'auth.google.code_exchange_unavailable', traceId: params.traceId }, 'auth.google.code_exchange_unavailable');
+      throw this.oauthException(502, 'Google authorization exchange is unavailable', params.traceId);
+    }
+    const body = await response.json().catch(() => null) as { id_token?: unknown } | null;
+    if (!response.ok || !body || typeof body.id_token !== 'string' || !body.id_token) {
+      throw this.oauthException(401, 'Google authorization code is invalid', params.traceId);
+    }
+    return body.id_token;
+  }
+
+  private safeOAuthReturnTo(value: string | undefined): string | null {
+    if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+    try {
+      const parsed = new URL(value, 'http://nexedu.local');
+      return parsed.origin === 'http://nexedu.local' ? `${parsed.pathname}${parsed.search}${parsed.hash}` : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private webOAuthUrl(pathname: string, params: Record<string, string>): string {
+    const webAppUrl = getEnv().WEB_APP_URL;
+    if (!webAppUrl) {
+      throw new Error('WEB_APP_URL is required for Google OAuth');
+    }
+    const url = new URL(pathname, webAppUrl);
+    for (const [key, value] of Object.entries(params)) {
+      url.searchParams.set(key, value);
+    }
+    return url.toString();
+  }
+
+  private oauthException(code: number, message: string, traceId: string): HttpException {
+    return new HttpException(
+      { success: false, code, message, data: null, trace_id: traceId } as ApiResponse<null>,
+      code,
+    );
+  }
 
   private assertActiveAccount(status: string, traceId: string): void {
     if (status === 'ACTIVE') return;
