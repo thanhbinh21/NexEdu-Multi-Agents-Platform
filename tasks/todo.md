@@ -1,24 +1,14 @@
-# Todo — Planning Gate
+# Todo — Phase 2/3 planning gate
 
-> This file intentionally contains decisions, not implementation tasks.
-
-- [x] Freeze current-state discovery baseline at 2026-08-19.
-- [x] Record capability, journey, domain, NFR and documentation drift.
-- [x] Create canonical finding registry and master roadmap.
-- [x] Re-evaluate product thesis and AI/Agent/MCP sequencing.
-- [x] Stop before feature implementation or migration.
-- [ ] Product/architecture owner approves or amends Phase 1 boundaries.
-- [ ] Owners and acceptance gates are assigned for approved work packages.
-- [ ] Required ADRs and migration reviews are approved before code changes.
-- [x] Create the detailed Phase 1 implementation plan at `docs/phases/phase-01/README.md`.
-- [ ] Review/approve the detailed Phase 1 plan; record amendments in that document before implementation.
-- [ ] Obtain separate explicit approval before running any database migration, including against a disposable environment.
-
-## Final product/Edu/AI delta audit
-
-- [x] Confirm scope and preserve the existing technical/reliability baseline.
-- [x] Complete Student/Instructor/Admin journey evidence matrix.
-- [x] Complete targeted external research and unknown-unknown review.
-- [x] Add only evidence-backed product findings and explicit opportunities/inferences.
-- [x] Reconcile AI product experience with reliability-agent thesis.
-- [x] Review Phase 1 dependencies and freeze the updated baseline.
+- [x] Confirm Phase 1 is closed from live source/Git and closeout evidence.
+- [x] Reconcile Phase 2/3 roadmap assumptions with schemas, routes, runtime modules, frontend, tests and config.
+- [x] Mark discovery audits as historical snapshots and add post-Phase-1 finding status overlay.
+- [x] Create detailed Phase 2 plan at `docs/phases/phase-02/README.md`.
+- [x] Create detailed dependency-locked Phase 3 plan at `docs/phases/phase-03/README.md`.
+- [x] Stop before code, schema migration execution, package install, deployment or commit.
+- [ ] Review/amend Phase 2 scope, P2-D1…D10, owners, test evidence and rollback.
+- [ ] Approve exact disposable/shared migration target and commands separately if Phase 2 implementation needs them.
+- [ ] Implement Phase 2 only from the reviewed plan; close only after all DoD/Exit Gate evidence passes.
+- [ ] After Phase 2 closes, run Phase 3 P3-00 live-source rebase; then review P3-D1…D12.
+- [ ] Approve browser runner/package and Phase 3 migrations separately before implementation.
+- [ ] Implement Phase 3 only after dependency lock is removed; no scope creep into Phase 4+.
