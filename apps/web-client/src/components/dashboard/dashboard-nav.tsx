@@ -38,7 +38,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Tài khoản',
     items: [
-      { id: 'orders', label: 'Lịch sử đơn hàng', description: 'VNPay và vào học sau thanh toán', href: '/dashboard/orders', icon: Wallet },
+      { id: 'orders', label: 'Lịch sử đơn hàng', description: 'SePay và vào học sau thanh toán', href: '/dashboard/orders', icon: Wallet },
       { id: 'support', label: 'Hỗ trợ', description: 'Ticket với admin', href: '/dashboard/support', icon: Headphones },
     ],
   },

@@ -22,26 +22,26 @@ describe('foldOrderEvents', () => {
         courseTitle: 'Course title',
         amount: 150000,
         currency: 'VND',
-        vnpTxnRef: 'txn-1',
+        paymentCode: 'NEXEDU-ORDER-1',
         traceId: 'trace-1',
       }),
-      event(2, ORDER_EVENT_TYPES.PAYMENT_URL_GENERATED, {
+      event(2, ORDER_EVENT_TYPES.PAYMENT_INSTRUCTIONS_GENERATED, {
         orderId: 'order-1',
-        payUrl: 'https://sandbox.vnpay.vn/pay',
+        qrCodeUrl: 'https://vietqr.app/img?amount=150000',
         expiresAt: '2026-05-23T00:15:00.000Z',
       }),
-      event(3, ORDER_EVENT_TYPES.VNPAY_CALLBACK_RECEIVED, {
+      event(3, ORDER_EVENT_TYPES.PAYMENT_CALLBACK_RECEIVED, {
         orderId: 'order-1',
         callbackKind: 'IPN',
         responseCode: '00',
         transactionStatus: '00',
-        transactionNo: 'vnp-1',
+        providerTransactionId: 'sepay-1',
         bankCode: 'NCB',
       }),
       event(4, ORDER_EVENT_TYPES.PAYMENT_VERIFIED, {
         orderId: 'order-1',
-        vnpTransactionNo: 'vnp-1',
-        vnpBankCode: 'NCB',
+        providerTransactionId: 'sepay-1',
+        providerBankCode: 'SEPAY',
         amountVerified: true,
       }),
       event(5, ORDER_EVENT_TYPES.ORDER_COMPLETED, {
@@ -52,8 +52,8 @@ describe('foldOrderEvents', () => {
 
     expect(state.status).toBe('COMPLETED');
     expect(state.version).toBe(5);
-    expect(state.vnpTransactionNo).toBe('vnp-1');
-    expect(state.vnpBankCode).toBe('NCB');
+    expect(state.providerTransactionId).toBe('sepay-1');
+    expect(state.providerBankCode).toBe('SEPAY');
     expect(state.paidAt?.toISOString()).toBe('2026-05-23T00:00:05.000Z');
   });
 
@@ -66,9 +66,9 @@ describe('foldOrderEvents', () => {
         instructorId: 'instructor-1',
         amount: 150000,
         currency: 'VND',
-        vnpTxnRef: 'txn-1',
+        paymentCode: 'NEXEDU-ORDER-1',
       }),
-      event(2, ORDER_EVENT_TYPES.VNPAY_CALLBACK_RECEIVED, {
+      event(2, ORDER_EVENT_TYPES.PAYMENT_CALLBACK_RECEIVED, {
         orderId: 'order-1',
         callbackKind: 'IPN',
         responseCode: '24',
@@ -83,6 +83,6 @@ describe('foldOrderEvents', () => {
 
     expect(state.status).toBe('FAILED');
     expect(state.failureReason).toBe('code=24 status=02');
-    expect(state.vnpResponseCode).toBe('24');
+    expect(state.providerResponseCode).toBe('24');
   });
 });

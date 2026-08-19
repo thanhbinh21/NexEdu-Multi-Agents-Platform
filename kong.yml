@@ -72,6 +72,7 @@ services:
                       or path == "/auth/logout"
                       or path == "/auth/forgot-password"
                       or path == "/auth/reset-password"
+                      or path == "/auth/google/exchange"
                     then
                       return
                     end
@@ -79,6 +80,8 @@ services:
                     if path == "/auth/health"
                       or path == "/auth/livez"
                       or path == "/auth/readyz"
+                      or path == "/auth/google"
+                      or path == "/auth/google/callback"
                     then
                       return
                     end
@@ -427,12 +430,9 @@ services:
                   then
                     return
                   end
-                  if path == "/payment/api/vnpay-return" and (method == "GET" or method == "POST") then
-                    return
-                  end
-                  if path == "/payment/api/vnpay-ipn" and (method == "GET" or method == "POST") then
-                    return
-                  end
+                   if path == "/payment/api/sepay/webhook" and method == "POST" then
+                      return
+                    end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: media-service

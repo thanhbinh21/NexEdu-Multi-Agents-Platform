@@ -21,9 +21,9 @@ describe('Media & Transcript Contracts (P2-09)', () => {
     const learnerTranscript = pickBestVerbatimTranscript(candidates);
     expect(learnerTranscript).toBeUndefined();
 
-    // But internal AI context picker can still find it
+    // Legacy context rows are neither learner-facing nor selectable as a transcript.
     const internalTranscript = pickBestTranscript(candidates);
-    expect(internalTranscript?.id).toBe('trans-auto');
+    expect(internalTranscript).toBeUndefined();
   });
 
   it('should select highest priority approved verbatim transcript for learner captions', () => {

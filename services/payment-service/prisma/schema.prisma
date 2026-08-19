@@ -24,12 +24,7 @@ enum OrderStatus {
 
 enum PaymentMethod {
   VNPAY
-}
-
-enum AuditKind {
-  CREATE_URL
-  RETURN
-  IPN
+  SEPAY
 }
 
 enum EarningStatus {
@@ -55,7 +50,7 @@ enum OutboxStatus {
 // ─── Models ───────────────────────────────────────────────────────────────────
 
 /// Don hang tao boi user khi mua khoa hoc.
-/// vnpTxnRef la idempotency key phia VNPay (dung lam ma giao dich trong URL thanh toan).
+/// `paymentCode` la ma thanh toan duy nhat hien cho nguoi hoc va dung de doi soat.
 model Order {
   id            String        @id @default(uuid())
   userId        String        @map("user_id")
@@ -66,13 +61,15 @@ model Order {
   amount        Decimal       @db.Decimal(12, 2)
   currency      String        @default("VND")
   status        OrderStatus   @default(PENDING)
-  paymentMethod PaymentMethod @default(VNPAY) @map("payment_method")
+  paymentMethod PaymentMethod @default(SEPAY) @map("payment_method")
 
-  vnpTxnRef         String  @unique @map("vnp_txn_ref")
-  vnpPayUrl         String? @map("vnp_pay_url") @db.Text
-  vnpTransactionNo  String? @map("vnp_transaction_no")
-  vnpBankCode       String? @map("vnp_bank_code")
-  vnpResponseCode   String? @map("vnp_response_code")
+  // Map legacy physical columns during the live-provider transition. New runtime
+  // code must use these provider-neutral names; historical migrations stay intact.
+  paymentCode           String  @unique @map("vnp_txn_ref")
+  paymentQrUrl          String? @map("vnp_pay_url") @db.Text
+  providerTransactionId String? @map("vnp_transaction_no")
+  providerBankCode      String? @map("vnp_bank_code")
+  providerResponseCode  String? @map("vnp_response_code")
   failureReason     String? @map("failure_reason")
 
   paidAt    DateTime? @map("paid_at")
@@ -82,7 +79,8 @@ model Order {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  audits VNPayAudit[]
+  webhookAudits       PaymentWebhookAudit[]
+  providerTransactions PaymentProviderTransaction[]
 
   @@index([userId])
   @@index([courseId])
@@ -111,22 +109,43 @@ model OrderEvent {
   @@map("order_events")
 }
 
-/// Luu toan bo payload VNPay duoi dang JSONB phuc vu audit/compliance.
-model VNPayAudit {
-  id        String    @id @default(uuid())
-  orderId   String    @map("order_id")
-  kind      AuditKind
-  payload   Json      @db.JsonB
-  signature String?   @db.Text
-  valid     Boolean   @default(false)
-  note      String?
-  createdAt DateTime  @default(now()) @map("created_at")
+/// Raw inbound payment callbacks are retained for audit and reconciliation.
+/// They are not an authorization source; only a verified transaction can complete an order.
+model PaymentWebhookAudit {
+  id                    String   @id @default(uuid())
+  provider              String
+  providerTransactionId String?  @map("provider_transaction_id")
+  orderId               String?  @map("order_id")
+  signatureValid        Boolean  @default(false) @map("signature_valid")
+  outcome               String
+  payload               Json     @db.JsonB
+  note                  String?
+  createdAt             DateTime @default(now()) @map("created_at")
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
-  @@index([kind])
-  @@map("vnpay_audits")
+  @@index([provider, providerTransactionId])
+  @@index([createdAt])
+  @@map("payment_webhook_audits")
+}
+
+/// Provider transaction idempotency boundary. The composite key makes callback
+/// retries and races converge before an order/event/outbox is completed.
+model PaymentProviderTransaction {
+  id                    String   @id @default(uuid())
+  provider              String
+  providerTransactionId String   @map("provider_transaction_id")
+  orderId               String   @map("order_id")
+  amount                Decimal  @db.Decimal(12, 2)
+  accountNumber         String?  @map("account_number")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerTransactionId])
+  @@index([orderId])
+  @@map("payment_provider_transactions")
 }
 
 /// Thu nhap cua giang vien tu moi order thanh cong.

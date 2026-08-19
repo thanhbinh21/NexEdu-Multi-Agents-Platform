@@ -1,26 +1,22 @@
 import { Controller, Get, Post, Req, Res, UseGuards, Param } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { randomBytes, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import type { ApiResponse, ContinuePaymentResult, CreateOrderResult, OrderDto } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
-import { buildPayUrl, loadVNPayConfig } from '../lib/vnpay.js';
+import { buildSePayPaymentInfo, loadSePayConfig } from '../lib/sepay.js';
 import { fetchCourseById, type CourseLite } from '../lib/course-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { AdminGuard, AuthGuard } from '@lms/nestjs-common';
 
 const createOrderSchema = z.object({
   courseId: z.string().min(1),
-  bankCode: z.string().optional(),
 });
 
-const continuePaymentSchema = z.object({
-  bankCode: z.string().optional(),
-});
-
-const PAYMENT_URL_MIN_VALID_MS = 0;
+const continuePaymentSchema = z.object({});
+const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
 
 function apiError(
   res: Response,
@@ -42,8 +38,8 @@ type PaymentOrderRecord = {
   currency: string;
   status: string;
   paymentMethod: string;
-  vnpTxnRef: string;
-  vnpPayUrl: string | null;
+  paymentCode: string;
+  paymentQrUrl: string | null;
   paidAt: Date | null;
   expiresAt: Date | null;
   createdAt: Date;
@@ -62,9 +58,9 @@ function toDto(order: PaymentOrderRecord): OrderDto {
     amount,
     currency: order.currency,
     status: order.status as OrderDto['status'],
-    paymentMethod: 'vnpay',
-    vnpTxnRef: order.vnpTxnRef,
-    vnpPayUrl: order.vnpPayUrl,
+    paymentMethod: order.paymentMethod.toLowerCase() as OrderDto['paymentMethod'],
+    paymentCode: order.paymentCode,
+    paymentQrUrl: order.paymentQrUrl,
     createdAt: order.createdAt.toISOString(),
     updatedAt: order.updatedAt.toISOString(),
     paidAt: order.paidAt ? order.paidAt.toISOString() : null,
@@ -75,17 +71,9 @@ function toNumberAmount(amount: { toNumber: () => number } | number): number {
   return typeof amount === 'number' ? amount : amount.toNumber();
 }
 
-function getClientIp(req: Request): string {
-  return (
-    (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ||
-    req.socket.remoteAddress ||
-    '127.0.0.1'
-  );
-}
-
-function isPayUrlStillUsable(order: Pick<PaymentOrderRecord, 'status' | 'vnpPayUrl' | 'expiresAt'>, now: Date): boolean {
-  if (order.status !== 'PENDING' || !order.vnpPayUrl || !order.expiresAt) return false;
-  return order.expiresAt.getTime() - now.getTime() > PAYMENT_URL_MIN_VALID_MS;
+function isPaymentInfoStillUsable(order: Pick<PaymentOrderRecord, 'status' | 'paymentQrUrl' | 'expiresAt'>, now: Date): boolean {
+  if (order.status !== 'PENDING' || !order.paymentQrUrl || !order.expiresAt) return false;
+  return order.expiresAt.getTime() > now.getTime();
 }
 
 async function lockUserCourse(tx: Prisma.TransactionClient, userId: string, courseId: string): Promise<void> {
@@ -143,8 +131,8 @@ async function expireStalePendingOrders(
       status: 'PENDING',
       OR: [
         { expiresAt: null },
-        { expiresAt: { lte: new Date(now.getTime() + PAYMENT_URL_MIN_VALID_MS) } },
-        { vnpPayUrl: null },
+        { expiresAt: { lte: now } },
+        { paymentQrUrl: null },
       ],
     },
     select: { id: true, status: true },
@@ -161,20 +149,12 @@ async function createPendingOrder(
     course: CourseLite;
     userId: string;
     traceId: string;
-    ipAddr: string;
-    bankCode?: string;
   },
 ): Promise<PaymentOrderRecord> {
-  const config = loadVNPayConfig();
-  const txnRef = generateTxnRef();
-  const { course, userId, traceId, ipAddr, bankCode } = params;
-  const { payUrl, expireDate, params: vnpParams, signature } = buildPayUrl(config, {
-    txnRef,
-    amount: course.price,
-    orderInfo: `Thanh toan khoa hoc ${course.id}`,
-    ipAddr,
-    bankCode,
-  });
+  const config = loadSePayConfig();
+  const paymentCode = generatePaymentCode();
+  const { course, userId, traceId } = params;
+  const paymentInfo = buildSePayPaymentInfo(config, { orderCode: paymentCode, amount: Math.round(course.price) });
 
   const orderId = randomUUID();
   const now = new Date();
@@ -191,20 +171,20 @@ async function createPendingOrder(
         courseTitle: course.title,
         amount: course.price,
         currency: config.currency,
-        vnpTxnRef: txnRef,
+        paymentCode,
         traceId,
       },
       metadata: { traceId, actorId: userId, source: 'payment-service' },
       occurredAt: now,
     },
     {
-      eventType: ORDER_EVENT_TYPES.PAYMENT_URL_GENERATED,
+      eventType: ORDER_EVENT_TYPES.PAYMENT_INSTRUCTIONS_GENERATED,
       payload: {
         orderId,
-        payUrl,
-        expiresAt: expireDate.toISOString(),
-        vnpParams,
-        signature,
+        provider: 'sepay',
+        paymentCode,
+        qrCodeUrl: paymentInfo.qrCodeUrl,
+        expiresAt: new Date(now.getTime() + PAYMENT_INSTRUCTIONS_TTL_MS).toISOString(),
       },
       metadata: { traceId, actorId: userId, source: 'payment-service' },
       occurredAt: now,
@@ -222,28 +202,36 @@ async function createPendingOrder(
       amount: course.price,
       currency: config.currency,
       status: 'PENDING',
-      paymentMethod: 'VNPAY',
-      vnpTxnRef: txnRef,
-      vnpPayUrl: payUrl,
-      expiresAt: expireDate,
+      paymentMethod: 'SEPAY',
+      paymentCode,
+      paymentQrUrl: paymentInfo.qrCodeUrl,
+      expiresAt: new Date(now.getTime() + PAYMENT_INSTRUCTIONS_TTL_MS),
       traceId,
-      audits: {
+      webhookAudits: {
         create: {
-          kind: 'CREATE_URL',
-          payload: vnpParams,
-          signature,
-          valid: true,
-          note: 'Create VNPay payment URL',
+          provider: 'sepay',
+          signatureValid: true,
+          outcome: 'PAYMENT_INSTRUCTIONS_CREATED',
+          payload: { paymentCode, amount: paymentInfo.amount, currency: paymentInfo.currency },
+          note: 'Created SePay QR payment instructions',
         },
       },
     },
   });
 }
 
+function paymentInfoForOrder(order: PaymentOrderRecord) {
+  const base = buildSePayPaymentInfo(loadSePayConfig(), {
+    orderCode: order.paymentCode,
+    amount: toNumberAmount(order.amount),
+  });
+  return { provider: 'sepay' as const, ...base, expiresAt: order.expiresAt?.toISOString() || new Date().toISOString() };
+}
+
 function toCreateOrderResult(order: PaymentOrderRecord): CreateOrderResult {
   return {
     orderId: order.id,
-    payUrl: order.vnpPayUrl || '',
+    paymentInfo: paymentInfoForOrder(order),
     amount: toNumberAmount(order.amount),
     currency: order.currency,
   };
@@ -254,7 +242,7 @@ function toContinuePaymentResult(order: PaymentOrderRecord): ContinuePaymentResu
     action: 'PAY',
     orderId: order.id,
     courseId: order.courseId,
-    payUrl: order.vnpPayUrl || '',
+    paymentInfo: paymentInfoForOrder(order),
     amount: toNumberAmount(order.amount),
     currency: order.currency,
   };
@@ -265,23 +253,14 @@ function toLearnResult(order: Pick<PaymentOrderRecord, 'id' | 'courseId' | 'amou
     action: 'LEARN',
     orderId: order.id,
     courseId: order.courseId,
-    payUrl: null,
+    paymentInfo: null,
     amount: toNumberAmount(order.amount),
     currency: order.currency,
   };
 }
 
-/** Sinh ma TxnRef unique, phu hop VNPay (chi so hoac chu so). */
-function generateTxnRef(): string {
-  const now = new Date();
-  const ymd =
-    now.getFullYear().toString() +
-    String(now.getMonth() + 1).padStart(2, '0') +
-    String(now.getDate()).padStart(2, '0') +
-    String(now.getHours()).padStart(2, '0') +
-    String(now.getMinutes()).padStart(2, '0') +
-    String(now.getSeconds()).padStart(2, '0');
-  return `${ymd}${randomBytes(3).toString('hex').toUpperCase()}`;
+function generatePaymentCode(): string {
+  return `NEXEDU-${randomUUID().replace(/-/g, '').toUpperCase()}`;
 }
 
 @Controller()
@@ -299,7 +278,7 @@ export class OrderController {
       return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
     }
 
-    const { courseId, bankCode } = parsed.data;
+    const { courseId } = parsed.data;
 
     try {
       // 1) Verify course (price, status) tu course-service.
@@ -342,11 +321,11 @@ export class OrderController {
             courseId,
             courseVersionId: course.activeVersionId,
             status: 'PENDING',
-            expiresAt: { gt: new Date(now.getTime() + PAYMENT_URL_MIN_VALID_MS) },
+            expiresAt: { gt: now },
           },
           orderBy: { createdAt: 'desc' },
         });
-        if (existingPending && isPayUrlStillUsable(existingPending, now)) {
+        if (existingPending && isPaymentInfoStillUsable(existingPending, now)) {
           return { kind: 'PAY' as const, order: existingPending, created: false };
         }
 
@@ -356,8 +335,6 @@ export class OrderController {
             course,
             userId,
             traceId,
-            ipAddr: getClientIp(req),
-            bankCode,
           }),
           created: true,
         };
@@ -436,7 +413,7 @@ export class OrderController {
           return { kind: 'NOT_FOUND' as const };
         }
 
-        if (isPayUrlStillUsable(currentTarget, now)) {
+        if (isPaymentInfoStillUsable(currentTarget, now)) {
           return { kind: 'PAY' as const, order: currentTarget };
         }
 
@@ -451,11 +428,11 @@ export class OrderController {
             userId,
             courseId: targetOrder.courseId,
             status: 'PENDING',
-            expiresAt: { gt: new Date(now.getTime() + PAYMENT_URL_MIN_VALID_MS) },
+            expiresAt: { gt: now },
           },
           orderBy: { createdAt: 'desc' },
         });
-        if (existingPending && isPayUrlStillUsable(existingPending, now)) {
+        if (existingPending && isPaymentInfoStillUsable(existingPending, now)) {
           return { kind: 'PAY' as const, order: existingPending };
         }
 
@@ -465,8 +442,6 @@ export class OrderController {
             course,
             userId,
             traceId,
-            ipAddr: getClientIp(req),
-            bankCode: parsed.data.bankCode,
           }),
         };
       });
@@ -480,7 +455,7 @@ export class OrderController {
       const response: ApiResponse<ContinuePaymentResult> = {
         success: true,
         code: 200,
-        message: outcome.kind === 'LEARN' ? 'Course already purchased' : 'Payment URL ready',
+        message: outcome.kind === 'LEARN' ? 'Course already purchased' : 'Payment instructions ready',
         data,
         trace_id: traceId,
       };
@@ -717,8 +692,8 @@ export class OrderController {
             currency: true,
             status: true,
             paymentMethod: true,
-            vnpTxnRef: true,
-            vnpPayUrl: true,
+            paymentCode: true,
+            paymentQrUrl: true,
             paidAt: true,
             expiresAt: true,
             createdAt: true,

@@ -1,0 +1,162 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+
+export interface SePayConfig {
+  accountNumber: string;
+  bankAccount: string;
+  bankName: string;
+  accountName: string;
+  qrTemplate: string;
+  currency: 'VND';
+  webhookSecret: string;
+  verifyTimeoutMs: number;
+  apiUrl: string;
+  apiToken: string;
+}
+
+export interface SePayPaymentInfo {
+  paymentCode: string;
+  accountNumber: string;
+  bankName: string;
+  accountName: string;
+  amount: number;
+  currency: 'VND';
+  qrCodeUrl: string;
+}
+
+export interface SePayWebhookTransaction {
+  transactionId: string;
+  accountNumber: string;
+  orderCode: string;
+  amount: number;
+  transactionDate: string | null;
+  referenceCode: string | null;
+  raw: Record<string, unknown>;
+}
+
+const webhookSchema = z.object({
+  id: z.union([z.string(), z.number()]).transform(String).refine((value) => value.length > 0),
+  accountNumber: z.string().optional(),
+  account_number: z.string().optional(),
+  code: z.string().nullable().optional(),
+  transferType: z.string().optional(),
+  transfer_type: z.string().optional(),
+  transferAmount: z.number().optional(),
+  amount_in: z.number().optional(),
+  transactionDate: z.string().optional(),
+  transaction_date: z.string().optional(),
+  referenceCode: z.string().nullable().optional(),
+  reference_number: z.string().nullable().optional(),
+}).passthrough();
+
+function parseDurationMs(value: string): number {
+  const match = /^(\d+)(ms|s|m)?$/i.exec(value.trim());
+  if (!match) throw new Error('SEPAY_VERIFY_TIMEOUT must be a positive duration');
+  const count = Number(match[1]);
+  const unit = (match[2] || 'ms').toLowerCase();
+  const multiplier = unit === 'm' ? 60_000 : unit === 's' ? 1_000 : 1;
+  const result = count * multiplier;
+  if (!Number.isSafeInteger(result) || result <= 0) throw new Error('SEPAY_VERIFY_TIMEOUT must be positive');
+  return result;
+}
+
+export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConfig {
+  const required = (name: string): string => {
+    const value = env[name]?.trim();
+    if (!value) throw new Error(`${name} is required`);
+    return value;
+  };
+  const currency = env.PAYMENT_CURRENCY || 'VND';
+  if (currency !== 'VND') throw new Error('SePay integration supports VND only');
+  const accountNumber = required('SEPAY_ACCOUNT_NUMBER');
+  const bankAccount = env.SEPAY_BANK_ACCOUNT?.trim() || accountNumber;
+  if (bankAccount !== accountNumber) {
+    throw new Error('SEPAY_BANK_ACCOUNT must match SEPAY_ACCOUNT_NUMBER');
+  }
+  return {
+    accountNumber,
+    bankAccount,
+    bankName: required('SEPAY_BANK_NAME'),
+    accountName: required('SEPAY_ACCOUNT_NAME'),
+    qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
+    currency: 'VND',
+    webhookSecret: required('SEPAY_WEBHOOK_SECRET'),
+    verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
+    apiUrl: required('SEPAY_API_URL').replace(/\/$/, ''),
+    apiToken: required('SEPAY_API_TOKEN'),
+  };
+}
+
+export function buildSePayPaymentInfo(
+  config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency'>,
+  params: { orderCode: string; amount: number },
+): SePayPaymentInfo {
+  if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
+    throw new Error('SePay payment amount must be a positive integer VND amount');
+  }
+  if (!/^[A-Z0-9-]{8,80}$/.test(params.orderCode)) {
+    throw new Error('SePay payment code has an invalid format');
+  }
+
+  const query = new URLSearchParams({
+    acc: config.accountNumber,
+    bank: config.bankName,
+    amount: String(params.amount),
+    des: params.orderCode,
+    template: config.qrTemplate,
+    showinfo: 'true',
+    holder: config.accountName,
+  });
+
+  return {
+    paymentCode: params.orderCode,
+    accountNumber: config.accountNumber,
+    bankName: config.bankName,
+    accountName: config.accountName,
+    amount: params.amount,
+    currency: config.currency,
+    qrCodeUrl: `https://vietqr.app/img?${query.toString()}`,
+  };
+}
+
+export function verifySePayWebhookSignature(params: {
+  rawBody: string;
+  timestamp: string;
+  signature: string;
+  secret: string;
+  nowMs?: number;
+}): boolean {
+  const timestamp = Number(params.timestamp);
+  const nowSeconds = Math.floor((params.nowMs ?? Date.now()) / 1_000);
+  if (!Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false;
+
+  const expected = `sha256=${createHmac('sha256', params.secret)
+    .update(`${params.timestamp}.${params.rawBody}`)
+    .digest('hex')}`;
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  const receivedBuffer = Buffer.from(params.signature, 'utf8');
+  return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer);
+}
+
+export function parseSePayWebhookPayload(payload: unknown): SePayWebhookTransaction {
+  const parsed = webhookSchema.parse(payload);
+  const direction = (parsed.transferType || parsed.transfer_type || '').toLowerCase();
+  if (direction !== 'in') throw new Error('SePay webhook is not an inbound transfer');
+
+  const accountNumber = parsed.accountNumber || parsed.account_number || '';
+  const orderCode = parsed.code?.trim() || '';
+  const amount = parsed.transferAmount ?? parsed.amount_in;
+  if (!accountNumber || !orderCode || typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error('SePay webhook payload is incomplete');
+  }
+
+  return {
+    transactionId: parsed.id,
+    accountNumber,
+    orderCode,
+    amount,
+    transactionDate: parsed.transactionDate || parsed.transaction_date || null,
+    referenceCode: parsed.referenceCode || parsed.reference_number || null,
+    raw: parsed,
+  };
+}

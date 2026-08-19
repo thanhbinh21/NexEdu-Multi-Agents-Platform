@@ -49,9 +49,9 @@ export interface OrderDto {
   amount: number;
   currency: string;
   status: OrderStatus;
-  paymentMethod: 'vnpay';
-  vnpTxnRef: string;
-  vnpPayUrl?: string | null;
+  paymentMethod: 'sepay' | 'vnpay';
+  paymentCode: string;
+  paymentQrUrl?: string | null;
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;
@@ -63,7 +63,7 @@ export interface CreateOrderInput {
 
 export interface CreateOrderResult {
   orderId: string;
-  payUrl: string;
+  paymentInfo: PaymentInfo;
   amount: number;
   currency: string;
   courseVersionId?: string | null;
@@ -73,7 +73,7 @@ export interface ContinuePaymentResult {
   action: 'PAY' | 'LEARN';
   orderId: string;
   courseId: string;
-  payUrl: string | null;
+  paymentInfo: PaymentInfo | null;
   amount: number;
   currency: string;
 }
@@ -86,9 +86,9 @@ export interface PaymentCompletedEvent {
   course_version_id: string;
   amount: number;
   currency: string;
-  payment_method: 'vnpay';
-  vnp_txn_ref: string;
-  vnp_transaction_no: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
   paid_at: string;
   instructor_share_ratio?: number;
   platform_fee_ratio?: number;
@@ -112,18 +112,16 @@ export interface EnrollmentData {
   order_id: string;
 }
 
-// Response tu VNPay (callback query params)
-export interface VNPayResponse {
-  vnp_TxnRef: string;
-  vnp_Amount: string;
-  vnp_OrderInfo: string;
-  vnp_ResponseCode: string;
-  vnp_TransactionNo: string;
-  vnp_TransactionStatus: string;
-  vnp_BankCode: string;
-  vnp_PayDate: string;
-  vnp_SecureHash: string;
-  [key: string]: string;
+export interface PaymentInfo {
+  provider: 'sepay';
+  paymentCode: string;
+  qrCodeUrl: string;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  amount: number;
+  currency: string;
+  expiresAt: string;
 }
 
 export * from './reconciliation.js';

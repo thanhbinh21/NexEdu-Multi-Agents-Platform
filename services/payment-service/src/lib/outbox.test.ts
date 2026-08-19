@@ -19,9 +19,9 @@ const event = {
   instructor_id: 'instructor-1',
   amount: 250_000,
   currency: 'VND',
-  payment_method: 'vnpay' as const,
-  vnp_txn_ref: 'TXN-1',
-  vnp_transaction_no: 'VNP-1',
+  payment_method: 'sepay' as const,
+  payment_reference: 'NEXEDU-ORDER-1',
+  provider_transaction_id: 'sepay-transaction-1',
   paid_at: '2026-01-01T00:00:00.000Z',
 };
 

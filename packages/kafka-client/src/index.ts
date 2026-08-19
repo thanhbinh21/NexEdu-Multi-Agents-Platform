@@ -68,7 +68,7 @@ export type KafkaTopic = (typeof TOPICS)[keyof typeof TOPICS];
 
 // ─── Zod Schemas for Kafka Event Validation ───────────────────────────────────
 
-export const PaymentOrderCompletedSchema = z.object({
+const PaymentOrderCompletedCanonicalSchema = z.object({
   order_id: z.string().uuid(),
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -76,13 +76,43 @@ export const PaymentOrderCompletedSchema = z.object({
   instructor_id: z.string(),
   amount: z.number().positive(),
   currency: z.string(),
-  payment_method: z.literal('vnpay'),
-  vnp_txn_ref: z.string(),
-  vnp_transaction_no: z.string(),
+  payment_method: z.enum(['sepay', 'vnpay']),
+  payment_reference: z.string().min(1),
+  provider_transaction_id: z.string().min(1),
   paid_at: z.string().datetime(),
   instructor_share_ratio: z.number().gt(0).lt(1).optional(),
   platform_fee_ratio: z.number().gt(0).lt(1).optional(),
 });
+
+// Legacy VNPay messages already in Kafka remain consumable during rollout. New
+// producers must emit only the provider-neutral canonical fields above.
+export const PaymentOrderCompletedSchema = z.preprocess((input) => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const value = input as Record<string, unknown>;
+  if (value.payment_reference && value.provider_transaction_id) return value;
+  if (value.payment_method === 'vnpay') {
+    return {
+      ...value,
+      payment_reference: value.vnp_txn_ref,
+      provider_transaction_id: value.vnp_transaction_no,
+    };
+  }
+  return value;
+}, PaymentOrderCompletedCanonicalSchema) as z.ZodType<{
+  order_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  instructor_id: string;
+  amount: number;
+  currency: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
+  paid_at: string;
+  instructor_share_ratio?: number;
+  platform_fee_ratio?: number;
+}>;
 
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
@@ -158,9 +188,9 @@ export interface PaymentOrderCompletedEvent {
   instructor_id: string;
   amount: number;
   currency: string;
-  payment_method: 'vnpay';
-  vnp_txn_ref: string;
-  vnp_transaction_no: string;
+  payment_method: 'sepay' | 'vnpay';
+  payment_reference: string;
+  provider_transaction_id: string;
   paid_at: string;
   instructor_share_ratio?: number;
   platform_fee_ratio?: number;

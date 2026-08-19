@@ -32,15 +32,15 @@ const EVENT_CONFIG: Record<string, { label: string; icon: React.ElementType; col
     bgColor: 'bg-blue-100',
     borderColor: 'border-blue-300',
   },
-  PAYMENT_URL_GENERATED: {
-    label: 'URL thanh toán VNPay đã tạo',
+  PAYMENT_INSTRUCTIONS_GENERATED: {
+    label: 'Thông tin thanh toán SePay đã tạo',
     icon: Link2,
     color: 'text-indigo-600',
     bgColor: 'bg-indigo-100',
     borderColor: 'border-indigo-300',
   },
-  VNPAY_CALLBACK_RECEIVED: {
-    label: 'Nhận callback từ VNPay',
+  PAYMENT_CALLBACK_RECEIVED: {
+    label: 'Nhận callback từ SePay',
     icon: Wifi,
     color: 'text-amber-600',
     bgColor: 'bg-amber-100',
@@ -214,19 +214,19 @@ function CurrentStateCard({ state, totalEvents }: { state: OrderEventHistoryDto[
           <p className="mt-0.5 truncate font-mono text-foreground">{state.courseId}</p>
         </div>
         <div>
-          <p className="font-semibold text-muted-foreground">VNPay TxnRef</p>
-          <p className="mt-0.5 truncate font-mono text-foreground">{state.vnpTxnRef}</p>
+            <p className="font-semibold text-muted-foreground">Payment code</p>
+            <p className="mt-0.5 truncate font-mono text-foreground">{state.paymentCode}</p>
         </div>
-        {state.vnpTransactionNo && (
+        {state.providerTransactionId && (
           <div>
-            <p className="font-semibold text-muted-foreground">VNPay TransNo</p>
-            <p className="mt-0.5 truncate font-mono text-foreground">{state.vnpTransactionNo}</p>
+            <p className="font-semibold text-muted-foreground">Provider transaction</p>
+            <p className="mt-0.5 truncate font-mono text-foreground">{state.providerTransactionId}</p>
           </div>
         )}
-        {state.vnpResponseCode && (
+        {state.providerResponseCode && (
           <div>
             <p className="font-semibold text-muted-foreground">Response Code</p>
-            <p className="mt-0.5 font-mono text-foreground">{state.vnpResponseCode}</p>
+            <p className="mt-0.5 font-mono text-foreground">{state.providerResponseCode}</p>
           </div>
         )}
         {state.paidAt && (

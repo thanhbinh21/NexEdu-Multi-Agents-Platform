@@ -14,7 +14,7 @@
 | Student → instructor role | Instructor request + direct self-upgrade | Elevation of privilege/product policy bypass | P0 |
 | Learner → paid content | Enrollment checks phân tán | Learning curriculum và public media có bypass | P0 |
 | Uploader → course/lesson | user auth + client-supplied IDs | Không verify instructor ownership/existence | P1 |
-| VNPay → Payment | Checksum/amount/order state | Nền tảng tốt; thiếu full reconciliation/refund policy | P1 |
+| SePay → Payment | Webhook signature/amount/order state | Nền tảng tốt; thiếu full reconciliation/refund policy | P1 |
 | Admin → payout | role guard | Transition/allocation integrity không đủ; bank data plaintext | P0/P1 |
 
 Threat categories nổi bật:
@@ -76,7 +76,7 @@ Thiếu:
 - Distributed trace propagation được chứng minh end-to-end.
 - Correlation view từ order → event → enrollment → earning.
 - Alert thresholds/SLO/error budget.
-- Runbook cho broker outage, VNPay mismatch, stuck outbox, missing enrollment, payout reconciliation và certificate repair.
+- Runbook cho broker outage, SePay mismatch, stuck outbox, missing enrollment, payout reconciliation và certificate repair.
 - CI workflow; `.github/workflows` hiện không có file.
 
 Minimum SLO candidates cần product/ops phê duyệt:

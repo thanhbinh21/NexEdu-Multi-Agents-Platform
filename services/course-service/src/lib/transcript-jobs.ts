@@ -1,11 +1,8 @@
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
 import {
-  buildAutoContextText,
-  buildAutoContextTranscriptId,
   buildAutoSttJobId,
   buildAutoSttTranscriptId,
-  computeContentHash,
   computeVideoHash,
   type LessonForAiContext,
 } from './transcript-context.js';
@@ -23,47 +20,6 @@ function getConfiguredSttProvider(): string {
 
 function isAutoSttEnabled(): boolean {
   return process.env.TRANSCRIPT_AUTO_STT_ENABLED === 'true' && getConfiguredSttProvider() !== 'disabled';
-}
-
-export async function upsertAutoContext(lesson: LessonForAiContext, traceId: string): Promise<void> {
-  const fullText = buildAutoContextText(lesson);
-  const contentHash = computeContentHash(fullText);
-
-  try {
-    await prisma.lessonTranscript.upsert({
-      where: { id: buildAutoContextTranscriptId(lesson.id) },
-      create: {
-        id: buildAutoContextTranscriptId(lesson.id),
-        lessonId: lesson.id,
-        sourceType: 'AUTO_CONTEXT',
-        contentKind: 'AI_CONTEXT',
-        provider: 'course-service',
-        language: 'vi',
-        status: 'READY',
-        fullText,
-        durationSec: lesson.duration ?? null,
-        contentHash,
-        videoHash: computeVideoHash(lesson),
-        generatedAt: new Date(),
-      },
-      update: {
-        sourceType: 'AUTO_CONTEXT',
-        contentKind: 'AI_CONTEXT',
-        provider: 'course-service',
-        language: 'vi',
-        status: 'READY',
-        fullText,
-        durationSec: lesson.duration ?? null,
-        contentHash,
-        videoHash: computeVideoHash(lesson),
-        errorCode: null,
-        errorMessage: null,
-        generatedAt: new Date(),
-      },
-    });
-  } catch (err) {
-    logger.warn({ err, lessonId: lesson.id, traceId }, 'upsertAutoContext failed');
-  }
 }
 
 export async function enqueueAutoSttJob(
@@ -189,12 +145,15 @@ export async function enqueueAutoSttJob(
   }
 }
 
-export async function upsertAutoContextAndQueueStt(
+/**
+ * Queue a real speech-to-text artifact only when the explicit STT feature is
+ * enabled. AI fallback context is resolved on demand and is not persisted as a
+ * LessonTranscript.
+ */
+export async function queueAutoSttForLesson(
   lesson: LessonForAiContext,
   traceId: string,
 ): Promise<EnqueueTranscriptResult> {
-  await upsertAutoContext(lesson, traceId);
-  // Mac dinh khong xu ly audio/video de tranh ton quota STT; AI dung keyword context.
   if (!isAutoSttEnabled()) {
     return { queued: false, jobId: null, transcriptId: null, reason: 'AUTO_STT_DISABLED' };
   }
