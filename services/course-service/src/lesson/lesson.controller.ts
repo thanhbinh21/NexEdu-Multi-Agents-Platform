@@ -17,17 +17,28 @@ const createLessonSchema = z.object({
   isFree: z.boolean().default(false),
   sourceType: z.enum(['UPLOAD', 'YOUTUBE']).default('UPLOAD'),
   videoUrl: z.string().url('Invalid video URL').nullable().optional(),
+  mediaAssetId: z.string().uuid('Invalid media asset ID').nullable().optional(),
   content: z.string().max(5000, 'Lesson content is too long').optional(),
 });
 
 const updateLessonSchema = z.object({
   title: z.string().min(2).optional(),
   videoUrl: z.string().url('Invalid video URL').nullable().optional(),
+  mediaAssetId: z.string().uuid('Invalid media asset ID').nullable().optional(),
   sourceType: z.enum(['UPLOAD', 'YOUTUBE']).optional(),
   duration: z.number().int().min(0).optional(), // seconds
   isPublished: z.boolean().optional(),
   isFree: z.boolean().optional(),
   content: z.string().max(5000, 'Lesson content is too long').nullable().optional(),
+});
+
+const reorderLessonsSchema = z.object({
+  lessons: z.array(
+    z.object({
+      id: z.string().uuid('Invalid lesson id'),
+      order: z.number().int().min(0),
+    })
+  ).min(1, 'At least one lesson required to reorder'),
 });
 
 function isYoutubeUrl(url: string): boolean {
@@ -135,6 +146,7 @@ export class LessonController {
           isFree: validated.isFree,
           sourceType: validated.sourceType,
           videoUrl: validated.videoUrl ?? null,
+          mediaAssetId: validated.mediaAssetId ?? null,
           content: validated.content?.trim() || null,
           order,
           chapterId: req.params.chapterId,
@@ -287,6 +299,46 @@ export class LessonController {
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'deleteLesson');
+    }
+  }
+
+  /** PUT - Sap xep lai bai hoc trong chuong */
+  @Put('api/courses/:courseId/chapters/:chapterId/lessons/reorder')
+  @Roles('instructor', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async reorderLessons(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const instructorId = req.user?.userId || '';
+    const userRole = req.user?.userRole || '';
+
+    try {
+      const { error, status } = await this.verifyChapterOwnership(req.params.courseId, req.params.chapterId, instructorId, userRole);
+      if (error) {
+        const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
+        return res.status(status!).json(response);
+      }
+
+      const { lessons } = reorderLessonsSchema.parse(req.body);
+
+      await this.prisma.$transaction(
+        lessons.map(({ id, order }) =>
+          this.prisma.lesson.update({
+            where: { id, chapterId: req.params.chapterId },
+            data: { order },
+          })
+        )
+      );
+
+      const response: ApiResponse<null> = {
+        success: true, code: 200, message: 'Lessons reordered successfully', data: null, trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        const response: ApiResponse<null> = { success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId };
+        return res.status(400).json(response);
+      }
+      return handlePrismaError(err, res, traceId, 'reorderLessons');
     }
   }
 

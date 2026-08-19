@@ -26,6 +26,7 @@ export type TranscriptCandidate = {
   sourceType: string;
   contentKind?: string | null;
   status: string;
+  reviewStatus?: string | null;
   fullText: string | null;
   segments?: Prisma.JsonValue | null;
   language?: string | null;
@@ -81,9 +82,30 @@ export function pickBestTranscript<T extends TranscriptCandidate>(transcripts: T
   return (
     sorted.find((item) => item.status === 'READY' && Boolean(item.fullText?.trim()))
     ?? sorted.find((item) => item.status === 'PROCESSING' || item.status === 'PENDING')
-    ?? sorted[0]
+    ?? undefined
   );
 }
+
+/**
+ * P2-09 & ADR-009: For learner playback and captions, ONLY approved verbatim transcripts
+ * are eligible. AUTO_CONTEXT is strictly quarantined and excluded.
+ */
+export function pickBestVerbatimTranscript<T extends TranscriptCandidate>(transcripts: T[]): T | undefined {
+  const verbatimOnly = transcripts.filter(
+    (item) =>
+      (item.contentKind ?? getContentKindForSource(item.sourceType)) === 'VERBATIM_TRANSCRIPT' &&
+      item.status === 'READY' &&
+      item.reviewStatus === 'APPROVED' &&
+      Boolean(item.fullText?.trim()),
+  );
+
+  return verbatimOnly.sort((a, b) => {
+    const priority = getTranscriptPriority(a.sourceType) - getTranscriptPriority(b.sourceType);
+    if (priority !== 0) return priority;
+    return (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0);
+  })[0];
+}
+
 
 function formatDurationForContext(seconds?: number | null): string {
   if (!seconds || seconds <= 0) return 'Thoi luong video: chua co du lieu.';
@@ -113,7 +135,10 @@ function extractKeywords(text: string, limit = 24): string[] {
   const scores = new Map<string, number>();
 
   for (const token of tokens) {
-    const clean = token.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+    let clean = token;
+    if (!['c#', 'c++'].includes(clean)) {
+      clean = token.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+    }
     if (clean.length < 2 || KEYWORD_STOPWORDS.has(clean)) continue;
     if (clean.length < 3 && !['ai', 'js', 'c#', 'c++'].includes(clean)) continue;
     scores.set(clean, (scores.get(clean) || 0) + 1);

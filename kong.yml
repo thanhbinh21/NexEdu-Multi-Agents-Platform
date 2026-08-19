@@ -70,6 +70,8 @@ services:
                       or path == "/auth/register"
                       or path == "/auth/refresh"
                       or path == "/auth/logout"
+                      or path == "/auth/forgot-password"
+                      or path == "/auth/reset-password"
                     then
                       return
                     end
@@ -346,6 +348,7 @@ services:
                   if path == "/learning/health"
                     or path == "/learning/livez"
                     or path == "/learning/readyz"
+                    or string.match(path, "^/learning/public/certificates/[^/]+/verify$")
                   then
                     return
                   end
@@ -506,6 +509,9 @@ services:
                     return
                   end
                   if method == "PUT" and path:match("^/media/api/upload/local/.+$") then
+                    return
+                  end
+                  if method == "GET" and path:match("^/media/public/media/file/.+$") then
                     return
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })

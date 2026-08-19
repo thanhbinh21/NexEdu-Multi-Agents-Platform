@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
+import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
 import {
   getAdminSupportTicketsAction,
   replyAdminSupportTicketAction,
@@ -212,6 +213,9 @@ export default function AdminSupportPage() {
           )}
         </CardContent>
       </Card>
+      <div className="mt-6">
+        <SupportEvidencePanel key={selectedTicket?.id || 'no-ticket'} selectedUserId={selectedTicket?.userId} />
+      </div>
     </div>
   );
 }

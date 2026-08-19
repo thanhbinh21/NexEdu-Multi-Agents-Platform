@@ -1,6 +1,7 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 import bcrypt from 'bcryptjs';
+import axios from 'axios';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
@@ -28,10 +29,20 @@ const refreshSchema = z.object({
   refreshToken: z.string().min(1, 'Refresh token la bat buoc'),
 });
 
+const forgotPasswordSchema = z.object({
+  email: z.string().email('Email không hợp lệ'),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(1, 'Reset token là bắt buộc'),
+  newPassword: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự'),
+});
+
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
 const BCRYPT_SALT_ROUNDS = 10;
 const REFRESH_TOKEN_DAYS = 7;
+const RESET_TOKEN_MINUTES = 15;
 
 @Injectable()
 export class AuthService {
@@ -279,6 +290,139 @@ export class AuthService {
       { success: false, code: 403, message: 'Instructor role requires an approved instructor request or a documented admin override', data: null, trace_id: traceId } as ApiResponse<null>,
       HttpStatus.FORBIDDEN,
     );
+  }
+
+  // ─── Password Recovery ────────────────────────────────────────────────────────
+
+  async requestPasswordReset(body: any, traceId: string) {
+    const parsed = forgotPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(
+        { success: false, code: 400, message: parsed.error.errors[0].message, data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const { email } = parsed.data;
+    const user = await withRetry(() => this.prisma.user.findUnique({ where: { email } }));
+
+    if (user && user.status === 'ACTIVE') {
+      const crypto = await import('node:crypto');
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      const expiresAt = new Date();
+      expiresAt.setMinutes(expiresAt.getMinutes() + RESET_TOKEN_MINUTES);
+
+      await withRetry(() => this.prisma.$transaction(async (tx) => {
+        await tx.passwordResetToken.updateMany({
+          where: { userId: user.id, usedAt: null },
+          data: { usedAt: new Date() },
+        });
+        await tx.passwordResetToken.create({
+          data: { tokenHash, userId: user.id, expiresAt },
+        });
+      }));
+
+      try {
+        const env = getEnv();
+        const notificationServiceUrl = (env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+        await axios.post(
+          `${notificationServiceUrl}/internal/password-reset-email`,
+          { email, token: rawToken, expiresInMinutes: RESET_TOKEN_MINUTES },
+          {
+            timeout: 5_000,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-internal-call': 'auth-service',
+              'x-internal-secret': env.INTERNAL_SERVICE_SECRET,
+              'x-trace-id': traceId,
+            },
+          },
+        );
+        logger.info({ userId: user.id }, 'Password reset email accepted for delivery');
+      } catch (err) {
+        await withRetry(() => this.prisma.passwordResetToken.updateMany({
+          where: { tokenHash, usedAt: null },
+          data: { usedAt: new Date() },
+        }));
+        logger.error({ err, userId: user.id, traceId }, 'Password reset email delivery failed');
+      }
+    } else {
+      logger.info({ traceId }, 'Password reset requested for unknown or inactive email (non-enumerated)');
+    }
+
+    // Generic non-enumerating response
+    return {
+      success: true,
+      code: 200,
+      message: 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
+      data: null,
+      trace_id: traceId,
+    } as ApiResponse<null>;
+  }
+
+  async confirmPasswordReset(body: any, traceId: string) {
+    const parsed = resetPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(
+        { success: false, code: 400, message: parsed.error.errors[0].message, data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const { token, newPassword } = parsed.data;
+    const crypto = await import('node:crypto');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+    const resetRecord = await withRetry(() => this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    }));
+
+    if (!resetRecord || resetRecord.usedAt !== null || resetRecord.expiresAt < new Date()) {
+      throw new HttpException(
+        { success: false, code: 400, message: 'Token đặt lại mật khẩu không hợp lệ hoặc đã hết hạn', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
+
+    await withRetry(() => this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: resetRecord.id, usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new HttpException(
+          { success: false, code: 400, message: 'Token đặt lại mật khẩu không hợp lệ hoặc đã hết hạn', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      await tx.user.update({
+        where: { id: resetRecord.userId },
+        data: { password: hashedPassword },
+      });
+
+      // Revoke all existing sessions and refresh tokens
+      await tx.refreshToken.deleteMany({
+        where: { userId: resetRecord.userId },
+      });
+    }));
+
+    await deleteSession(resetRecord.userId);
+
+    logger.info({ userId: resetRecord.userId }, 'Password reset successfully confirmed and sessions revoked');
+
+    return {
+      success: true,
+      code: 200,
+      message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập bằng mật khẩu mới.',
+      data: null,
+      trace_id: traceId,
+    } as ApiResponse<null>;
   }
 
   // ─── Update Role (Admin) ─────────────────────────────────────────────────────

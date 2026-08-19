@@ -65,3 +65,17 @@ export const getEnrollmentCreatedTemplate = (name: string, courseName: string = 
   <p>Chúc bạn học tốt,<br/>Đội ngũ LMS</p>
 </div>
 `;
+
+export const getPasswordResetTemplate = (resetUrl: string, expiresInMinutes: number) => `
+<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
+  <h2>Đặt lại mật khẩu</h2>
+  <p>Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.</p>
+  <p>
+    <a href="${resetUrl}" style="display: inline-block; padding: 12px 18px; background: #2563eb; color: #fff; text-decoration: none; border-radius: 6px;">
+      Đặt lại mật khẩu
+    </a>
+  </p>
+  <p>Liên kết này hết hạn sau ${expiresInMinutes} phút và chỉ dùng được một lần.</p>
+  <p>Nếu bạn không gửi yêu cầu này, hãy bỏ qua email.</p>
+</div>
+`;

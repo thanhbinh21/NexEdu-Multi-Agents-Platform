@@ -448,3 +448,45 @@ export async function logoutAction(): Promise<{ success: boolean }> {
     return { success: false };
   }
 }
+
+export async function requestPasswordResetAction(email: string) {
+  try {
+    const res = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: res.ok,
+      message: data.message || 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
+    };
+  }
+}
+
+export async function confirmPasswordResetAction(token: string, newPassword: string) {
+  try {
+    const res = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, newPassword }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: res.ok,
+      message: data.message || (res.ok ? 'Đặt lại mật khẩu thành công.' : 'Token không hợp lệ hoặc đã hết hạn.'),
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
+    };
+  }
+}

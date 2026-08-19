@@ -8,6 +8,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
+import { signLocalDelivery, verifyLocalDelivery } from './delivery-signature.js';
 
 function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
   if (!url) return 'UPLOAD';
@@ -80,6 +81,34 @@ export class MediaController {
         data: null, trace_id: (req.headers['x-trace-id'] as string) || '',
       };
       return res.status(404).json(notFound);
+    }
+  }
+
+  @Get('public/media/file/*storageKey')
+  async getSignedLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      if (!this.storage.shouldEnableLocalRoutes()) {
+        return res.status(404).json({ success: false, code: 404, message: 'Route not available', data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      const storageKey = decodeURIComponent(req.params.storageKey);
+      const expiresAtEpochSec = Number(req.query.expires);
+      const signature = String(req.query.signature || '');
+      if (!verifyLocalDelivery({ storageKey, expiresAtEpochSec, signature, secret: this.localDeliverySecret() })) {
+        return res.status(403).json({ success: false, code: 403, message: 'Invalid or expired media URL', data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      const asset = await this.prisma.mediaAsset.findUnique({
+        where: { storageKey },
+        select: { status: true },
+      });
+      if (!asset || asset.status !== 'UPLOADED') {
+        return res.status(404).json({ success: false, code: 404, message: 'File not found', data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      const filePath = new LocalStorageProvider().getAbsolutePath(storageKey);
+      await import('node:fs/promises').then((fs) => fs.access(filePath));
+      return res.sendFile(filePath);
+    } catch {
+      return res.status(404).json({ success: false, code: 404, message: 'File not found', data: null, trace_id: traceId } as ApiResponse<null>);
     }
   }
 
@@ -230,6 +259,45 @@ export class MediaController {
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'getMediaAsset');
     }
+  }
+
+  @Get('api/media/:id/delivery')
+  @UseGuards(AuthGuard)
+  async getMediaDelivery(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const media = await this.prisma.mediaAsset.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, status: true, storageKey: true, uploaderId: true, courseId: true, accessClass: true },
+      });
+      if (!media || media.status !== 'UPLOADED') {
+        return res.status(404).json({ success: false, code: 404, message: 'Media asset is not ready', data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      const decision = await this.canReadAsset(media, res, traceId);
+      if (!decision.allowed) {
+        return res.status(decision.status!).json({ success: false, code: decision.status!, message: decision.message!, data: null, trace_id: traceId } as ApiResponse<null>);
+      }
+      const expiresAtEpochSec = Math.floor(Date.now() / 1000) + 55 * 60;
+      let deliveryUrl: string;
+      if (this.storage.shouldEnableLocalRoutes()) {
+        const signature = signLocalDelivery(media.storageKey, expiresAtEpochSec, this.localDeliverySecret());
+        const baseUrl = (process.env.MEDIA_PUBLIC_BASE_URL || 'http://localhost:8000/media').replace(/\/$/, '');
+        deliveryUrl = `${baseUrl}/public/media/file/${encodeURIComponent(media.storageKey)}?expires=${expiresAtEpochSec}&signature=${signature}`;
+      } else {
+        deliveryUrl = await this.storage.getProvider().getFileUrl(media.storageKey);
+      }
+      return res.status(200).json({
+        success: true, code: 200, message: 'Media delivery URL minted',
+        data: { mediaId: media.id, deliveryUrl, expiresAt: new Date(expiresAtEpochSec * 1000).toISOString() },
+        trace_id: traceId,
+      });
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'getMediaDelivery');
+    }
+  }
+
+  private localDeliverySecret(): string {
+    return process.env.MEDIA_DELIVERY_SECRET || process.env.INTERNAL_SERVICE_SECRET || '';
   }
 
   @Delete('api/media/:id')

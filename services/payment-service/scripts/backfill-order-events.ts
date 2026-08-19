@@ -114,6 +114,7 @@ async function backfillOrder(prisma: PrismaClientType, order: NonNullable<Awaite
         orderId: order.id,
         userId: order.userId,
         courseId: order.courseId,
+        courseVersionId: order.courseVersionId,
         instructorId: order.instructorId,
         courseTitle: order.courseTitle,
         amount: order.amount.toNumber(),

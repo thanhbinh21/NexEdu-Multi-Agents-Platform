@@ -10,9 +10,10 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AuthGuard, InternalGuard, TraceId, UserId } from '@lms/nestjs-common';
-import { createErrorResponse } from '@lms/types';
+import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
+import { AssessmentAttemptService } from './assessment-attempt.service.js';
 import {
   SubmitQuizDtoSchema,
   QuizHistoryQuerySchema,
@@ -20,7 +21,87 @@ import {
   type SubmitQuizDto,
   type QuizHistoryQuery,
   type CheckQuizPassedInternalQuery,
+  CreateAssessmentSchema,
+  SaveAssessmentAnswerSchema,
+  StartAssessmentAttemptSchema,
 } from './assessment.dto.js';
+
+@Controller('api/assessment-attempts')
+@UseGuards(AuthGuard)
+export class AssessmentAttemptController {
+  constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Post('start')
+  async start(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {
+    const parsed = StartAssessmentAttemptSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid start body', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.startAttempt(userId, parsed.data.assessmentVersionId),
+      'Assessment attempt started',
+      traceId,
+    );
+  }
+
+  @Post(':attemptId/answers')
+  async saveAnswer(
+    @Param('attemptId') attemptId: string,
+    @Body() body: unknown,
+    @UserId() userId: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = SaveAssessmentAnswerSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid answer body', 400, traceId), 400);
+    }
+    return createSuccessResponse(await this.attemptService.saveAnswer(userId, attemptId, parsed.data), 'Answer saved', traceId);
+  }
+
+  @Post(':attemptId/submit')
+  async submitAttempt(@Param('attemptId') attemptId: string, @UserId() userId: string, @TraceId() traceId: string) {
+    return createSuccessResponse(await this.attemptService.submitAttempt(userId, attemptId, traceId), 'Assessment submitted', traceId);
+  }
+
+  @Get(':attemptId')
+  async getAttempt(@Param('attemptId') attemptId: string, @UserId() userId: string, @TraceId() traceId: string) {
+    return createSuccessResponse(await this.attemptService.getAttempt(userId, attemptId), 'OK', traceId);
+  }
+}
+
+@Controller('api/assessments')
+@UseGuards(AuthGuard, InstructorGuard)
+export class AssessmentAuthoringController {
+  constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Post()
+  async create(
+    @Body() body: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = CreateAssessmentSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment body', 400, traceId), 400);
+    }
+    return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId);
+  }
+
+  @Post(':assessmentId/publish')
+  async publish(
+    @Param('assessmentId') assessmentId: string,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    return createSuccessResponse(
+      await this.attemptService.publishAssessment(userId, userRole, assessmentId),
+      'Assessment version published',
+      traceId,
+    );
+  }
+}
 
 @Controller(['api/quiz', 'ai/api/quiz'])
 @UseGuards(AuthGuard)
@@ -98,5 +179,54 @@ export class InternalAssessmentQuizController {
     }
     return this.assessmentService.checkQuizPassedInternal(parsed.data, traceId);
   }
+
+  /**
+   * Support Case 3: Regrade Attempt Dispute (P3-11)
+   */
+  @Post('regrade')
+  @HttpCode(200)
+  async regradeAttempt(
+    @Body() body: any,
+    @TraceId() traceId: string,
+  ) {
+    const { attemptId, actorId, reason, idempotencyKey } = body || {};
+    if (!attemptId || !actorId || !idempotencyKey || typeof reason !== 'string' || reason.trim().length < 5) {
+      throw new HttpException(
+        createErrorResponse('attemptId, actorId, idempotencyKey and reason are required for regrading', 400, traceId),
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.assessmentService.regradeAttemptInternal(attemptId, traceId, {
+      actorId,
+      reason: reason.trim(),
+      idempotencyKey,
+    });
+  }
 }
 
+@Controller('api/admin/support/assessment')
+@UseGuards(AdminGuard)
+export class AdminAssessmentSupportController {
+  constructor(private readonly assessmentService: AssessmentService) {}
+
+  @Post('regrade')
+  @HttpCode(200)
+  async regradeAttempt(
+    @Body() body: any,
+    @UserId() actorId: string,
+    @TraceId() traceId: string,
+  ) {
+    const { attemptId, reason, idempotencyKey } = body || {};
+    if (!attemptId || !idempotencyKey || typeof reason !== 'string' || reason.trim().length < 5) {
+      throw new HttpException(
+        createErrorResponse('attemptId, idempotencyKey and reason are required for regrading', 400, traceId),
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.assessmentService.regradeAttemptInternal(attemptId, traceId, {
+      actorId,
+      reason: reason.trim(),
+      idempotencyKey,
+    });
+  }
+}

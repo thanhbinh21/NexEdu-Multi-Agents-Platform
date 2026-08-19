@@ -34,6 +34,18 @@ Mỗi record bên dưới có đủ: problem, evidence, actor, current/expected 
 
 Plan approval không đổi finding state. Chỉ close khi implementation evidence, rollback và residual risk đã được ghi trong phase closeout.
 
+### 2.1 Phase 2/3 implementation checkpoint — 2026-08-20
+
+> Baseline `HEAD 2328cdd` + working tree hiện tại. Đây là implementation overlay, chưa phải closeout; migration/browser/SLO gates còn mở.
+
+| State | Findings | Evidence/residual |
+|---|---|---|
+| `IMPLEMENTED — EXIT GATE PENDING` | EDU-001, EDU-002, EDU-003, EDU-004, COURSE-001, COURSE-002, LEARN-001, CERT-001, PROD-003, MEDIA-002, MEDIA-003 | CourseVersion, pinned enrollment, evidence/evaluator, assessment, certificate, signed media và approved transcript đã có; chưa chạy migration/backfill/migrated-stack rollback gate. |
+| `PARTIALLY IMPLEMENTED` | AUTHOR-001 | reorder/upload progress/transcript/publish có; server revision/autosave/local recovery/two-tab conflict còn thiếu. |
+| `PARTIALLY IMPLEMENTED` | ADMIN-001 | ba bounded owner commands/audit có; evidence aggregation/timeline/operator UI còn thiếu. |
+| `RESTORED — VERIFICATION PENDING` | PROD-001 | minimal Learning-owned Q&A có ownership/moderation; browser actor matrix và notification coverage còn thiếu. |
+| `PARTIAL — PHASE 3/4` | PAY-001, NOTIF-001, OBS-001, UX-002, TEST-001 | core events/UX nền có; browser/a11y/SLO và broad reconciliation/observability thuộc gates còn mở/Phase 4. |
+
 ## 3. P0 findings
 
 ### SEC-001 — Student có thể tự cấp role INSTRUCTOR

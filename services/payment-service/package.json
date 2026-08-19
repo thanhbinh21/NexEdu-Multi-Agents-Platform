@@ -15,6 +15,7 @@
     "prisma:migrate:status": "prisma migrate status",
     "prisma:studio": "prisma studio",
     "backfill:order-events": "tsx scripts/backfill-order-events.ts",
+    "backfill:phase2": "tsx scripts/backfill-phase2-orders.ts",
     "test": "vitest run --exclude \"dist/**\""
   },
   "dependencies": {

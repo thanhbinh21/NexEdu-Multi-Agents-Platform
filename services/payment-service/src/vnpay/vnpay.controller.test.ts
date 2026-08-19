@@ -25,6 +25,7 @@ function order(status = 'PENDING') {
     id: 'order-1',
     userId: 'user-1',
     courseId: 'course-1',
+    courseVersionId: '33333333-3333-4333-8333-333333333333',
     instructorId: 'instructor-1',
     courseTitle: 'Course',
     amount: decimal(250_000),

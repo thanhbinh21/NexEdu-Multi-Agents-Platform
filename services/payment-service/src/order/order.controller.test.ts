@@ -51,6 +51,7 @@ describe('OrderController payment trust boundary', () => {
       id: 'order-1',
       userId: 'gateway-user-1',
       courseId: 'course-1',
+      courseVersionId: '33333333-3333-4333-8333-333333333333',
       instructorId: 'instructor-1',
       courseTitle: 'Server-authoritative course',
       amount: decimal(250_000),
@@ -83,6 +84,7 @@ describe('OrderController payment trust boundary', () => {
       instructorId: 'instructor-1',
       price: 250_000,
       status: 'PUBLISHED',
+      activeVersionId: '33333333-3333-4333-8333-333333333333',
     });
     vnpayMock.loadVNPayConfig.mockReturnValue({ currency: 'VND' });
     vnpayMock.buildPayUrl.mockReturnValue({

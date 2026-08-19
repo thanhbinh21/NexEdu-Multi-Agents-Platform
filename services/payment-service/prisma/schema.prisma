@@ -60,6 +60,7 @@ model Order {
   id            String        @id @default(uuid())
   userId        String        @map("user_id")
   courseId      String        @map("course_id")
+  courseVersionId String?     @map("course_version_id")
   instructorId  String        @map("instructor_id")
   courseTitle   String?       @map("course_title")
   amount        Decimal       @db.Decimal(12, 2)
@@ -85,6 +86,7 @@ model Order {
 
   @@index([userId])
   @@index([courseId])
+  @@index([courseVersionId])
   @@index([status])
   @@index([createdAt(sort: Desc)])
   @@map("orders")

@@ -38,6 +38,13 @@ export class InvalidPaymentOrderCompletedEventError extends Error {
   }
 }
 
+export class CourseVersionUnavailableError extends Error {
+  constructor(courseId: string) {
+    super(`Paid enrollment is missing a pinned course version for course ${courseId}`);
+    this.name = 'CourseVersionUnavailableError';
+  }
+}
+
 async function findExistingEnrollment(orderId: string, userId: string, courseId: string) {
   return prisma.enrollment.findFirst({
     where: {
@@ -60,7 +67,7 @@ export async function handlePaymentOrderCompletedEvent(
   );
   if (!validated) throw new InvalidPaymentOrderCompletedEventError();
 
-  const { order_id, user_id, course_id, paid_at } = validated;
+  const { order_id, user_id, course_id, course_version_id, paid_at } = validated;
   logger.info(
     { orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
     '[learning-service] Consuming payment.order.completed',
@@ -75,12 +82,17 @@ export async function handlePaymentOrderCompletedEvent(
     return 'ENROLLMENT_ALREADY_EXISTS';
   }
 
+  // Payment owns the purchase-time snapshot. Never repin to the current active
+  // version when the asynchronous event arrives later.
+  if (!course_version_id) throw new CourseVersionUnavailableError(course_id);
+
   try {
     const { enrollment, outbox } = await prisma.$transaction(async (tx) => {
       const created = await tx.enrollment.create({
         data: {
           userId: user_id,
           courseId: course_id,
+          courseVersionId: course_version_id,
           orderId: order_id,
           enrolledAt: paid_at ? new Date(paid_at) : new Date(),
         },
@@ -92,6 +104,7 @@ export async function handlePaymentOrderCompletedEvent(
         {
           user_id,
           course_id,
+          course_version_id,
           order_id,
           enrolled_at: created.enrolledAt.toISOString(),
         },

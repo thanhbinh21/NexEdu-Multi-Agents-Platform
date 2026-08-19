@@ -14,6 +14,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
     "prisma:migrate:status": "prisma migrate status",
+    "backfill:phase2": "tsx src/scripts/backfill-phase2.ts",
     "prisma:studio": "prisma studio"
   },
   "dependencies": {

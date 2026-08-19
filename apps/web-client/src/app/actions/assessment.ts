@@ -1,0 +1,81 @@
+'use server';
+
+import { callApi, type ApiResponse } from '@/lib/api-client';
+
+export type AssessmentChoice = { key: string; text: string };
+export type AssessmentItemInput = {
+  itemKey: string;
+  prompt: string;
+  choices: AssessmentChoice[];
+  correctKey: string;
+  rationale?: string;
+  points: number;
+};
+
+export type AssessmentVersionResult = {
+  id: string;
+  assessmentId: string;
+  title: string;
+  status: string;
+};
+
+export type AssessmentAttemptView = {
+  attempt: {
+    id: string;
+    assessmentVersionId: string;
+    attemptNumber: number;
+    status: string;
+    percentage?: number | null;
+    isPassed?: boolean | null;
+    expiresAt?: string | null;
+  };
+  assessment: { id?: string; title: string; description?: string | null; feedbackPolicy: string };
+  items?: Array<{ itemKey: string; prompt: string; choices: AssessmentChoice[]; points: number }>;
+  answers?: Array<{ itemKey: string; selectedKey: string; revision: number }>;
+  review?: Array<{ itemKey: string; selectedKey: string; isCorrect: boolean; pointsEarned: number; rationale?: string | null }> | null;
+};
+
+export async function createAssessmentAction(input: {
+  courseId: string;
+  title: string;
+  description?: string;
+  passScore: number;
+  attemptLimit: number;
+  retryDelaySec: number;
+  feedbackPolicy: 'IMMEDIATE' | 'ON_SUBMIT' | 'AFTER_PASS';
+  items: AssessmentItemInput[];
+}): Promise<ApiResponse<{ id: string; versions: AssessmentVersionResult[] }>> {
+  return callApi('/learning/api/assessments', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, scope: 'FINAL_COURSE' }),
+  }, true);
+}
+
+export async function publishAssessmentAction(assessmentId: string): Promise<ApiResponse<AssessmentVersionResult>> {
+  return callApi(`/learning/api/assessments/${assessmentId}/publish`, { method: 'POST' }, true);
+}
+
+export async function startAssessmentAttemptAction(assessmentVersionId: string): Promise<ApiResponse<AssessmentAttemptView>> {
+  return callApi('/learning/api/assessment-attempts/start', {
+    method: 'POST', body: JSON.stringify({ assessmentVersionId }),
+  }, true);
+}
+
+export async function saveAssessmentAnswerAction(
+  attemptId: string,
+  itemKey: string,
+  selectedKey: string,
+  revision: number,
+): Promise<ApiResponse<{ itemKey: string; selectedKey: string; revision: number }>> {
+  return callApi(`/learning/api/assessment-attempts/${attemptId}/answers`, {
+    method: 'POST', body: JSON.stringify({ itemKey, selectedKey, revision }),
+  }, true);
+}
+
+export async function submitAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {
+  return callApi(`/learning/api/assessment-attempts/${attemptId}/submit`, { method: 'POST' }, true);
+}
+
+export async function getAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {
+  return callApi(`/learning/api/assessment-attempts/${attemptId}`, { method: 'GET' }, true);
+}

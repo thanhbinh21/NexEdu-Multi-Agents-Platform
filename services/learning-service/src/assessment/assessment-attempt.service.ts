@@ -1,0 +1,216 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  GoneException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { CompletionService } from '../learning/completion.service.js';
+import { DeterministicGradingService } from './deterministic-grading.service.js';
+import type { CreateAssessmentDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
+
+@Injectable()
+export class AssessmentAttemptService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly grader: DeterministicGradingService,
+    private readonly completionService: CompletionService,
+  ) {}
+
+  async createAssessment(userId: string, userRole: string, input: CreateAssessmentDto) {
+    const course = await getCourseById(input.courseId);
+    if (!course) throw new NotFoundException('Course not found');
+    if (userRole.toLowerCase() !== 'admin' && course.instructorId !== userId) {
+      throw new ForbiddenException('Only the course owner can author this assessment');
+    }
+
+    return this.prisma.assessment.create({
+      data: {
+        courseId: input.courseId,
+        scope: input.scope,
+        lessonId: input.lessonId ?? null,
+        versions: {
+          create: {
+            versionNumber: 1,
+            status: 'DRAFT',
+            title: input.title,
+            description: input.description,
+            passScore: input.passScore,
+            attemptLimit: input.attemptLimit,
+            retryDelaySec: input.retryDelaySec,
+            timeLimitSec: input.timeLimitSec,
+            feedbackPolicy: input.feedbackPolicy,
+            items: {
+              create: input.items.map((item, order) => ({ ...item, order })),
+            },
+          },
+        },
+      },
+      include: { versions: { include: { items: true } } },
+    });
+  }
+
+  async publishAssessment(userId: string, userRole: string, assessmentId: string) {
+    const assessment = await this.prisma.assessment.findUnique({
+      where: { id: assessmentId },
+      include: { versions: { where: { status: 'DRAFT' }, orderBy: { versionNumber: 'desc' }, take: 1, include: { items: true } } },
+    });
+    if (!assessment) throw new NotFoundException('Assessment not found');
+    const course = await getCourseById(assessment.courseId);
+    if (!course) throw new NotFoundException('Course not found');
+    if (userRole.toLowerCase() !== 'admin' && course.instructorId !== userId) {
+      throw new ForbiddenException('Only the course owner can publish this assessment');
+    }
+    const version = assessment.versions[0];
+    if (!version) throw new ConflictException('No draft assessment version is available');
+    if (version.items.length === 0) throw new ConflictException('Assessment must contain at least one item');
+    return this.prisma.assessmentVersion.update({
+      where: { id: version.id },
+      data: { status: 'PUBLISHED' },
+      include: { items: true },
+    });
+  }
+
+  async startAttempt(userId: string, assessmentVersionId: string) {
+    const version = await this.prisma.assessmentVersion.findUnique({
+      where: { id: assessmentVersionId },
+      include: { assessment: true, items: { orderBy: { order: 'asc' } } },
+    });
+    if (!version || version.status !== 'PUBLISHED') throw new NotFoundException('Published assessment version not found');
+
+    const enrollment = await this.prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId, courseId: version.assessment.courseId } },
+    });
+    if (!enrollment) throw new ForbiddenException('Enrollment is required');
+    if (!enrollment.courseVersionId) throw new ConflictException('Enrollment has not been pinned to a course version');
+    const courseVersion = await getCourseVersionById(enrollment.courseVersionId);
+    if (!courseVersion || courseVersion.courseId !== enrollment.courseId) {
+      throw new ConflictException('Pinned course version is unavailable');
+    }
+    if (!courseVersion.completionPolicy.requiredAssessmentKeys.includes(version.id)) {
+      throw new ConflictException('Assessment is not bound to the pinned course version');
+    }
+
+    const previousAttempts = await this.prisma.assessmentAttempt.count({
+      where: { enrollmentId: enrollment.id, assessmentVersionId },
+    });
+    const latest = await this.prisma.assessmentAttempt.findFirst({
+      where: { enrollmentId: enrollment.id, assessmentVersionId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (latest && ['CREATED', 'IN_PROGRESS'].includes(latest.status)) {
+      return this.getAttempt(userId, latest.id);
+    }
+    if (previousAttempts >= version.attemptLimit) throw new ConflictException('Attempt limit reached');
+    if (latest && version.retryDelaySec > 0) {
+      const retryAt = new Date(latest.createdAt.getTime() + version.retryDelaySec * 1000);
+      if (retryAt > new Date()) throw new ConflictException(`Retry is available at ${retryAt.toISOString()}`);
+    }
+
+    const startedAt = new Date();
+    const attempt = await this.prisma.assessmentAttempt.create({
+      data: {
+        enrollmentId: enrollment.id,
+        assessmentVersionId,
+        attemptNumber: previousAttempts + 1,
+        status: 'IN_PROGRESS',
+        startedAt,
+        expiresAt: version.timeLimitSec ? new Date(startedAt.getTime() + version.timeLimitSec * 1000) : null,
+      },
+    });
+    return {
+      attempt,
+      assessment: { id: version.id, title: version.title, description: version.description, feedbackPolicy: version.feedbackPolicy },
+      items: version.items.map(({ correctKey: _correctKey, rationale: _rationale, ...item }) => item),
+    };
+  }
+
+  async saveAnswer(userId: string, attemptId: string, input: SaveAssessmentAnswerDto) {
+    const attempt = await this.prisma.assessmentAttempt.findUnique({
+      where: { id: attemptId },
+      include: { enrollment: true, assessmentVersion: { include: { items: true } } },
+    });
+    if (!attempt) throw new NotFoundException('Attempt not found');
+    if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt is no longer editable');
+    if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
+      await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
+      throw new GoneException('Attempt has expired');
+    }
+    const item = attempt.assessmentVersion.items.find((candidate) => candidate.itemKey === input.itemKey);
+    if (!item) throw new NotFoundException('Assessment item not found');
+    const choices = item.choices as Array<{ key: string }>;
+    if (!choices.some((choice) => choice.key === input.selectedKey)) throw new ConflictException('Selected choice is invalid');
+
+    const existing = await this.prisma.attemptAnswer.findUnique({
+      where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
+    });
+    if (existing && existing.revision !== input.revision) throw new ConflictException('Answer revision conflict');
+    if (!existing && input.revision !== 0) throw new ConflictException('New answer revision must be 0');
+    return this.prisma.attemptAnswer.upsert({
+      where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
+      create: { attemptId, itemKey: input.itemKey, selectedKey: input.selectedKey, revision: 1 },
+      update: { selectedKey: input.selectedKey, revision: { increment: 1 }, savedAt: new Date() },
+    });
+  }
+
+  async submitAttempt(userId: string, attemptId: string, traceId: string) {
+    const attempt = await this.prisma.assessmentAttempt.findUnique({
+      where: { id: attemptId },
+      include: { enrollment: true, assessmentVersion: { include: { items: true } }, answers: true, gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1 } },
+    });
+    if (!attempt) throw new NotFoundException('Attempt not found');
+    if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.status === 'GRADED' && attempt.gradingDecisions[0]) return this.getAttempt(userId, attemptId);
+    if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt cannot be submitted');
+    if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
+      await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
+      throw new GoneException('Attempt has expired');
+    }
+    if (attempt.answers.length !== attempt.assessmentVersion.items.length) {
+      throw new ConflictException('All assessment items must be answered before submission');
+    }
+    const transition = await this.prisma.assessmentAttempt.updateMany({
+      where: { id: attemptId, status: { in: ['CREATED', 'IN_PROGRESS'] } },
+      data: { status: 'SUBMITTED', submittedAt: new Date() },
+    });
+    if (transition.count !== 1) throw new ConflictException('Attempt was submitted concurrently');
+    await this.grader.gradeAttempt(attemptId, attempt.answers.map((answer) => ({ itemKey: answer.itemKey, selectedKey: answer.selectedKey })));
+    await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    return this.getAttempt(userId, attemptId);
+  }
+
+  async getAttempt(userId: string, attemptId: string) {
+    const attempt = await this.prisma.assessmentAttempt.findUnique({
+      where: { id: attemptId },
+      include: {
+        enrollment: true,
+        answers: true,
+        assessmentVersion: { include: { items: { orderBy: { order: 'asc' } } } },
+        gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1 },
+      },
+    });
+    if (!attempt) throw new NotFoundException('Attempt not found');
+    if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    const mayReview = attempt.status === 'GRADED' && (
+      attempt.assessmentVersion.feedbackPolicy !== 'AFTER_PASS' || attempt.isPassed === true
+    );
+    const decision = attempt.gradingDecisions[0] ?? null;
+    const editable = ['CREATED', 'IN_PROGRESS'].includes(attempt.status);
+    return {
+      attempt: {
+        id: attempt.id, assessmentVersionId: attempt.assessmentVersionId, attemptNumber: attempt.attemptNumber,
+        status: attempt.status, percentage: attempt.percentage, isPassed: attempt.isPassed,
+        startedAt: attempt.startedAt, submittedAt: attempt.submittedAt, expiresAt: attempt.expiresAt,
+      },
+      assessment: { title: attempt.assessmentVersion.title, feedbackPolicy: attempt.assessmentVersion.feedbackPolicy },
+      items: editable
+        ? attempt.assessmentVersion.items.map(({ correctKey: _correctKey, rationale: _rationale, ...item }) => item)
+        : undefined,
+      answers: attempt.answers,
+      review: mayReview ? decision?.itemResults ?? [] : null,
+    };
+  }
+}

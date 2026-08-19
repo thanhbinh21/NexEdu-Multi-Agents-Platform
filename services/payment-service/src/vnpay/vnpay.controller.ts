@@ -28,11 +28,15 @@ function buildPaymentCompletedEvent(
   if (!order) {
     throw new Error('Order is required to build payment completed event');
   }
+  if (!order.courseVersionId) {
+    throw new Error('Paid order is not pinned to a course version');
+  }
 
   return {
     order_id: order.id,
     user_id: order.userId,
     course_id: order.courseId,
+    course_version_id: order.courseVersionId,
     instructor_id: order.instructorId,
     amount: order.amount.toNumber(),
     currency: order.currency,

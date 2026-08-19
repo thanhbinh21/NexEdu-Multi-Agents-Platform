@@ -60,3 +60,15 @@ export async function retryTranscriptAction(
     true,
   );
 }
+
+export async function reviewTranscriptAction(
+  lessonId: string,
+  transcriptId: string,
+  decision: 'APPROVED' | 'REJECTED',
+): Promise<ApiResponse<TranscriptDto>> {
+  return callApi<TranscriptDto>(
+    `/course/api/lessons/${lessonId}/transcript/review`,
+    { method: 'POST', body: JSON.stringify({ transcriptId, decision }) },
+    true,
+  );
+}
