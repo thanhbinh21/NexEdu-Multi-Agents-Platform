@@ -142,6 +142,8 @@ model InstructorEarning {
   status      EarningStatus @default(PENDING)
   createdAt   DateTime      @default(now()) @map("created_at")
 
+  payoutAllocation PayoutAllocation?
+
   @@index([instructorId])
   @@index([courseId])
   @@map("instructor_earnings")
@@ -174,10 +176,28 @@ model Payout {
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
+  allocations        PayoutAllocation[]
+
   @@index([instructorId])
   @@index([status])
   @@index([createdAt(sort: Desc)])
   @@map("payouts")
+}
+
+/// Immutable ownership of the exact earnings reserved by one payout request.
+model PayoutAllocation {
+  id        String   @id @default(uuid())
+  payoutId  String   @map("payout_id")
+  earningId String   @unique @map("earning_id")
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  payout  Payout            @relation(fields: [payoutId], references: [id], onDelete: Restrict)
+  earning InstructorEarning @relation(fields: [earningId], references: [id], onDelete: Restrict)
+
+  @@unique([payoutId, earningId])
+  @@index([payoutId])
+  @@map("payout_allocations")
 }
 
 /// Transactional outbox de khong mat event sau khi order da hoan tat.

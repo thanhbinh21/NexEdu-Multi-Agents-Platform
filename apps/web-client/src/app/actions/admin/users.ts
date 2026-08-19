@@ -50,10 +50,11 @@ export async function getAdminUser(
 export async function updateAdminUserRole(
   userId: string,
   role: string,
+  reason?: string,
 ): Promise<ApiResponse<AdminUserDto>> {
   return callApi<AdminUserDto>(
     `/auth/admin/users/${userId}/role`,
-    { method: 'PATCH', body: JSON.stringify({ role }) },
+    { method: 'PATCH', body: JSON.stringify({ role, ...(reason ? { reason } : {}) }) },
     true,
   );
 }

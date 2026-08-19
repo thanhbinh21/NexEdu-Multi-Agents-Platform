@@ -159,17 +159,21 @@ export class AdminService {
   }
 
   async updateUserRole(id: string, body: any, adminId: string, traceId: string) {
-    const { role } = body;
-    if (!role || !VALID_ROLES.includes(role.toUpperCase() as any)) {
+    const role = String(body?.role || '').toUpperCase();
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+    if (!VALID_ROLES.includes(role as any)) {
       throw new HttpException({ success: false, code: 400, message: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}`, data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    if (role === 'INSTRUCTOR' && existing.role !== 'INSTRUCTOR' && reason.length < 5) {
+      throw new HttpException({ success: false, code: 400, message: 'A documented reason is required to grant the instructor role', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
 
-    const updated = await this.prisma.user.update({ where: { id }, data: { role: role.toUpperCase() }, select: USER_SELECT });
-    logger.info({ userId: id, newRole: role.toUpperCase(), adminId }, 'User role updated');
-    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'USER_ROLE_UPDATED', resourceType: 'USER', resourceId: id, targetLabel: updated.email, payload: { previousRole: existing.role, nextRole: role.toUpperCase() }, traceId }, this.prisma);
+    const updated = await this.prisma.user.update({ where: { id }, data: { role: role as any }, select: USER_SELECT });
+    logger.info({ userId: id, newRole: role, adminId }, 'User role updated');
+    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'USER_ROLE_UPDATED', resourceType: 'USER', resourceId: id, targetLabel: updated.email, payload: { previousRole: existing.role, nextRole: role, ...(reason ? { reason } : {}) }, traceId }, this.prisma);
     return { success: true, code: 200, message: 'User role updated successfully', data: updated, trace_id: traceId } as ApiResponse<any>;
   }
 

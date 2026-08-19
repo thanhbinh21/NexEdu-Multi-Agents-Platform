@@ -158,9 +158,6 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
             <span className="text-xs text-muted-foreground">/</span>
           </div>
           <h1 className="line-clamp-1 flex-1 text-sm font-semibold text-slate-700">{data.course.title}</h1>
-          <Link href={`/dashboard/qa?courseId=${courseId}`} className="inline-flex items-center rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-bold text-primary transition hover:bg-primary/10">
-            Hỏi đáp
-          </Link>
           <div className="hidden items-center gap-2 sm:flex">
             <span className="text-xs font-bold text-emerald-600">{data.progressPercent}%</span>
             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">

@@ -15,7 +15,6 @@ import {
   Headphones,
   LayoutDashboard,
   Menu,
-  MessageSquare,
   Receipt,
   Settings2,
   Shapes,
@@ -73,7 +72,6 @@ const navGroups: NavGroup[] = [
       { label: 'Khóa học', description: 'Duyệt, lưu trữ, mở lại khóa học', href: '/admin/courses', icon: BookOpen },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
-      { label: 'Cộng đồng', description: 'Theo dõi bài viết và tương tác', href: '/admin/community', icon: MessageSquare },
     ],
   },
   {

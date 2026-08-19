@@ -1,50 +1,16 @@
 import { Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
-import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseCurriculum } from '../lib/course-client.js';
 import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
-import { AssessmentService } from '../assessment/assessment.service.js';
-
-function createCertificateNumber(): string {
-  const today = new Date();
-  const y = today.getFullYear();
-  const m = String(today.getMonth() + 1).padStart(2, '0');
-  const d = String(today.getDate()).padStart(2, '0');
-  const suffix = randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
-  return `LMS-${y}${m}${d}-${suffix}`;
-}
 
 @Controller()
 export class LearningController {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly assessmentService: AssessmentService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-  private async checkFinalQuizPassed(userId: string, courseId: string): Promise<{
-    passed: boolean;
-    bestScore: number;
-    attemptCount: number;
-    serviceAvailable: boolean;
-  }> {
-    try {
-      const result = await this.assessmentService.evaluateCourseFinalQuiz(userId, courseId);
-      return {
-        passed: result.passed,
-        bestScore: result.bestScore,
-        attemptCount: result.attemptCount,
-        serviceAvailable: true,
-      };
-    } catch (err) {
-      logger.warn({ err, userId, courseId }, 'checkFinalQuizPassed: local assessment check failed');
-      return { passed: false, bestScore: 0, attemptCount: 0, serviceAvailable: false };
-    }
-  }
 
   private async computeCourseCompletion(userId: string, courseId: string, totalLessons: number) {
     const completedLessons = await this.prisma.lessonProgress.count({
@@ -76,54 +42,17 @@ export class LearningController {
       };
     }
 
-    // Kiem tra final quiz — STRICT, khong fallback
-    const quizResult = await this.checkFinalQuizPassed(userId, courseId);
+    // Phase 1 preserves existing certificate reads but must not manufacture a
+    // new certificate until the versioned CompletionDecision contract exists.
+    return {
+      issued: false,
+      certificates: [],
+      completion,
+      reason: 'COMPLETION_DECISION_NOT_IMPLEMENTED',
+      message: 'Certificate issuance is unavailable until completion evidence is implemented.',
+      quizResult: null,
+    };
 
-    if (!quizResult.serviceAvailable) {
-      return {
-        issued: false,
-        certificates: [],
-        completion,
-        reason: 'ASSESSMENT_SERVICE_UNAVAILABLE',
-        message: 'Hệ thống kiểm tra tạm thời không khả dụng. Vui lòng thử lại sau.',
-        quizResult,
-      };
-    }
-
-    if (!quizResult.passed) {
-      return {
-        issued: false,
-        certificates: [],
-        completion,
-        reason: 'QUIZ_NOT_PASSED',
-        quizRequired: true,
-        quizBestScore: quizResult.bestScore,
-        quizAttemptCount: quizResult.attemptCount,
-        quizResult,
-      };
-    }
-
-    // Kiem tra da co chung chi chua (idempotent)
-    const existed = await this.prisma.certificate.findUnique({
-      where: { userId_courseId: { userId, courseId } },
-    });
-
-    if (existed) {
-      return { issued: false, certificates: [existed], completion, reason: 'ALREADY_ISSUED', quizResult };
-    }
-
-    const cert = await this.prisma.certificate.create({
-      data: {
-        userId,
-        courseId,
-        enrollmentId,
-        certificateNumber: createCertificateNumber(),
-        completedAt: new Date(),
-      },
-    });
-
-    logger.info({ userId, courseId, certificateId: cert.id }, 'Certificate issued after final quiz passed');
-    return { issued: true, certificates: [cert], completion, reason: 'ISSUED', quizResult };
   }
 
   // ─── Controllers ─────────────────────────────────────────────────────────────
@@ -137,14 +66,31 @@ export class LearningController {
     const { courseId } = req.params;
 
     try {
-      // Verify enrollment
-      const enrollment = await this.prisma.enrollment.findUnique({
-        where: { userId_courseId: { userId, courseId } },
-      });
-
-      // Lay course data, curriculum, va user progress song song
-      const [course, curriculum, userProgresses] = await Promise.all([
+      const [enrollment, course] = await Promise.all([
+        this.prisma.enrollment.findUnique({
+          where: { userId_courseId: { userId, courseId } },
+        }),
         getCourseById(courseId),
+      ]);
+
+      if (!course) {
+        const response: ApiResponse<null> = {
+          success: false, code: 404, message: 'Không tìm thấy khóa học', data: null, trace_id: traceId,
+        };
+        return res.status(404).json(response);
+      }
+
+      const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+      const canPreviewAsOwnerOrAdmin = actorRole === 'ADMIN' || course.instructorId === userId;
+      if (!enrollment && !canPreviewAsOwnerOrAdmin) {
+        const response: ApiResponse<null> = {
+          success: false, code: 403, message: 'Bạn chưa được ghi danh khóa học này', data: null, trace_id: traceId,
+        };
+        return res.status(403).json(response);
+      }
+
+      // Curriculum may only be read after entitlement has been decided.
+      const [curriculum, userProgresses] = await Promise.all([
         getCourseCurriculum(courseId),
         this.prisma.lessonProgress.findMany({
           where: { userId, courseId },
@@ -156,13 +102,6 @@ export class LearningController {
           },
         }),
       ]);
-
-      if (!course) {
-        const response: ApiResponse<null> = {
-          success: false, code: 404, message: 'Không tìm thấy khóa học', data: null, trace_id: traceId,
-        };
-        return res.status(404).json(response);
-      }
 
       const progressMap = new Map(userProgresses.map((p) => [p.lessonId, p]));
       const completedCount = userProgresses.filter((p) => p.isCompleted).length;
@@ -351,26 +290,15 @@ export class LearningController {
         courseCompleted: boolean;
         progressPercent: number;
         certificate: any;
-        certificateBlockedReason?: string;
-        quizBestScore?: number;
-        quizAttemptCount?: number;
       }> = {
         success: true,
         code: 200,
-        message: certResult.issued ? 'Hoàn thành bài học và nhận chứng chỉ!' : 'Hoàn thành bài học',
+        message: 'Hoàn thành bài học',
         data: {
           progress,
           courseCompleted: certResult.completion.isCompleted,
           progressPercent: certResult.completion.progressPercent,
           certificate: certResult.certificates[0] ?? null,
-          ...(certResult.reason === 'AI_SERVICE_UNAVAILABLE' && {
-            certificateBlockedReason: certResult.message,
-          }),
-          ...(certResult.reason === 'QUIZ_NOT_PASSED' && {
-            certificateBlockedReason: 'Bạn cần đạt điểm ≥70% trong bài kiểm tra cuối khóa để nhận chứng chỉ.',
-            quizBestScore: certResult.quizBestScore ?? 0,
-            quizAttemptCount: certResult.quizAttemptCount ?? 0,
-          }),
         },
         trace_id: traceId,
       };

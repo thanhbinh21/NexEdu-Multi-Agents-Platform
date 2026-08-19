@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -24,6 +24,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
+import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
 const loginSchema = z.object({
   email: z.string().email('Email không đúng định dạng'),
@@ -33,6 +34,7 @@ type LoginInput = z.infer<typeof loginSchema>;
 
 export default function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
@@ -50,12 +52,11 @@ export default function LoginForm() {
       const result = await loginAction(data);
 
       if (result.success && result.user && result.accessToken) {
-        dispatch(setUser({ user: result.user, accessToken: result.accessToken }));
-        toast('success', 'Đăng nhập thành công', `Chào mừng ${result.user.name}!`);
+        const user = result.user;
+        dispatch(setUser({ user, accessToken: result.accessToken }));
+        toast('success', 'Đăng nhập thành công', `Chào mừng ${user.name}!`);
 
-        const redirectPath =
-          result.user.role === 'ADMIN' ? '/admin'
-            : '/dashboard';
+        const redirectPath = loginDestination(user.role, searchParams.get('returnTo'));
 
         setTimeout(() => router.push(redirectPath), 800);
       } else {
@@ -188,7 +189,7 @@ export default function LoginForm() {
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">
             Chưa có tài khoản?{' '}
-            <Link href="/register" className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
+            <Link href={withReturnIntent('/register', normalizeReturnIntent(searchParams.get('returnTo')) || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
               Đăng ký ngay
             </Link>
           </p>

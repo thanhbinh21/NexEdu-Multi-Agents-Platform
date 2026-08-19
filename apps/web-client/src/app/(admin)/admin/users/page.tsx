@@ -255,7 +255,7 @@ export default function AdminUsersPage() {
                             disabled={user.role === 'ADMIN' || actionLoading}
                           >
                             <option value="STUDENT">Học viên</option>
-                            <option value="INSTRUCTOR">Giảng viên</option>
+                            {user.role === 'INSTRUCTOR' && <option value="INSTRUCTOR">Giảng viên</option>}
                             <option value="ADMIN">Admin</option>
                           </select>
                           <Button

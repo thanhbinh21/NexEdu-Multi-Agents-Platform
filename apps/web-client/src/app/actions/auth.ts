@@ -30,23 +30,6 @@ interface TokenPayload {
   exp?: number;
 }
 
-interface BecomeEducatorApiResponse {
-  success: boolean;
-  code: number;
-  message: string;
-  data: {
-    user: {
-      id: string;
-      email: string;
-      name: string;
-      username: string | null;
-      avatar?: string | null;
-      role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
-    };
-    accessToken: string;
-  } | null;
-}
-
 type CookieStore = Awaited<ReturnType<typeof cookies>>;
 
 function getAuthCookieOptions() {
@@ -438,90 +421,6 @@ export async function updateProfileAvatarAction(avatarUrl: string | null) {
       success: false,
       code: 500,
       message: error instanceof Error ? error.message : 'Không thể cập nhật ảnh đại diện',
-    };
-  }
-}
-
-export async function becomeEducatorAction(): Promise<AuthResponse> {
-  try {
-    const cookieStore = await cookies();
-    let accessToken = cookieStore.get('accessToken')?.value;
-    const currentRefreshToken = cookieStore.get('refreshToken')?.value;
-
-    const tokenPayload = accessToken ? decodeTokenPayload(accessToken) : null;
-    const tokenExpired = tokenPayload?.exp ? tokenPayload.exp * 1000 <= Date.now() : true;
-
-    if ((!accessToken || tokenExpired) && currentRefreshToken) {
-      const refreshed = await refreshWithToken(currentRefreshToken);
-      if (refreshed) {
-        accessToken = refreshed.accessToken;
-        await writeAuthCookies({
-          accessToken: refreshed.accessToken,
-          refreshToken: refreshed.refreshToken,
-        });
-      }
-    }
-
-    if (!accessToken) {
-      return {
-        success: false,
-        code: 401,
-        message: 'Phien dang nhap da het han. Vui long dang nhap lai.',
-      };
-    }
-
-    const payload = decodeTokenPayload(accessToken);
-    if (!payload?.userId) {
-      await clearAuthCookies();
-      return {
-        success: false,
-        code: 401,
-        message: 'Token khong hop le',
-      };
-    }
-
-    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/become-educator`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({}),
-    });
-
-    const result = (await response.json()) as BecomeEducatorApiResponse;
-
-    if (!response.ok || !result.success || !result.data) {
-      return {
-        success: false,
-        code: result?.code || response.status,
-        message: result?.message || 'Khong the nang cap tai khoan giang vien',
-      };
-    }
-
-    const nextAccessToken = result.data.accessToken;
-    const nextRefreshToken = response.headers.get('x-refresh-token') || currentRefreshToken;
-
-    await writeAuthCookies({
-      accessToken: nextAccessToken,
-      refreshToken: nextRefreshToken || undefined,
-      userName: result.data.user.name,
-      userUsername: result.data.user.username,
-    });
-
-    return {
-      success: true,
-      code: result.code,
-      message: result.message,
-      user: normalizeUserFromApi(result.data.user),
-      accessToken: nextAccessToken,
-    };
-  } catch (error) {
-    console.error('Become educator action error:', error);
-    return {
-      success: false,
-      code: 500,
-      message: error instanceof Error ? error.message : 'Khong the nang cap tai khoan giang vien',
     };
   }
 }
