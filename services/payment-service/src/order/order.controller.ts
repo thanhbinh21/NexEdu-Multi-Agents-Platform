@@ -36,6 +36,7 @@ type PaymentOrderRecord = {
   id: string;
   userId: string;
   courseId: string;
+  courseVersionId: string | null;
   courseTitle: string | null;
   amount: { toNumber: () => number } | number;
   currency: string;
@@ -56,6 +57,7 @@ function toDto(order: PaymentOrderRecord): OrderDto {
     id: order.id,
     userId: order.userId,
     courseId: order.courseId,
+    courseVersionId: order.courseVersionId,
     courseTitle: order.courseTitle,
     amount,
     currency: order.currency,
@@ -184,6 +186,7 @@ async function createPendingOrder(
         orderId,
         userId,
         courseId: course.id,
+        courseVersionId: course.activeVersionId,
         instructorId: course.instructorId,
         courseTitle: course.title,
         amount: course.price,
@@ -213,6 +216,7 @@ async function createPendingOrder(
       id: orderId,
       userId,
       courseId: course.id,
+      courseVersionId: course.activeVersionId,
       instructorId: course.instructorId,
       courseTitle: course.title,
       amount: course.price,
@@ -306,6 +310,9 @@ export class OrderController {
       if (course.status !== 'PUBLISHED') {
         return apiError(res, 400, 'Course is not published', traceId);
       }
+      if (!course.activeVersionId) {
+        return apiError(res, 409, 'Course has no active published version', traceId);
+      }
       if (course.price <= 0) {
         return apiError(
           res,
@@ -330,7 +337,13 @@ export class OrderController {
         await expireStalePendingOrders(tx, userId, courseId, traceId, now);
 
         const existingPending = await tx.order.findFirst({
-          where: { userId, courseId, status: 'PENDING', expiresAt: { gt: new Date(now.getTime() + PAYMENT_URL_MIN_VALID_MS) } },
+          where: {
+            userId,
+            courseId,
+            courseVersionId: course.activeVersionId,
+            status: 'PENDING',
+            expiresAt: { gt: new Date(now.getTime() + PAYMENT_URL_MIN_VALID_MS) },
+          },
           orderBy: { createdAt: 'desc' },
         });
         if (existingPending && isPayUrlStillUsable(existingPending, now)) {
@@ -698,6 +711,7 @@ export class OrderController {
             id: true,
             userId: true,
             courseId: true,
+            courseVersionId: true,
             courseTitle: true,
             amount: true,
             currency: true,

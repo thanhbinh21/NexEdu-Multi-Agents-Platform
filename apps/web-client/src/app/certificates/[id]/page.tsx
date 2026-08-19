@@ -5,7 +5,6 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Award, Loader2, ArrowLeft, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useAppSelector } from '@/lib/redux/hooks';
 import { getCertificateByIdAction, type CertificateDetail } from '@/app/actions/learning';
 
 function printCertificate() {
@@ -15,7 +14,6 @@ function printCertificate() {
 export default function CertificatePreviewPage() {
   const params = useParams();
   const certificateNumber = params.id as string;
-  const user = useAppSelector((state) => state.auth.user);
 
   const [cert, setCert] = useState<CertificateDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -111,7 +109,7 @@ export default function CertificatePreviewPage() {
             </p>
 
             <p className="mb-2 text-2xl font-bold italic text-slate-800 print:text-3xl">
-              {user?.name || 'Hoc vien'}
+              {cert.recipientName || 'Học viên'}
             </p>
 
             <p className="mb-6 max-w-lg text-sm leading-relaxed text-slate-600 print:text-base">
@@ -119,14 +117,12 @@ export default function CertificatePreviewPage() {
             </p>
 
             <p className="mb-4 text-xl font-bold text-slate-800 print:text-2xl">
-              {cert.course.title}
+              {cert.courseTitle || 'Khóa học'}
             </p>
 
-            {cert.template && (
-              <p className="mb-6 text-xs italic text-slate-500">
-                using the &ldquo;{cert.template.name}&rdquo; template
-              </p>
-            )}
+            <p className={`mb-6 text-xs font-semibold ${cert.valid ? 'text-emerald-700' : 'text-red-700'}`}>
+              {cert.valid ? 'Valid certificate' : `Certificate status: ${cert.status}`}
+            </p>
 
             <div className="mt-auto flex w-full max-w-lg items-end justify-between gap-4 pt-4">
               <div className="text-center">

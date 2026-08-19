@@ -15,6 +15,7 @@
     "test": "vitest run --exclude \"dist/**\"",
     "transcript:backfill": "cross-env NODE_ENV=production tsx src/scripts/backfill-ai-context.ts",
     "ai-context:backfill": "cross-env NODE_ENV=production tsx src/scripts/backfill-ai-context.ts",
+    "backfill:phase2": "tsx src/scripts/backfill-phase2-course-versions.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",

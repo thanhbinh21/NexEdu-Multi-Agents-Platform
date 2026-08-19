@@ -11,6 +11,8 @@ import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { CoursePromiseSchema } from './course-version.validator.js';
+import { CourseVersionService } from './course-version.service.js';
 
 // Schema tao khoa hoc
 const createCourseSchema = z.object({
@@ -30,10 +32,14 @@ const updateCourseSchema = z.object({
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
   thumbnail: z.string().url().optional(),
   categoryId: z.string().uuid('Category khong hop le').nullable().optional(),
+  expectedRevision: z.number().int().min(0).optional(),
 });
 
 const publishCourseSchema = z.object({
   thumbnail: z.string().url().optional(),
+  promise: CoursePromiseSchema,
+  requiredAssessmentKeys: z.array(z.string().min(1)).default([]),
+  minPassScore: z.number().min(0).max(100).optional(),
 });
 
 const certificateTemplateSchema = z.object({
@@ -189,7 +195,10 @@ const SORT_MAP: Record<string, Prisma.CourseOrderByWithRelationInput> = {
 
 @Controller()
 export class CourseController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly courseVersionService: CourseVersionService,
+  ) {}
 
   private async generateUniqueSlug(title: string, excludeId?: string): Promise<string> {
     const base = generateSlug(title);
@@ -784,6 +793,12 @@ export class CourseController {
         where: { slug: req.params.slug, status: 'PUBLISHED' },
         include: {
           category: { select: { name: true, slug: true } },
+          versions: {
+            where: { status: 'PUBLISHED' },
+            orderBy: { versionNumber: 'desc' },
+            take: 1,
+            include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
+          },
           chapters: {
             where: { lessons: { some: { isPublished: true } } },
             orderBy: { order: 'asc' },
@@ -817,8 +832,29 @@ export class CourseController {
         select: { displayName: true, bio: true, avatar: true, slug: true },
       });
 
+      const activeVersion = course.versions[0];
+      if (!activeVersion) {
+        return res.status(409).json({ success: false, code: 409, message: 'Published course version is unavailable', data: null, trace_id: traceId });
+      }
       const sanitizedCourse = {
         ...serializeCourse(course),
+        title: activeVersion.title,
+        description: activeVersion.description,
+        thumbnail: activeVersion.thumbnail,
+        price: Number(activeVersion.price),
+        level: activeVersion.level,
+        activeVersionId: activeVersion.id,
+        activeVersionNumber: activeVersion.versionNumber,
+        promise: {
+          outcomes: activeVersion.outcomes,
+          targetLearners: activeVersion.targetLearners,
+          prerequisites: activeVersion.prerequisites,
+          workload: activeVersion.workload,
+          language: activeVersion.language,
+          completionSummary: activeVersion.completionSummary,
+          accessibilitySummary: activeVersion.accessibilitySummary,
+        },
+        completionPolicy: activeVersion.completionPolicy,
         instructor: instructorProfile
           ? {
               id: course.instructorId,
@@ -828,12 +864,22 @@ export class CourseController {
               slug: instructorProfile.slug,
             }
           : null,
-        chapters: course.chapters.map((chapter) => ({
-          ...chapter,
-          lessons: chapter.lessons.map((lesson) => ({
-            ...lesson,
+        chapters: activeVersion.sections.map((section) => ({
+          id: section.id,
+          title: section.title,
+          order: section.order,
+          isPublished: true,
+          lessons: section.lessons.map((lesson) => ({
+            id: lesson.id,
+            title: lesson.title,
+            order: lesson.order,
+            duration: lesson.duration,
+            isFree: lesson.isFree,
             videoUrl: null,
-            sourceType: inferSourceType(lesson.videoUrl),
+            sourceType: lesson.videoSource ?? 'UPLOAD',
+            type: lesson.type,
+            isRequired: lesson.isRequired,
+            completionRule: lesson.completionRule,
           })),
         })),
       };
@@ -907,6 +953,7 @@ export class CourseController {
         where: { id: courseId, instructorId },
         include: {
           _count: { select: { chapters: true } },
+          versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1 },
         },
       });
 
@@ -919,7 +966,21 @@ export class CourseController {
 
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Course fetched',
-        data: serializeCourse(course), trace_id: traceId,
+        data: {
+          ...serializeCourse(course),
+          activeVersionId: course.versions[0]?.id ?? null,
+          activeVersionNumber: course.versions[0]?.versionNumber ?? null,
+          completionPolicy: course.versions[0]?.completionPolicy ?? null,
+          promise: course.versions[0] ? {
+            outcomes: course.versions[0].outcomes,
+            targetLearners: course.versions[0].targetLearners,
+            prerequisites: course.versions[0].prerequisites,
+            workload: course.versions[0].workload,
+            language: course.versions[0].language,
+            completionSummary: course.versions[0].completionSummary,
+            accessibilitySummary: course.versions[0].accessibilitySummary,
+          } : null,
+        }, trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
@@ -1438,6 +1499,19 @@ export class CourseController {
     const userRole = req.user?.userRole || '';
     try {
       const validated = updateCourseSchema.parse(req.body);
+      const { expectedRevision, ...courseChanges } = validated;
+
+      // P2-03 & ADR-006: Direct publish via generic update is forbidden.
+      if (validated.status === 'PUBLISHED') {
+        const conflict: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Direct status change to PUBLISHED is forbidden. Please use POST /api/courses/:id/publish command.',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(conflict);
+      }
 
       const course = await this.prisma.course.findUnique({ where: { id: req.params.id } });
       if (!course) {
@@ -1454,28 +1528,50 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
+      if (expectedRevision !== undefined && course.draftRevision !== expectedRevision) {
+        const conflict: ApiResponse<unknown> = {
+          success: false,
+          code: 409,
+          message: 'Bản nháp đã được cập nhật ở nơi khác. Tải bản mới nhất trước khi lưu lại.',
+          data: serializeCourse(course),
+          trace_id: traceId,
+        };
+        return res.status(409).json(conflict);
+      }
+
       let slug = course.slug;
       if (validated.title && validated.title !== course.title) {
         slug = await this.generateUniqueSlug(validated.title, course.id);
       }
 
-      if (validated.status === 'PUBLISHED') {
-        const thumbnail = validated.thumbnail ?? course.thumbnail ?? '';
-        const nextPrice = Number(validated.price ?? course.price);
-        const publishValidationError = await this.validateCourseBeforePublish(req.params.id, thumbnail, nextPrice, traceId);
-        if (publishValidationError) {
-          return res.status(publishValidationError.code).json(publishValidationError);
+      let updated;
+      if (expectedRevision !== undefined) {
+        const changed = await this.prisma.course.updateMany({
+          where: { id: req.params.id, draftRevision: expectedRevision },
+          data: { ...courseChanges, slug, draftRevision: { increment: 1 } },
+        });
+        if (changed.count !== 1) {
+          const latest = await this.prisma.course.findUnique({ where: { id: req.params.id } });
+          const conflict: ApiResponse<unknown> = {
+            success: false,
+            code: 409,
+            message: 'Bản nháp đã được cập nhật ở nơi khác. Tải bản mới nhất trước khi lưu lại.',
+            data: latest ? serializeCourse(latest) : null,
+            trace_id: traceId,
+          };
+          return res.status(409).json(conflict);
         }
+        updated = await this.prisma.course.findUniqueOrThrow({ where: { id: req.params.id } });
+      } else {
+        updated = await this.prisma.course.update({
+          where: { id: req.params.id },
+          data: { ...courseChanges, slug, draftRevision: { increment: 1 } },
+        });
       }
 
-      const updated = await this.prisma.course.update({
-        where: { id: req.params.id },
-        data: { ...validated, slug },
-      });
-
-      const statusChanged = validated.status !== undefined && validated.status !== course.status;
-      const priceChanged = validated.price !== undefined && Number(validated.price) !== Number(course.price);
-      const categoryChanged = validated.categoryId !== undefined && validated.categoryId !== course.categoryId;
+      const statusChanged = courseChanges.status !== undefined && courseChanges.status !== course.status;
+      const priceChanged = courseChanges.price !== undefined && Number(courseChanges.price) !== Number(course.price);
+      const categoryChanged = courseChanges.categoryId !== undefined && courseChanges.categoryId !== course.categoryId;
 
       await invalidateCourseDiscoveryCaches({
         includePriceRange: statusChanged || priceChanged,
@@ -1497,6 +1593,7 @@ export class CourseController {
       return handlePrismaError(err, res, traceId, 'updateCourse');
     }
   }
+
 
   /** POST /api/courses/:id/publish - Xuat ban khoa hoc (chi owner/admin) */
   @Post('api/courses/:id/publish')
@@ -1532,17 +1629,6 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
-      if (course.status === 'PUBLISHED') {
-        const alreadyPublished: ApiResponse<unknown> = {
-          success: true,
-          code: 200,
-          message: 'Course already published',
-          data: serializeCourse(course),
-          trace_id: traceId,
-        };
-        return res.status(200).json(alreadyPublished);
-      }
-
       const nextThumbnail = payload.thumbnail?.trim() || course.thumbnail || '';
       const nextPrice = Number(course.price);
       const publishValidationError = await this.validateCourseBeforePublish(course.id, nextThumbnail, nextPrice, traceId);
@@ -1550,25 +1636,11 @@ export class CourseController {
         return res.status(publishValidationError.code).json(publishValidationError);
       }
 
-      const publishedCourse = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.course.update({
-          where: { id: course.id },
-          data: { status: 'PUBLISHED', thumbnail: nextThumbnail },
-        });
-
-        await tx.chapter.updateMany({
-          where: { courseId: course.id },
-          data: { isPublished: true },
-        });
-
-        await tx.lesson.updateMany({
-          where: {
-            chapter: { courseId: course.id },
-            videoUrl: { not: null },
-          },
-          data: { isPublished: true },
-        });
-        return updated;
+      const publishedVersion = await this.courseVersionService.publish(course.id, {
+        promise: payload.promise,
+        requiredAssessmentKeys: payload.requiredAssessmentKeys,
+        minPassScore: payload.minPassScore,
+        thumbnail: nextThumbnail,
       });
 
       await invalidateCourseDiscoveryCaches({
@@ -1580,7 +1652,17 @@ export class CourseController {
         success: true,
         code: 200,
         message: 'Course published successfully',
-        data: serializeCourse(publishedCourse),
+        data: {
+          ...serializeCourse(course),
+          status: 'PUBLISHED',
+          thumbnail: nextThumbnail,
+          activeVersionId: publishedVersion.id,
+          activeVersionNumber: publishedVersion.versionNumber,
+          courseVersion: {
+            ...publishedVersion,
+            price: Number(publishedVersion.price),
+          },
+        },
         trace_id: traceId,
       };
       return res.status(200).json(response);

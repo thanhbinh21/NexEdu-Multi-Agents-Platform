@@ -4,6 +4,7 @@ const findFirst = vi.fn();
 const create = vi.fn();
 const transaction = vi.fn();
 const enqueueEnrollmentCreatedOutbox = vi.fn();
+const getCourseById = vi.fn();
 
 vi.mock('./prisma.js', () => ({
   default: {
@@ -18,6 +19,8 @@ vi.mock('./prisma.js', () => ({
 vi.mock('./outbox.js', () => ({
   enqueueEnrollmentCreatedOutbox,
 }));
+
+vi.mock('./course-client.js', () => ({ getCourseById }));
 
 vi.mock('../generated/prisma/index.js', () => {
   class PrismaClientKnownRequestError extends Error {
@@ -62,6 +65,7 @@ function validPaymentEvent(overrides: Record<string, unknown> = {}) {
       vnp_txn_ref: 'txn-1',
       vnp_transaction_no: 'vnp-1',
       paid_at: '2026-05-23T00:00:05.000Z',
+      course_version_id: '33333333-3333-4333-8333-333333333333',
       ...overrides,
     },
   };
@@ -70,6 +74,11 @@ function validPaymentEvent(overrides: Record<string, unknown> = {}) {
 describe('handlePaymentOrderCompletedEvent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getCourseById.mockResolvedValue({
+      id: '22222222-2222-4222-8222-222222222222',
+      status: 'PUBLISHED',
+      activeVersionId: '33333333-3333-4333-8333-333333333333',
+    });
   });
 
   it('returns ENROLLMENT_ALREADY_EXISTS when enrollment is present (idempotent)', async () => {
@@ -100,7 +109,18 @@ describe('handlePaymentOrderCompletedEvent', () => {
 
     expect(result).toBe('ENROLLMENT_CREATED');
     expect(create).toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ courseVersionId: '33333333-3333-4333-8333-333333333333' }),
+    }));
     expect(enqueueEnrollmentCreatedOutbox).toHaveBeenCalled();
+  });
+
+  it('rejects a paid enrollment event without a pinned course version', async () => {
+    findFirst.mockResolvedValue(null);
+
+    await expect(handlePaymentOrderCompletedEvent(validPaymentEvent({ course_version_id: undefined })))
+      .rejects.toMatchObject({ name: 'InvalidPaymentOrderCompletedEventError' });
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it('maps unique constraint race (P2002) to ENROLLMENT_ALREADY_EXISTS', async () => {

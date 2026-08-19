@@ -1,10 +1,10 @@
 # Phase 3 — End-to-end golden journeys
 
-> **Status:** `PROPOSED — DEPENDENCY-LOCKED; awaiting Phase 2 closeout and rebase`
+> **Status:** `IMPLEMENTED — Phase 2 dependency and Phase 3 Exit Gates open`
 > **Planning baseline:** 2026-08-19 · `HEAD 0f40953` · branch `binhdevk4`
-> **Predecessor gate:** [Phase 2](../phase-02/README.md) phải `CLOSED` trước implementation
+> **Predecessor gate:** [Phase 2](../phase-02/README.md) phải `CLOSED` trước Phase 3 closeout/production rollout
 > **Canonical source:** [Master roadmap § Phase 3](../../discovery/06-master-roadmap.md)
-> **Mode:** planning-only; không application code, migration, package install, deploy hoặc commit trong pass này.
+> **Implementation checkpoint:** 2026-08-20 · Core recovery/versioned learning/assessment/certificate/Q&A, canonical Q&A notifications, autosave conflict recovery và operator evidence UI đã hiện diện; migrated browser/a11y/SLO proof vẫn mở. See [WALKTHROUGH.md](./WALKTHROUGH.md).
 
 ## 1. Mục tiêu và nguyên tắc điều khiển
 
@@ -19,7 +19,7 @@ Kết quả cần đạt:
 5. Admin xử lý ba core case bằng evidence + bounded audited commands, không query/edit DB tùy ý.
 6. Browser golden paths, responsive và accessibility evidence chứng minh capability thay vì chỉ dựa compile/unit test.
 
-Plan này được lập sớm theo yêu cầu của user nhưng **không được dùng để implement song song với Phase 2**. P3-00 bắt buộc reconcile lại live source và amend plan sau Phase 2 closeout.
+Plan này được lập sớm theo yêu cầu của user. Core slices đã được triển khai trên cùng working tree để kiểm chứng contract, nhưng **không được close hoặc rollout Phase 3 trước Phase 2 Exit Gate**. P3-00 vẫn phải reconcile lại live source và amend residuals sau Phase 2 closeout.
 
 ## 2. Evidence, assumptions và dependency contract
 

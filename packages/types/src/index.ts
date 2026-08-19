@@ -44,6 +44,7 @@ export interface OrderDto {
   id: string;
   userId: string;
   courseId: string;
+  courseVersionId?: string | null;
   courseTitle?: string | null;
   amount: number;
   currency: string;
@@ -65,6 +66,7 @@ export interface CreateOrderResult {
   payUrl: string;
   amount: number;
   currency: string;
+  courseVersionId?: string | null;
 }
 
 export interface ContinuePaymentResult {
@@ -81,6 +83,7 @@ export interface PaymentCompletedEvent {
   order_id: string;
   user_id: string;
   course_id: string;
+  course_version_id: string;
   amount: number;
   currency: string;
   payment_method: 'vnpay';
@@ -95,6 +98,7 @@ export interface PaymentCompletedEvent {
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
+  course_version_id: string;
   order_id: string;
   enrolled_at: string;
 }
@@ -103,6 +107,7 @@ export interface EnrollmentCreatedEvent {
 export interface EnrollmentData {
   user_id: string;
   course_id: string;
+  course_version_id?: string;
   enrolled_at: string;
   order_id: string;
 }
@@ -122,4 +127,5 @@ export interface VNPayResponse {
 }
 
 export * from './reconciliation.js';
+export * from './phase2.js';
 

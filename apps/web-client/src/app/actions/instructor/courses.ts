@@ -67,7 +67,7 @@ export async function createCourseAction(title: string) {
   return { success: true, message: result.message, courseId: result.data.id };
 }
 
-export async function updateCourseAction(courseId: string, data: Partial<CourseDto>) {
+export async function updateCourseAction(courseId: string, data: Partial<CourseDto> & { expectedRevision?: number }) {
   const result = await callApi<CourseDto>(
     `/course/api/courses/${courseId}`,
     {
@@ -81,15 +81,27 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
   revalidatePath(`/instructor/courses/${courseId}/detail`);
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
-  return { success: result.success, message: result.message, data: result.data };
+  return { success: result.success, code: result.code, message: result.message, data: result.data, traceId: result.trace_id };
 }
 
-export async function publishCourseAction(courseId: string, thumbnail?: string) {
+export async function publishCourseAction(courseId: string, input: {
+  thumbnail?: string;
+  requiredAssessmentKeys?: string[];
+  promise: {
+    outcomes: string[];
+    targetLearners: string[];
+    prerequisites: string[];
+    workload: string;
+    language: string;
+    completionSummary: string;
+    accessibilitySummary?: string;
+  };
+}) {
   const result = await callApi<CourseDto>(
     `/course/api/courses/${courseId}/publish`,
     {
       method: 'POST',
-      body: JSON.stringify(thumbnail ? { thumbnail } : {}),
+      body: JSON.stringify(input),
     },
     true,
   );

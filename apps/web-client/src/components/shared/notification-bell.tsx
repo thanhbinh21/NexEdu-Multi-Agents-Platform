@@ -29,7 +29,12 @@ function fallbackRouteByRole(role?: string) {
 
 function resolveNotificationTarget(notification: NotificationDto, role?: string) {
   const metadata = notification.metadata as Record<string, unknown> | null;
-  const metadataRoute = typeof metadata?.route === 'string' ? metadata.route.trim() : '';
+  const routeValue = typeof metadata?.route === 'string'
+    ? metadata.route
+    : typeof metadata?.href === 'string'
+      ? metadata.href
+      : '';
+  const metadataRoute = routeValue.trim();
   if (
     metadataRoute
     && metadataRoute.startsWith('/')
@@ -42,6 +47,7 @@ function resolveNotificationTarget(notification: NotificationDto, role?: string)
       || metadataRoute.startsWith('/qa/')
       || metadataRoute.startsWith('/support')
       || metadataRoute.startsWith('/courses/')
+      || metadataRoute.startsWith('/certificates/')
     )
   ) {
     return metadataRoute;

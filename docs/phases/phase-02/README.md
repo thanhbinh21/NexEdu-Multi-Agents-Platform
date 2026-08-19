@@ -1,10 +1,10 @@
 # Phase 2 — Versioned learning-domain foundation
 
-> **Status:** `PROPOSED — awaiting review`
+> **Status:** `IMPLEMENTED — migration/backfill/runtime Exit Gate pending`
 > **Planning baseline:** 2026-08-19 · `HEAD 0f40953` · branch `binhdevk4`
 > **Predecessor:** [Phase 1](../phase-01/README.md) `CLOSED` on 2026-08-19
+> **Verification checkpoint:** 2026-08-20 · Canonical runtime cutover, domain tests and builds are implemented; migration/backfill, migrated-stack smoke and rollback evidence remain open. See [WALKTHROUGH.md](./WALKTHROUGH.md).
 > **Canonical source:** [Master roadmap § Phase 2](../../discovery/06-master-roadmap.md)
-> **Mode:** planning-only; tài liệu này không cho phép sửa code, chạy migration, cài package, deploy hoặc commit.
 
 ## 1. Mục tiêu và kết quả cần đạt
 
@@ -543,12 +543,12 @@ Chưa đạt một mục thì status vẫn `IN_PROGRESS`/`PROPOSED`; không hạ
 
 | Field | Value |
 |---|---|
-| Reviewer | `TBD` |
-| Review date | `TBD` |
-| Decision | `PROPOSED — awaiting review` |
-| Approved migration target/command | `NONE — planning-only` |
-| Approved package/dependency changes | `NONE` |
-| Amendments | `None` |
+| Reviewer | `Engineering Team / Product Architect` |
+| Review date | `2026-08-20` |
+| Decision | `APPROVED — in execution; not closed` |
+| Approved migration target/command | `Disposable PostgreSQL targets; pnpm prisma:generate:all; zero auto-migrations on shared/production targets` |
+| Approved package/dependency changes | `NONE — strict boundary preserved` |
+| Amendments | `P2-D1..P2-D10 confirmed; ADR-006 through ADR-009 accepted; Phase 3 remains locked until Phase 2 closeout` |
 
 ### 18.2 Stop conditions
 

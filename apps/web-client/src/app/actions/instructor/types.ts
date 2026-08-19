@@ -75,6 +75,11 @@ export interface CourseDto {
   totalDuration: number;
   createdAt: string;
   updatedAt?: string;
+  draftRevision?: number;
+  activeVersionId?: string | null;
+  activeVersionNumber?: number | null;
+  promise?: CourseCurriculumDto['promise'] | null;
+  completionPolicy?: { requiredAssessmentKeys?: string[] } | null;
   _count?: {
     chapters: number;
     enrollments: number;
@@ -95,6 +100,7 @@ export interface LessonDto {
   order: number;
   duration: number;
   videoUrl?: string | null;
+  mediaAssetId?: string | null;
   content?: string | null;
   sourceType: 'UPLOAD' | 'YOUTUBE';
   isPublished: boolean;
@@ -140,6 +146,17 @@ export interface CourseCurriculumDto {
   instructorId?: string;
   createdAt?: string;
   updatedAt?: string;
+  activeVersionId?: string;
+  activeVersionNumber?: number;
+  promise?: {
+    outcomes: string[];
+    targetLearners: string[];
+    prerequisites: string[];
+    workload: string;
+    language: string;
+    completionSummary: string;
+    accessibilitySummary?: string | null;
+  };
   instructor?: {
     id: string;
     displayName: string;
@@ -275,6 +292,8 @@ export interface TranscriptDto {
   lessonId: string;
   sourceType: string;
   status: string;
+  reviewStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'NOT_REQUIRED';
+  reviewedAt?: string | null;
   fullText: string | null;
   segments: unknown[];
   language: string | null;

@@ -4,10 +4,14 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
-import { getLearnDataAction, updateLessonProgressAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import { completeLessonAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { VideoPlayer } from '@/components/learning/video-player';
+import { AssessmentPanel } from '@/components/learning/assessment-panel';
+import { QaPanel } from '@/components/learning/qa-panel';
+import { LearnerTranscriptPanel } from '@/components/learning/learner-transcript-panel';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { scheduleTask } from '@/lib/schedule-task';
 
 function formatDuration(seconds: number) {
   if (!seconds) return '0 phút';
@@ -26,9 +30,9 @@ export default function LessonPage() {
   const [data, setData] = useState<LearnDataDto | null>(null);
   const [lesson, setLesson] = useState<LearnLessonDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [courseCompleted, setCourseCompleted] = useState(false);
   const [togglingComplete, setTogglingComplete] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState<number | undefined>(undefined);
+  const [deliveryUrl, setDeliveryUrl] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -42,7 +46,6 @@ export default function LessonPage() {
         return;
       }
       setLesson(found || null);
-      setCourseCompleted(res.data.progressPercent >= 100);
     }
     setLoading(false);
   }, [courseId, lessonId, router]);
@@ -57,6 +60,18 @@ export default function LessonPage() {
   }, [fetchData]);
 
   useEffect(() => {
+    let active = true;
+    const cancel = scheduleTask(() => {
+      setDeliveryUrl(lesson?.videoUrl || null);
+      if (!lesson?.mediaAssetId) return;
+      void getMediaDeliveryAction(lesson.mediaAssetId).then((result) => {
+        if (active && result.success && result.data) setDeliveryUrl(result.data.deliveryUrl);
+      });
+    });
+    return () => { active = false; cancel(); };
+  }, [lesson?.mediaAssetId, lesson?.videoUrl]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
@@ -69,18 +84,15 @@ export default function LessonPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleComplete = (payload?: {
-    courseCompleted?: boolean;
-  }) => {
-    if (payload?.courseCompleted) setCourseCompleted(true);
+  const handleComplete = () => {
     void fetchData();
   };
 
   const handleToggleComplete = async () => {
     if (!lesson || togglingComplete) return;
-    const newState = !lesson.progress?.isCompleted;
+    if (lesson.progress?.isCompleted) return;
     setTogglingComplete(true);
-    await updateLessonProgressAction(lesson.id, newState, lesson.progress?.lastWatched || 0);
+    await completeLessonAction(lesson.id, courseId);
     await fetchData();
     setTogglingComplete(false);
   };
@@ -123,7 +135,7 @@ export default function LessonPage() {
     );
   }
 
-  const hasVideo = !!lesson.videoUrl;
+  const hasVideo = !!deliveryUrl;
   const hasTextContent = lesson.contentType === 'TEXT' && lesson.content;
   const isCompleted = lesson.progress?.isCompleted || false;
 
@@ -164,7 +176,7 @@ export default function LessonPage() {
         {hasVideo ? (
           <VideoPlayer
             lessonId={lesson.id}
-            videoUrl={lesson.videoUrl!}
+            videoUrl={deliveryUrl!}
             sourceType={lesson.sourceType}
             duration={lesson.duration}
             lastPosition={lesson.progress?.lastWatched || 0}
@@ -185,12 +197,55 @@ export default function LessonPage() {
         {hasTextContent && (
           <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm">
             <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
-            <div
-              className="prose prose-slate max-w-none text-sm leading-relaxed text-slate-700"
-              dangerouslySetInnerHTML={{ __html: lesson.content || '' }}
-            />
+            <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{lesson.content}</div>
           </div>
         )}
+
+        {lesson.contentType !== 'TEXT' && (
+          <LearnerTranscriptPanel
+            lessonId={lesson.id}
+            lessonVersionId={lesson.lessonVersionId}
+            currentTimeSec={currentTimeSec}
+          />
+        )}
+
+        <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">
+          <h2 id="completion-checklist-title" className="text-base font-bold text-slate-800">Điều kiện hoàn thành</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Đã hoàn thành {data.completedLessons}/{data.totalLessons} bài bắt buộc.
+          </p>
+          {(data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
+            <p className="mt-1 text-sm text-slate-600">
+              Cần đạt {data.course.completionPolicy!.requiredAssessmentKeys.length} bài đánh giá bắt buộc.
+            </p>
+          )}
+          {data.completionDecision?.outcome === 'COMPLETED' ? (
+            <p className="mt-3 font-semibold text-emerald-700">Bạn đã đáp ứng toàn bộ điều kiện của phiên bản khóa học này.</p>
+          ) : data.completionDecision?.missingRequirements.length ? (
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800">
+              {data.completionDecision.missingRequirements.map((requirement) => (
+                <li key={requirement}>
+                  {requirement.startsWith('MISSING_LESSON:')
+                    ? 'Còn bài học bắt buộc chưa hoàn thành'
+                    : 'Còn bài đánh giá bắt buộc chưa đạt'}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 text-sm text-slate-500">Trạng thái sẽ được đánh giá sau khi bạn hoàn thành một yêu cầu.</p>
+          )}
+        </section>
+
+        {!lessonMeta.next && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
+          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
+            <h2 className="text-base font-bold text-slate-800">Bài đánh giá bắt buộc</h2>
+            {data.course.completionPolicy!.requiredAssessmentKeys.map((assessmentVersionId) => (
+              <AssessmentPanel key={assessmentVersionId} assessmentVersionId={assessmentVersionId} onCompleted={() => void fetchData()} />
+            ))}
+          </div>
+        )}
+
+        <QaPanel courseId={courseId} lessonId={lesson.id} />
       </div>
 
       {/* Floating Bottom Bar */}

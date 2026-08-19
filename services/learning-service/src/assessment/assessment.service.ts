@@ -174,4 +174,52 @@ export class AssessmentService {
       attemptCount: sessions.length,
     };
   }
+
+  /**
+   * Support Case 3: Regrade Attempt Dispute
+   */
+  async regradeAttemptInternal(
+    attemptId: string,
+    traceId: string,
+    command: { actorId: string; reason: string; idempotencyKey: string },
+  ) {
+    const priorAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey: command.idempotencyKey } });
+    if (priorAudit) return createSuccessResponse(priorAudit.result, 'Command already applied', traceId);
+    const attempt = await this.prisma.assessmentAttempt.findUnique({
+      where: { id: attemptId },
+      include: {
+        answers: true,
+        assessmentVersion: {
+          include: { items: true },
+        },
+      },
+    });
+
+    if (!attempt) {
+      throw new HttpException(
+        createErrorResponse('Attempt not found', 404, traceId),
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const { DeterministicGradingService } = await import('./deterministic-grading.service.js');
+    const grader = new DeterministicGradingService(this.prisma);
+    const answers = attempt.answers.map((a) => ({ itemKey: a.itemKey, selectedKey: a.selectedKey }));
+    const result = await grader.gradeAttempt(attemptId, answers, 'INSTRUCTOR_REGRADE');
+    await this.prisma.supportActionAudit.create({
+      data: {
+        actorId: command.actorId,
+        action: 'REGRADE_ASSESSMENT',
+        resourceType: 'ASSESSMENT_ATTEMPT',
+        resourceId: attemptId,
+        reason: command.reason,
+        idempotencyKey: command.idempotencyKey,
+        request: { attemptId },
+        result: result as any,
+        traceId,
+      },
+    });
+
+    return createSuccessResponse(result, 'Attempt regraded successfully', traceId);
+  }
 }

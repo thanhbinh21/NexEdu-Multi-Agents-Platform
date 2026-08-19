@@ -20,10 +20,21 @@ enum CourseStatus {
   ARCHIVED
 }
 
+enum CourseVersionStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
 enum CourseLevel {
   BEGINNER
   INTERMEDIATE
   ADVANCED
+}
+
+enum LessonType {
+  VIDEO
+  ARTICLE
 }
 
 enum LessonSourceType {
@@ -37,6 +48,7 @@ enum FailedEventStatus {
   RESOLVED
   IGNORED
 }
+
 
 
 // ─── Models ───────────────────────────────────────────────────────────────────
@@ -69,6 +81,7 @@ model Course {
   averageRating   Float        @default(0) @map("average_rating")
   ratingCount     Int          @default(0) @map("rating_count")
   enrollmentCount Int          @default(0) @map("enrollment_count")
+  draftRevision   Int          @default(0) @map("draft_revision")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")
 
@@ -77,8 +90,10 @@ model Course {
   reviews     Review[]
   certificateTemplates CourseCertificateTemplate[]
   enrollmentSignals EnrollmentSignal[]
+  versions    CourseVersion[]
 
   @@index([instructorId])
+
   @@index([status])
   @@index([categoryId])
   @@index([averageRating(sort: Desc), enrollmentCount(sort: Desc)])
@@ -113,6 +128,7 @@ model Lesson {
   title       String
   order       Int      @default(0)
   videoUrl    String?  @map("video_url")   // VideoCipher/S3 (Phase 6)
+  mediaAssetId String? @map("media_asset_id")
   sourceType  LessonSourceType @default(UPLOAD) @map("source_type")
   content     String?  // Noi dung/mo ta bai hoc (text)
   duration    Int      @default(0)          // seconds
@@ -128,8 +144,88 @@ model Lesson {
   transcriptJobs TranscriptJob[]
 
   @@index([chapterId])
+  @@index([mediaAssetId])
   @@map("lessons")
 }
+
+// ─── Course Version Aggregate (Phase 2) ────────────────────────────────────────
+
+model CourseVersion {
+  id            String              @id @default(uuid())
+  courseId      String              @map("course_id")
+  versionNumber Int                 @map("version_number")
+  status        CourseVersionStatus @default(DRAFT)
+  title         String
+  description   String?
+  thumbnail     String?
+  price         Decimal             @default(0) @db.Decimal(10, 2)
+  level         CourseLevel         @default(BEGINNER)
+  sourceFingerprint String           @map("source_fingerprint")
+  definitionQuality String           @default("NATIVE_V2") @map("definition_quality")
+
+  // Structured Promise & Policies
+  outcomes            Json          @default("[]")
+  targetLearners      Json          @default("[]") @map("target_learners")
+  prerequisites       Json          @default("[]")
+  workload            String?
+  language            String        @default("vi")
+  completionSummary   String?       @map("completion_summary")
+  accessibilitySummary String?      @map("accessibility_summary")
+  completionPolicy    Json          @default("{}") @map("completion_policy")
+
+  publishedAt   DateTime?           @map("published_at")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
+
+  course        Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  sections      SectionVersion[]
+
+  @@unique([courseId, versionNumber])
+  @@unique([courseId, sourceFingerprint])
+  @@index([courseId, status])
+  @@map("course_versions")
+}
+
+model SectionVersion {
+  id               String          @id @default(uuid())
+  courseVersionId  String          @map("course_version_id")
+  stableSectionKey String          @map("stable_section_key")
+  title            String
+  order            Int             @default(0)
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  courseVersion    CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Cascade)
+  lessons          LessonVersion[]
+
+  @@index([courseVersionId])
+  @@map("section_versions")
+}
+
+model LessonVersion {
+  id               String          @id @default(uuid())
+  sectionVersionId String          @map("section_version_id")
+  stableLessonKey  String          @map("stable_lesson_key")
+  title            String
+  order            Int             @default(0)
+  type             LessonType      @default(VIDEO)
+  videoSource      LessonSourceType? @map("video_source")
+  mediaAssetId     String?         @map("media_asset_id")
+  videoUrl         String?         @map("video_url")
+  content          String?         @db.Text
+  duration         Int             @default(0)
+  isRequired       Boolean         @default(true) @map("is_required")
+  isFree           Boolean         @default(false) @map("is_free")
+  completionRule   Json            @default("{\"type\":\"WATCH_THRESHOLD\",\"thresholdPercent\":80}") @map("completion_rule")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  sectionVersion   SectionVersion  @relation(fields: [sectionVersionId], references: [id], onDelete: Cascade)
+
+  @@index([sectionVersionId])
+  @@map("lesson_versions")
+}
+
 
 // ─── AI Transcript ─────────────────────────────────────────────────────────────
 // Transcript tu video/upload hoac YouTube, phuc vu AI chatbot va quiz.
@@ -149,6 +245,11 @@ model LessonTranscript {
   // PENDING | PROCESSING | READY | FAILED | STALE | NEEDS_MANUAL_TRANSCRIPT | TOO_LARGE | UNSUPPORTED_SOURCE
 
   fullText     String?   @db.Text @map("full_text")
+  reviewStatus String    @default("PENDING") @map("review_status")
+  // PENDING | APPROVED | REJECTED | NOT_REQUIRED
+  reviewedBy   String?   @map("reviewed_by")
+  reviewedAt   DateTime? @map("reviewed_at")
+  lessonVersionId String? @map("lesson_version_id")
   segments     Json?     // [{ start: number, end: number, text: string }]
   durationSec  Int?      @map("duration_sec")
   fileSizeMb   Int?      @map("file_size_mb")
@@ -167,6 +268,8 @@ model LessonTranscript {
   @@index([lessonId])
   @@index([status])
   @@index([sourceType, status])
+  @@index([lessonVersionId])
+  @@index([reviewStatus])
   @@index([videoHash])
   @@map("lesson_transcripts")
 }
@@ -201,12 +304,14 @@ model EnrollmentSignal {
   orderId   String   @unique @map("order_id")
   userId    String   @map("user_id")
   courseId  String   @map("course_id")
+  courseVersionId String? @map("course_version_id")
   createdAt DateTime @default(now()) @map("created_at")
 
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@index([courseId])
   @@index([userId])
+  @@index([userId, courseId, courseVersionId])
   @@map("enrollment_signals")
 }
 
@@ -289,4 +394,3 @@ model InstructorProfile {
   @@index([slug])
   @@map("instructor_profiles")
 }
-

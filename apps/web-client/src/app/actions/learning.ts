@@ -16,14 +16,19 @@ export interface LessonProgressDto {
 
 export interface LearnLessonDto {
   id: string;
+  lessonVersionId?: string;
+  stableLessonKey?: string;
   title: string;
   order: number;
   content: string | null;
   contentType: 'TEXT' | 'VIDEO' | 'YOUTUBE' | null;
   videoUrl: string | null;
+  mediaAssetId?: string | null;
   sourceType: 'UPLOAD' | 'YOUTUBE';
   duration: number;
   isFree: boolean;
+  isRequired?: boolean;
+  completionRule?: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
   progress: LessonProgressDto | null;
 }
 
@@ -44,12 +49,28 @@ export interface LearnDataDto {
     totalDuration: number;
     level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
     instructorId: string;
+    courseVersionId?: string;
+    courseVersionNumber?: number;
+    completionPolicy?: { requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
   };
   enrolled: boolean;
   chapters: LearnChapterDto[];
   progressPercent: number;
   completedLessons: number;
   totalLessons: number;
+  completionDecision: {
+    outcome: 'COMPLETED' | 'INELIGIBLE';
+    missingRequirements: string[];
+    evaluatedAt: string;
+  } | null;
+}
+
+export interface LearnerTranscriptDto {
+  id: string;
+  lessonVersionId: string | null;
+  language: string;
+  fullText: string;
+  segments: Array<{ start: number; end: number; text: string }> | null;
 }
 
 export interface MyCourseSummary {
@@ -150,7 +171,7 @@ export async function updateLessonProgressAction(
   );
 }
 
-export async function completeLessonAction(lessonId: string) {
+export async function completeLessonAction(lessonId: string, courseId?: string) {
   return callApi<LessonProgressDto & {
     courseCompleted: boolean;
     progressPercent: number;
@@ -178,7 +199,7 @@ export async function completeLessonAction(lessonId: string) {
     }>;
   }>(
     `${LEARNING_API_PREFIX}/lessons/${lessonId}/complete`,
-    { method: 'POST' },
+    { method: 'POST', body: JSON.stringify({ courseId, acknowledged: true }) },
     true,
   );
 }
@@ -200,24 +221,39 @@ export async function getMyCertificatesAction() {
 }
 
 export interface CertificateDetail {
-  id: string;
   certificateNumber: string;
+  valid: boolean;
+  status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
+  recipientName: string | null;
   issuedAt: string;
   completedAt: string;
-  template: { id: string; name: string; previewUrl: string | null } | null;
-  course: {
-    id: string;
-    title: string;
-    slug: string;
-    level: string;
-    instructorId: string;
-  };
+  revokedAt: string | null;
+  courseId: string;
+  courseVersionId: string;
+  courseTitle: string | null;
+}
+
+export async function getMediaDeliveryAction(mediaAssetId: string) {
+  return callApi<{ mediaId: string; deliveryUrl: string; expiresAt: string }>(
+    `/media/api/media/${encodeURIComponent(mediaAssetId)}/delivery`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getLearnerTranscriptAction(lessonId: string, lessonVersionId: string) {
+  const query = new URLSearchParams({ lessonVersionId });
+  return callApi<LearnerTranscriptDto>(
+    `/course/api/lessons/${encodeURIComponent(lessonId)}/transcript?${query.toString()}`,
+    { method: 'GET' },
+    true,
+  );
 }
 
 export async function getCertificateByIdAction(certificateNumber: string): Promise<ApiResponse<CertificateDetail | null>> {
   return callApi<CertificateDetail>(
-    `${LEARNING_API_PREFIX}/certificates/${encodeURIComponent(certificateNumber)}`,
+    `/learning/public/certificates/${encodeURIComponent(certificateNumber)}/verify`,
     { method: 'GET' },
-    true,
+    false,
   );
 }

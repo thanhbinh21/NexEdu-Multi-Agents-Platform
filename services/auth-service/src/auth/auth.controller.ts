@@ -34,4 +34,16 @@ export class AuthController {
   async becomeEducator(@Req() req: Request, @TraceId() traceId: string) {
     return this.authService.becomeEducator(req, traceId);
   }
+
+  @Post('forgot-password')
+  @HttpCode(200)
+  async forgotPassword(@Body() body: any, @TraceId() traceId: string) {
+    return this.authService.requestPasswordReset(body, traceId);
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  async resetPassword(@Body() body: any, @TraceId() traceId: string) {
+    return this.authService.confirmPasswordReset(body, traceId);
+  }
 }

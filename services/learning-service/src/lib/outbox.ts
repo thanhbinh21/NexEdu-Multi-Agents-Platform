@@ -3,6 +3,10 @@ import {
   publishEvent,
   TOPICS,
   type EnrollmentCreatedEvent,
+  type CompletionDecidedEvent,
+  type CertificateIssuedEvent,
+  type QaQuestionCreatedEvent,
+  type QaAnswerCreatedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
@@ -78,6 +82,85 @@ export async function enqueueEnrollmentCreatedOutbox(
   return { id: outbox.id, created: true };
 }
 
+async function enqueueDomainOutbox(
+  tx: LearningOutboxTx,
+  topic: string,
+  dedupeKey: string,
+  eventKey: string,
+  data: Prisma.InputJsonValue,
+  traceId?: string,
+): Promise<{ id: string; created: boolean }> {
+  const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
+  if (existing) return { id: existing.id, created: false };
+  const outbox = await tx.outboxEvent.upsert({
+    where: { dedupeKey },
+    create: { topic, eventKey, dedupeKey, payload: data, traceId },
+    update: {},
+    select: { id: true },
+  });
+  return { id: outbox.id, created: true };
+}
+
+export function enqueueCompletionDecidedOutbox(
+  tx: LearningOutboxTx,
+  data: CompletionDecidedEvent,
+  traceId?: string,
+) {
+  return enqueueDomainOutbox(
+    tx,
+    TOPICS.COMPLETION_DECIDED,
+    `learning.completion.decided.v1:${data.decision_fingerprint}`,
+    data.enrollment_id,
+    data as unknown as Prisma.InputJsonValue,
+    traceId,
+  );
+}
+
+export function enqueueCertificateIssuedOutbox(
+  tx: LearningOutboxTx,
+  data: CertificateIssuedEvent,
+  traceId?: string,
+) {
+  return enqueueDomainOutbox(
+    tx,
+    TOPICS.CERTIFICATE_ISSUED,
+    `learning.certificate.issued.v1:${data.certificate_number}`,
+    data.enrollment_id,
+    data as unknown as Prisma.InputJsonValue,
+    traceId,
+  );
+}
+
+export function enqueueQaQuestionCreatedOutbox(
+  tx: LearningOutboxTx,
+  data: QaQuestionCreatedEvent,
+  traceId?: string,
+) {
+  return enqueueDomainOutbox(
+    tx,
+    TOPICS.QA_QUESTION_CREATED,
+    `learning.qa.question.created.v1:${data.question_id}`,
+    data.recipient_user_id,
+    data as unknown as Prisma.InputJsonValue,
+    traceId,
+  );
+}
+
+export function enqueueQaAnswerCreatedOutbox(
+  tx: LearningOutboxTx,
+  data: QaAnswerCreatedEvent,
+  traceId?: string,
+) {
+  return enqueueDomainOutbox(
+    tx,
+    TOPICS.QA_ANSWER_CREATED,
+    `learning.qa.answer.created.v1:${data.answer_id}`,
+    data.recipient_user_id,
+    data as unknown as Prisma.InputJsonValue,
+    traceId,
+  );
+}
+
 function getNextAttemptAt(retryCount: number): Date {
   const delayMs = Math.min(60_000, 5_000 * Math.max(1, 2 ** retryCount));
   return new Date(Date.now() + delayMs);
@@ -111,21 +194,25 @@ async function publishOutboxBatch(): Promise<void> {
 
       let publishAttempted = false;
       try {
-        if (event.topic !== TOPICS.ENROLLMENT_CREATED) {
+        publishAttempted = true;
+        const options = {
+          traceId: event.traceId || undefined,
+          key: event.eventKey || undefined,
+          eventId: event.id,
+        };
+        if (event.topic === TOPICS.ENROLLMENT_CREATED) {
+          await publishEvent(producer, TOPICS.ENROLLMENT_CREATED, event.payload as unknown as EnrollmentCreatedEvent, options);
+        } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
+          await publishEvent(producer, TOPICS.COMPLETION_DECIDED, event.payload as unknown as CompletionDecidedEvent, options);
+        } else if (event.topic === TOPICS.CERTIFICATE_ISSUED) {
+          await publishEvent(producer, TOPICS.CERTIFICATE_ISSUED, event.payload as unknown as CertificateIssuedEvent, options);
+        } else if (event.topic === TOPICS.QA_QUESTION_CREATED) {
+          await publishEvent(producer, TOPICS.QA_QUESTION_CREATED, event.payload as unknown as QaQuestionCreatedEvent, options);
+        } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
+          await publishEvent(producer, TOPICS.QA_ANSWER_CREATED, event.payload as unknown as QaAnswerCreatedEvent, options);
+        } else {
           throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
         }
-
-        publishAttempted = true;
-        await publishEvent(
-          producer,
-          TOPICS.ENROLLMENT_CREATED,
-          event.payload as unknown as EnrollmentCreatedEvent,
-          {
-            traceId: event.traceId || undefined,
-            key: event.eventKey || undefined,
-            eventId: event.id,
-          },
-        );
 
         await prisma.outboxEvent.update({
           where: { id: event.id },
