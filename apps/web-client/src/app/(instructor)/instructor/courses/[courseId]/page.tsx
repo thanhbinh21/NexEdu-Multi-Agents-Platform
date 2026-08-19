@@ -39,7 +39,6 @@ import {
   updateCourseAction,
   updateLessonAction,
   createInstructorCertificateTemplateAction,
-  deleteInstructorCertificateTemplateAction,
   type CourseDto,
   type CourseCurriculumDto,
   type CourseCategoryDto,
@@ -997,7 +996,7 @@ export default function CourseWizardPage() {
               </CardContent>
             </Card>
 
-            {/* Certificate selection */}
+            {false && (
             <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -1040,6 +1039,7 @@ export default function CourseWizardPage() {
                 </div>
               </CardContent>
             </Card>
+            )}
 
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">

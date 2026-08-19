@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { registerAction } from '@/app/actions/auth';
@@ -17,9 +17,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
+import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
 export default function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
@@ -42,9 +44,10 @@ export default function RegisterForm() {
       const result = await registerAction(data);
 
       if (result.success && result.user && result.accessToken) {
-        dispatch(setUser({ user: result.user, accessToken: result.accessToken }));
+        const user = result.user;
+        dispatch(setUser({ user, accessToken: result.accessToken }));
         toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NexEdu!');
-        setTimeout(() => router.push('/'), 800);
+        setTimeout(() => router.push(loginDestination(user.role, searchParams.get('returnTo'))), 800);
       } else {
         const msg = mapUiErrorMessage(result.message, 'Hệ thống đang bận. Đăng ký thất bại.');
         setError(msg);
@@ -193,7 +196,7 @@ export default function RegisterForm() {
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">
             Đã có tài khoản?{' '}
-            <Link href="/login" className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
+            <Link href={withReturnIntent('/login', normalizeReturnIntent(searchParams.get('returnTo')) || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
               Khôi phục quyền truy cập
             </Link>
           </p>

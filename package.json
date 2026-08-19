@@ -21,6 +21,7 @@
     "test:unit": "turbo run test",
     "test:architecture": "vitest run tests/architecture/fitness.test.ts",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
+    "test:smoke:disposable": "node scripts/run-phase-smoke.mjs",
     "inventory": "tsx scripts/generate-inventory.ts",
     "lint": "turbo run lint",
     "warmup:db": "node scripts/warmup-neon-db.js",

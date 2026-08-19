@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
 
 export default function CommunityPage() {
-  redirect('/dashboard/qa');
+  redirect('/support?topic=community');
 }

@@ -50,6 +50,7 @@ describe('UploadController', () => {
   let prismaMock: any;
   let storageServiceMock: any;
   let storageProviderMock: any;
+  let courseAuthorizationMock: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -78,11 +79,34 @@ describe('UploadController', () => {
       getActiveProvider: vi.fn().mockReturnValue('s3'),
       forceLocalFallback: vi.fn().mockReturnValue(storageProviderMock),
     };
+    courseAuthorizationMock = { authorizeAttachment: vi.fn().mockResolvedValue({ allowed: true }) };
 
-    uploadController = new UploadController(prismaMock, storageServiceMock);
+    uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock);
   });
 
   describe('requestPresignedUpload', () => {
+    it('denies a foreign course attachment before generating a URL or creating an asset', async () => {
+      courseAuthorizationMock.authorizeAttachment.mockResolvedValue({
+        allowed: false, status: 403, message: 'Forbidden - you do not own this course',
+      });
+      const req: any = {
+        body: {
+          filename: 'video.mp4', mimeType: 'video/mp4', size: 1024, type: 'VIDEO',
+          courseId: '12345678-1234-1234-1234-123456789012',
+        }, headers: {},
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'foreign-instructor', userRole: 'INSTRUCTOR' },
+      };
+
+      await uploadController.requestPresignedUpload(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(storageProviderMock.generateUploadUrl).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
+    });
     it('should return 400 if schema validation fails', async () => {
       const req: any = { body: {}, headers: {} };
       const jsonMock = vi.fn();

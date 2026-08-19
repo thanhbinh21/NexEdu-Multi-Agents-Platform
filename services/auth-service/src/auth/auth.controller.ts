@@ -1,6 +1,6 @@
-import { Body, Controller, HttpCode, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AdminGuard, AuthGuard, TraceId } from '@lms/nestjs-common';
+import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { TraceId } from '@lms/nestjs-common';
 import { AuthService } from './auth.service';
 
 @Controller()
@@ -31,22 +31,7 @@ export class AuthController {
   }
 
   @Post('become-educator')
-  @HttpCode(200)
-  async becomeEducator(
-    @Req() req: Request,
-    @TraceId() traceId: string,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const response = await this.authService.becomeEducator(req, traceId);
-    if (response.data?.refreshToken) {
-      res.setHeader('x-refresh-token', response.data.refreshToken);
-    }
-    return response;
-  }
-
-  @Patch('users/role')
-  @UseGuards(AdminGuard)
-  async updateRole(@Body() body: any, @TraceId() traceId: string) {
-    return this.authService.updateRole(body, traceId);
+  async becomeEducator(@Req() req: Request, @TraceId() traceId: string) {
+    return this.authService.becomeEducator(req, traceId);
   }
 }

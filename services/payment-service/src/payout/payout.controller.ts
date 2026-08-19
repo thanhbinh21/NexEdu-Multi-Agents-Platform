@@ -48,12 +48,12 @@ async function selectEarningsForAmount(
     select: { id: true, netAmount: true },
   });
 
-  const selected: string[] = [];
+  const selected: Array<{ id: string; amount: number }> = [];
   let total = 0;
   for (const earning of earnings) {
     const nextAmount = toAmount(earning.netAmount);
     if (total + nextAmount > amount) continue;
-    selected.push(earning.id);
+    selected.push({ id: earning.id, amount: nextAmount });
     total += nextAmount;
     if (total === amount) break;
   }
@@ -108,6 +108,18 @@ export class PayoutController {
   async createPayout(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
+
+    if (process.env.PAYOUT_CREATION_ENABLED !== 'true') {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 503,
+        message: 'Payout creation is temporarily unavailable while settlement allocation is being verified',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(503).json(response);
+    }
+
     const parsed = createPayoutSchema.safeParse(req.body);
 
     if (!parsed.success) {
@@ -175,10 +187,13 @@ export class PayoutController {
       }
 
       const payout = await this.prisma.$transaction(async (tx) => {
-        await tx.instructorEarning.updateMany({
-          where: { id: { in: selected.selected }, instructorId, status: 'AVAILABLE' },
+        const reservation = await tx.instructorEarning.updateMany({
+          where: { id: { in: selected.selected.map((earning) => earning.id) }, instructorId, status: 'AVAILABLE' },
           data: { status: 'PENDING' },
         });
+        if (reservation.count !== selected.selected.length) {
+          throw new Error('Payout earning reservation changed concurrently');
+        }
 
         return tx.payout.create({
           data: {
@@ -186,6 +201,9 @@ export class PayoutController {
             amount,
             bankAccountMasked: profile.bankAccountMasked,
             status: 'PENDING',
+            allocations: {
+              create: selected.selected.map((earning) => ({ earningId: earning.id, amount: earning.amount })),
+            },
           },
         });
       });
@@ -197,7 +215,7 @@ export class PayoutController {
         resourceType: 'PAYOUT',
         resourceId: payout.id,
         targetLabel: instructorId,
-        payload: { amount, selectedEarningIds: selected.selected },
+        payload: { amount, selectedEarningIds: selected.selected.map((earning) => earning.id) },
         traceId,
       });
 
@@ -353,15 +371,22 @@ export class PayoutController {
         const shouldWithdraw = nextStatus === 'PAID';
 
         if (shouldRelease || shouldWithdraw) {
-          const selected = await selectEarningsForAmount(tx, existing.instructorId, toAmount(existing.amount), 'PENDING');
-          if (selected.total !== toAmount(existing.amount)) {
+          const allocations = await tx.payoutAllocation.findMany({
+            where: { payoutId: id },
+            select: { earningId: true, amount: true },
+          });
+          const allocationTotal = allocations.reduce((total, allocation) => total + toAmount(allocation.amount), 0);
+          if (allocations.length === 0 || allocationTotal !== toAmount(existing.amount)) {
             throw new Error('Payout earning reservation is not consistent');
           }
 
-          await tx.instructorEarning.updateMany({
-            where: { id: { in: selected.selected }, instructorId: existing.instructorId, status: 'PENDING' },
+          const transition = await tx.instructorEarning.updateMany({
+            where: { id: { in: allocations.map((allocation) => allocation.earningId) }, instructorId: existing.instructorId, status: 'PENDING' },
             data: { status: shouldWithdraw ? 'WITHDRAWN' : 'AVAILABLE' },
           });
+          if (transition.count !== allocations.length) {
+            throw new Error('Payout earning transition changed concurrently');
+          }
         }
 
         return tx.payout.update({

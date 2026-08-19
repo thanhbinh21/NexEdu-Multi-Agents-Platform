@@ -21,8 +21,6 @@ required_service_envs=(
   "${MEDIA_ENV_FILE:-services/media-service/.env}"
   "${NOTIFICATION_ENV_FILE:-services/notification-service/.env}"
   "${LEARNING_ENV_FILE:-services/learning-service/.env}"
-  "${COMMUNITY_ENV_FILE:-services/community-service/.env}"
-  "${AI_ENV_FILE:-services/ai-service/.env}"
 )
 
 for env_file in "${required_service_envs[@]}"; do
