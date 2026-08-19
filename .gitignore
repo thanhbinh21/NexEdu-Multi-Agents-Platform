@@ -22,6 +22,7 @@ out
 
 # Sensitive files 
 .codex/
+.codegraph/
 .vscode/
 
 

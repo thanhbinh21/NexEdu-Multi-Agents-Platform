@@ -34,6 +34,17 @@ services:
               status_code: 200
               content_type: application/json
               body: '{"success":true,"code":200,"message":"Gateway is healthy","data":{"service":"kong-gateway"},"trace_id":""}'
+      - name: gateway-not-found-route
+        paths:
+          - /
+        strip_path: false
+        methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        plugins:
+          - name: request-termination
+            config:
+              status_code: 404
+              content_type: application/json
+              body: '{"success":false,"code":404,"message":"Route not found","data":null,"trace_id":""}'
       - name: auth-public-route
         paths:
           - /auth
@@ -72,7 +83,7 @@ services:
                   elseif method == "OPTIONS" then
                     return
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
           - name: request-transformer
             config:
               remove:
@@ -173,7 +184,8 @@ services:
           - name: request-termination
             config:
               status_code: 401
-              message: Unauthorized
+              content_type: application/json
+              body: '{"success":false,"code":401,"message":"Unauthorized","data":null,"trace_id":""}'
 
   - name: course-service
     url: http://host.docker.internal:3002
@@ -262,7 +274,7 @@ services:
                       return
                     end
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: learning-service
     url: http://host.docker.internal:3006
@@ -337,7 +349,7 @@ services:
                   then
                     return
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: payment-service
     url: http://host.docker.internal:3003
@@ -418,7 +430,7 @@ services:
                   if path == "/payment/api/vnpay-ipn" and (method == "GET" or method == "POST") then
                     return
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: media-service
     url: http://host.docker.internal:3004
@@ -493,19 +505,10 @@ services:
                   then
                     return
                   end
-                  if method == "GET" and path:match("^/media/api/media/[^/]+$") then
-                    return
-                  end
-                  if method == "GET" and path:match("^/media/api/media/lesson/[^/]+$") then
-                    return
-                  end
-                  if method == "GET" and path:match("^/media/api/media/file/.+$") then
-                    return
-                  end
                   if method == "PUT" and path:match("^/media/api/upload/local/.+$") then
                     return
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
   - name: notification-service
     url: http://host.docker.internal:3005
@@ -580,120 +583,7 @@ services:
                   then
                     return
                   end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
-
-  - name: ai-service
-    url: http://host.docker.internal:3006
-    connect_timeout: 2000
-    read_timeout: 5000
-    write_timeout: 5000
-    retries: 0
-    routes:
-      - name: ai-protected-route
-        paths:
-          - /ai
-        strip_path: false
-        methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
-        headers:
-          authorization:
-            - "~*.+"
-        plugins:
-          - name: rate-limiting
-            config:
-              minute: 100
-              policy: local
-          - name: jwt
-            config:
-              key_claim_name: type
-              claims_to_verify: [exp, nbf]
-              run_on_preflight: false
-              header_names: [authorization]
-              uri_param_names: []
-              cookie_names: [accessToken]
-          - name: request-transformer
-            config:
-              remove:
-                headers:
-                  - x-user-id
-                  - x-user-role
-                  - x-user-email
-          - name: post-function
-            config:
-              access:
-                - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
-                  kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
-                  kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
-
-      - name: ai-cookie-protected-route
-        paths:
-          - /ai
-        strip_path: false
-        methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
-        headers:
-          cookie:
-            - "~*accessToken="
-        plugins:
-          - name: rate-limiting
-            config:
-              minute: 100
-              policy: local
-          - name: jwt
-            config:
-              key_claim_name: type
-              claims_to_verify: [exp, nbf]
-              run_on_preflight: false
-              header_names: [authorization]
-              uri_param_names: []
-              cookie_names: [accessToken]
-          - name: request-transformer
-            config:
-              remove:
-                headers:
-                  - x-user-id
-                  - x-user-role
-                  - x-user-email
-          - name: post-function
-            config:
-              access:
-                - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
-                  kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
-                  kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
-
-      - name: ai-public-route
-        paths:
-          - /ai
-        strip_path: false
-        methods: [GET, OPTIONS]
-        plugins:
-          - name: request-transformer
-            config:
-              remove:
-                headers:
-                  - x-user-id
-                  - x-user-role
-                  - x-user-email
-          - name: pre-function
-            config:
-              access:
-                - |
-                  local method = kong.request.get_method()
-                  if method == "OPTIONS" then
-                    return
-                  end
-                  local path = kong.request.get_path()
-                  if path == "/ai/health"
-                    or path == "/ai/livez"
-                    or path == "/ai/readyz"
-                  then
-                    return
-                  end
-                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = nil, trace_id = kong.request.get_header("x-trace-id") or "" })
+                  return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
 plugins:
   - name: cors

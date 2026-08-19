@@ -3,10 +3,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, type ComponentType } from 'react';
-import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageSquare, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, Wallet, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-type TabId = 'overview' | 'my-courses' | 'certificates' | 'orders' | 'qa' | 'support';
+type TabId = 'overview' | 'my-courses' | 'certificates' | 'orders' | 'support';
 
 interface NavItem {
   id: TabId;
@@ -33,7 +33,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: BookOpen },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
-      { id: 'qa', label: 'Hỏi đáp', description: 'Câu hỏi theo khóa học', href: '/dashboard/qa', icon: MessageSquare },
     ],
   },
   {

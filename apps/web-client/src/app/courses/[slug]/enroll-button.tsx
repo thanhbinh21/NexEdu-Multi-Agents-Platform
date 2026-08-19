@@ -17,6 +17,7 @@ import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useEffect } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
+import { withReturnIntent } from '@/lib/return-intent';
 
 interface EnrollButtonProps {
   courseId: string;
@@ -38,7 +39,7 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
     }
 
     if (!isAuthenticated) {
-      router.push('/login');
+      router.push(withReturnIntent('/login', `/learn/${courseId}`));
       return;
     }
 
@@ -54,7 +55,7 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
         router.push(`/learn/${courseId}`);
       } else if (result.code === 401) {
         setErrorStr('Vui lòng đăng nhập để ghi danh!');
-        setTimeout(() => router.push('/login'), 1500);
+        setTimeout(() => router.push(withReturnIntent('/login', `/learn/${courseId}`)), 1500);
       } else {
         setErrorStr(result.message || 'Có lỗi xảy ra');
       }
@@ -68,7 +69,7 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
     if (!orderRes.success || !orderRes.data?.payUrl) {
       if (orderRes.code === 401) {
         setErrorStr('Vui lòng đăng nhập để mua khóa học');
-        setTimeout(() => router.push('/login'), 1500);
+        setTimeout(() => router.push(withReturnIntent('/login', `/learn/${courseId}`)), 1500);
       } else if (orderRes.code === 409) {
         setErrorStr('Bạn đã mua khóa học này trước đó. Đang chuyển hướng...');
         setTimeout(() => router.push(`/learn/${courseId}`), 1500);

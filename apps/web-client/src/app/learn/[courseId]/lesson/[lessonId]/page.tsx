@@ -1,13 +1,11 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, HelpCircle, Keyboard, ListChecks, X, Award, MessageSquare } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import { getLearnDataAction, updateLessonProgressAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { VideoPlayer } from '@/components/learning/video-player';
-import { CourseQaSection } from '@/components/learning/course-qa-section';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -29,12 +27,9 @@ export default function LessonPage() {
   const [lesson, setLesson] = useState<LearnLessonDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [courseCompleted, setCourseCompleted] = useState(false);
-  const [certificateNumber, setCertificateNumber] = useState<string | null>(null);
-  const [qaExpanded, setQaExpanded] = useState(false);
   const [togglingComplete, setTogglingComplete] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState<number | undefined>(undefined);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const hasTriggeredConfetti = useRef(false);
 
   const fetchData = useCallback(async () => {
     const res = await getLearnDataAction(courseId);
@@ -55,7 +50,6 @@ export default function LessonPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoading(true);
-      setQaExpanded(false);
       setCurrentTimeSec(undefined);
       void fetchData();
     }, 0);
@@ -75,24 +69,10 @@ export default function LessonPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  useEffect(() => {
-    if (certificateNumber && !hasTriggeredConfetti.current) {
-      hasTriggeredConfetti.current = true;
-      confetti({
-        particleCount: 150,
-        spread: 80,
-        origin: { y: 0.6 },
-        colors: ['#10b981', '#f59e0b', '#3b82f6'],
-      });
-    }
-  }, [certificateNumber]);
-
   const handleComplete = (payload?: {
     courseCompleted?: boolean;
-    certificateNumber?: string | null;
   }) => {
     if (payload?.courseCompleted) setCourseCompleted(true);
-    if (payload?.certificateNumber) setCertificateNumber(payload.certificateNumber);
     void fetchData();
   };
 
@@ -211,37 +191,6 @@ export default function LessonPage() {
             />
           </div>
         )}
-
-
-        {/* Q&A Expandable */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setQaExpanded((v) => !v)}
-            className="flex w-full items-center justify-between px-5 py-4 hover:bg-slate-50 transition-colors"
-          >
-            <div className="flex items-center gap-2">
-              <HelpCircle className="size-5 text-primary" />
-              <span className="text-sm font-semibold text-slate-700">Hỏi đáp về bài học này</span>
-            </div>
-            <span className={cn(
-              'text-slate-400 transition-transform duration-200',
-              qaExpanded ? 'rotate-180' : ''
-            )}>
-              <ChevronRight className="size-4" />
-            </span>
-          </button>
-          {qaExpanded && (
-            <div className="border-t border-slate-100 px-5 py-4">
-              <CourseQaSection
-                courseId={courseId}
-                lessonId={lessonId}
-                canAsk={true}
-                showDashboardLink={false}
-              />
-            </div>
-          )}
-        </div>
       </div>
 
       {/* Floating Bottom Bar */}
@@ -285,34 +234,6 @@ export default function LessonPage() {
               <span>{isCompleted ? 'Đã xong' : 'Xong'}</span>
             </button>
 
-            {/* QA Toggle */}
-            <button
-              type="button"
-              onClick={() => setQaExpanded((v) => !v)}
-              className={cn(
-                'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
-                qaExpanded
-                  ? 'border-primary/30 bg-primary/10 text-primary'
-                  : 'border-slate-200 bg-white text-slate-500 hover:border-primary/30 hover:bg-primary/5 hover:text-primary',
-              )}
-            >
-              <HelpCircle className="size-4" />
-              <span>Hỏi đáp</span>
-            </button>
-
-
-            {/* Certificate */}
-            {courseCompleted && (
-              <Link href={certificateNumber ? `/certificates/${certificateNumber}` : '#'}>
-                <button
-                  type="button"
-                  className="flex flex-col items-center gap-0.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[10px] font-semibold text-amber-700 transition-all hover:bg-amber-100"
-                >
-                  <Award className="size-4" />
-                  <span>Chứng chỉ</span>
-                </button>
-              </Link>
-            )}
           </div>
 
           {/* Next */}

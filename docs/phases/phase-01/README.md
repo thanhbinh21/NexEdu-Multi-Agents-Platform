@@ -1,6 +1,6 @@
 # Phase 1 — Containment, product truth, Product Core contract & delivery
 
-**Trạng thái:** PROPOSED — chờ review; planning-only
+**Trạng thái:** CLOSED — verification completed on 2026-08-19
 **Ngày lập:** 2026-08-19
 **Source baseline:** `HEAD e68ec45`; không có thay đổi chưa commit trong application/package/config khi đối chiếu lại
 **Roadmap cha:** [06-master-roadmap.md](../../discovery/06-master-roadmap.md)
@@ -147,15 +147,15 @@ Các assumption còn phải được reviewer xác nhận:
 
 | ID | Quyết định cần approve | Recommendation | Blocks |
 |---|---|---|---|
-| D1 | Canonical instructor transition | Approved request; audited admin override có reason; retire self-upgrade | Auth slice |
-| D2 | Disabled-account token policy | Cả hai status đều deny login/refresh; revoke refresh/session; ghi nhận access-token TTL residual | Auth slice |
-| D3 | Entitlement matrix | Enrollment là paid truth; owner/admin được preview; chỉ explicit free lesson là public | Learning/Media |
-| D4 | Media access classification | `PUBLIC_CATALOG`, `COURSE_CONTENT`, `PRIVATE_DRAFT`; unknown/legacy deny-by-default | Media/data plan |
-| D5 | Payout rollout | Default disabled; Phase 1 chỉ whole-earning allocation; ambiguous legacy row cần manual decision | Payment/migration |
-| D6 | Product capability cutover | Remove Community; hide Q&A actions; giữ legacy certificate read-only; disable issuance/assessment promise | Web |
-| D7 | Return destination policy | Relative path; allowlist course detail, learn và payment continuation; normalize/consume-once | Auth/Web |
-| D8 | `/ai` compatibility | Tạm giữ health compatibility read-only; gỡ product claims/config; ghi retirement date/consumer check | Gateway/Web/docs |
-| D9 | Phase 2 Product Core | Approve capability table ở §10 nhưng không implement schema | Exit Gate |
+| D1 | Canonical instructor transition | **Approved:** request approval; audited admin override có reason; retire self-upgrade | Auth slice |
+| D2 | Disabled-account token policy | **Approved:** cả hai status deny login/refresh; revoke refresh/session; ghi nhận access-token TTL residual | Auth slice |
+| D3 | Entitlement matrix | **Approved:** Enrollment là paid truth; owner/admin được preview; chỉ explicit free lesson là public | Learning/Media |
+| D4 | Media access classification | **Approved:** `PUBLIC_CATALOG`, `COURSE_CONTENT`, `PRIVATE_DRAFT`; unknown/legacy deny-by-default | Media/data plan |
+| D5 | Payout rollout | **Approved:** default disabled; Phase 1 chỉ whole-earning allocation; ambiguous legacy row cần manual decision | Payment/migration |
+| D6 | Product capability cutover | **Approved:** remove Community; hide Q&A actions; giữ legacy certificate read-only; disable issuance/assessment promise | Web |
+| D7 | Return destination policy | **Approved:** relative path; allowlist course detail, learn và payment continuation; normalize/consume-once | Auth/Web |
+| D8 | `/ai` compatibility | **Approved:** tạm giữ health compatibility read-only; gỡ product claims/config; ghi retirement date/consumer check | Gateway/Web/docs |
+| D9 | Phase 2 Product Core | **Approved:** capability table ở §10, không implement schema | Exit Gate |
 
 Nếu một decision bị reject, phải sửa plan và canonical docs bị ảnh hưởng trước khi code. Không được âm thầm chọn model khác trong lúc implementation.
 
@@ -548,21 +548,21 @@ Quy tắc:
 
 ## 12. Acceptance criteria
 
-- [ ] Student direct instructor upgrade không thể thực hiện qua UI, Gateway hoặc Auth.
-- [ ] Approved request/admin override là grant path duy nhất và có audit.
-- [ ] `SUSPENDED`/`BANNED` không login/refresh; revocation behavior có test.
-- [ ] Paid un-enrolled user không lấy được curriculum, asset metadata, provider URL hoặc file bytes qua public route.
-- [ ] Media upload intent verify owner/admin và lesson-course relation.
-- [ ] Payout safe-off cho tới allocation readiness; enabled path sở hữu exact earning rows và pass concurrency tests.
-- [ ] Không current navigation/action nào trỏ tới absent Community/Q&A backend hoặc fake mutation.
-- [ ] Unsupported AI/certificate/assessment promises bị gỡ; existing certificate read access được preserve.
-- [ ] Automatic certificate issuance ở trạng thái safe-off cho tới khi CompletionDecision contract được implement; lesson completion không tạo certificate mới trong Phase 1.
-- [ ] Safe auth return intent pass allowlist/open-redirect negative tests.
-- [ ] Kong-generated failure giữ đủ năm field response contract.
-- [ ] Active topology/config/docs thống nhất đúng sáu backend service.
-- [ ] CI/disposable smoke reproducible không cần real secret hoặc manually running ports.
-- [ ] Product Core decisions và Phase 2 migration boundaries được approve.
-- [ ] Mỗi in-scope finding có owner, closure state, test evidence, rollback, residual risk.
+- [x] Student direct instructor upgrade không thể thực hiện qua UI, Gateway hoặc Auth.
+- [x] Approved request/admin override là grant path duy nhất và có audit.
+- [x] `SUSPENDED`/`BANNED` không login/refresh; revocation behavior có test.
+- [x] Paid un-enrolled user không lấy được curriculum, asset metadata, provider URL hoặc file bytes qua public route.
+- [x] Media upload intent verify owner/admin và lesson-course relation.
+- [x] Payout safe-off cho tới allocation readiness; enabled path sở hữu exact earning rows và pass concurrency tests.
+- [x] Không current navigation/action nào trỏ tới absent Community/Q&A backend hoặc fake mutation.
+- [x] Unsupported AI/certificate/assessment promises bị gỡ; existing certificate read access được preserve.
+- [x] Automatic certificate issuance ở trạng thái safe-off cho tới khi CompletionDecision contract được implement; lesson completion không tạo certificate mới trong Phase 1.
+- [x] Safe auth return intent pass allowlist/open-redirect negative tests.
+- [x] Kong-generated failure giữ đủ năm field response contract.
+- [x] Active topology/config/docs thống nhất đúng sáu backend service.
+- [x] CI/disposable smoke reproducible không cần real secret hoặc manually running ports.
+- [x] Product Core decisions và Phase 2 migration boundaries được approve.
+- [x] Mỗi in-scope finding có owner, closure state, test evidence, rollback, residual risk.
 
 ## 13. Definition of Done và Exit Gate
 
@@ -601,11 +601,11 @@ Fail bất kỳ mục nào thì Phase vẫn mở. Pass một test subset hoặc 
 
 | Field | Value |
 |---|---|
-| Reviewer | Pending |
-| Review date | Pending |
-| Decision | Pending |
-| Approved migration target(s) | None |
-| Amendments | None |
+| Reviewer | Execution authorization from user; technical review by Codex |
+| Review date | 2026-08-19 |
+| Decision | Approve D1–D9 recommendations as the execution baseline; user approved execution on 2026-08-19 |
+| Approved migration target(s) | Disposable local Docker PostgreSQL only: `nexedu-phase1-postgres`, databases `phase1_media` and `phase1_payment`; removed after verification |
+| Amendments | Production/shared database was not accessed. Media and Payment additive migrations were applied and schema invariants queried only on the disposable target. |
 
 ### 14.2 Stop conditions
 
@@ -623,6 +623,22 @@ Dừng implementation và quay lại plan/architecture review nếu:
 ### 14.3 Phase transition rule
 
 Sau review, thực hiện P1-00 → P1-14 theo dependency/checkpoint trên. Không sang slice tiếp theo khi dependency hoặc verification gate còn đỏ. Không tạo Phase 2 implementation plan cho tới khi Phase 1 `CLOSED` và Exit Gate evidence được link tại đây.
+
+### 14.4 Closeout evidence và finding registry
+
+| Finding | Owner | Closure state | Evidence | Rollback | Residual risk |
+|---|---|---|---|---|---|
+| SEC-001, AUTH-001 | Auth | CLOSED | `auth.service.test.ts`, `admin.service.test.ts`: 10 tests; Auth build pass | Retain forbidden self-upgrade and audited admin/request path | Existing access-token TTL remains bounded until expiry after status change |
+| SEC-002 | Learning | CLOSED | Learning controller suite: 28 tests; deny occurs before curriculum fetch | Keep protected path deny-by-default | Course internal dependency outage denies protected content |
+| SEC-003, MEDIA-001 | Media | CLOSED | Media/upload suites: 50 tests; additive migration applied on disposable PostgreSQL | Disable course-bound upload/read routes rather than reopen public access | Legacy provider URLs must be rotated operationally if previously disclosed |
+| FIN-001 | Payment | CLOSED in repository, rollout safe-off | Payout suite: 24 tests; allocation migration and unique indexes verified on disposable PostgreSQL | `PAYOUT_CREATION_ENABLED=false`; retain allocation records | Enabling payouts requires a separate production data-readiness approval |
+| PROD-001, PROD-002, AI-002, UX-001 | Web | CLOSED | Community/Q&A actions and navigation retired; AI/issuance claims removed; existing certificate read routes retained; web build pass | Restore only truthful read-only/redirect shells | Certificate issuance and assessment remain intentionally deferred to CompletionDecision work |
+| UX-003 | Web/Auth | CLOSED | `return-intent.test.ts`: 3 negative/allowlist tests; web build pass | Use fixed role destination if needed | Allowlist intentionally excludes arbitrary deep links |
+| API-001 | Kong | CLOSED | Architecture suite: 5 tests; disposable Kong smoke: 5 pass, validates 401/404 five-field envelopes; local/production render checks pass | Retain catch-all 404 and route-local denial envelopes | Upstream service failures remain owned by the corresponding service response contract |
+| OPS-001, DOC-001 | Delivery/docs | CLOSED | topology fitness check; root README/env/deploy inventory aligned to six maintained services | Revert only a proven live consumer configuration | Historical discovery documents remain baseline evidence, not active topology |
+| OPS-002, TEST-001 | CI/smoke | CLOSED | `.github/workflows/phase-01.yml`; `pnpm test:smoke:disposable` passes without manually started ports or real secrets | Disable CI workflow only with explicit release decision | Full six-service network readiness remains a release-environment concern |
+
+Fresh command matrix on 2026-08-19: root `pnpm test` and `pnpm build`; Auth 10 tests/build, Learning 28 tests/build, Media 50 tests/build, Payment 24 tests/build, architecture 5 tests, return-intent 3 tests, Kong local/production render checks, and disposable Kong smoke 5 pass.
 
 ## 15. Kết luận về thư mục legacy `plan/`
 

@@ -13,6 +13,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
+import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
 
 const presignedUploadSchema = z.object({
   filename: z.string().min(1, 'Ten file la bat buoc'),
@@ -70,12 +71,14 @@ export class UploadController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly courseAuthorization: CourseAttachmentAuthorizationService,
   ) {}
   @Post('api/upload/presigned')
   @UseGuards(AuthGuard)
   async requestPresignedUpload(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const uploaderId = res.locals.userId as string;
+    const uploaderRole = String(res.locals.userRole || '');
 
     try {
       const parsed = presignedUploadSchema.safeParse(req.body);
@@ -97,6 +100,16 @@ export class UploadController {
           data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);
+      }
+
+      const attachment = await this.courseAuthorization.authorizeAttachment({
+        actorId: uploaderId, actorRole: uploaderRole, courseId, lessonId, traceId,
+      });
+      if (!attachment.allowed) {
+        const denied: ApiResponse<null> = {
+          success: false, code: attachment.status!, message: attachment.message!, data: null, trace_id: traceId,
+        };
+        return res.status(attachment.status!).json(denied);
       }
 
       const folder = courseId
@@ -143,6 +156,7 @@ export class UploadController {
           uploaderId,
           courseId: courseId ?? null,
           lessonId: lessonId ?? null,
+          accessClass: courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT',
           presignedUrl,
           presignedExp: expiresAt,
         },
@@ -188,6 +202,7 @@ export class UploadController {
   async registerExternalMedia(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const uploaderId = res.locals.userId as string;
+    const uploaderRole = String(res.locals.userRole || '');
 
     try {
       const parsed = externalMediaSchema.safeParse(req.body);
@@ -215,6 +230,16 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
+      const attachment = await this.courseAuthorization.authorizeAttachment({
+        actorId: uploaderId, actorRole: uploaderRole, courseId, lessonId, traceId,
+      });
+      if (!attachment.allowed) {
+        const denied: ApiResponse<null> = {
+          success: false, code: attachment.status!, message: attachment.message!, data: null, trace_id: traceId,
+        };
+        return res.status(attachment.status!).json(denied);
+      }
+
       const media = await this.prisma.mediaAsset.create({
         data: {
           filename,
@@ -226,6 +251,7 @@ export class UploadController {
           uploaderId,
           courseId: courseId ?? null,
           lessonId: lessonId ?? null,
+          accessClass: courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT',
           url: externalUrl,
         },
       });

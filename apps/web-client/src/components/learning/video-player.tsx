@@ -123,9 +123,7 @@ export function VideoPlayer({
       if (res.success) {
         setIsCompleted(true);
 
-        if (res.data?.certificate) {
-          setCompletionMessage('Chúc mừng! Bạn đã được cấp chứng chỉ cho khóa học này.');
-        } else if (res.data?.courseCompleted) {
+        if (res.data?.courseCompleted) {
           setCompletionMessage('Bạn đã hoàn thành khóa học.');
         } else {
           setCompletionMessage('Bạn đã hoàn thành bài học này.');
@@ -137,7 +135,7 @@ export function VideoPlayer({
 
         onComplete?.({
           courseCompleted: res.data?.courseCompleted ?? false,
-          certificateNumber: res.data?.certificate?.certificateNumber ?? null,
+          certificateNumber: null,
         });
       }
     } finally {

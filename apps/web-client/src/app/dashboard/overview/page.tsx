@@ -137,7 +137,6 @@ export default function DashboardOverviewPage() {
         {[
           { title: 'Khóa học của tôi', description: 'Xem tiến độ và tiếp tục học', href: '/dashboard/courses', icon: BookOpen },
           { title: 'Chứng chỉ', description: 'Xem chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
-          { title: 'Hỏi đáp', description: 'Đặt câu hỏi theo khóa học', href: '/dashboard/qa', icon: MessageSquare },
         ].map((item) => (
           <button
             key={item.href}
