@@ -2,6 +2,8 @@
 
 **Baseline:** 2026-08-19 · `HEAD e68ec45`
 
+> **Historical snapshot notice:** tài liệu này mô tả pre-Phase-1 state. Phase 1 đã `CLOSED` tại `HEAD 0f40953`; các claim về role escalation, entitlement/media bypass, fake/dead product surfaces, CI/Kong contract và certificate issuance trigger phải được đối chiếu với [Phase 1 closeout](../phases/phase-01/README.md#144-closeout-evidence-và-finding-registry). Live Phase 2/3 reconciliation nằm trong [Phase 2 plan](../phases/phase-02/README.md) và [Phase 3 plan](../phases/phase-03/README.md).
+
 ## 1. System map thực tế
 
 ```text
