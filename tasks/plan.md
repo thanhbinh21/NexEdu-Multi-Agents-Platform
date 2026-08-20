@@ -40,3 +40,14 @@ Track này được user authorize sau Phase 2/3 implementation và phải hoàn
 7. Lập Phase 4 plan từ live source và residual risks sau closeout.
 
 Không close hoặc production-rollout Phase 3 khi Phase 2 migration/runtime Exit Gate chưa hoàn tất.
+
+## Phase 4 safe-off execution — 2026-08-20
+
+Product Owner đã authorize implementation sớm theo [ADR-012](../docs/decisions/ADR-012-phase-04-safe-off-early-activation.md). Đây là implementation plan additive, không thay đổi Exit Gate của Phase 2–4.
+
+1. Scaffold `ops/evidence` service/database, shared contracts và safe-off config.
+2. Additive event correlation envelope và evidence ingestion idempotent, giữ v1 compatibility.
+3. Implement read-only projections, anomaly detector, queue/case timeline và tests deterministic.
+4. Thêm preview/audit/replay/refund contracts; mọi write command mặc định disabled.
+5. Hoàn thiện ops UI, metrics/runbooks, fault manifest và research-safe export.
+6. Rerun deferred Phase 2/3 evidence trước canary write và Phase 4 closeout.

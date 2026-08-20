@@ -1,0 +1,42 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EvidenceQuality {
+  FRESH
+  STALE
+  PARTIAL
+  UNKNOWN
+}
+
+model EvidenceItem {
+  id                 String          @id @default(uuid())
+  evidenceType       String          @map("evidence_type")
+  schemaVersion      Int             @default(1) @map("schema_version")
+  sourceService      String          @map("source_service")
+  sourceResourceType String          @map("source_resource_type")
+  sourceResourceId   String          @map("source_resource_id")
+  eventId            String          @map("event_id")
+  traceId            String?         @map("trace_id")
+  correlationId      String?         @map("correlation_id")
+  causationId        String?         @map("causation_id")
+  occurredAt         DateTime        @map("occurred_at")
+  observedAt         DateTime        @default(now()) @map("observed_at")
+  freshUntil         DateTime?       @map("fresh_until")
+  quality            EvidenceQuality @default(UNKNOWN)
+  redactionClass     String          @default("INTERNAL") @map("redaction_class")
+  payloadHash        String          @map("payload_hash")
+  payload            Json
+
+  @@unique([sourceService, eventId])
+  @@index([correlationId])
+  @@index([sourceResourceType, sourceResourceId])
+  @@index([observedAt])
+  @@map("evidence_items")
+}

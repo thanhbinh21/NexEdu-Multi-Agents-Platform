@@ -1,9 +1,10 @@
 # Phase 4 — Business reconciliation, observability và evidence platform
 
-> **Status:** `PROPOSED — DEPENDENCY-LOCKED; no implementation authorized`
+> **Status:** `IMPLEMENTATION AUTHORIZED — SAFE-OFF; EXIT GATE LOCKED`
 > **Planning baseline:** 2026-08-20 · `HEAD 2328cdd` + Phase 2/3 working tree chưa close
 > **Predecessor gate:** [Phase 3](../phase-03/README.md) phải `CLOSED`
 > **Canonical source:** [Master roadmap § Phase 4](../../discovery/06-master-roadmap.md)
+> **Execution checklist:** [WALKTHROUGH.md](./WALKTHROUGH.md)
 
 ## 1. Mục tiêu
 
@@ -32,6 +33,8 @@ P4-00 không pass nếu thiếu một trong các evidence sau:
 - residual-risk list xác định rõ case nào còn là product gap, case nào là operational anomaly.
 
 Nếu Phase 3 chưa close, tài liệu này chỉ là planning artifact; không tạo service/schema/package/migration.
+
+**Amendment 2026-08-20:** Product Owner approved early safe-off implementation with a dedicated `ops/evidence` service and minimum refund reconciliation scope. This supersedes the implementation prohibition above only; it does not permit migration execution, production rollout, write-command enablement, or Phase 4 closure. See [ADR-012](../../decisions/ADR-012-phase-04-safe-off-early-activation.md).
 
 ## 3. Live baseline và khoảng trống kế thừa
 
@@ -223,6 +226,33 @@ P4-03…P4-09
 
 Đối chiếu Phase 2/3 closeout với live schema/routes/events/tests; cập nhật finding ownership; approve P4-D1…D12; chốt target DB/package/CI. Acceptance: không còn dependency dựa trên proposed contract.
 
+#### P4-00 review record — 2026-08-20
+
+**Kết quả: `BLOCKED — không mở implementation`.** Review này đối chiếu working tree tại `HEAD c34a9e4`; không chạy migration/backfill, không cài package, không tạo service/schema/package mới.
+
+| Mục kiểm tra | Bằng chứng source hiện tại | Kết luận |
+|---|---|---|
+| Predecessor gate | Phase 2 và Phase 3 đều được ghi `IMPLEMENTED — EXIT GATE PENDING` tại [`tasks/plan.md`](../../../tasks/plan.md); [Phase 3 walkthrough](../phase-03/WALKTHROUGH.md) còn thiếu migrated runtime, browser/a11y và SLO evidence. | `P4-00` không pass; Phase 3 chưa thể `CLOSED`. |
+| Event/correlation contract | [`KafkaEventEnvelope`](../../../packages/kafka-client/src/index.ts) hiện có `event_id`, `event_type`, `timestamp`, `trace_id`, `data`; chưa có `schema_version`, `correlation_id` hay `causation_id`. | P4-D2 chưa thể approve/cut over. |
+| Version-pinned evidence | `Order.courseVersionId` và `Enrollment.courseVersionId` vẫn nullable trong Prisma schemas. Runtime mới có pin version, nhưng migration/backfill/checksum/rollback proof của Phase 2 vẫn open. | Thiếu P4 entry evidence về payment version pinning và dữ liệu legacy. |
+| Owner foundations | Learning đã có `CompletionDecision`, `Certificate`, outbox/DLQ và các command support; Notification dedupe theo `eventId`; `InternalGuard` đã kiểm tra `x-internal-secret`. | Đây là foundation để kế thừa, không phải evidence/anomaly plane. |
+| Evidence/reconciliation plane | Không có service/module runtime tên evidence, anomaly, replay batch hay repair execution. Support UI hiện chỉ là casework Phase 3. | P4-D1, D3–D12 chưa được quyết định/approve; không được scaffold trước gate. |
+
+**Source/documentation mismatch cần xử lý trước P4 repair commands:** route admin của Learning ghi đè `actorId` từ gateway context, nhưng hai internal reconcile handlers vẫn đọc `actorId` từ request body. Điều này chưa vi phạm public wrapper hiện tại, nhưng chưa thỏa nguyên tắc Phase 4 là không tin `actorId` trong body cho bất kỳ repair command nào. Cần đóng trong Phase 3 hardening/rebase, kèm negative test cho internal caller.
+
+**Thứ tự mở khóa bắt buộc:**
+
+1. Hoàn tất migration/backfill/checksum/rollback và migrated-stack evidence để đóng Phase 2.
+2. Rebase/verify lại Phase 3, gồm browser, accessibility, SLO và actor/redaction evidence; sau đó mới chuyển Phase 3 sang `CLOSED`.
+3. Có reviewer phê duyệt rõ ràng P4-D1…P4-D12, nhất là boundary, replay/refund, retention/redaction và authorization.
+4. Rerun P4-00 trên source/contract đã close; chỉ khi đó mới bắt đầu P4-01 theo dependency graph.
+
+Không slice P4-01…P4-12 nào được thực thi bởi review record này.
+
+**Activation amendment:** The Product Owner subsequently authorized safe-off implementation under ADR-012. The blocker finding remains valid for Phase 4 exit/rollout; it is not a claim that Phase 2/3 are closed.
+
+**Migration evidence:** `ops/evidence` initial additive migration was generated and applied successfully on a disposable local PostgreSQL target on 2026-08-20. The target was removed after schema/unique-index verification; no shared or production database was accessed.
+
 ### P4-01 — Correlation và event envelope
 
 Chuẩn hóa envelope/type schemas, propagate correlation/causation qua Payment, Learning, Course, Notification; compatibility parser có expiry; malformed event quarantine. Verification: producer/consumer contract tests và trace continuity qua hero journeys.
@@ -322,15 +352,30 @@ Rollback:
 ## 14. Definition of Done
 
 - [ ] P4-D1…D12 có quyết định và ADR cần thiết.
+  - [x] P4-D1 và P4-D8: dedicated `ops/evidence` boundary và refund scope tối thiểu được ghi trong ADR-012.
+  - [ ] P4-D2–D7, P4-D9–D12: chưa có decision/ADR/evidence đủ để close.
 - [ ] Không service nào đọc DB service khác.
+  - [x] `ops/evidence` chỉ có database/schema riêng; không có credential/client tới owner database.
+  - [ ] Chưa có architecture/integration verification mới cho toàn bộ service matrix.
 - [ ] Hai hero journey trace được end-to-end bằng correlation/causation.
+  - [x] New Kafka envelope đã có field correlation/causation backward-compatible và contract test.
+  - [ ] Chưa propagate qua toàn bộ owner producer/consumer hoặc prove end-to-end journey.
 - [ ] Seeded missing/duplicate/delayed/contradictory cases được phát hiện deterministic.
+  - [x] Detector thuần có test cho payment→enrollment missing/version mismatch.
+  - [ ] Chưa có seeded matrix cho duplicate/delayed/contradictory và các anomaly còn lại.
 - [ ] Anomaly queue có freshness, evidence provenance, owner và lifecycle.
+  - [ ] Chưa có persistence/queue/lifecycle; chỉ có immutable `EvidenceItem` ingestion foundation.
 - [ ] Repair/replay idempotent, authorized, bounded, previewed, audited và verified.
+  - [ ] Chưa triển khai P4-06/P4-07/P4-08.
 - [ ] Outbox age, Kafka lag, anomaly age và journey SLO có dashboard/alert/runbook.
+  - [ ] Chưa triển khai P4-05.
 - [ ] Fault-injection manifest và research-safe ground truth freeze/reproduce được.
+  - [ ] Chưa triển khai P4-10.
 - [ ] Full test matrix pass; migrations/backfills/rollback có evidence.
+  - [x] `ops/evidence` initial migration đã apply/verify trên PostgreSQL disposable; targeted service tests/build và shared build pass.
+  - [ ] Chưa có full migrated-stack, backfill/rollback, fault/browser/load matrix.
 - [ ] Finding registry và Phase 5/6 handoff được cập nhật.
+  - [ ] Chưa triển khai P4-12 closeout.
 
 ## 15. Exit Gate
 
