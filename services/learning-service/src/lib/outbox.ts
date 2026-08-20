@@ -11,6 +11,7 @@ import {
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
 import type { Prisma } from '../generated/prisma/index.js';
+import { correlationForOutboxEvent } from './event-lineage.js';
 
 const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 10);
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
@@ -57,6 +58,7 @@ export async function enqueueEnrollmentCreatedOutbox(
   tx: LearningOutboxTx,
   data: EnrollmentCreatedEvent,
   traceId?: string,
+  causationId?: string,
 ): Promise<{ id: string; created: boolean }> {
   const dedupeKey = `learning.enrollment.created:${data.order_id}`;
   const existing = await tx.outboxEvent.findUnique({
@@ -75,6 +77,7 @@ export async function enqueueEnrollmentCreatedOutbox(
       dedupeKey,
       payload: data as unknown as Prisma.InputJsonValue,
       traceId,
+      causationId,
     },
     update: {},
     select: { id: true },
@@ -89,12 +92,13 @@ async function enqueueDomainOutbox(
   eventKey: string,
   data: Prisma.InputJsonValue,
   traceId?: string,
+  causationId?: string,
 ): Promise<{ id: string; created: boolean }> {
   const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
   if (existing) return { id: existing.id, created: false };
   const outbox = await tx.outboxEvent.upsert({
     where: { dedupeKey },
-    create: { topic, eventKey, dedupeKey, payload: data, traceId },
+    create: { topic, eventKey, dedupeKey, payload: data, traceId, causationId },
     update: {},
     select: { id: true },
   });
@@ -128,6 +132,7 @@ export function enqueueCertificateIssuedOutbox(
     data.enrollment_id,
     data as unknown as Prisma.InputJsonValue,
     traceId,
+    data.completion_decision_id,
   );
 }
 
@@ -199,6 +204,12 @@ async function publishOutboxBatch(): Promise<void> {
           traceId: event.traceId || undefined,
           key: event.eventKey || undefined,
           eventId: event.id,
+          correlationId: correlationForOutboxEvent(
+            event.topic,
+            event.payload,
+            event.eventKey || event.id,
+          ),
+          causationId: event.causationId || undefined,
         };
         if (event.topic === TOPICS.ENROLLMENT_CREATED) {
           await publishEvent(producer, TOPICS.ENROLLMENT_CREATED, event.payload as unknown as EnrollmentCreatedEvent, options);

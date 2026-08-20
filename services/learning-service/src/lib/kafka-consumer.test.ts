@@ -53,6 +53,7 @@ const { handlePaymentOrderCompletedEvent, InvalidPaymentOrderCompletedEventError
 
 function validPaymentEvent(overrides: Record<string, unknown> = {}) {
   return {
+    event_id: 'payment-event-1',
     trace_id: 'trace-1',
     data: {
       order_id: '11111111-1111-4111-8111-111111111111',
@@ -112,7 +113,12 @@ describe('handlePaymentOrderCompletedEvent', () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ courseVersionId: '33333333-3333-4333-8333-333333333333' }),
     }));
-    expect(enqueueEnrollmentCreatedOutbox).toHaveBeenCalled();
+    expect(enqueueEnrollmentCreatedOutbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ order_id: '11111111-1111-4111-8111-111111111111' }),
+      'trace-1',
+      'payment-event-1',
+    );
   });
 
   it('rejects a paid enrollment event without a pinned course version', async () => {

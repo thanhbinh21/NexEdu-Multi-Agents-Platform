@@ -81,15 +81,15 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
     expect(kong).not.toContain('path:match("^/media/api/media/lesson/[^/]+$")');
   });
 
-  it('INV-05: Active delivery inventory contains exactly the six maintained backend services', () => {
+  it('INV-05: Active delivery inventory contains exactly the seven maintained backend services', () => {
     const kong = fs.readFileSync(path.join(rootDir, 'kong.yml'), 'utf8');
     const servicesSection = kong.slice(kong.indexOf('services:'), kong.indexOf('\nplugins:'));
     const serviceNames = [...servicesSection.matchAll(/^  - name: ([\w-]+)$/gm)].map((match) => match[1]);
     expect(serviceNames).toEqual([
-      'auth-service', 'course-service', 'learning-service', 'payment-service', 'media-service', 'notification-service',
+      'auth-service', 'course-service', 'learning-service', 'payment-service', 'media-service', 'notification-service', 'ops-evidence-service',
     ]);
     expect(fs.readFileSync(path.join(rootDir, '.env.example'), 'utf8')).not.toMatch(/(?:DATABASE_URL|DIRECT_URL)_(?:AI|COMMUNITY)/);
     expect(fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8')).not.toMatch(/(?:AI|COMMUNITY)_ENV_FILE/);
-    expect(fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8')).toContain('sáu backend service');
+    expect(fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8')).toContain('bảy backend service');
   });
 });

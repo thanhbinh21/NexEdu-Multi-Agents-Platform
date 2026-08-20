@@ -57,7 +57,7 @@ async function findExistingEnrollment(orderId: string, userId: string, courseId:
 }
 
 export async function handlePaymentOrderCompletedEvent(
-  event: Pick<KafkaEventEnvelope<PaymentOrderCompletedEvent>, 'data' | 'trace_id'>,
+  event: Pick<KafkaEventEnvelope<PaymentOrderCompletedEvent>, 'data' | 'event_id' | 'trace_id'>,
 ): Promise<PaymentOrderCompletedHandlingResult> {
   const validated = validateKafkaEvent(
     PaymentOrderCompletedSchema,
@@ -109,6 +109,7 @@ export async function handlePaymentOrderCompletedEvent(
           enrolled_at: created.enrolledAt.toISOString(),
         },
         event.trace_id,
+        event.event_id,
       );
 
       return { enrollment: created, outbox };
