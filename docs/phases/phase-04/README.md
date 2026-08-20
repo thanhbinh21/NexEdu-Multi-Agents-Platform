@@ -120,8 +120,9 @@ Evidence projection không được tự suy diễn domain fact nếu owner API/
 | `ENROLLMENT_VERSION_MISMATCH` | order, event và enrollment không cùng CourseVersion |
 | `ENROLLMENT_EVENT_DUPLICATE` | nhiều event cùng business key nhưng consumer outcome không idempotent |
 | `COMPLETION_ELIGIBLE_CERTIFICATE_MISSING` | latest decision completed nhưng certificate chưa issued sau grace window |
-| `CERTIFICATE_WITHOUT_COMPLETION` | certificate issued không tham chiếu completed decision hợp lệ |
-| `CERTIFICATE_STATE_CONFLICT` | nhiều active issued certificate cho cùng enrollment/version |
+| `CERTIFICATE_ISSUED_COMPLETION_MISSING` | certificate issued nhưng không có completion decision |
+| `CERTIFICATE_ISSUED_FOR_INELIGIBLE_COMPLETION` | certificate issued cho decision `INELIGIBLE` |
+| `CERTIFICATE_VERSION_MISMATCH` | certificate và enrollment không cùng CourseVersion |
 | `OUTBOX_STUCK` | pending/processing outbox vượt age threshold |
 | `DLQ_UNRESOLVED` | DLQ item chưa assigned/resolved quá SLO |
 | `NOTIFICATION_FACT_MISSING` | canonical fact cần notification nhưng không có deduped delivery record sau grace window |
@@ -356,26 +357,44 @@ Rollback:
   - [ ] P4-D2–D7, P4-D9–D12: chưa có decision/ADR/evidence đủ để close.
 - [ ] Không service nào đọc DB service khác.
   - [x] `ops/evidence` chỉ có database/schema riêng; không có credential/client tới owner database.
+  - [x] Public admin route đi qua Kong `/ops`; không tạo frontend-to-service direct path.
   - [ ] Chưa có architecture/integration verification mới cho toàn bộ service matrix.
 - [ ] Hai hero journey trace được end-to-end bằng correlation/causation.
   - [x] New Kafka envelope đã có field correlation/causation backward-compatible và contract test.
-  - [ ] Chưa propagate qua toàn bộ owner producer/consumer hoặc prove end-to-end journey.
+  - [x] Disposable Kafka/PostgreSQL proof đã trace payment→enrollment và completion→certificate vào hai FRESH evidence projections với correlation/causation lineage.
+  - [ ] Chưa propagate qua toàn bộ owner producer/consumer hoặc prove end-to-end journey từ owner-service outbox/consumer thực tế.
 - [ ] Seeded missing/duplicate/delayed/contradictory cases được phát hiện deterministic.
-  - [x] Detector thuần có test cho payment→enrollment missing/version mismatch.
-  - [ ] Chưa có seeded matrix cho duplicate/delayed/contradictory và các anomaly còn lại.
-- [ ] Anomaly queue có freshness, evidence provenance, owner và lifecycle.
-  - [ ] Chưa có persistence/queue/lifecycle; chỉ có immutable `EvidenceItem` ingestion foundation.
+  - [x] Detector thuần có test cho payment→enrollment missing/delayed, version mismatch (contradictory) và duplicate; fingerprint gồm detector version, code, business key và snapshot.
+  - [x] Payment→enrollment projection có checksum deterministic khi reorder và typed freshness.
+  - [x] Unit test thuần và frozen pseudonymous manifest có completion→certificate missing-after-grace/certificate thiếu completion; projection checksum deterministic khi reorder.
+  - [ ] Chưa có integration matrix cho notification, outbox và DLQ hoặc Kafka fault harness.
+- [x] Anomaly queue có freshness, evidence provenance, owner và lifecycle.
+  - [x] `Anomaly`/`AnomalyOccurrence` có fingerprint, dedupe/reopen/resolve lifecycle; read-only queue API có `AdminGuard`, pagination, freshness/provenance allowlist và không trả raw snapshot.
+  - [x] Admin assignment lấy actor từ gateway context, lưu current owner và append-only assignment history trong DB riêng.
+  - [x] Admin timeline chỉ trả sanitized local evidence theo correlation/business key.
+  - [x] Operator UI có queue/timeline/preview audit qua Kong `/ops`, không có execute action.
+  - [ ] Chưa có browser/a11y end-to-end evidence.
 - [ ] Repair/replay idempotent, authorized, bounded, previewed, audited và verified.
-  - [ ] Chưa triển khai P4-06/P4-07/P4-08.
+  - [x] Có repair preview AdminGuard-protected, allowlisted theo một anomaly; actor/trace/status/fingerprint/reasons được append audit trong DB riêng. Endpoint không có execute action.
+  - [x] Có replay preview AdminGuard-protected chỉ đọc evidence cục bộ, allowlist bốn canonical topic, bắt buộc time range ≤24 giờ và batch ≤100; `(actorUserId, idempotencyKey)` được audit/unique, không trả raw payload và luôn safe-off.
+  - [ ] Chưa có approval, replay batch execute/verify, kill switch, DLQ policy hoặc refund reconciliation.
 - [ ] Outbox age, Kafka lag, anomaly age và journey SLO có dashboard/alert/runbook.
-  - [ ] Chưa triển khai P4-05.
+  - [x] `ops/evidence` có low-cardinality counters cho evidence outcome và internal snapshot được bảo vệ.
+  - [x] Có evidence counters và anomaly open-count/oldest-age low-cardinality qua internal metrics.
+  - [x] Malformed-event boundary có active quarantine gauge và fixed-cardinality quarantine/expiry counters; raw Kafka values không vào metrics/audit store.
+  - [ ] Chưa có outbox/Kafka/journey metrics đầy đủ, dashboard/alert/runbook hoặc SLO observation window.
 - [ ] Fault-injection manifest và research-safe ground truth freeze/reproduce được.
-  - [ ] Chưa triển khai P4-10.
+  - [x] Manifest payment→enrollment pseudonymous (missing/delayed/duplicate/contradictory) có canonical SHA-256 freeze và deterministic scorer.
+  - [x] Research bundle thuần chỉ chứa pseudonymous manifest checksum, scorer result, source revision/frozen timestamp/scorer version và bundle checksum; raw evidence payload/snapshot không thuộc output contract.
+  - [x] Runner `research:bundle:phase4` buộc caller cung cấp source revision/frozen timestamp và chỉ in artifact JSON deterministic; CI/disposable harness mới quyết định nơi lưu bundle.
+  - [ ] Chưa có disposable Kafka/outbox/DLQ/dependency-timeout harness hoặc full ground truth.
 - [ ] Full test matrix pass; migrations/backfills/rollback có evidence.
-  - [x] `ops/evidence` initial migration đã apply/verify trên PostgreSQL disposable; targeted service tests/build và shared build pass.
+  - [x] Chín migration additive của `ops/evidence` đã apply/verify trên PostgreSQL disposable; targeted service tests/build và shared build pass.
+  - [x] Local workspace quality gate pass: `pnpm test` (16 Turbo tasks), `pnpm build` (15 packages), Prisma generate toàn bộ services, architecture fitness và disposable gateway smoke (5 pass, 6 service-dependent skip); web lint có 0 error nhưng còn 228 warning cũ ngoài anomaly UI.
   - [ ] Chưa có full migrated-stack, backfill/rollback, fault/browser/load matrix.
-- [ ] Finding registry và Phase 5/6 handoff được cập nhật.
-  - [ ] Chưa triển khai P4-12 closeout.
+- [x] Finding registry và Phase 5/6 handoff được cập nhật.
+  - [x] Registry ghi checkpoint safe-off cho `PAY-001`, `OBS-001`, `ADMIN-001`, `TEST-001` cùng boundary/read-only handoff Phase 5/6 và entry gate còn mở.
+  - [ ] P4-12 closeout vẫn chưa thể hoàn tất trước external/runtime gates.
 
 ## 15. Exit Gate
 

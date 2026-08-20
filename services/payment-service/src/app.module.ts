@@ -7,6 +7,7 @@ import { OrderModule } from './order/order.module.js';
 import { PayoutModule } from './payout/payout.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { SePayModule } from './sepay/sepay.module.js';
+import { OperationsMetricsModule } from './observability/operations-metrics.module.js';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { SePayModule } from './sepay/sepay.module.js';
     PayoutModule,
     EarningsModule,
     EventHistoryModule,
+    OperationsMetricsModule,
   ],
   controllers: [HealthController],
 })

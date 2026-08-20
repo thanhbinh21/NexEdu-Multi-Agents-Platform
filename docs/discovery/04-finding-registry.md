@@ -46,6 +46,23 @@ Plan approval không đổi finding state. Chỉ close khi implementation eviden
 | `RESTORED — VERIFICATION PENDING` | PROD-001 | minimal Learning-owned Q&A có ownership/moderation; browser actor matrix và notification coverage còn thiếu. |
 | `PARTIAL — PHASE 3/4` | PAY-001, NOTIF-001, OBS-001, UX-002, TEST-001 | core events/UX nền có; browser/a11y/SLO và broad reconciliation/observability thuộc gates còn mở/Phase 4. |
 
+### 2.2 Phase 4 safe-off implementation checkpoint — 2026-08-20
+
+> Đây là handoff record, không phải closeout: mọi write command, production rollout và Phase 4 Exit Gate vẫn bị khóa theo ADR-012. Evidence local: full workspace test/build/Prisma generate/architecture pass; migration của `ops/evidence` chỉ được verify trên PostgreSQL disposable.
+
+| State | Findings | Evidence/residual |
+|---|---|---|
+| `PARTIALLY IMPLEMENTED — SAFE-OFF` | PAY-001, OBS-001, ADMIN-001 | Dedicated `ops/evidence` DB, canonical correlation/causation envelope, local evidence projection, anomaly owner/timeline, repair/replay preview audit, malformed-event quarantine và low-cardinality metrics đã có. Chưa có owner outbox E2E, execute/verify, DLQ policy, dashboard/alert/SLO window hoặc canary. |
+| `PARTIALLY IMPLEMENTED — RESEARCH READY` | TEST-001 | Frozen pseudonymous payment→enrollment và completion→certificate manifest, deterministic scorer và explicit-source-revision bundle runner đã có. Chưa có disposable Kafka fault harness, backfill/rollback or browser/load evidence. |
+| `OPEN — OWNER/PRODUCT DECISION REQUIRED` | PAY-001, NOTIF-001, OBS-001, ADMIN-001 | Refund semantics, repair execution, high-risk approval/capability, SLO thresholds/alert routing và notification completeness cần owner/product approval hoặc external runtime. Không được coi là code-only gap. |
+| `OPEN — PHASE 5/6 HANDOFF` | OBS-001, AI-001, TEST-001 | Chỉ expose read-only, redacted evidence after Phase 4 Exit Gate; không cấp agent write/replay/refund. Evaluation cần frozen bundle checksum, manifest/config/source revision và fault/runtime baseline độc lập. |
+
+### 2.3 Phase 5/6 handoff
+
+- **Phase 5:** dùng `ops/evidence` như read-only evidence substrate; tool contract chỉ trả sanitized facts, freshness, correlation/causation và audit provenance. Không dùng raw payload, direct DB access hoặc write command.
+- **Phase 6:** benchmark deterministic scorer với bundle checksum/source revision đã freeze; so sánh read-only diagnosis/proposal với ground truth. Mọi evaluation phải tách disposable fault data khỏi production data.
+- **Entry gate còn mở:** Phase 2/3 migration closeout, owner outbox/consumer E2E, browser/a11y, fault harness, SLO observation, rollback rehearsal và approval P4-D2–D7/P4-D9–D12.
+
 ## 3. P0 findings
 
 ### SEC-001 — Student có thể tự cấp role INSTRUCTOR
