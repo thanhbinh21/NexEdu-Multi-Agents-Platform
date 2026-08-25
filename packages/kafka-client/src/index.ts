@@ -175,8 +175,14 @@ export function validateKafkaEvent<T>(
 export interface KafkaEventEnvelope<T> {
   event_id: string;
   event_type: string;
+  /** Optional only while consuming pre-Phase-4 envelopes. New producers emit 1. */
+  schema_version?: number;
   timestamp: string;
   trace_id: string;
+  /** Stable business journey identifier; defaults to the partition key or event ID. */
+  correlation_id?: string;
+  /** ID of the event or command that caused this event, when available. */
+  causation_id?: string;
   data: T;
 }
 
@@ -272,13 +278,24 @@ export async function publishEvent<T extends KafkaTopic>(
   producer: Producer,
   topic: T,
   data: TopicEventMap[T],
-  options: { traceId?: string; key?: string; eventId?: string; headers?: Record<string, string> } = {},
+  options: {
+    traceId?: string;
+    key?: string;
+    eventId?: string;
+    correlationId?: string;
+    causationId?: string;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<void> {
+  const eventId = options.eventId || randomUUID();
   const envelope: KafkaEventEnvelope<TopicEventMap[T]> = {
-    event_id: options.eventId || randomUUID(),
+    event_id: eventId,
     event_type: topic,
+    schema_version: 1,
     timestamp: new Date().toISOString(),
     trace_id: options.traceId || randomUUID(),
+    correlation_id: options.correlationId || options.key || eventId,
+    ...(options.causationId ? { causation_id: options.causationId } : {}),
     data,
   };
 
@@ -292,6 +309,9 @@ export async function publishEvent<T extends KafkaTopic>(
           'x-trace-id': envelope.trace_id,
           'x-event-id': envelope.event_id,
           'x-event-type': topic,
+          'x-schema-version': String(envelope.schema_version),
+          'x-correlation-id': envelope.correlation_id || '',
+          ...(envelope.causation_id ? { 'x-causation-id': envelope.causation_id } : {}),
           ...(options.headers || {}),
         },
       },
