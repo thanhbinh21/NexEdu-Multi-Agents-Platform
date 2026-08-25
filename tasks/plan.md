@@ -1,53 +1,34 @@
-# Task Plan — Phase execution pointers
+# Task Plan — Post-Phase-4 roadmap pointers
 
-> Canonical roadmap: [docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md)
-> Detailed plans are the execution source; this file is only a status/pointer index.
+> Canonical roadmap: [docs/discovery/06-master-roadmap.md §0](../docs/discovery/06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25)
+>
+> File này chỉ là status/pointer index. Nó không authorize implementation, package install, migration hoặc deployment.
 
-## Current state — 2026-08-20
+## Current state — 2026-08-25
 
-| Phase | Status | Plan | Execution gate |
+| Phase | Status | Evidence/plan | Gate còn mở |
 |---|---|---|---|
-| Phase 1 | `CLOSED` | [phase-01/README.md](../docs/phases/phase-01/README.md) | Closeout evidence recorded at `HEAD 0f40953` |
-| Phase 2 | `IMPLEMENTED — EXIT GATE PENDING` | [phase-02/README.md](../docs/phases/phase-02/README.md) | Migration/backfill, migrated-stack smoke, checksum và rollback evidence còn thiếu |
-| Phase 3 | `IMPLEMENTED — EXIT GATE PENDING` | [phase-03/README.md](../docs/phases/phase-03/README.md) | Migrated browser/a11y/SLO evidence còn thiếu; phụ thuộc Phase 2 closeout |
-| Phase 4 | `PROPOSED — DEPENDENCY-LOCKED` | [phase-04/README.md](../docs/phases/phase-04/README.md) | Không implementation trước khi Phase 3 `CLOSED` |
+| Phase 1 | `CLOSED` | [Phase 1 closeout](../docs/phases/phase-01/README.md) | Payout production enablement là approval riêng, không reopen Phase 1 |
+| Phase 2 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-02/README.md) · [Walkthrough](../docs/phases/phase-02/WALKTHROUGH.md) | Clean migration/backfill/checksum/migrated-stack/rollback |
+| Phase 3 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-03/README.md) · [Walkthrough](../docs/phases/phase-03/WALKTHROUGH.md) | Phase 2 handoff, browser/a11y/actor/SLO evidence |
+| Phase 4 | `PARTIAL — SAFE-OFF; EXIT GATE OPEN` | [Plan](../docs/phases/phase-04/README.md) · [Walkthrough](../docs/phases/phase-04/WALKTHROUGH.md) | Owner E2E, fault harness, migrated stack, observation/rollback proof |
+| Phase 5 | `NEXT — PLANNING ONLY` | [Canonical roadmap §0.5](../docs/discovery/06-master-roadmap.md#05-phase-5--foundation-closure--research-baseline) | Detailed plan phải được lập từ live source và review/approve |
+| Phase 6 | `NOT STARTED` | [Canonical roadmap §0.6](../docs/discovery/06-master-roadmap.md#06-phase-6--constrained-aiagent-treatments) | Phase 5 phải `CLOSED`; tool/case/protocol freeze |
+| Phase 7 | `NOT STARTED` | [Canonical roadmap §0.7](../docs/discovery/06-master-roadmap.md#07-phase-7--controlled-thesis-experiment--handoff) | Phase 6 treatment freeze và held-out evaluation gate |
 
-## Current execution state
+## Current planning decision
 
-1. Phase 2 canonical runtime và additive migration/backfill artifacts đã được implement.
-2. Phase 3 actor workflows đã được implement; runtime/browser/a11y/SLO Exit Gates được ghi tại walkthrough.
-3. Full test/build/architecture/lint/Prisma/diff gate đã pass; không chạy migration/backfill, không cài browser package, không deploy hoặc commit khi chưa có approval riêng.
-4. Phase 4 chỉ có dependency-locked plan; chưa authorize implementation.
+1. Dừng Phase 4 implementation tại safe-off review checkpoint; không mở repair/replay write.
+2. Phase 5 là phase tiếp theo, nhưng chỉ ở bước lập/review detailed plan.
+3. Phase 5 đóng/re-scope residual Phase 2–4 và freeze deterministic research baseline; không chứa AI/LLM.
+4. Phase 6 mới bắt đầu A1 và conditional A2 trên read-only evidence tools.
+5. Phase 7 chạy held-out experiment, phân tích và reproducibility/thesis handoff.
+6. Product AI, MCP, full refund/replay/alert/canary và broad product polish không nằm trên critical path.
 
-## Corrective track ưu tiên — Payment/Auth và Lesson Context
+## Tooling/reproducibility evidence cần mang sang Phase 5
 
-Track này được user authorize sau Phase 2/3 implementation và phải hoàn tất trước các task Phase 4 khác. Nó không thay đổi trạng thái Exit Gate của Phase 2–4.
+Fresh `pnpm test` tại review checkpoint không khởi động được vì workspace dependency junction còn trỏ tới đường dẫn cũ `F:\PROJECT_HK8\nexedu`; đây là environment reproducibility blocker, không phải test assertion failure. Không cài lại package trong planning pass này.
 
-1. Audit Web → Kong → Payment/Auth và viết RED tests cho SePay/OAuth.
-2. [x] Thay VNPay bằng SePay theo lát dọc: order + QR/payment info → authenticated webhook/provider verification → transaction/idempotency/outbox/enrollment/audit → Web UI/caller cleanup.
-3. [x] Hoàn thiện Google OAuth: canonical callback tại Kong, state/nonce, callback exchange, account-link/conflict và account-status policy.
-4. [x] Research và chuẩn hóa boundary `Transcript`/`Caption`/`ASR Transcript`/`Instructor Content`/`Context Fallback`/`Lesson AI Context`; không thêm ASR/STT provider trước decision record.
-5. [x] Chạy targeted + full verification, stale-reference audit, security/idempotency/code review; cập nhật docs/findings/ADR.
+## Next authorized action
 
-## Recovery execution order — 2026-08-20
-
-1. Hoàn thiện sole publish command tạo immutable `CourseVersion` snapshot và expose version reads.
-2. Pin enrollment vào published version thật; không fallback/fabricate `v1`.
-3. Cut over lesson evidence, assessment attempts/grading, `CompletionDecision` và certificate lifecycle.
-4. Bổ sung additive migration/backfill/cutover artifacts; không chạy migration trên DB khi chưa có approval.
-5. Chạy full verification và close Phase 2 bằng linked evidence.
-6. Rebase P3-00, hoàn thiện golden journeys còn thiếu, rồi close Phase 3.
-7. Lập Phase 4 plan từ live source và residual risks sau closeout.
-
-Không close hoặc production-rollout Phase 3 khi Phase 2 migration/runtime Exit Gate chưa hoàn tất.
-
-## Phase 4 safe-off execution — 2026-08-20
-
-Product Owner đã authorize implementation sớm theo [ADR-012](../docs/decisions/ADR-012-phase-04-safe-off-early-activation.md). Đây là implementation plan additive, không thay đổi Exit Gate của Phase 2–4.
-
-1. Scaffold `ops/evidence` service/database, shared contracts và safe-off config.
-2. Additive event correlation envelope và evidence ingestion idempotent, giữ v1 compatibility.
-3. Implement read-only projections, anomaly detector, queue/case timeline và tests deterministic.
-4. Thêm preview/audit/replay/refund contracts; mọi write command mặc định disabled.
-5. Hoàn thiện ops UI, metrics/runbooks, fault manifest và research-safe export.
-6. Rerun deferred Phase 2/3 evidence trước canary write và Phase 4 closeout.
+Đọc live source/schema/routes/config/tests và tạo detailed Phase 5 plan theo reusable extraction protocol. Dừng ở `PROPOSED — awaiting review`; chưa implement phase mới.

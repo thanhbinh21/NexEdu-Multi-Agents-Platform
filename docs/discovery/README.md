@@ -8,7 +8,7 @@
 
 **Giới hạn:** audit và planning; chưa cho phép triển khai feature, migration hay thay đổi contract
 
-> **Lifecycle update — 2026-08-19:** baseline evidence trong bộ `01`–`05` được chụp tại `HEAD e68ec45` và phải được giữ như historical evidence, không được đọc như live post-Phase-1 state. Phase 1 đã `CLOSED` tại `HEAD 0f40953`. Current planning pointers là [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md); mọi implementation vẫn phải qua review/migration gate trong từng plan.
+> **Lifecycle update — 2026-08-25:** baseline evidence trong bộ `01`–`05` được chụp trước Phase 1 và phải được giữ như historical evidence. Live status/next direction nằm tại [master roadmap §0](./06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): Phase 1 `CLOSED`; Phase 2/3 `IMPLEMENTED — EXIT GATE OPEN`; Phase 4 `PARTIAL — SAFE-OFF`; Phase 5 foundation closure là next planning target. Roadmap không authorize implementation.
 
 ## 1. Cách đọc baseline
 
@@ -29,9 +29,9 @@ Không được suy luận `Implemented = production-ready`. Một capability ch
 | [03-non-functional-audit.md](./03-non-functional-audit.md) | Security, reliability, data integrity, scale, observability, delivery và UX |
 | [04-finding-registry.md](./04-finding-registry.md) | Registry chuẩn hóa cho mọi finding và quyết định KEEP/IMPROVE/REPLACE/REMOVE |
 | [05-ai-agent-thesis-opportunities.md](./05-ai-agent-thesis-opportunities.md) | Product thesis, AI/Agent/MCP opportunity map và research gates |
-| [06-master-roadmap.md](./06-master-roadmap.md) | Master roadmap, phase dependencies, exit criteria và Phase 1 plan |
+| [06-master-roadmap.md](./06-master-roadmap.md) | Canonical post-Phase-4 roadmap, phase dependencies, scope defer và reusable planning protocol |
 
-Detailed plans: [Phase 1](../phases/phase-01/README.md) đã `CLOSED`; [Phase 2](../phases/phase-02/README.md) là `PROPOSED — awaiting review`; [Phase 3](../phases/phase-03/README.md) là `PROPOSED — DEPENDENCY-LOCKED` cho tới khi Phase 2 đóng và plan được rebase. Không plan nào tự authorize migration hoặc package install.
+Detailed plans: [Phase 1](../phases/phase-01/README.md) `CLOSED`; [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md) đã implement nhưng Exit Gates còn mở; [Phase 4](../phases/phase-04/README.md) partial safe-off và đã dừng để review roadmap. Phase 5 mới chỉ có catalogue/pointer, chưa có detailed implementation authorization.
 
 ## 3. Canonicality của tài liệu cũ
 

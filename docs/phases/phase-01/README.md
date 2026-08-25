@@ -6,6 +6,8 @@
 **Roadmap cha:** [06-master-roadmap.md](../../discovery/06-master-roadmap.md)
 **Finding registry:** [04-finding-registry.md](../../discovery/04-finding-registry.md)
 
+> **Post-Phase-4 review — 2026-08-25:** trạng thái `CLOSED` và containment goal của Phase 1 được giữ nguyên. Payout production enablement và environment-wide reproducibility là later gates, không reopen Phase 1.
+
 > Tài liệu này chưa cho phép sửa application code, schema, cài package, chạy migration, deploy hoặc release. Sau khi được review/approve, đây là execution source của Phase 1. Mọi thay đổi đáng kể về scope, contract hoặc migration phải được cập nhật vào đây trước khi tiếp tục implementation.
 
 ## 1. Mục tiêu và kết quả cần đạt

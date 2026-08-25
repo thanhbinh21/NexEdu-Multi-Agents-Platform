@@ -5,6 +5,7 @@
 > **Predecessor:** [Phase 1](../phase-01/README.md) `CLOSED` on 2026-08-19
 > **Verification checkpoint:** 2026-08-20 · Canonical runtime cutover, domain tests and builds are implemented; migration/backfill, migrated-stack smoke and rollback evidence remain open. See [WALKTHROUGH.md](./WALKTHROUGH.md).
 > **Canonical source:** [Master roadmap § Phase 2](../../discovery/06-master-roadmap.md)
+> **Post-Phase-4 review — 2026-08-25:** giữ trạng thái `IMPLEMENTED — EXIT GATE OPEN`; không mở rộng thêm domain breadth. Migration/backfill/checksum/migrated-stack/rollback residual được chuyển vào Phase 5 foundation closure.
 
 ## 1. Mục tiêu và kết quả cần đạt
 
@@ -524,6 +525,8 @@ Thêm service-local migration integration và backfill verification commands đ�
 
 ## 17. Exit Gate
 
+> **Post-Phase-4 disposition:** các tiêu chí dưới đây vẫn là correctness bar, nhưng Phase 5 được phép close hoặc re-scope từng runtime/operational item bằng decision record có evidence. Không được đổi immutable/versioned/domain correctness thành optional.
+
 Phase 2 chỉ `CLOSED` khi reviewer xác nhận đồng thời:
 
 1. published curriculum và assessment versions immutable/replayable;
@@ -567,4 +570,4 @@ Dừng implementation và quay lại review nếu:
 
 ### 18.3 Phase transition
 
-Sau approval, dùng chính plan này làm execution source. Chỉ khi toàn bộ DoD/Exit Gate pass và Phase 2 được ghi `CLOSED` mới được bỏ dependency lock của [Phase 3 plan](../phase-03/README.md). Phase 3 phải re-run source/schema/routes/config/tests/Git reconciliation sau closeout; plan Phase 3 hiện tại không phải authorization để code song song.
+Historical transition rule yêu cầu Phase 2 `CLOSED` trước Phase 3. Source hiện đã implement cả Phase 2/3 theo early execution decisions; vì vậy rule này không còn điều khiển thứ tự code. Phase 5 phải reconcile dependency debt và chỉ được close/re-scope Phase 2 bằng linked evidence/decision record.
