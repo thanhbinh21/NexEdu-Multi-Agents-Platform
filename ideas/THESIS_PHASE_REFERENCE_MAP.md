@@ -2,6 +2,8 @@
 
 > **REFERENCE, không phải execution plan (2026-08-19):** dependency roadmap canonical và phase gates hiện nằm tại [`docs/discovery/06-master-roadmap.md`](../docs/discovery/06-master-roadmap.md).
 
+> **Post-Phase-4 correction — 2026-08-25:** numbering Giai đoạn 1–8 bên dưới chỉ còn là artifact/reference map. Execution roadmap hiện hành là Phase 5 foundation closure → Phase 6 constrained AI/Agent treatments → Phase 7 controlled experiment/handoff; không ánh xạ số phase cũ sang task mới nếu chưa qua canonical roadmap.
+
 > Vai trò: roadmap tham chiếu cấp cao cho toàn bộ quá trình phân tích và thực hiện khóa luận.
 > Định hướng đề tài: [DETAI_reliable_assessment_and_incident_mas_thesis.md](./DETAI_reliable_assessment_and_incident_mas_thesis.md).
 > Nguyên tắc xuyên suốt: **NexEdu-first, Reliability-first, Agent-second**.  

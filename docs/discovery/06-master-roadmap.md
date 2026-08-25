@@ -1,6 +1,143 @@
 # Master Roadmap & Phase Plans
 
-## 1. Planning principles
+## 0. Canonical roadmap sau review Phase 4 — 2026-08-25
+
+> Phần này là roadmap hiện hành và thay thế phase direction cũ trong §1–§7 bên dưới. Các section cũ được giữ làm historical planning provenance; chúng không còn authorize hoặc bắt buộc Phase 5+.
+
+### 0.1 Nguyên tắc đã chốt lại
+
+- `Implemented` không đồng nghĩa `CLOSED`: migration, runtime, rollback và evaluation evidence vẫn là Exit Gate.
+- Reliability-first được giữ nguyên; deterministic truth và ground truth phải tồn tại trước AI/Agent.
+- Chỉ giữ scope tạo giá trị trực tiếp cho Product Core hoặc câu hỏi nghiên cứu khóa luận.
+- Product AI và reliability agent là hai workstream khác nhau. Product AI không còn nằm trên critical path của khóa luận.
+- Agent chỉ dùng read-only, bounded, redacted evidence tools và tạo diagnosis/proposal; không sở hữu payment, grading, completion, certificate hoặc recovery mutation.
+- MCP, full production observability, full refund/replay automation và broad UI polish là optional/post-thesis, không phải phase bắt buộc.
+- Roadmap approval không tự mở implementation, package install, migration hoặc deployment.
+- Mọi idea/capability/feature mới phải qua **technology discovery** trước khi vào implementation phase; không tự xây lại capability phổ biến khi đã có solution phù hợp để reuse, adapt hoặc compose.
+
+#### 0.1.1 Technology discovery gate
+
+Trước khi tự xây bất kỳ capability/feature nào, planning pass phải tìm kiếm rộng và đánh giá các library, framework, open-source tool, API và managed service hiện có có thể giải quyết bài toán. Thứ tự ưu tiên là:
+
+1. Library/tool/open-source có thể tích hợp trực tiếp.
+2. API/service có sẵn, ưu tiên solution mà NexEdu đã có quyền sử dụng, subscription/quota hoặc API key phù hợp, ưu tiên các dịch vụ của Google với quyền Google Pro hiện có.
+3. Chỉ tự implement phần riêng của NexEdu hoặc phần không có solution phù hợp.
+
+Không đưa solution phải trả thêm phí hoặc tạo chi phí vận hành đáng kể vào ưu tiên hay critical path nếu có alternative miễn phí, open-source hoặc API/quota hiện có đáp ứng yêu cầu. Chi phí không được lấn át correctness, security, privacy, license compatibility, maintainability hoặc khả năng đáp ứng Exit Gate; alternative rẻ hơn nhưng không phù hợp vẫn phải bị loại với lý do rõ ràng.
+
+Mỗi technology discovery phải ghi lại tối thiểu: bài toán/capability boundary; requirements và constraints; phạm vi và nguồn đã tìm; shortlist; mức phù hợp về chức năng, integration effort, security/privacy, license, maturity/maintenance, vendor lock-in, quota và total operating cost; quyết định cuối cùng là `REUSE`, `ADAPT`, `COMPOSE` hoặc `BUILD`; lý do loại các phương án đáng chú ý; và trigger để đánh giá lại. Verdict `BUILD` phải chứng minh không có solution phù hợp hoặc phần cần làm là NexEdu-specific, không được chỉ dựa trên preference kỹ thuật.
+
+Gate này áp dụng cho toàn bộ roadmap và mọi feature phát sinh trong tương lai, đặc biệt Transcript/STT, AI, code generation/editing, search và data extraction. Idea chưa có discovery record và verdict được review thì chỉ ở discovery/backlog, không được đưa task implementation vào critical path.
+
+### 0.2 Architecture direction hiện tại
+
+Product Core giữ **1 web + Kong + 6 domain services**: Auth, Course, Learning, Payment, Media và Notification.
+
+`ops/evidence-service` là **operations/research plane riêng** và hiện là backend deployable boundary thứ bảy. Nó chỉ giữ normalized evidence, projections, anomaly/audit và research-safe artifacts; không trở thành source of truth và không đọc trực tiếp database của owner service. Tài liệu cũ nói toàn platform chỉ có sáu deployable backend là current-state drift; con số sáu chỉ còn đúng cho Product Core domain services.
+
+Q&A tiếp tục thuộc Learning; không khôi phục general Community service hoặc `ai-service`. Product AI nếu được làm sau khóa luận phải nằm cạnh owner module hoặc proposal tooling, không mặc định tạo microservice mới.
+
+### 0.3 Dependency roadmap mới
+
+```text
+Phase 0  Discovery & baseline freeze                         [CLOSED]
+   ↓
+Phase 1  Containment & Product Core contract                 [CLOSED]
+   ↓
+Phase 2  Versioned learning-domain foundation                [IMPLEMENTED — EXIT GATE OPEN]
+   ↓
+Phase 3  End-to-end golden journeys                          [IMPLEMENTED — EXIT GATE OPEN]
+   ↓
+Phase 4  Evidence, anomaly & safe-off operations plane       [PARTIAL — SAFE-OFF; EXIT GATE OPEN]
+   ↓
+Phase 5  Research readiness & foundation closure             [PROPOSED — AWAITING REVIEW]
+   ↓
+Phase 6  Constrained AI/Agent treatments                     [NOT STARTED]
+   ↓
+Phase 7  Controlled thesis experiment & handoff              [NOT STARTED]
+```
+
+Không còn Phase 8–10 bắt buộc. MCP và product AI workflows chỉ được xét như post-thesis backlog sau Phase 7 nếu có value case riêng.
+
+### 0.4 Trạng thái và mục tiêu Phase 1–4 theo live evidence
+
+| Phase | Trạng thái canonical | Mục tiêu/kết quả thực tế | Residual được chuyển tiếp |
+|---|---|---|---|
+| Phase 1 | `CLOSED — verified 2026-08-19` | Đóng containment cho authorization, entitlement, media, payout; truthful product surface; Kong/delivery baseline và Product Core contract. | Payout production enablement và environment-wide reproducibility không reopen containment scope. |
+| Phase 2 | `IMPLEMENTED — MIGRATION/BACKFILL/RUNTIME EXIT GATE OPEN` | Versioned Course/Assessment, enrollment pinning, learner evidence, deterministic grading/completion, certificate lifecycle và transcript/media provenance đã hiện diện trong source. | Clean migration chain, legacy backfill/checksum, migrated-stack smoke và application rollback. |
+| Phase 3 | `IMPLEMENTED — DEPENDENCY/RUNTIME EXIT GATES OPEN` | Core workflows cho Visitor, Student, Instructor và Admin/support đã hiện diện trên versioned foundation. | Phase 2 handoff, browser qua Kong, actor/redaction, accessibility/responsive và timing/SLO evidence. |
+| Phase 4 | `PARTIALLY IMPLEMENTED — SAFE-OFF; EXIT GATE OPEN` | Read-only evidence/anomaly substrate, correlation/causation, projections, operator timeline, preview audit, metrics foundation và research manifests/scorer đã có. | Owner outbox→Kafka→evidence E2E, fault harness, migrated stack, observation/rollback proof. Full production reconciliation bị re-scope. |
+
+Phase 4 dừng implementation tại review checkpoint này. Write-side repair/replay vẫn safe-off và không được mở bởi roadmap update.
+
+### 0.5 Phase 5 — Research readiness & foundation closure
+
+**Loại phase:** hoàn thiện nền tảng và research readiness. **Status:** `PROPOSED — AWAITING REVIEW; NOT AUTHORIZED FOR IMPLEMENTATION`.
+
+Detailed plan đã được đối chiếu với live source tại [`../phases/phase-05/README.md`](../phases/phase-05/README.md).
+
+**Goal:** biến phần đã implement ở Phase 2–4 thành substrate reproducible, có ground truth và đủ công bằng để bắt đầu AI/Agent research.
+
+**Scope bắt buộc:**
+
+- khôi phục clean-install/build/test reproducibility và ghi supported toolchain;
+- chứng minh empty/legacy migration, backfill checksum và application rollback trên disposable stack;
+- chạy hai hero journey owner→outbox/Kafka→evidence qua Kong/runtime phù hợp;
+- hoàn thiện bounded fault harness cho missing, duplicate, delayed, reorder và evidence-degraded cases;
+- freeze read-only evidence tool schema, invariant oracle, output schema, scorer, case split và D0 deterministic baseline;
+- tách private injection truth, treatment-visible observations và scorer-only ground truth; anomaly code không được dùng thay root cause;
+- chạy browser/accessibility/security proof tối thiểu cho hero journeys và operator read-only flow;
+- chỉ đóng learner Transcript CourseVersion↔LessonVersion entitlement residual; loại Lesson AI Context/content/RAG khỏi thesis critical path;
+- close hoặc re-scope chính thức Phase 2–4 bằng linked evidence/decision record.
+
+**Non-goals:** product AI, LLM/agent runner, MCP, production deployment, full observability suite, refund/replay automation và broad UI redesign.
+
+**Exit Gate:** clean checkout chạy được documented gates; migration/backfill/rollback reproducible; hai hero journey trace end-to-end; fault manifest tái tạo cùng ground truth/checksum; D0 machine-scoreable; Phase 2–4 không còn status mơ hồ.
+
+### 0.6 Phase 6 — Constrained AI/Agent treatments
+
+**Loại phase:** bắt đầu AI/Agent. **Status:** `NOT STARTED — DEPENDS ON PHASE 5 CLOSED`.
+
+**Goal:** xây các treatment nghiên cứu bị ràng buộc trên cùng evidence/tools đã freeze, không thêm AI vào Product Core truth path.
+
+**Scope:** preregister protocol và stop criteria; xây A1 single constrained investigator trước; chỉ thêm A2 Investigator + Challenger nếu pilot cho thấy ambiguity và incremental hypothesis rõ; enforce read-only tools, evidence citations, uncertainty, budget/timeout và structured proposal; pilot trên development cases, không chạm held-out evaluation set.
+
+**Non-goals:** Course Composer, AI quiz/tutor, autonomous remediation, raw DB/Kafka tools, agent write, model fine-tuning và MCP transport.
+
+**Exit Gate:** D0/A1 và A2 nếu được giữ dùng cùng tool/evidence/budget/output contract; scorer và safety checks pass; treatment/config/prompt/model metadata freeze; decision record cho phép bỏ A2 nếu không có expected value.
+
+### 0.7 Phase 7 — Controlled thesis experiment & handoff
+
+**Loại phase:** thí nghiệm và hoàn thiện khóa luận. **Status:** `NOT STARTED — DEPENDS ON PHASE 6 TREATMENT FREEZE`.
+
+**Goal:** đánh giá công bằng D0 vs A1 vs A2 được giữ lại, tổng hợp kết quả có giới hạn và bàn giao reproducible artifacts.
+
+**Scope:** repeated held-out runs; root-cause/evidence/safety/calibration/cost/latency metrics; confidence interval/effect size; failure taxonomy và human sample khi cần; validity-threat analysis; reproducibility bundle; thesis claim, demo và product/research handoff.
+
+**Exit Gate:** mọi claim trace tới frozen artifacts và scorer; negative result được báo; không tuyên bố multi-agent tốt hơn nếu incremental gain không có ý nghĩa; code/data/config/prompt/tool versions đủ để rerun experiment.
+
+### 0.8 Scope defer/remove sau review
+
+| Hạng mục cũ | Quyết định mới | Lý do |
+|---|---|---|
+| AI Course Composer, quiz draft, transcript AI polish | `DEFER — post-thesis product roadmap` | Có product value nhưng không trả lời trực tiếp research question hiện tại |
+| Full refund/payout/replay automation | `DEFER/REMOVE FROM THESIS CRITICAL PATH` | Safety và production scope lớn hơn giá trị experimental |
+| Full dashboard/alert/on-call/SLO production rollout | `DEFER`; chỉ giữ observation evidence tối thiểu | Production polish, không cần để so sánh D0/A1/A2 |
+| MCP adapter | `OPTIONAL AFTER PHASE 7` | Không phải independent variable; native typed tools đủ cho controlled runner |
+| Autonomous agent recovery | `REJECT` | Vi phạm deterministic ownership/safety boundary |
+| General Community, recommendation, gamification, broad LMS breadth | `DEFER` | Không tăng thesis validity tương ứng |
+
+### 0.9 Stop conditions và next action
+
+Stop và review lại nếu Phase 5 bị biến thành feature phase; migration không thể tạo/reconcile historical evidence; các baseline dùng tool/evidence/budget khác nhau; agent cần raw DB/Kafka hoặc write permission; AI được dùng làm correctness fallback; A2 được giữ chỉ vì nhãn “multi-agent”; hoặc một capability mới đi vào implementation/critical path khi chưa có technology discovery và verdict `REUSE`/`ADAPT`/`COMPOSE`/`BUILD` được review.
+
+Sau review này, action tiếp theo chỉ là **review/approve detailed Phase 5 plan**. Không có authorization để sửa code, cài package, chạy migration, deploy hoặc bắt đầu agent.
+
+---
+
+> **Historical roadmap notice:** §1–§7 dưới đây là roadmap trước review Phase 4. Khi có mâu thuẫn, §0 ở trên là canonical. Reusable phase extraction protocol tại §8 vẫn còn hiệu lực.
+
+## 1. Historical planning principles (superseded by §0.1)
 
 - Roadmap đi theo dependency và risk, không theo số page/feature.
 - P0 security/financial/core-evidence là release blockers.
@@ -10,7 +147,7 @@
 - Product Core phải chứng minh một learning loop usable/accessibile trước khi thêm breadth hoặc AI marketing.
 - Migration chỉ là proposal cho tới khi được phê duyệt riêng.
 
-## 2. Target architecture direction
+## 2. Historical target architecture (superseded by §0.2)
 
 Giữ topology **1 web + Kong + 6 services** trong horizon hiện tại:
 
@@ -25,7 +162,7 @@ Giữ topology **1 web + Kong + 6 services** trong horizon hiện tại:
 
 Q&A recommendation là module trong Learning vì nó là enrolled learning interaction; không khôi phục general Community service. Quyết định này cần ADR trước implementation. `/ai` compatibility route chỉ giữ có thời hạn; không tái tạo `ai-service`.
 
-## 3. Dependency roadmap
+## 3. Historical dependency roadmap (superseded by §0.3)
 
 ```text
 Phase 0  Discovery & baseline freeze                         [DONE]
@@ -38,14 +175,14 @@ Phase 3  Credible Edu MVP: author → enroll → learn/practice → certify/supp
    ↓
 Phase 4  Business reconciliation & evidence platform
    ↓
-Phase 5  AI-native assistive product workflows
+Phase 5  [HISTORICAL] AI-native assistive product workflows
    ↓
-Phase 6  Controlled single-/multi-agent thesis experiment
+Phase 6  [HISTORICAL] Controlled single-/multi-agent thesis experiment
    ↓
-Phase 7  MCP/interoperability decision (optional)
+Phase 7  [HISTORICAL] MCP/interoperability decision (optional)
 ```
 
-## 4. Phase catalogue
+## 4. Historical phase catalogue (superseded by §0.4–§0.7)
 
 ### Phase 0 — Discovery & planning baseline
 
@@ -164,7 +301,7 @@ Exit criteria:
 - Replay/repair commands are idempotent, authorized and audited.
 - Experiment case manifests and ground truth freeze successfully.
 
-### Phase 5 — AI-native assistive workflows
+### Historical Phase 5 proposal — AI-native assistive workflows
 
 **Goal:** add AI where it reduces work without owning truth.
 
@@ -185,7 +322,7 @@ Exit criteria:
 - Cost, latency, safety and quality telemetry captured.
 - Product AI and reliability-agent datasets/permissions/metrics remain separated.
 
-### Phase 6 — Thesis experiment
+### Historical Phase 6 proposal — Thesis experiment
 
 **Goal:** evaluate D0 vs A1 vs A2 on frozen evidence tools/cases.
 
@@ -193,13 +330,13 @@ Scope: protocol preregistration, repeated runs, held-out cases, deterministic sc
 
 Exit criteria: results reproducible from code SHA/config manifest; claims report accuracy/evidence/safety/cost/latency, including negative results.
 
-### Phase 7 — MCP/interoperability decision
+### Historical Phase 7 proposal — MCP/interoperability decision
 
 **Goal:** decide, not assume, whether MCP improves tool interoperability/research reproducibility.
 
 Exit criteria: ADR with native-tool baseline, threat model, operational cost and a concrete interoperability benefit. No write tools in initial scope.
 
-## 5. Phase 1 plan — large to small
+## 5. Historical Phase 1 plan — large to small
 
 Đây là **next-phase plan**, không phải implementation checklist và không authorize code/migration.
 
@@ -260,7 +397,7 @@ Detailed implementation plan để review nằm tại [`../phases/phase-01/READM
 
 **Verification gate:** each case has owner, evidence contract, safe action matrix and audit requirement; remaining product unknowns have a measurement/interview plan.
 
-## 6. Stop conditions and change control
+## 6. Historical stop conditions and change control
 
 Stop a phase and return to architecture review if:
 
@@ -274,7 +411,7 @@ Stop a phase and return to architecture review if:
 
 After this pass, the next authorized action is **review/approve Phase 1 scope and ADR decisions**, not implementation.
 
-## 7. Roadmap delta verdict
+## 7. Historical roadmap delta verdict
 
 - **Reliability-first:** giữ nguyên.
 - **Phase 1:** có thay đổi—thêm Product Core contract, AI/product-claim containment, safe auth return intent, pilot supportability và validation baseline. Không kéo full assessment/media/AI implementation vào Phase 1.
@@ -295,18 +432,20 @@ Khi cần lấy một `Phase N` từ master roadmap để phân tích/triển kh
 2. Đọc toàn bộ canonical discovery docs, finding registry, ADR còn hiệu lực và findings liên quan tới Phase đó.
 3. Đối chiếu lại live source, schema, routes, config, tests và Git state; không dùng tài liệu khác làm bằng chứng rằng capability đã shipped.
 4. Phân loại từng assumption/current-state claim là `SHIPPED`, `PARTIAL`, `NOT FOUND`, `REMOVED`, `CONTRADICTED` hoặc `UNKNOWN`.
-5. Nếu roadmap/canonical docs đã drift, sửa chúng trước hoặc cùng detailed plan; ghi rõ assumption nào được hiệu chỉnh và evidence source nào dẫn tới thay đổi.
-6. Tạo/update `docs/phases/phase-NN/README.md`, trong đó `NN` là số Phase có zero-padding, ví dụ `phase-02`.
-7. Detailed plan tối thiểu phải có: mục tiêu; evidence/assumptions; current/target state; scope/out-of-scope; finding ownership/disposition; decision gates; dependency graph; ordered thin slices; files likely touched; data/migration/rollback considerations; API/event/security impact; testing/verification; acceptance criteria; Definition of Done; Exit Gate; review record và stop conditions.
-8. Mỗi implementation task phải nhỏ, có dependency, acceptance, verification và rollback; task lớn phải tách thành independently verifiable slices và có checkpoint.
-9. Planning pass không được sửa application code, chạy migration, cài package, deploy hoặc mở scope sang Phase khác.
-10. Dừng ở trạng thái `PROPOSED — awaiting review`. Chỉ update `tasks/plan.md`/`tasks/todo.md` như pointer/gate nếu cần; không tạo competing roadmap.
+5. Với mỗi capability/feature mới, thực hiện technology discovery theo §0.1.1 trước khi thiết kế implementation: tìm rộng library/framework/open-source tool/API/managed service; đánh giá shortlist; ghi rõ verdict `REUSE`, `ADAPT`, `COMPOSE` hoặc `BUILD`, cost/quota/license/security/privacy/integration trade-off và lý do. Không tạo implementation task khi verdict chưa được review.
+6. Nếu roadmap/canonical docs đã drift, sửa chúng trước hoặc cùng detailed plan; ghi rõ assumption nào được hiệu chỉnh và evidence source nào dẫn tới thay đổi.
+7. Tạo/update `docs/phases/phase-NN/README.md`, trong đó `NN` là số Phase có zero-padding, ví dụ `phase-02`.
+8. Detailed plan tối thiểu phải có: mục tiêu; evidence/assumptions; current/target state; scope/out-of-scope; finding ownership/disposition; technology discovery record và verdict cho capability mới; decision gates; dependency graph; ordered thin slices; files likely touched; data/migration/rollback considerations; API/event/security impact; testing/verification; acceptance criteria; Definition of Done; Exit Gate; review record và stop conditions.
+9. Mỗi implementation task phải nhỏ, có dependency, acceptance, verification và rollback; task lớn phải tách thành independently verifiable slices và có checkpoint.
+10. Planning pass không được sửa application code, chạy migration, cài package, deploy hoặc mở scope sang Phase khác.
+11. Dừng ở trạng thái `PROPOSED — awaiting review`. Chỉ update `tasks/plan.md`/`tasks/todo.md` như pointer/gate nếu cần; không tạo competing roadmap.
 
 ### 8.2 Review gate
 
 Trước implementation, reviewer phải:
 
 - approve/amend scope, non-goals, owners và finding disposition;
+- xác nhận technology discovery đủ rộng, so sánh đúng các alternative khả dụng và approve verdict `REUSE`, `ADAPT`, `COMPOSE` hoặc `BUILD`; `BUILD` phải có justification rõ;
 - chốt mọi decision có thể đổi public contract, trust boundary, data model hoặc rollout;
 - approve riêng migration target/command nếu Phase cần chạy migration;
 - xác nhận tests/observability/rollback đủ để chứng minh Exit Gate;
@@ -319,12 +458,13 @@ Nếu review làm thay đổi assumption hoặc scope, cập nhật phase plan/c
 1. Dùng chính detailed plan đã approve làm execution source; thực hiện task theo dependency/checkpoint, RED → GREEN → REFACTOR.
 2. Sau mỗi slice, chạy narrow tests/build/lint phù hợp và cập nhật evidence; không chuyển slice khi gate còn đỏ.
 3. Không tự động mở feature, migration, service, topic, database, framework hoặc cleanup ngoài scope.
-4. Khi behavior thay đổi, cập nhật finding/canonical docs trong cùng slice; mọi finding phải có owner, final state, test evidence, rollback và residual risk.
-5. Trước khi đóng Phase, chạy fresh full verification, review correctness/readability/architecture/security/performance và kiểm tra không có scope leakage.
-6. Chỉ đổi phase status thành `CLOSED` khi toàn bộ DoD/Exit Gate pass. Sau đó mới lập detailed plan cho Phase kế tiếp bằng lại protocol này.
+4. Không tự implement capability phổ biến trái với technology discovery verdict; nếu evidence, pricing/quota, license hoặc constraints thay đổi, dừng slice và đưa decision quay lại review trước khi đổi từ reuse/adapt/compose sang build hoặc ngược lại.
+5. Khi behavior thay đổi, cập nhật finding/canonical docs trong cùng slice; mọi finding phải có owner, final state, test evidence, rollback và residual risk.
+6. Trước khi đóng Phase, chạy fresh full verification, review correctness/readability/architecture/security/performance và kiểm tra không có scope leakage.
+7. Chỉ đổi phase status thành `CLOSED` khi toàn bộ DoD/Exit Gate pass. Sau đó mới lập detailed plan cho Phase kế tiếp bằng lại protocol này.
 
 ### 8.4 Copy-ready request contract
 
 ```text
-Lấy Phase [N] từ docs/discovery/06-master-roadmap.md. Dùng Reusable phase extraction protocol trong chính tài liệu này và Phase 1 làm reference. Đọc canonical docs/findings liên quan, đối chiếu live source/schema/routes/config/tests/Git state, sửa assumption drift trước, rồi tạo/update docs/phases/phase-NN/README.md. Planning-only cho tới review; sau approval implement đúng plan đến khi DoD/Exit Gate pass, cập nhật findings/docs, đóng Phase rồi mới chuyển Phase tiếp theo. Không scope creep và không chạy migration nếu chưa được approve riêng.
+Lấy Phase [N] từ docs/discovery/06-master-roadmap.md. Dùng Reusable phase extraction protocol trong chính tài liệu này và Phase 1 làm reference. Đọc canonical docs/findings liên quan, đối chiếu live source/schema/routes/config/tests/Git state và sửa assumption drift. Với mọi capability/feature mới, thực hiện technology discovery theo §0.1.1, đánh giá library/framework/open-source tool/API/managed service và chốt verdict REUSE/ADAPT/COMPOSE/BUILD trước khi tạo implementation task. Sau đó tạo/update docs/phases/phase-NN/README.md. Planning-only cho tới review; sau approval implement đúng plan đến khi DoD/Exit Gate pass, cập nhật findings/docs, đóng Phase rồi mới chuyển Phase tiếp theo. Không scope creep và không chạy migration nếu chưa được approve riêng.
 ```
