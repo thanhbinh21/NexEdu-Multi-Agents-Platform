@@ -1,6 +1,6 @@
 # NexEdu LMS Platform
 
-NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và sáu backend service:
+NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và bảy backend service:
 
 | Thành phần | Vai trò | Port local |
 |---|---|---:|
@@ -11,6 +11,7 @@ NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web clie
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |
 | `learning-service` | Enrollment, progress, certificates read-only | 3006 |
+| `ops-evidence-service` | Evidence, projection và anomaly queue Phase 4 (safe-off workers) | 3008 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
@@ -36,7 +37,7 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
    KONG_JWT_SECRET=replace-with-local-development-secret-32-chars node scripts/render-kong-config.mjs local
    ```
 
-4. Chạy sáu service và web:
+4. Chạy sáu owner service và web:
 
    ```bash
    pnpm dev:services
@@ -44,6 +45,12 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
    ```
 
 `pnpm docker:up` chỉ khởi động supporting infrastructure đã khai báo trong Compose; nó không tự thay thế các database secret, migration hay evidence rollout.
+
+5. Sau khi tạo `services/ops-evidence-service/.env` từ `.env.example` riêng, có thể chạy evidence service ở chế độ safe-off:
+
+   ```bash
+   pnpm --filter @lms/ops-evidence-service dev
+   ```
 
 ## Kiểm chứng Phase 1
 
