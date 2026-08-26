@@ -13,7 +13,7 @@
 - [x] Lập/review detailed Phase 5 plan từ live source và re-scope theo thesis critical path.
 - [x] Harden runtime contracts, bounded read-only tools, D0, scorer, confidence và split leakage guard.
 - [x] Thêm additive Learning predecessor migration artifact; chưa chạy migration.
-- [x] Chạy Node 20 generate/build/test/lint và disposable Kong smoke.
+- [x] Chạy generate/build/test/lint và smoke qua Kong/services hiện tại.
 - [ ] Có explicit authorization và chạy relevant empty-DB migrations trên disposable PostgreSQL.
 - [ ] Chạy/capture HJ1 và HJ2 trên disposable runtime, gồm retry/reorder/restart/cleanup.
 - [ ] Freeze runtime-derived split/oracle và final clean source/checksum manifest.

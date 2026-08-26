@@ -42,7 +42,7 @@ fair, sealed, reproducible evaluation and thesis evidence
 
 ### 2.1 Current Phase 5 implementation inspected
 
-- Plan and gates: [`../phase-05/README.md`](../phase-05/README.md), [`../../../tasks/phase-05-execution.md`](../../../tasks/phase-05-execution.md), [`../../discovery/06-master-roadmap.md`](../../discovery/06-master-roadmap.md).
+- Plan and gates: [`../phase-05/README.md`](../phase-05/README.md), [`../phase-05/IMPLEMENTATION-STATUS.md`](../phase-05/IMPLEMENTATION-STATUS.md), [`../../discovery/06-master-roadmap.md`](../../discovery/06-master-roadmap.md).
 - Research contracts and checksums: [`../../../services/ops-evidence-service/src/research/research-contract-v2.ts`](../../../services/ops-evidence-service/src/research/research-contract-v2.ts).
 - D0 and scorer: [`../../../services/ops-evidence-service/src/research/d0-baseline.ts`](../../../services/ops-evidence-service/src/research/d0-baseline.ts), [`../../../services/ops-evidence-service/src/research/research-scorer-v2.ts`](../../../services/ops-evidence-service/src/research/research-scorer-v2.ts).
 - Case pool and split: [`../../../services/ops-evidence-service/src/research/phase5-case-pool.ts`](../../../services/ops-evidence-service/src/research/phase5-case-pool.ts), [`../../../services/ops-evidence-service/src/research/research-split-v2.ts`](../../../services/ops-evidence-service/src/research/research-split-v2.ts).
@@ -79,7 +79,7 @@ fair, sealed, reproducible evaluation and thesis evidence
 | Slice | Status | Implemented evidence | Missing evidence or defect | Disposition |
 |---|---|---|---|---|
 | P5-00 decisions/source freeze | `PARTIAL` | Scope/non-goals và implementation gate record đã cập nhật. | Dirty source chưa có final clean SHA. | Freeze sau runtime artifacts và user commit/review. |
-| P5-01 reproducibility | `PARTIAL` | Node 20 generate/test/build/lint và disposable Kong smoke đã pass. | Chưa có fresh checkout/install trên final revision. | Rerun clean sau source freeze. |
+| P5-01 reproducibility | `PARTIAL` | Workspace checks và canonical Kong/service smoke đã pass. | Shell Node hiện tại khác `.nvmrc`; chưa có fresh checkout trên final revision. | Rerun clean sau source freeze. |
 | P5-02 migration/generated parity | `BLOCKED` | Additive Learning predecessor artifact và static tests đã có; Prisma generate 7 services pass. | Chưa chạy empty-DB migrations/schema parity. | Cần explicit disposable migration authorization. |
 | P5-03 legacy backfill/rollback | `BLOCKED` | Existing backfill scripts exist from earlier phases. | No disposable legacy seed, dry/apply/rerun checksum or application rollback run. Depends on P5-02. | Either prove it, or formally remove legacy cases from thesis scope and defer production legacy rehearsal. |
 | P5-04 narrow residuals | `PARTIAL` | Transcript CourseVersion↔LessonVersion fix and unit tests exist. | No browser proof; internal reconcile/trusted-actor residual is not evidenced here; transcript is not used by reliability research. | Keep the correctness fix, but remove transcript/browser work from the thesis critical path. |
@@ -88,7 +88,7 @@ fair, sealed, reproducible evaluation and thesis evidence
 | P5-07 HJ2 runtime proof | `BLOCKED` | Deterministic completion/certificate/outbox source exists. | No protected trigger→decision/certificate→Kafka→ops/public-verify runtime trace. | True dependency on P5-02 and runtime capture. |
 | P5-08 fault/degraded pool | `PARTIAL` | 22 synthetic entries and one Course delay hook with safe-off unit guard exist. | Injection plans for most stages are data only; observations are authored, not captured; no cleanup or owner-state assertions. | Retain as contract fixtures; do not call it benchmark truth. |
 | P5-09 D0/scorer/split | `CLOSED AT SOURCE; RUNTIME FREEZE PENDING` | D0 dùng cùng tools/budget/trace; scorer trace-based + Brier; semantic split guard từ chối contract fixtures. | Chưa có runtime-derived split/final manifest. | Freeze chỉ sau P5-06/P5-07. |
-| P5-10 browser/security/repro bundle | `PARTIAL` | Disposable smoke và read-tool negative matrix pass. | Chưa có service runtime capture; broad browser/a11y đã defer khỏi critical path. | Giữ API/runtime security gate. |
+| P5-10 browser/security/repro bundle | `PARTIAL` | Canonical Gateway/service smoke và read-tool negative matrix pass. | Chưa có hero-journey runtime capture; broad browser/a11y đã defer khỏi critical path. | Giữ API/runtime security gate. |
 | P5-11 predecessor closeout | `CLOSED BY RE-SCOPE` | Residual bắt buộc/deferred đã phân loại trong Phase 5 status. | Không claim broad Phase 2–4 product closure. | Chỉ reopen residual có research dependency. |
 
 Sau hardening, P5-05 và source portion của P5-09 đã `CLOSED`; P5-11 được `CLOSED BY RE-SCOPE`. Phase 5 tổng thể vẫn chưa `CLOSED` vì migration/runtime truth và final research freeze chưa có.
@@ -149,7 +149,7 @@ The current repository and machine already provide the required execution capabi
 
 “Disposable” is an isolation/lifecycle property, not a requirement to create a second application environment. The absence of a currently running PostgreSQL listener is an execution prerequisite, not justification for adding new infrastructure to the repository.
 
-The uncommitted deletion of `docker-compose.production.yml` is unrelated to Phase 5 and breaks existing `docker:prod:*`/deployment references. The deletion of `vitest.smoke.config.ts` directly breaks G1/G9 and the disposable smoke script. Recommended cleanup is to restore those tracked files or separately approve a complete replacement that updates every caller; do not leave dangling scripts. This planning task does not perform that cleanup.
+The unrelated deletion of `docker-compose.production.yml` was reverted because existing `docker:prod:*` and deployment commands still reference it. Smoke validation now uses the canonical `pnpm test:smoke` command against the configured Gateway and current services; no phase-specific disposable Kong runner is retained.
 
 ### 3.5 Proposed Phase 5 cleanup/re-scope
 

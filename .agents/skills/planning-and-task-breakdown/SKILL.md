@@ -25,7 +25,7 @@ Decompose work into small, verifiable tasks with explicit acceptance criteria. E
 - Map dependencies between components
 - **Do NOT write code during planning**
 
-Output: `tasks/plan.md` and `tasks/todo.md`
+Default output: an in-session plan. Persist `tasks/plan.md` and `tasks/todo.md` only when the user asks for a durable handoff or the work genuinely spans sessions. Do not create phase-specific planning files for a one-off implementation or review.
 
 ### Step 2: Identify the Dependency Graph
 
@@ -105,9 +105,9 @@ Add explicit checkpoints every 2-3 tasks:
 - It touches two independent subsystems
 - The task title contains "and"
 
-## Output Files
+## Optional Persistent Output
 
 - **Plan document:** `tasks/plan.md`
 - **Task list:** `tasks/todo.md`
 
-Create `tasks/` directory if it does not exist.
+Reuse the existing canonical files. Do not create a new task directory or phase-specific plan when an in-session plan is sufficient.

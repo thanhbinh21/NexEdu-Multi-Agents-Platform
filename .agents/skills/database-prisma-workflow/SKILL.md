@@ -30,7 +30,8 @@ Use this skill when a task touches Prisma schema, migrations, seed data, generat
 - Respect database-per-service ownership.
 - Do not perform cross-service joins.
 - Do not make one service access another service database.
-- Do not run migrations unless explicitly allowed.
+- Migration status, generate, and the repository's normal migration flow may run without extra confirmation only when the exact target is verified as local development or disposable. Ask before shared, production, destructive, or migration-history operations.
+- Never delete or rewrite `_prisma_migrations` records to repair an environment-specific mismatch. Diagnose the schema/history and use a reviewed reconciliation path.
 - Do not alter existing data destructively without a rollback or data migration plan.
 - Prefer additive migrations for production safety.
 - Use unique constraints for idempotency where appropriate.
@@ -54,10 +55,10 @@ Use this skill when a task touches Prisma schema, migrations, seed data, generat
    - Update schema if allowed.
    - Update queries and types.
    - Update generated-client imports only if required by the current repository setup.
-   - Do not run migrations unless explicitly allowed.
-7. Recommend migration commands instead of running them when migrations are not explicitly allowed.
-8. Validate with Prisma format/generate, service build, and targeted tests when allowed.
-9. Report changed files, migration recommendation, rollback consideration, and remaining risk.
+7. Run the normal repository migration command only after verifying a development/disposable target; otherwise report the exact command and blocker.
+8. Do not treat source-text tests over migration SQL as execution proof. Validate the actual chain on an empty/disposable database when that claim matters.
+9. Validate with Prisma format/generate, service build, and targeted tests when allowed.
+10. Report changed files, migration recommendation, rollback consideration, and remaining risk.
 
 ## 6. Output Format
 
@@ -89,7 +90,7 @@ Validation:
 - Indexes considered for frequent queries.
 - Transactions considered for multi-write behavior.
 - API and Kafka compatibility impact reported.
-- Migration was not run unless explicitly allowed.
+- Migration target was verified as development/disposable, or no migration was run.
 - Prisma generate/build/test status reported.
 
 ## 8. Example Invocation

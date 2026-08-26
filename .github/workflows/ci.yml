@@ -1,4 +1,4 @@
-name: Phase 01 verification
+name: Repository verification
 
 on:
   pull_request:
@@ -26,9 +26,13 @@ jobs:
       - run: pnpm test:architecture
       - run: node scripts/render-kong-config.mjs local --check
       - run: node scripts/render-kong-config.mjs production --check
-      - run: pnpm test:smoke:disposable
+      - run: pnpm docker:up
+      - run: pnpm test:smoke
+      - if: always()
+        run: pnpm docker:down
       - run: pnpm --filter @lms/auth-service test && pnpm --filter @lms/auth-service build
       - run: pnpm --filter @lms/media-service prisma:generate && pnpm --filter @lms/media-service test && pnpm --filter @lms/media-service build
       - run: pnpm --filter @lms/payment-service prisma:generate && pnpm --filter @lms/payment-service test && pnpm --filter @lms/payment-service build
       - run: pnpm --filter @lms/learning-service test
       - run: pnpm --filter web-client build
+

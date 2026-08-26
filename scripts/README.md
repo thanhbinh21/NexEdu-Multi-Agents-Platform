@@ -7,7 +7,7 @@ Review the target environment and use placeholder/example configuration only in 
 | Script | Called by | Side effects / prerequisites |
 |---|---|---|
 | `prepare-dev.mjs` | `pnpm prepare:dev`, root dev commands | Frees configured development ports and clears a stale Next lock. Terminates matching local processes. |
-| `kill-dev-ports.mjs` | `pnpm dev:kill-ports` | Terminates processes listening on fixed development ports. |
+| `kill-dev-ports.mjs` | `pnpm dev:kill-ports` | Terminates application processes on fixed development ports; leaves Docker-owned Kong ports 8000/8001 running. |
 | `kill-dev-ports.ps1` | Manual Windows fallback | Same class of local process termination; verify ports first. |
 | `render-kong-config.mjs` | `pnpm docker:up`, production wrapper | Renders ignored Kong config from environment. `--check` validates without writing. Never commit rendered output. |
 | `warmup-neon-db.js` | `pnpm warmup:db`, `pnpm setup:db` | Opens database connections; requires configured service database URLs. |

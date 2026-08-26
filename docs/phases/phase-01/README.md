@@ -638,7 +638,7 @@ Sau review, thực hiện P1-00 → P1-14 theo dependency/checkpoint trên. Khô
 | UX-003 | Web/Auth | CLOSED | `return-intent.test.ts`: 3 negative/allowlist tests; web build pass | Use fixed role destination if needed | Allowlist intentionally excludes arbitrary deep links |
 | API-001 | Kong | CLOSED | Architecture suite: 5 tests; disposable Kong smoke: 5 pass, validates 401/404 five-field envelopes; local/production render checks pass | Retain catch-all 404 and route-local denial envelopes | Upstream service failures remain owned by the corresponding service response contract |
 | OPS-001, DOC-001 | Delivery/docs | CLOSED | topology fitness check; root README/env/deploy inventory aligned to six maintained services | Revert only a proven live consumer configuration | Historical discovery documents remain baseline evidence, not active topology |
-| OPS-002, TEST-001 | CI/smoke | CLOSED | `.github/workflows/phase-01.yml`; `pnpm test:smoke:disposable` passes without manually started ports or real secrets | Disable CI workflow only with explicit release decision | Full six-service network readiness remains a release-environment concern |
+| OPS-002, TEST-001 | CI/smoke | CLOSED | `.github/workflows/ci.yml`; `pnpm test:smoke` uses the normal configured Gateway/services | Disable CI workflow only with explicit release decision | Full service checks require the normal development services to be running with `RUN_SERVICE_SMOKE=true` |
 
 Fresh command matrix on 2026-08-19: root `pnpm test` and `pnpm build`; Auth 10 tests/build, Learning 28 tests/build, Media 50 tests/build, Payment 24 tests/build, architecture 5 tests, return-intent 3 tests, Kong local/production render checks, and disposable Kong smoke 5 pass.
 

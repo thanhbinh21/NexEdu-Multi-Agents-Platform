@@ -92,4 +92,27 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
     expect(fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8')).not.toMatch(/(?:AI|COMMUNITY)_ENV_FILE/);
     expect(fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8')).toContain('bảy backend service');
   });
+
+  it('INV-06: Tests are kept outside production src trees', () => {
+    const violations: string[] = [];
+    for (const topLevel of ['apps', 'packages', 'services']) {
+      const base = path.join(rootDir, topLevel);
+      if (!fs.existsSync(base)) continue;
+
+      const visit = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (['node_modules', 'dist', '.next', 'generated'].includes(entry.name)) continue;
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) visit(fullPath);
+          else if (/[\\/]src[\\/].*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(fullPath)) {
+            violations.push(path.relative(rootDir, fullPath));
+          }
+        }
+      };
+
+      visit(base);
+    }
+
+    expect(violations).toEqual([]);
+  });
 });

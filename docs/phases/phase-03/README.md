@@ -501,7 +501,7 @@ pnpm test
 pnpm test:architecture
 pnpm build
 pnpm lint
-pnpm test:smoke:disposable
+pnpm test:smoke
 <approved browser test command>
 ```
 
