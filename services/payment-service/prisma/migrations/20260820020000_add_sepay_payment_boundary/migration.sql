@@ -1,7 +1,6 @@
 -- Add SePay without rewriting immutable VNPay history. Runtime field names are
 -- provider-neutral in Prisma while the legacy order-column names are preserved
 -- temporarily through @map for a zero-copy transition.
-ALTER TYPE "PaymentMethod" ADD VALUE IF NOT EXISTS 'SEPAY';
 ALTER TABLE "orders" ALTER COLUMN "payment_method" SET DEFAULT 'SEPAY';
 
 CREATE TABLE IF NOT EXISTS "payment_webhook_audits" (

@@ -1,0 +1,121 @@
+import { HttpException, type ExecutionContext } from '@nestjs/common';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AuthGuard } from '../../src/guards/auth.guard';
+import { InternalGuard } from '../../src/guards/internal.guard';
+
+function makeJwt(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${header}.${body}.sig`;
+}
+
+function createHttpContext(headers: Record<string, string | string[] | undefined>) {
+  const req: Record<string, unknown> = { headers };
+  const res = { locals: {} as Record<string, unknown> };
+  const context = {
+    switchToHttp: () => ({
+      getRequest: () => req,
+      getResponse: () => res,
+    }),
+  } as ExecutionContext;
+  return { context, req, res };
+}
+
+describe('AuthGuard', () => {
+  const guard = new AuthGuard();
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevFallback = process.env.ALLOW_DIRECT_JWT_FALLBACK;
+
+  afterEach(() => {
+    process.env.NODE_ENV = prevNodeEnv;
+    if (prevFallback === undefined) delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
+    else process.env.ALLOW_DIRECT_JWT_FALLBACK = prevFallback;
+  });
+
+  it('accepts gateway x-user-id and attaches user context', () => {
+    const { context, req, res } = createHttpContext({
+      'x-user-id': 'user-1',
+      'x-user-role': 'student',
+      'x-user-email': 's@example.com',
+      'x-trace-id': 'trace-1',
+    });
+
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('user-1');
+    expect(req.userRole).toBe('student');
+    expect(res.locals.userId).toBe('user-1');
+  });
+
+  it('rejects missing identity with ApiResponse 401 body', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
+    const { context } = createHttpContext({ 'x-trace-id': 'trace-401' });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(401);
+      expect(body.trace_id).toBe('trace-401');
+    }
+  });
+
+  it('allows JWT fallback in development when gateway headers missing', () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
+    const token = makeJwt({ userId: 'jwt-user', role: 'instructor', email: 'i@x.com' });
+    const { context, req } = createHttpContext({
+      authorization: `Bearer ${token}`,
+    });
+
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('jwt-user');
+    expect(req.userRole).toBe('instructor');
+  });
+});
+
+describe('InternalGuard', () => {
+  const guard = new InternalGuard();
+  const prevSecret = process.env.INTERNAL_SERVICE_SECRET;
+
+  afterEach(() => {
+    if (prevSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
+    else process.env.INTERNAL_SERVICE_SECRET = prevSecret;
+  });
+
+  it('accepts matching x-internal-secret', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'ai-service',
+      'x-user-id': 'svc-user',
+      'x-user-role': 'admin',
+    });
+
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.internalCaller).toBe('ai-service');
+    expect(req.userId).toBe('svc-user');
+  });
+
+  it('rejects missing or wrong internal secret with 403 ApiResponse', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'expected-secret';
+    const { context } = createHttpContext({
+      'x-internal-secret': 'wrong',
+      'x-trace-id': 'trace-403',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(403);
+      expect(body.trace_id).toBe('trace-403');
+    }
+  });
+});

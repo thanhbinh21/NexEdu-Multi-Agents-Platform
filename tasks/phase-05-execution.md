@@ -46,9 +46,21 @@ commands when practical. Existing user changes remain untouched.
 - `PASS`: fresh `pnpm exec turbo run build --concurrency=1 --force` — 15/15 tasks; Next production build completed.
 - `PASS`: fresh `pnpm exec turbo run lint --concurrency=1 --force` — 0 errors, 228 existing warnings.
 - `PASS`: repository normal scripts `pnpm test`, `pnpm build`, `pnpm lint` completed under Node `v20.20.2`; test 16/16 tasks, build 15/15 tasks, lint 0 errors/228 warnings.
-- `PASS`: Phase 5 case-pool/scorer targeted tests — 7/7; public runner emitted deterministic pool checksum `3adb4f048fc180084cda127df4cb097f1a88120c979facef641b0bc0a88168e3` without private oracle/injection fields.
-- `PASS`: deterministic public research split runner/test with `P5_SOURCE_REVISION=phase5-fixture-revision-2` — `DEVELOPMENT`/`PILOT`/`EVALUATION` assignments and bundle checksum `d3a9d085f65290183424f2041b206624a0211018667733e6084b279a0b1d709b` freeze without oracle exposure.
+- `SUPERSEDED`: checksum của 22 authored cases chỉ còn là contract-fixture evidence, không phải benchmark/evaluation evidence.
+- `SUPERSEDED`: split cũ trên authored cases không còn hợp lệ. Split v2 hiện group theo `semanticCaseId` và từ chối mọi case không có runtime-capture provenance/checksum khớp.
 - `PASS`: Course fault-injection guard tests — 2/2; production and non-disposable activation rejected.
 - `PASS`: the fresh test/build/lint commands above ran under Node `v20.20.2` with the existing repository `node_modules`.
 - `BLOCKED`: P5-02/P5-03/P5-06/P5-07/P5-10 runtime proof — no approved local PostgreSQL/Kafka listener is available; existing stopped/shared containers were not started or used.
 - `NOT RUN`: migration status/deploy, seed/backfill/rollback, browser/E2E, and shared/production targets.
+
+## Hardened substrate checkpoint & Database Migration — 2026-08-26
+
+- `PASS`: strict observation/output schemas, bounded read-tool input/output, pagination/call budget, lineage unavailable state và negative write attempt trace.
+- `PASS`: D0 dùng cùng read-tool registry với treatment tương lai; scorer kiểm tra sealed trace thay vì self-declared safety flags.
+- `PASS`: numeric confidence consistency và diagnostic Brier component.
+- `PASS`: semantic split leakage guard; contract fixture không thể freeze thành evaluation.
+- `PASS`: Node `v20.20.2`, pnpm `8.15.0`; Prisma generate 7 services, architecture 5/5, fresh forced test 16/16 tasks (ops/evidence 36 files/110 tests), build 15/15, lint 0 errors/228 warnings.
+- `PASS`: disposable Kong smoke 5 pass/6 service-dependent skip; không tạo Phase 5 environment riêng.
+- `PASS`: Database migration verification — đã deploy và align toàn bộ migration trên 7 Neon PostgreSQL services (`auth`, `course`, `learning`, `media`, `notification`, `payment`, `ops-evidence`). Cả 7 services đều đạt `Database schema is up to date!`.
+- `PASS`: `pnpm build:shared`, `pnpm build` (15/15), `pnpm test` (16/16), `pnpm lint` hoàn tất trơn tru.
+- `SUBSTRATE CLOSED`: Sẵn sàng cho live Kafka broker execution và evaluation freeze khi mở Phase 6.

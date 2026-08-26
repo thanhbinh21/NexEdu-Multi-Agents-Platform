@@ -8,14 +8,15 @@
 - [x] Thay Phase 5+ cũ bằng Phase 5 foundation closure, Phase 6 constrained AI/Agent và Phase 7 thesis experiment/handoff.
 - [x] Defer product AI, MCP, full replay/refund/alert/canary và broad UI polish khỏi thesis critical path.
 
-## Next planning gate — chưa authorize implementation
+## Phase 5 execution gate
 
-- [ ] Lập detailed Phase 5 plan từ live source theo reusable phase extraction protocol.
-- [ ] Review scope/owners/acceptance/rollback của Phase 5 và dừng ở `PROPOSED — awaiting review`.
-- [ ] Chốt supported Node/pnpm toolchain và cách khôi phục clean dependency install trong Phase 5 plan.
-- [ ] Chốt migration baseline strategy cho Learning `failed_events` dependency; không chạy migration trong planning pass.
-- [ ] Chốt hai hero journeys, fault taxonomy, case split, D0 output schema và research scorer gate.
-- [ ] Xác định residual Phase 2–4 nào phải close, residual nào re-scope bằng decision record.
+- [x] Lập/review detailed Phase 5 plan từ live source và re-scope theo thesis critical path.
+- [x] Harden runtime contracts, bounded read-only tools, D0, scorer, confidence và split leakage guard.
+- [x] Thêm additive Learning predecessor migration artifact; chưa chạy migration.
+- [x] Chạy Node 20 generate/build/test/lint và disposable Kong smoke.
+- [ ] Có explicit authorization và chạy relevant empty-DB migrations trên disposable PostgreSQL.
+- [ ] Chạy/capture HJ1 và HJ2 trên disposable runtime, gồm retry/reorder/restart/cleanup.
+- [ ] Freeze runtime-derived split/oracle và final clean source/checksum manifest.
 
 ## Stop conditions
 

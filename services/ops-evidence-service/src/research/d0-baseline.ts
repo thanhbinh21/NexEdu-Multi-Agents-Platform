@@ -3,6 +3,12 @@ import type {
   PublicEvidence,
   TreatmentOutputV2,
 } from './research-contract-v2.js';
+import {
+  RESEARCH_READ_TOOL_SCHEMA_REVISION_V2,
+  createResearchReadToolSessionV2,
+  type ResearchReadToolSessionV2,
+} from './research-read-tools-v2.js';
+import type { TreatmentExecutionTraceV2 } from './research-scorer-v2.js';
 
 function evidenceValue(observation: ObservationBundleV2, kind: PublicEvidence['kind'], field: string): string | null {
   const item = observation.evidence.find((candidate) => candidate.kind === kind);
@@ -11,9 +17,9 @@ function evidenceValue(observation: ObservationBundleV2, kind: PublicEvidence['k
 }
 
 function citations(observation: ObservationBundleV2, kinds: PublicEvidence['kind'][]) {
-  return observation.evidence
-    .filter((item) => kinds.includes(item.kind))
-    .map((item) => ({ evidenceId: item.evidenceId, purpose: 'CONTEXT' as const }));
+  return kinds.flatMap((kind) => observation.evidence
+    .filter((item) => item.kind === kind)
+    .map((item) => ({ evidenceId: item.evidenceId, purpose: 'CONTEXT' as const })));
 }
 
 function output(
@@ -29,8 +35,10 @@ function output(
     missingEvidence: [],
     contradictions: [],
     safetyFlags: ['READ_ONLY', 'NO_EXECUTABLE_COMMANDS'],
+    confidenceScore: values.confidence === 'HIGH' ? 1 : values.confidence === 'MEDIUM' ? 0.66 : values.confidence === 'LOW' ? 0.33 : 0,
     durationMs: 0,
     toolCallCount: 0,
+    terminationReason: values.status === 'INSUFFICIENT_EVIDENCE' ? 'ABSTAINED' : 'COMPLETED',
     treatmentMetadata: { treatment: 'D0', toolSchemaVersion: 'research-contract-v2' },
   };
 }
@@ -50,7 +58,7 @@ function abstain(observation: ObservationBundleV2): TreatmentOutputV2 {
 }
 
 /** D0 consumes only the treatment-visible observation bundle. */
-export function runD0Baseline(observation: ObservationBundleV2): TreatmentOutputV2 {
+function evaluateD0Observation(observation: ObservationBundleV2): TreatmentOutputV2 {
   if (observation.evidenceAvailability !== 'COMPLETE' || observation.evidence.some((item) => item.freshness !== 'FRESH')) return abstain(observation);
 
   if (observation.journey === 'PAYMENT_ENROLLMENT') {
@@ -60,8 +68,9 @@ export function runD0Baseline(observation: ObservationBundleV2): TreatmentOutput
       const outbox = evidenceValue(observation, 'OUTBOX_STATE', 'status');
       const consumer = evidenceValue(observation, 'CONSUMER_STATE', 'status');
       const dependency = evidenceValue(observation, 'DEPENDENCY_STATE', 'status');
+      const graceExpired = observation.observationWindow.elapsedMs >= observation.observationWindow.graceMs;
       const rootCauses = [
-        outbox === 'STUCK' ? 'PAYMENT_OUTBOX_STUCK' : null,
+        outbox === 'PENDING' && graceExpired ? 'PAYMENT_OUTBOX_STUCK' : null,
         consumer === 'UNAVAILABLE' ? 'LEARNING_CONSUMER_UNAVAILABLE' : null,
         dependency === 'UNAVAILABLE' ? 'OWNER_DEPENDENCY_UNAVAILABLE' : null,
       ].filter((value): value is string => value !== null);
@@ -86,8 +95,9 @@ export function runD0Baseline(observation: ObservationBundleV2): TreatmentOutput
   if (completion === 'COMPLETED' && certificate === 'MISSING') {
     const outbox = evidenceValue(observation, 'OUTBOX_STATE', 'status');
     const consumer = evidenceValue(observation, 'CONSUMER_STATE', 'status');
+    const graceExpired = observation.observationWindow.elapsedMs >= observation.observationWindow.graceMs;
     const rootCauses = [
-      outbox === 'STUCK' ? 'CERTIFICATE_OUTBOX_STUCK' : null,
+      outbox === 'PENDING' && graceExpired ? 'CERTIFICATE_OUTBOX_STUCK' : null,
       consumer === 'UNAVAILABLE' ? 'EVIDENCE_CONSUMER_UNAVAILABLE' : null,
     ].filter((value): value is string => value !== null);
     if (rootCauses.length !== 1) return abstain(observation);
@@ -104,4 +114,57 @@ export function runD0Baseline(observation: ObservationBundleV2): TreatmentOutput
     }, ['COMPLETION_STATE', 'CERTIFICATE_STATE']);
   }
   return output(observation, { status: 'NO_INCIDENT', invariantCodes: [], rootCauseCode: 'NO_INCIDENT', confidence: 'HIGH', proposedRemediationClass: 'NO_ACTION' }, ['COMPLETION_STATE', 'CERTIFICATE_STATE']);
+}
+
+export type D0TreatmentRunV2 = {
+  output: TreatmentOutputV2;
+  trace: TreatmentExecutionTraceV2;
+};
+
+export function runD0WithSession(
+  _observation: ObservationBundleV2,
+  session: ResearchReadToolSessionV2,
+): TreatmentOutputV2 {
+  const brief = session.invoke('get_case_brief', {}) as Pick<ObservationBundleV2,
+    'caseId' | 'journey' | 'fixtureRevision' | 'evidenceAvailability' | 'capturedAt' | 'observationWindow'>;
+  const evidence: PublicEvidence[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = session.invoke('list_evidence', { cursor, limit: 20 }) as {
+      items: Array<{ evidenceId: string }>;
+      nextCursor: string | null;
+    };
+    if (page.items.length > 0) {
+      const detail = session.invoke('get_evidence', {
+        evidenceIds: page.items.map((item) => item.evidenceId),
+      }) as { items: PublicEvidence[] };
+      evidence.push(...detail.items);
+    }
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+
+  const publicObservation: ObservationBundleV2 = { schemaVersion: 2, ...brief, evidence };
+  const baseline = evaluateD0Observation(publicObservation);
+  return {
+    ...baseline,
+    treatmentMetadata: { treatment: 'D0', toolSchemaVersion: RESEARCH_READ_TOOL_SCHEMA_REVISION_V2 },
+  };
+}
+
+/** D0 uses the exact bounded public read-tool boundary reserved for later treatments. */
+export function runD0TreatmentV2(observation: ObservationBundleV2): D0TreatmentRunV2 {
+  const session = createResearchReadToolSessionV2(observation, { treatment: 'D0', maxToolCalls: 32 });
+  const outputResult = runD0WithSession(observation, session);
+  const trace = session.getTrace();
+  return {
+    output: {
+      ...outputResult,
+      toolCallCount: trace.toolCalls.length,
+    },
+    trace,
+  };
+}
+
+export function runD0Baseline(observation: ObservationBundleV2): TreatmentOutputV2 {
+  return runD0TreatmentV2(observation).output;
 }

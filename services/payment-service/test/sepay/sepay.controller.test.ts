@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SePayController } from '../../src/sepay/sepay.controller.js';
+import { Prisma } from '../../src/generated/prisma/index.js';
+
+const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
+const orderEventsMock = vi.hoisted(() => ({
+  appendOrderEvents: vi.fn(),
+  lockOrderForEventAppend: vi.fn(),
+}));
+
+vi.mock('../../src/lib/outbox.js', () => outboxMock);
+vi.mock('../../src/lib/order-aggregate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/order-aggregate.js')>();
+  return { ...actual, ...orderEventsMock };
+});
+vi.mock('@lms/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+function decimal(value: number) {
+  return { toNumber: () => value };
+}
+
+function order(status = 'PENDING') {
+  return {
+    id: 'order-1',
+    userId: 'user-1',
+    courseId: 'course-1',
+    courseVersionId: '33333333-3333-4333-8333-333333333333',
+    instructorId: 'instructor-1',
+    courseTitle: 'Course',
+    amount: decimal(250_000),
+    currency: 'VND',
+    status,
+    paymentMethod: 'SEPAY',
+    paymentCode: 'NEXEDU-ORDER-1',
+    paymentQrUrl: 'https://vietqr.app/img?amount=250000',
+    providerTransactionId: null,
+    paidAt: null,
+    expiresAt: null,
+    traceId: null,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+  };
+}
+
+const webhook = {
+  transactionId: 'sepay-transaction-1',
+  accountNumber: '0123456789',
+  orderCode: 'NEXEDU-ORDER-1',
+  amount: 250_000,
+  transactionDate: '2026-08-20 12:00:00',
+  referenceCode: 'FT24012345678',
+  raw: { id: 'sepay-transaction-1' },
+};
+
+describe('SePayController payment completion contract', () => {
+  let tx: {
+    order: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    orderEvent: { findFirst: ReturnType<typeof vi.fn> };
+    paymentWebhookAudit: { create: ReturnType<typeof vi.fn> };
+    paymentProviderTransaction: { create: ReturnType<typeof vi.fn> };
+  };
+  let prismaMock: { $transaction: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    tx = {
+      order: {
+        findUnique: vi.fn().mockResolvedValue(order()),
+        update: vi.fn().mockResolvedValue({ ...order('COMPLETED'), paidAt: new Date('2026-08-20T12:00:00.000Z') }),
+      },
+      orderEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+      paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'webhook-audit-1' }) },
+      paymentProviderTransaction: { create: vi.fn().mockResolvedValue({ id: 'provider-transaction-1' }) },
+    };
+    prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
+    outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
+  });
+
+  it('never completes or enqueues when SePay amount differs from the immutable order amount', async () => {
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: order() as never,
+      webhook: { ...webhook, amount: 1 },
+      traceId: 'trace-sepay-amount',
+    });
+
+    expect(outcome).toEqual({ status: 'AMOUNT_INVALID' });
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('is idempotent when a replay arrives after order completion', async () => {
+    tx.order.findUnique.mockResolvedValue(order('COMPLETED'));
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: order('COMPLETED') as never,
+      webhook,
+      traceId: 'trace-sepay-replay',
+    });
+
+    expect(outcome).toEqual({ status: 'ALREADY_CONFIRMED' });
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('does not complete another pending order when the durable provider transaction receipt already exists', async () => {
+    tx.paymentProviderTransaction.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed',
+      { code: 'P2002', clientVersion: 'test' },
+    ));
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: order() as never,
+      webhook,
+      traceId: 'trace-sepay-provider-duplicate',
+    });
+
+    expect(outcome).toEqual({ status: 'ALREADY_CONFIRMED' });
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ outcome: 'DUPLICATE_PROVIDER_TRANSACTION' }),
+    }));
+  });
+
+  it('atomically completes exactly one verified payment and enqueues the enrollment outbox event', async () => {
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({ order: order() as never, webhook, traceId: 'trace-sepay-success' });
+
+    expect(outcome).toEqual({ status: 'CONFIRM_SUCCESS', outboxId: 'outbox-1', outboxCreated: true });
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'order-1' },
+      data: expect.objectContaining({ status: 'COMPLETED', paidAt: expect.any(Date) }),
+    });
+    expect(outboxMock.enqueuePaymentCompletedOutbox).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ order_id: 'order-1', amount: 250_000 }),
+      'trace-sepay-success',
+    );
+    expect(tx.paymentProviderTransaction.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ providerTransactionId: 'sepay-transaction-1' }),
+    }));
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalled();
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+});

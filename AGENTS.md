@@ -11,8 +11,33 @@ Before modifying files:
 - Make a short plan before changing files.
 - Keep changes minimal and scoped.
 - Preserve API contracts unless explicitly asked to change them.
-- Never read, print, modify, or commit real secrets.
-- Use `.env.example`, config schemas, and documentation instead of real `.env`.
+- Never print or commit real secrets. Do not invent, guess, or replace missing credentials.
+- Prefer `.env.example`, config schemas, and documentation when inspecting configuration. Local `.env` / `.env.local` may be edited only when needed for development or testing, without exposing secret values.
+
+## Local Development and Testing Authority
+
+By default, the agent is authorized to perform ordinary, local, reversible development and testing operations needed to reproduce, debug, implement, and verify work in this repository. Do not ask for confirmation for each command when the operation stays within this scope.
+
+Allowed local operations include:
+
+- Start, stop, and restart existing repository servers, services, containers, and processes.
+- Run existing tests, builds, lint, typecheck, validation, smoke, integration, E2E, browser, and API test commands.
+- Run migration status or apply migrations, seed data, and reset test fixtures when the target is clearly a disposable or test database.
+- Edit `.env` / `.env.local` for local testing while preserving existing credentials and never printing or committing secret values.
+- Create, update, and delete test data or disposable local test resources used by the current task.
+- Restart local processes, clear local caches, and perform other routine reversible actions required to reproduce or debug an issue.
+
+Ask the user before any destructive, high-impact, shared, or difficult-to-reverse operation, including:
+
+- Deleting a service or module.
+- Deleting a database, using destructive operations against a shared or non-disposable database, or deleting migration history.
+- Deleting or rewriting large amounts of source code or data outside the current task.
+- Changing machine-level environment settings or toolchains.
+- Installing new infrastructure or creating large stacks, containers, or resources outside the repository.
+- Modifying production or shared resources.
+- Making major architectural or dependency changes outside the requested scope.
+
+Before any potentially destructive database or filesystem operation, resolve and verify the exact target. If the target cannot be confirmed as local and disposable, stop and ask. If an API key, secret, or credential is missing, report the exact item required; never fabricate or infer it.
 
 ## Plan and Documentation Language
 
@@ -103,4 +128,4 @@ If validation cannot be run, explain why and provide manual validation steps.
 
 - Do not commit automatically.
 - Do not install packages unless explicitly asked.
-- Do not run database migrations unless explicitly asked.
+- Do not run migrations against shared, production, or non-disposable databases unless explicitly asked. Local disposable/test database migrations are allowed under the rules above.

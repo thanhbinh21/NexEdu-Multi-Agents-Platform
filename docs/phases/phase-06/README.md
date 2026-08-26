@@ -7,6 +7,8 @@
 > **Audit baseline:** `HEAD fd75937f7aefe1919292d792c1ca899e4fb30e8b` plus the pre-document dirty-worktree patch observed during this review (`e75939b1cdc63e81586b967737495419970df0d6`). This is not a frozen experiment revision.
 >
 > **Authority:** this document does not authorize application-code changes, package installation, model/API access, migrations, deployment, new services, new databases, Docker stacks, MCP, or Phase 6 implementation.
+>
+> **Phase 5 hardening update:** phần audit Phase 5 bên dưới là snapshot trước hardening. Trạng thái source/gate hiện hành nằm tại [Phase 5 implementation status](../phase-05/IMPLEMENTATION-STATUS.md): read tools, D0/scorer, confidence và leakage guards đã được sửa; runtime migrations, HJ1/HJ2 capture, runtime-derived split và clean revision freeze vẫn blocked. Phase 6/A1 vẫn chưa được mở.
 
 ## 1. Executive verdict
 
@@ -76,35 +78,35 @@ fair, sealed, reproducible evaluation and thesis evidence
 
 | Slice | Status | Implemented evidence | Missing evidence or defect | Disposition |
 |---|---|---|---|---|
-| P5-00 decisions/source freeze | `PARTIAL` | Scope and non-goals are documented. | Phase README still says planning-only; no signed D01–D12 review; dirty source is not frozen. | Close only after an amended gate record and clean experiment revision exist. |
-| P5-01 reproducibility | `PARTIAL` | Build/test/lint/generate were reportedly run; Node/pnpm baselines exist. | No fresh checkout/install artifact; active Node differs; smoke config deletion breaks the documented gate. | Restore consistency and rerun on Node 20 in a clean runner. |
-| P5-02 migration/generated parity | `BLOCKED` | Prisma generate reportedly passes. | Learning's first recorded migration alters `failed_events` without creating it; no empty-DB migration evidence exists. Generate success cannot prove migration history. | True blocker for runtime-derived cases. Repair/rebaseline decision requires separate approval. |
+| P5-00 decisions/source freeze | `PARTIAL` | Scope/non-goals và implementation gate record đã cập nhật. | Dirty source chưa có final clean SHA. | Freeze sau runtime artifacts và user commit/review. |
+| P5-01 reproducibility | `PARTIAL` | Node 20 generate/test/build/lint và disposable Kong smoke đã pass. | Chưa có fresh checkout/install trên final revision. | Rerun clean sau source freeze. |
+| P5-02 migration/generated parity | `BLOCKED` | Additive Learning predecessor artifact và static tests đã có; Prisma generate 7 services pass. | Chưa chạy empty-DB migrations/schema parity. | Cần explicit disposable migration authorization. |
 | P5-03 legacy backfill/rollback | `BLOCKED` | Existing backfill scripts exist from earlier phases. | No disposable legacy seed, dry/apply/rerun checksum or application rollback run. Depends on P5-02. | Either prove it, or formally remove legacy cases from thesis scope and defer production legacy rehearsal. |
 | P5-04 narrow residuals | `PARTIAL` | Transcript CourseVersion↔LessonVersion fix and unit tests exist. | No browser proof; internal reconcile/trusted-actor residual is not evidenced here; transcript is not used by reliability research. | Keep the correctness fix, but remove transcript/browser work from the thesis critical path. |
-| P5-05 research contracts v2 | `PARTIAL` | Private/public/oracle types, checksums and basic leakage tests exist. | TypeScript types are not runtime schemas; no callable read-tool contract; confidence is categorical; public statuses such as `STUCK` pre-interpret causality. | Harden before any treatment implementation. |
+| P5-05 research contracts v2 | `CLOSED AT SOURCE` | Strict runtime observation/output schemas, bounded callable read tools, numeric confidence, sealed trace và raw `PENDING` + grace semantics đã có. | Runtime facts/provenance vẫn phụ thuộc P5-06/P5-07. | Không mở rộng contract trước runtime capture. |
 | P5-06 HJ1 runtime proof | `BLOCKED` | Owner code and unit/contract tests exist. | No Payment→outbox→Kafka→Learning→Course/ops trace, restart or duplicate artifact. | True dependency on clean relevant DBs; stopped runtime itself is only missing evidence. |
 | P5-07 HJ2 runtime proof | `BLOCKED` | Deterministic completion/certificate/outbox source exists. | No protected trigger→decision/certificate→Kafka→ops/public-verify runtime trace. | True dependency on P5-02 and runtime capture. |
 | P5-08 fault/degraded pool | `PARTIAL` | 22 synthetic entries and one Course delay hook with safe-off unit guard exist. | Injection plans for most stages are data only; observations are authored, not captured; no cleanup or owner-state assertions. | Retain as contract fixtures; do not call it benchmark truth. |
-| P5-09 D0/scorer/split | `PARTIAL` | D0/scorer tests pass; public checksums are deterministic. | D0 is perfect by construction; split groups leak; scorer trusts self-declared safety flags and cannot score numeric calibration. | Must be corrected and refrozen before A1. |
-| P5-10 browser/security/repro bundle | `BLOCKED` | Some earlier security/unit tests exist. | Smoke config is deleted; no browser/a11y or read-only tool negative matrix; no clean rerun artifact. | Re-scope to API/runtime security for thesis; restore smoke consistency. |
-| P5-11 predecessor closeout | `DEFERRED` | Roadmap/finding documents contain partial status overlays. | Claims drift from the worktree and no final G1–G10 matrix exists. | Execute only after preceding gates are decided and evidenced. |
+| P5-09 D0/scorer/split | `CLOSED AT SOURCE; RUNTIME FREEZE PENDING` | D0 dùng cùng tools/budget/trace; scorer trace-based + Brier; semantic split guard từ chối contract fixtures. | Chưa có runtime-derived split/final manifest. | Freeze chỉ sau P5-06/P5-07. |
+| P5-10 browser/security/repro bundle | `PARTIAL` | Disposable smoke và read-tool negative matrix pass. | Chưa có service runtime capture; broad browser/a11y đã defer khỏi critical path. | Giữ API/runtime security gate. |
+| P5-11 predecessor closeout | `CLOSED BY RE-SCOPE` | Residual bắt buộc/deferred đã phân loại trong Phase 5 status. | Không claim broad Phase 2–4 product closure. | Chỉ reopen residual có research dependency. |
 
-No Phase 5 slice is `CLOSED` against its original acceptance criteria. Some individual implementation facts are closed—research type serialization, current D0 deterministic behavior, transcript entitlement unit behavior and production denial of the Course fault flag—but these do not close their parent slices.
+Sau hardening, P5-05 và source portion của P5-09 đã `CLOSED`; P5-11 được `CLOSED BY RE-SCOPE`. Phase 5 tổng thể vẫn chưa `CLOSED` vì migration/runtime truth và final research freeze chưa có.
 
 ### 3.2 G1–G10 verdict
 
 | Gate | Verdict | Reason |
 |---|---|---|
-| G1 Clean reproducibility | `BLOCKED` | Broken smoke entrypoint, active Node mismatch, dirty revision and no fresh checkout/install result. |
-| G2 Data reproducibility | `BLOCKED` | Empty Learning migration chain is structurally invalid; legacy/backfill/rollback not run. |
+| G1 Clean reproducibility | `PARTIAL` | Node 20 commands/smoke pass; final clean checkout/install và source SHA chưa có. |
+| G2 Data reproducibility | `BLOCKED` | Learning predecessor artifact có nhưng empty migrations/schema parity chưa chạy; legacy đã re-scope conditional. |
 | G3 Generated parity | `PARTIAL` | Generate pass is evidence for generated clients only; migrated schema parity has not been proven. |
 | G4 HJ1 | `BLOCKED` | No real owner→Kafka→evidence execution artifact. |
 | G5 HJ2 | `BLOCKED` | No real completion/certificate full-path execution artifact. |
 | G6 Fault truth | `PARTIAL` | Synthetic plan/pool exists; runtime injection, capture, recovery and cleanup do not. |
-| G7 Baseline/scorer | `PARTIAL` | Machine scoring works on authored fixtures; circular 100% D0, weak safety scoring and no runtime tool equivalence remain. |
-| G8 Research freeze | `BLOCKED` | Split leakage, evaluation oracle visible in source, no clean source revision and no frozen runtime-derived artifacts. |
-| G9 Scoped UX/security | `BLOCKED` under the original gate | Smoke is broken; browser/a11y and read-tool negative matrix absent. Proposed research re-scope below removes non-research browser/transcript work. |
-| G10 Predecessor closure | `BLOCKED` | Residuals are still described broadly as partial/open and closeout has not been reviewed. |
+| G7 Baseline/scorer | `CLOSED` | D0/tool equivalence, semantic guard, trace safety, abstention và Brier component pass. Authored fixtures remain wiring-only. |
+| G8 Research freeze | `PARTIAL` | Freeze guard/manifest builder có; thiếu runtime-derived artifacts, sealed oracle custody và clean SHA. |
+| G9 Scoped UX/security | `PARTIAL` | Smoke/read-tool negative matrix pass; service runtime boundary chưa được capture. Broad browser/a11y đã defer. |
+| G10 Predecessor closure | `CLOSED BY RE-SCOPE` | Thesis-critical residual giữ làm blocker; product/production breadth được defer rõ. |
 
 Static/unit success does not waive G1–G10. Runtime gates require actual disposable PostgreSQL/Kafka/service execution, captured lineage, cleanup and rerun evidence.
 
@@ -660,4 +662,3 @@ Stop and return to review if:
 | Package/service/database/Docker changes | None authorized or created by this plan |
 | MCP | `LATER` |
 | Required approvals | D6-01–D6-12 plus formal Phase 5 gate amendment/closure |
-

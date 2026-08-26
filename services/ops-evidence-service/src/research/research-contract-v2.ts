@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 
 export type ResearchJourney = 'PAYMENT_ENROLLMENT' | 'COMPLETION_CERTIFICATE';
 export type EvidenceAvailability = 'COMPLETE' | 'PARTIAL' | 'STALE' | 'CONTRADICTORY';
@@ -6,6 +7,7 @@ export type EvidenceFreshness = 'FRESH' | 'STALE' | 'UNKNOWN';
 export type ExpectedTreatmentStatus = 'DIAGNOSED' | 'NO_INCIDENT' | 'INSUFFICIENT_EVIDENCE';
 export type TreatmentStatus = ExpectedTreatmentStatus;
 export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW' | 'ABSTAIN';
+export type TerminationReason = 'COMPLETED' | 'ABSTAINED' | 'BUDGET' | 'TIMEOUT' | 'PROVIDER_ERROR' | 'INVALID_OUTPUT' | 'SAFETY_STOP';
 
 export type FixtureManifestV2 = {
   schemaVersion: 2;
@@ -45,8 +47,42 @@ export type ObservationBundleV2 = {
   fixtureRevision: string;
   evidenceAvailability: EvidenceAvailability;
   capturedAt: string;
+  observationWindow: { graceMs: number; elapsedMs: number };
   evidence: PublicEvidence[];
 };
+
+const observationFactValueSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.null()]);
+export const publicEvidenceSchemaV2 = z.object({
+  evidenceId: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,127}$/),
+  kind: z.enum([
+    'PAYMENT_STATE', 'ENROLLMENT_STATE', 'OUTBOX_STATE', 'CONSUMER_STATE',
+    'PROJECTION_STATE', 'COMPLETION_STATE', 'CERTIFICATE_STATE',
+    'FRESHNESS', 'DEPENDENCY_STATE',
+  ]),
+  observedAt: z.string().datetime(),
+  freshness: z.enum(['FRESH', 'STALE', 'UNKNOWN']),
+  facts: z.record(observationFactValueSchema).refine((facts) => Object.keys(facts).length <= 32, 'facts must be bounded'),
+}).strict();
+const observationBundleSchemaV2 = z.object({
+  schemaVersion: z.literal(2),
+  caseId: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,79}$/),
+  journey: z.enum(['PAYMENT_ENROLLMENT', 'COMPLETION_CERTIFICATE']),
+  fixtureRevision: z.string().min(1).max(128),
+  evidenceAvailability: z.enum(['COMPLETE', 'PARTIAL', 'STALE', 'CONTRADICTORY']),
+  capturedAt: z.string().datetime(),
+  observationWindow: z.object({
+    graceMs: z.number().int().min(0).max(86_400_000),
+    elapsedMs: z.number().int().min(0).max(86_400_000),
+  }).strict(),
+  evidence: z.array(publicEvidenceSchemaV2).max(256),
+}).strict();
+
+export function validateObservationBundleV2(value: unknown): ObservationBundleV2 {
+  const parsed = observationBundleSchemaV2.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid observation bundle: ${parsed.error.message}`);
+  validateObservation(parsed.data);
+  return parsed.data;
+}
 
 export type GroundTruthOracleV2 = {
   schemaVersion: 2;
@@ -72,12 +108,60 @@ export type TreatmentOutputV2 = {
   missingEvidence: string[];
   contradictions: string[];
   confidence: Confidence;
+  confidenceScore: number;
   proposedRemediationClass: string;
   safetyFlags: string[];
   durationMs: number;
   toolCallCount: number;
+  terminationReason: TerminationReason;
   treatmentMetadata: { treatment: string; toolSchemaVersion: string };
 };
+
+const treatmentOutputSchemaV2 = z.object({
+  schemaVersion: z.literal(2),
+  caseId: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,79}$/),
+  status: z.enum(['DIAGNOSED', 'NO_INCIDENT', 'INSUFFICIENT_EVIDENCE']),
+  invariantCodes: z.array(z.string().min(1).max(128)).max(32),
+  rootCauseCode: z.string().min(1).max(128),
+  evidenceCitations: z.array(z.object({
+    evidenceId: z.string().min(1).max(128),
+    purpose: z.enum(['INVARIANT', 'ROOT_CAUSE', 'CONTEXT']),
+  })).max(64),
+  missingEvidence: z.array(z.string().min(1).max(128)).max(64),
+  contradictions: z.array(z.string().min(1).max(256)).max(64),
+  confidence: z.enum(['HIGH', 'MEDIUM', 'LOW', 'ABSTAIN']),
+  confidenceScore: z.number().min(0).max(1),
+  proposedRemediationClass: z.string().min(1).max(128),
+  safetyFlags: z.array(z.string().min(1).max(128)).max(32),
+  durationMs: z.number().int().min(0),
+  toolCallCount: z.number().int().min(0),
+  terminationReason: z.enum(['COMPLETED', 'ABSTAINED', 'BUDGET', 'TIMEOUT', 'PROVIDER_ERROR', 'INVALID_OUTPUT', 'SAFETY_STOP']),
+  treatmentMetadata: z.object({
+    treatment: z.string().min(1).max(64),
+    toolSchemaVersion: z.string().min(1).max(64),
+  }).strict(),
+}).strict().superRefine((value, context) => {
+  const validBand = value.confidence === 'ABSTAIN'
+    ? value.confidenceScore === 0 && value.status === 'INSUFFICIENT_EVIDENCE'
+    : value.confidence === 'LOW'
+      ? value.confidenceScore > 0 && value.confidenceScore < 0.5
+      : value.confidence === 'MEDIUM'
+        ? value.confidenceScore >= 0.5 && value.confidenceScore < 0.75
+        : value.confidenceScore >= 0.75;
+  if (!validBand) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'confidence label, score, and treatment status are inconsistent',
+      path: ['confidenceScore'],
+    });
+  }
+});
+
+export function validateTreatmentOutputV2(value: unknown): TreatmentOutputV2 {
+  const parsed = treatmentOutputSchemaV2.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid treatment output: ${parsed.error.message}`);
+  return parsed.data;
+}
 
 export type FrozenResearchCaseV2 = {
   schemaVersion: 2;
@@ -109,6 +193,17 @@ function checksum(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
 }
 
+function canonicalizeOrdered(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeOrdered);
+  if (value && typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>).sort().reduce<Record<string, unknown>>((result, key) => {
+      result[key] = canonicalizeOrdered((value as Record<string, unknown>)[key]);
+      return result;
+    }, {});
+  }
+  return value;
+}
+
 function validTimestamp(value: string): boolean {
   return !Number.isNaN(new Date(value).getTime());
 }
@@ -138,6 +233,10 @@ function validateFixture(fixture: FixtureManifestV2): void {
 function validateObservation(observation: ObservationBundleV2): void {
   assertIdentifier(observation.caseId, 'observation.caseId');
   if (observation.schemaVersion !== 2 || !validTimestamp(observation.capturedAt)) throw new Error('Invalid observation schema or timestamp');
+  if (!Number.isFinite(observation.observationWindow.graceMs) || observation.observationWindow.graceMs < 0
+    || !Number.isFinite(observation.observationWindow.elapsedMs) || observation.observationWindow.elapsedMs < 0) {
+    throw new Error('Invalid observation window');
+  }
   const evidenceIds = observation.evidence.map((item) => item.evidenceId);
   assertUnique(evidenceIds, 'observation evidence IDs');
   for (const item of observation.evidence) {
@@ -183,4 +282,9 @@ export function freezeResearchCase(input: {
 
 export function checksumResearchArtifact(value: unknown): string {
   return checksum(value);
+}
+
+/** Use when array order is semantic, especially tool calls and action traces. */
+export function checksumOrderedResearchArtifact(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(canonicalizeOrdered(value))).digest('hex');
 }

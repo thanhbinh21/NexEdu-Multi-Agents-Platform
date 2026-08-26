@@ -1,0 +1,11 @@
+ ▐▛███▛█   Claude Code v2.1.241
+▝▜██████▀  ag/gemini-3.7-flash-high[1m] · API Usage Billing
+  ▝▝ ▝▝    F:\khoaluan_final\nexedu
+
+
+> /export                                                                       
+  ⎿  Export cancelled
+
+> /model                                                                        
+  ⎿  Set model to ag/gemini-3.7-flash-high[1m] (default) and saved as your
+     default for new sessions
