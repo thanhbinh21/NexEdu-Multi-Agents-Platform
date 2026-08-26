@@ -8,7 +8,7 @@
 >
 > **Authority:** this document does not authorize application-code changes, package installation, model/API access, migrations, deployment, new services, new databases, Docker stacks, MCP, or Phase 6 implementation.
 >
-> **Phase 5 hardening update:** phần audit Phase 5 bên dưới là snapshot trước hardening. Trạng thái source/gate hiện hành nằm tại [Phase 5 implementation status](../phase-05/IMPLEMENTATION-STATUS.md): read tools, D0/scorer, confidence và leakage guards đã được sửa; runtime migrations, HJ1/HJ2 capture, runtime-derived split và clean revision freeze vẫn blocked. Phase 6/A1 vẫn chưa được mở.
+> **Phase 5 hardening update:** phần audit Phase 5 bên dưới là snapshot trước hardening. Trạng thái source/gate hiện hành nằm tại [Phase 5 implementation status](../phase-05/IMPLEMENTATION-STATUS.md): read tools, D0/scorer, confidence và leakage guards đã được sửa; runtime migrations, HJ1/HJ2 capture, runtime-derived split và clean revision freeze vẫn blocked. Các artifact Phase 6 premature đã được gỡ; Phase 6/A1 vẫn `NOT STARTED`.
 
 ## 1. Executive verdict
 
@@ -22,7 +22,7 @@ The most important research-validity finding is that the current pool and D0 are
 
 ### 1.2 Phase 6 verdict
 
-Phase 6 can be designed now, but implementation and evaluation remain dependency-locked. This plan follows the requested combined scope: prepare **and execute** the controlled experiment in Phase 6. That supersedes, subject to approval, the current roadmap split where Phase 6 creates treatments and Phase 7 runs the held-out experiment. The master roadmap is not edited in this planning pass.
+Phase 6 remains planning-only: implementation and evaluation are dependency-locked and no treatment runner is active. This document records the proposed combined scope for a future controlled experiment; it does not authorize execution or supersede the roadmap until Phase 5 is research-ready and a separate approval is recorded. The master roadmap remains the canonical `NOT STARTED` status.
 
 The research direction remains:
 
