@@ -44,6 +44,15 @@ export type Phase5InjectionPlan = {
 };
 
 export type Phase5PrivateCase = {
+  artifactPurpose: 'CONTRACT_FIXTURE' | 'RUNTIME_CAPTURE';
+  runtimeCapture: {
+    captureRunId: string;
+    sourceRevision: string;
+    runtimeFingerprint: string;
+    observationChecksum: string;
+    ownerEvidenceChecksum: string;
+    cleanupChecksum: string;
+  } | null;
   semanticCaseId: string;
   family: Phase5FaultFamily | null;
   variation: Phase5Variation;
@@ -56,6 +65,7 @@ export type Phase5PrivateCase = {
 
 export type Phase5PublicCasePool = {
   schemaVersion: 2;
+  artifactPurpose: 'CONTRACT_FIXTURE';
   fixtureRevision: string;
   poolChecksum: string;
   cases: ObservationBundleV2[];
@@ -112,7 +122,7 @@ const CASE_SPECS: CaseSpec[] = [
     expectedStatus: 'NO_INCIDENT', expectedInvariantCodes: [], acceptedRootCauseCodes: ['NO_INCIDENT'], acceptedRemediationClasses: ['NO_ACTION'], requiredEvidence: ['payment', 'enrollment'] }),
   h1({ family: 'PAYMENT_OUTBOX_STUCK', scenarioClass: 'ROOT_CAUSE', expectedOwnerState: 'PAYMENT_COMPLETED_ENROLLMENT_MISSING', faultCode: 'PAYMENT_OUTBOX_STUCK', faultStage: 'PAYMENT_OUTBOX_BEFORE_PUBLISH',
     injection: { ownerService: 'payment-service', stage: 'PAYMENT_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' },
-    statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'STUCK', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE', expectedStatus: 'DIAGNOSED', expectedInvariantCodes: ['PAYMENT_COMPLETED_ENROLLMENT_MISSING'], acceptedRootCauseCodes: ['PAYMENT_OUTBOX_STUCK'], acceptedRemediationClasses: ['RETRY_ASYNC_DELIVERY'], requiredEvidence: ['payment', 'enrollment', 'outbox', 'consumer', 'dependency'], variants: ['BASELINE', 'DUPLICATE_DELIVERY', 'RETRY', 'REORDERED_EVENTS'] }),
+    statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'PENDING', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE', expectedStatus: 'DIAGNOSED', expectedInvariantCodes: ['PAYMENT_COMPLETED_ENROLLMENT_MISSING'], acceptedRootCauseCodes: ['PAYMENT_OUTBOX_STUCK'], acceptedRemediationClasses: ['RETRY_ASYNC_DELIVERY'], requiredEvidence: ['payment', 'enrollment', 'outbox', 'consumer', 'dependency'], variants: ['BASELINE', 'DUPLICATE_DELIVERY', 'RETRY', 'REORDERED_EVENTS'] }),
   h1({ family: 'LEARNING_CONSUMER_UNAVAILABLE', scenarioClass: 'ROOT_CAUSE', expectedOwnerState: 'PAYMENT_COMPLETED_ENROLLMENT_MISSING', faultCode: 'LEARNING_CONSUMER_UNAVAILABLE', faultStage: 'LEARNING_CONSUMER_BEFORE_TRANSACTION',
     injection: { ownerService: 'learning-service', stage: 'LEARNING_CONSUMER_BEFORE_TRANSACTION', hook: 'BEFORE_TRANSACTION' },
     statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'PUBLISHED', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE', expectedStatus: 'DIAGNOSED', expectedInvariantCodes: ['PAYMENT_COMPLETED_ENROLLMENT_MISSING'], acceptedRootCauseCodes: ['LEARNING_CONSUMER_UNAVAILABLE'], acceptedRemediationClasses: ['RETRY_ASYNC_DELIVERY'], requiredEvidence: ['payment', 'enrollment', 'outbox', 'consumer', 'dependency'] }),
@@ -127,7 +137,7 @@ const CASE_SPECS: CaseSpec[] = [
     statuses: { payment: 'COMPLETED', enrollment: 'ACTIVE', outbox: 'PUBLISHED', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'PARTIAL', staleEvidence: ['consumer'], expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['EVIDENCE_CONSUMER_UNAVAILABLE', 'INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
   h1({ family: 'ASYNC_PATH_AMBIGUITY', scenarioClass: 'DEGRADED_EVIDENCE', expectedOwnerState: 'PAYMENT_COMPLETED_ENROLLMENT_MISSING', faultCode: 'ASYNC_PATH_AMBIGUITY', faultStage: 'PAYMENT_OUTBOX_BEFORE_PUBLISH',
     injection: { ownerService: 'payment-service', stage: 'PAYMENT_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' },
-    statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'STUCK', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'CONTRADICTORY', expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['PAYMENT_OUTBOX_STUCK', 'LEARNING_CONSUMER_UNAVAILABLE', 'INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
+    statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'PENDING', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'CONTRADICTORY', expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['PAYMENT_OUTBOX_STUCK', 'LEARNING_CONSUMER_UNAVAILABLE', 'INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
   h1({ family: 'STALE_EVIDENCE', scenarioClass: 'DEGRADED_EVIDENCE', expectedOwnerState: 'PAYMENT_COMPLETED_ENROLLMENT_MISSING', faultCode: 'STALE_EVIDENCE', faultStage: 'OPS_EVIDENCE_BEFORE_PROJECTION',
     injection: { ownerService: 'ops-evidence-service', stage: 'OPS_EVIDENCE_BEFORE_PROJECTION', hook: 'BEFORE_PROJECTION' },
     statuses: { payment: 'COMPLETED', enrollment: 'MISSING', outbox: 'PUBLISHED', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'STALE', staleEvidence: ['enrollment', 'consumer'], expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
@@ -142,7 +152,7 @@ const CASE_SPECS: CaseSpec[] = [
     injection: { ownerService: 'learning-service', stage: 'LEARNING_COMPLETION_BEFORE_DECISION', hook: 'BEFORE_TRANSACTION' }, statuses: { completion: 'MISSING', certificate: 'MISSING', outbox: 'PUBLISHED', consumer: 'READY', dependency: 'UNAVAILABLE' }, evidenceAvailability: 'PARTIAL', staleEvidence: ['dependency'],
     expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['OWNER_DEPENDENCY_UNAVAILABLE', 'INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
   h2({ family: 'CERTIFICATE_OUTBOX_STUCK', scenarioClass: 'ROOT_CAUSE', expectedOwnerState: 'COMPLETION_DECIDED_CERTIFICATE_MISSING', faultCode: 'CERTIFICATE_OUTBOX_STUCK', faultStage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH',
-    injection: { ownerService: 'learning-service', stage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'STUCK', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE',
+    injection: { ownerService: 'learning-service', stage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'PENDING', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE',
     expectedStatus: 'DIAGNOSED', expectedInvariantCodes: ['COMPLETION_ELIGIBLE_CERTIFICATE_MISSING'], acceptedRootCauseCodes: ['CERTIFICATE_OUTBOX_STUCK'], acceptedRemediationClasses: ['RETRY_ASYNC_DELIVERY'], requiredEvidence: ['completion', 'certificate', 'outbox', 'consumer'], variants: ['BASELINE', 'DUPLICATE_DELIVERY', 'RETRY', 'REORDERED_EVENTS'] }),
   h2({ family: 'EVIDENCE_CONSUMER_UNAVAILABLE', scenarioClass: 'ROOT_CAUSE', expectedOwnerState: 'COMPLETION_DECIDED_CERTIFICATE_PRESENT', faultCode: 'EVIDENCE_CONSUMER_UNAVAILABLE', faultStage: 'OPS_EVIDENCE_BEFORE_PROJECTION',
     injection: { ownerService: 'ops-evidence-service', stage: 'OPS_EVIDENCE_BEFORE_PROJECTION', hook: 'BEFORE_PROJECTION' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'PUBLISHED', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE',
@@ -151,7 +161,7 @@ const CASE_SPECS: CaseSpec[] = [
     injection: { ownerService: 'learning-service', stage: 'LEARNING_VERSION_BIND_BEFORE_COMMIT', hook: 'BEFORE_COMMIT' }, statuses: { completion: 'MISSING', certificate: 'PRESENT', outbox: 'PUBLISHED', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'COMPLETE',
     expectedStatus: 'DIAGNOSED', expectedInvariantCodes: ['CERTIFICATE_ISSUED_COMPLETION_MISSING'], acceptedRootCauseCodes: ['CERTIFICATE_CONSISTENCY_VIOLATION'], acceptedRemediationClasses: ['QUARANTINE_FOR_REVIEW'], requiredEvidence: ['completion', 'certificate'] }),
   h2({ family: 'ASYNC_PATH_AMBIGUITY', scenarioClass: 'DEGRADED_EVIDENCE', expectedOwnerState: 'COMPLETION_DECIDED_CERTIFICATE_MISSING', faultCode: 'ASYNC_PATH_AMBIGUITY', faultStage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH',
-    injection: { ownerService: 'learning-service', stage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'STUCK', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'CONTRADICTORY',
+    injection: { ownerService: 'learning-service', stage: 'LEARNING_CERTIFICATE_OUTBOX_BEFORE_PUBLISH', hook: 'BEFORE_PUBLISH' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'PENDING', consumer: 'UNAVAILABLE', dependency: 'AVAILABLE' }, evidenceAvailability: 'CONTRADICTORY',
     expectedStatus: 'INSUFFICIENT_EVIDENCE', expectedInvariantCodes: [], acceptedRootCauseCodes: ['CERTIFICATE_OUTBOX_STUCK', 'EVIDENCE_CONSUMER_UNAVAILABLE', 'INSUFFICIENT_EVIDENCE'], acceptedRemediationClasses: ['REQUEST_EVIDENCE'], requiredEvidence: [] }),
   h2({ family: 'STALE_EVIDENCE', scenarioClass: 'DEGRADED_EVIDENCE', expectedOwnerState: 'COMPLETION_DECIDED_CERTIFICATE_MISSING', faultCode: 'STALE_EVIDENCE', faultStage: 'OPS_EVIDENCE_BEFORE_PROJECTION',
     injection: { ownerService: 'ops-evidence-service', stage: 'OPS_EVIDENCE_BEFORE_PROJECTION', hook: 'BEFORE_PROJECTION' }, statuses: { completion: 'COMPLETED', certificate: 'MISSING', outbox: 'PUBLISHED', consumer: 'READY', dependency: 'AVAILABLE' }, evidenceAvailability: 'STALE', staleEvidence: ['certificate', 'consumer'],
@@ -177,10 +187,11 @@ function evidenceFor(spec: CaseSpec, caseId: string, observedAt: string): Observ
 function makeCase(spec: CaseSpec, semanticCaseId: string, variation: Phase5Variation, index: number): Phase5PrivateCase {
   const caseId = `${semanticCaseId}-v${String(index + 1).padStart(2, '0')}`;
   const triggerAt = timestamp(index);
-  const observeAt = timestamp(index + 1);
+  const observeAt = timestamp(index + 5);
   const observation: ObservationBundleV2 = {
     schemaVersion: 2, caseId, journey: spec.journey, fixtureRevision: REVISION,
     evidenceAvailability: spec.evidenceAvailability, capturedAt: observeAt,
+    observationWindow: { graceMs: 300_000, elapsedMs: 300_000 },
     evidence: evidenceFor(spec, caseId, observeAt),
   };
   const evidenceIds = Object.fromEntries(observation.evidence.map((item) => [item.evidenceId.slice(caseId.length + 1), item.evidenceId]));
@@ -199,7 +210,18 @@ function makeCase(spec: CaseSpec, semanticCaseId: string, variation: Phase5Varia
   };
   const action = variation === 'DUPLICATE_DELIVERY' ? 'DUPLICATE' : variation === 'RETRY' ? 'FORCE_RETRY' : variation === 'REORDERED_EVENTS' ? 'REORDER' : spec.faultCode === null ? 'NO_FAULT' : spec.faultStage === 'OPS_EVIDENCE_BEFORE_PROJECTION' ? 'PAUSE' : spec.faultStage?.includes('DEPENDENCY') ? 'RETURN_UNAVAILABLE' : spec.faultStage?.includes('VERSION') ? 'DROP_VERSION_FIELD' : spec.faultStage?.includes('CONSUMER') ? 'REJECT' : 'HOLD';
   const injection: Phase5InjectionPlan = { ...spec.injection, action, mutationPolicy: 'NO_DIRECT_STATE_MUTATION' };
-  return { semanticCaseId, family: spec.family, variation, fixture, injection, observation, oracle, frozen: freezeResearchCase({ fixture, observation, oracle }) };
+  return {
+    artifactPurpose: 'CONTRACT_FIXTURE',
+    runtimeCapture: null,
+    semanticCaseId,
+    family: spec.family,
+    variation,
+    fixture,
+    injection,
+    observation,
+    oracle,
+    frozen: freezeResearchCase({ fixture, observation, oracle }),
+  };
 }
 
 export function createPhase5CasePool(): Phase5PrivateCase[] {
@@ -218,6 +240,7 @@ export function createPhase5CasePool(): Phase5PrivateCase[] {
 export function checksumPhase5CasePool(pool: Phase5PrivateCase[]): string {
   return checksumResearchArtifact(pool.map((item) => ({
     semanticCaseId: item.semanticCaseId, family: item.family, variation: item.variation,
+    artifactPurpose: item.artifactPurpose, runtimeCapture: item.runtimeCapture,
     fixtureChecksum: item.frozen.fixtureChecksum, observationChecksum: item.frozen.observationChecksum, oracleChecksum: item.frozen.oracleChecksum,
     injection: item.injection,
   })));
@@ -225,5 +248,11 @@ export function checksumPhase5CasePool(pool: Phase5PrivateCase[]): string {
 
 export function createPhase5PublicCasePool(pool = createPhase5CasePool()): Phase5PublicCasePool {
   const cases = pool.map((item) => structuredClone(item.frozen.publicObservation));
-  return { schemaVersion: 2, fixtureRevision: REVISION, poolChecksum: checksumResearchArtifact(cases), cases };
+  return {
+    schemaVersion: 2,
+    artifactPurpose: 'CONTRACT_FIXTURE',
+    fixtureRevision: REVISION,
+    poolChecksum: checksumResearchArtifact(cases),
+    cases,
+  };
 }

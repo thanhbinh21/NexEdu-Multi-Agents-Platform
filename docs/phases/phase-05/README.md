@@ -1,14 +1,14 @@
 # Phase 5 — Research Readiness & Foundation Closure
 
-> **Status:** `PROPOSED — awaiting review`
+> **Status:** `IMPLEMENTED SUBSTRATE — RUNTIME EXIT GATES BLOCKED`
 >
 > **Planning date:** 2026-08-25
 >
-> **Execution state:** planning-only; chưa sửa application code, chưa chạy migration, chưa cài package và chưa bắt đầu AI/Agent.
+> **Execution state:** Phase 5 source substrate đã được harden; migration/runtime HJ1/HJ2 chưa được chạy. Không cài package và chưa bắt đầu AI/Agent. Xem [implementation status và gate evidence](./IMPLEMENTATION-STATUS.md).
 >
 > **Canonical roadmap:** [Master roadmap §0.5](../../discovery/06-master-roadmap.md#05-phase-5--foundation-closure--research-baseline)
 >
-> **Predecessor state:** [Phase 2](../phase-02/README.md) và [Phase 3](../phase-03/README.uk.md) đã implement nhưng Exit Gate còn mở; [Phase 4](../phase-04/README.uk.md) mới là safe-off evidence plane.
+> **Predecessor state:** [Phase 2](../phase-02/README.md) và [Phase 3](../phase-03/README.md) đã implement nhưng Exit Gate còn mở; [Phase 4](../phase-04/README.md) mới là safe-off evidence plane.
 
 ## 1. Kết luận scope sau khi đọc lại source
 

@@ -55,11 +55,35 @@ pnpm prisma generate  # If Prisma schema changed
 
 If validation cannot be run, explain why and provide manual steps.
 
+## Local Development & Testing Permissions
+
+### 1. Autonomous Actions (Chủ động thực hiện, không cần hỏi lại)
+- Start / stop / restart server và các microservices hiện có trong repo.
+- Run tests (unit, integration, E2E, smoke test), build (`pnpm build`), lint (`pnpm lint`), typecheck và các script có sẵn.
+- Run migration status / migration deploy / seed / reset test fixture trên **disposable/test database**.
+- Edit `.env` / `.env.local` / `.env.test` phục vụ testing & reproduction local.
+- Execute API requests, browser test, DevTools check, integration tests để verify chức năng.
+- Tạo / sửa / dọn dẹp test data hoặc disposable test resources.
+- Restart process, kill hung ports, clear cache để debug / reproduce lỗi.
+
+### 2. High-Impact / Destructive Actions (Bắt buộc hỏi xác nhận trước)
+- Xóa service, package, hoặc module.
+- Xóa database / shared database hoặc thao tác destructive database ngoài disposable test scope.
+- Xóa migration history (`prisma/migrations`).
+- Xóa hoặc thay đổi lượng lớn code/data ngoài phạm vi task hiện tại.
+- Thay đổi system environment/toolchain ở cấp máy.
+- Cài đặt infrastructure mới hoặc tạo stack/container/resource lớn ngoài repo.
+- Thao tác trên production hoặc shared resource bên ngoài.
+- Thay đổi kiến trúc cốt lõi hoặc thêm dependency lớn ngoài scope task.
+- Khi thiếu API key / secret / credential: Báo chính xác loại secret cần cung cấp, **không tự tạo hoặc đoán credential**.
+
+---
+
 ## Git Rules
 
 - **Do not commit automatically.**
 - Do not install packages unless explicitly asked.
-- Do not run database migrations unless explicitly asked.
+- Do not run database migrations on production/shared databases unless explicitly asked.
 
 ---
 

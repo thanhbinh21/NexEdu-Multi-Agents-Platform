@@ -50,7 +50,7 @@ Phase 3  End-to-end golden journeys                          [IMPLEMENTED — EX
    ↓
 Phase 4  Evidence, anomaly & safe-off operations plane       [PARTIAL — SAFE-OFF; EXIT GATE OPEN]
    ↓
-Phase 5  Research readiness & foundation closure             [PROPOSED — AWAITING REVIEW]
+Phase 5  Research readiness & foundation closure             [IMPLEMENTED SUBSTRATE — RUNTIME GATES BLOCKED]
    ↓
 Phase 6  Constrained AI/Agent treatments                     [NOT STARTED]
    ↓
@@ -72,7 +72,7 @@ Phase 4 dừng implementation tại review checkpoint này. Write-side repair/re
 
 ### 0.5 Phase 5 — Research readiness & foundation closure
 
-**Loại phase:** hoàn thiện nền tảng và research readiness. **Status:** `PROPOSED — AWAITING REVIEW; NOT AUTHORIZED FOR IMPLEMENTATION`.
+**Loại phase:** hoàn thiện nền tảng và research readiness. **Status:** `IMPLEMENTED SUBSTRATE — RUNTIME EXIT GATES BLOCKED`; xem [gate evidence](../phases/phase-05/IMPLEMENTATION-STATUS.md).
 
 Detailed plan đã được đối chiếu với live source tại [`../phases/phase-05/README.md`](../phases/phase-05/README.md).
 

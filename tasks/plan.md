@@ -12,7 +12,7 @@
 | Phase 2 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-02/README.md) · [Walkthrough](../docs/phases/phase-02/WALKTHROUGH.md) | Clean migration/backfill/checksum/migrated-stack/rollback |
 | Phase 3 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-03/README.md) · [Walkthrough](../docs/phases/phase-03/WALKTHROUGH.md) | Phase 2 handoff, browser/a11y/actor/SLO evidence |
 | Phase 4 | `PARTIAL — SAFE-OFF; EXIT GATE OPEN` | [Plan](../docs/phases/phase-04/README.md) · [Walkthrough](../docs/phases/phase-04/WALKTHROUGH.md) | Owner E2E, fault harness, migrated stack, observation/rollback proof |
-| Phase 5 | `NEXT — PLANNING ONLY` | [Canonical roadmap §0.5](../docs/discovery/06-master-roadmap.md#05-phase-5--foundation-closure--research-baseline) | Detailed plan phải được lập từ live source và review/approve |
+| Phase 5 | `IMPLEMENTED SUBSTRATE — RUNTIME EXIT GATES BLOCKED` | [Implementation status](../docs/phases/phase-05/IMPLEMENTATION-STATUS.md) | Disposable DB migrations, HJ1/HJ2 runtime capture, runtime split và clean revision freeze |
 | Phase 6 | `NOT STARTED` | [Canonical roadmap §0.6](../docs/discovery/06-master-roadmap.md#06-phase-6--constrained-aiagent-treatments) | Phase 5 phải `CLOSED`; tool/case/protocol freeze |
 | Phase 7 | `NOT STARTED` | [Canonical roadmap §0.7](../docs/discovery/06-master-roadmap.md#07-phase-7--controlled-thesis-experiment--handoff) | Phase 6 treatment freeze và held-out evaluation gate |
 
@@ -31,4 +31,4 @@ Fresh `pnpm test` tại review checkpoint không khởi động được vì wor
 
 ## Next authorized action
 
-Đọc live source/schema/routes/config/tests và tạo detailed Phase 5 plan theo reusable extraction protocol. Dừng ở `PROPOSED — awaiting review`; chưa implement phase mới.
+Giữ Phase 6/A1 đóng. Action tiếp theo của Phase 5 cần explicit authorization cho disposable PostgreSQL migrations, sau đó mới chạy HJ1/HJ2 runtime capture và freeze clean research revision.
