@@ -6,7 +6,9 @@
 import { execSync } from 'node:child_process';
 import process from 'node:process';
 
-const PORTS = [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3101, 8000, 8001];
+// Kong owns 8000/8001 through Docker Compose. Killing the Docker proxy here can
+// stop the whole engine and makes the normal `pnpm dev` path lose Kafka/Kong.
+const PORTS = [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3101];
 
 function unique(nums) {
   return [...new Set(nums.filter((n) => Number.isFinite(n) && n > 0))];

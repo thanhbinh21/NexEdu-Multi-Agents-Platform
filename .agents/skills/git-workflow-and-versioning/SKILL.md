@@ -21,11 +21,11 @@ main ──●──●──●──●──●──●──●──  (alw
          ●──●─╱    ●──╱    ← short-lived feature branches
 ```
 
-### 1. Commit Early, Commit Often
+### 1. Use Reviewable Checkpoints
 
 ```
 Work pattern:
-  Implement slice → Test → Verify → Commit → Next slice
+  Implement slice → Test → Verify → Inspect diff → Next slice
 ```
 
 ### 2. Atomic Commits

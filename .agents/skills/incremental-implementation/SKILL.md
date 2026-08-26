@@ -33,9 +33,9 @@ Build in thin vertical slices — implement one piece, test it, verify it, then 
 
 For each slice:
 1. **Implement** the smallest complete piece
-2. **Test** — run the test suite (`pnpm test`)
-3. **Verify** — tests pass, build succeeds (`pnpm build`)
-4. **Commit** — save progress with a descriptive message
+2. **Test** — run the narrowest relevant test
+3. **Verify** — run the smallest build/runtime check that proves the slice
+4. **Checkpoint** — inspect the diff; commit only when the user explicitly requests it
 5. **Move to the next slice**
 
 ## Implementation Rules
@@ -69,7 +69,7 @@ Each increment changes one logical thing. Don't mix concerns.
 
 ### Rule 2: Keep It Compilable
 
-After each increment, the project must build and existing tests must pass.
+After each increment, the affected package must remain testable. Run broader package/workspace gates only when change risk or observed failures justify them.
 
 ### Rule 3: Feature Flags for Incomplete Features
 
@@ -91,11 +91,10 @@ Each increment should be independently revertable.
 After each increment:
 
 - [ ] The change does one thing and does it completely
-- [ ] All existing tests still pass (`pnpm test`)
-- [ ] The build succeeds (`pnpm build`)
-- [ ] Linting passes (`pnpm lint`)
+- [ ] The narrowest relevant tests pass
+- [ ] A package/service build or broader gate ran only when risk justifies it
 - [ ] The new functionality works as expected
-- [ ] The change is committed with a descriptive message
+- [ ] The diff is reviewable; no automatic commit was made
 
 ## Red Flags
 

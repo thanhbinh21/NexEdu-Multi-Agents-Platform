@@ -24,6 +24,8 @@ Before writing the first test, discover how *this* repository tests:
 - **Test framework and configuration**
 - **Existing conventions** — where tests live, how files are named
 
+Keep new tests in the package's separate `test/` tree and mirror the domain. Use the repository's real production path and existing runtime; do not create a feature/phase-specific harness, server, database, toolchain, or dependency tree. Mock only unavailable external boundaries, and keep those doubles in `test/`.
+
 This repo uses: `pnpm test`, `pnpm build`, `pnpm lint`
 
 ## The TDD Cycle
@@ -64,7 +66,7 @@ Bug report arrives
   Test PASSES (proving the fix works)
        │
        ▼
-  Run full test suite (no regressions)
+  Run the narrowest regression suite, then broaden only when risk warrants it
 ```
 
 ## The Test Pyramid

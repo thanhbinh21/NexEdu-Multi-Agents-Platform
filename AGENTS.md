@@ -124,6 +124,17 @@ When code is changed, run relevant validation if available:
 
 If validation cannot be run, explain why and provide manual validation steps.
 
+## Test and Runtime Conventions
+
+- Keep production code under `src/` and tests in a separate `test/` tree that may mirror the domain, for example `test/assessment`, `test/learning`, or `test/observability`. Do not place `*.test.*` or `*.spec.*` beside controllers, services, models, domain code, or generated code unless the target package already has an intentional, established exception.
+- Test behavior through the same package scripts, servers, migrations, infrastructure, routes, and service boundaries used by normal development. A test harness must exercise the real production path; it must not replace that path with a phase-specific simulation.
+- Reuse the repository workspace, root toolchain, `node_modules`, Docker Compose services, Kafka, PostgreSQL targets, Kong, seeds, and migration flow. Do not create phase-specific test directories, Docker stacks, servers, databases, migrations, package installations, command runners, or toolchains when the repository already provides the capability.
+- Start the existing server when runtime evidence is required. Apply the existing migration flow only to a verified local development or disposable database. Never edit migration history or delete `_prisma_migrations` records to make a check pass.
+- Run the narrowest relevant test or build first. Expand to service-level or workspace-level gates only when change risk or failure evidence justifies it. Avoid repeated generate/build/test commands and parallel processes that do not add new evidence.
+- Prefer real integration or runtime evidence over tests that only inspect source text, migration SQL strings, mocks, or a harness's own behavior. Test doubles belong in `test/` and should be limited to external boundaries that cannot be exercised locally.
+- Do not modify machine-level environment, install a separate runtime, or commit generated/dependency artifacts to work around a repository workflow that already runs.
+- Missing API keys, secrets, or credentials are blockers to the affected external integration test; report the exact missing item without fabricating it.
+
 ## Git Rules
 
 - Do not commit automatically.

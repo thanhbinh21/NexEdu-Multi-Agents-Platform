@@ -7,6 +7,8 @@ const courseServiceUrl = process.env.COURSE_SERVICE_BASE_URL || 'http://localhos
 const mediaServiceUrl = process.env.MEDIA_SERVICE_BASE_URL || 'http://localhost:3004';
 const paymentServiceUrl = process.env.PAYMENT_SERVICE_BASE_URL || 'http://localhost:3003';
 const learningServiceUrl = process.env.LEARNING_SERVICE_BASE_URL || 'http://localhost:3006';
+const notificationServiceUrl = process.env.NOTIFICATION_SERVICE_BASE_URL || 'http://localhost:3005';
+const opsEvidenceServiceUrl = process.env.OPS_EVIDENCE_SERVICE_BASE_URL || 'http://localhost:3008';
 const runServiceHealthChecks = process.env.RUN_SERVICE_SMOKE === 'true';
 
 function expectApiFailure(body: Record<string, unknown>) {
@@ -77,7 +79,7 @@ describe('Gateway and service smoke tests', () => {
   });
 
   it('gateway unknown route keeps the complete ApiResponse envelope', async () => {
-    const response = await request(gatewayUrl).get('/phase-1-missing-route');
+    const response = await request(gatewayUrl).get('/missing-route-smoke');
     expect(response.status).toBe(404);
     expectApiFailure(response.body);
   });
@@ -88,5 +90,17 @@ describe('Gateway and service smoke tests', () => {
       .query({ userId: 'user-1', courseId: '00000000-0000-4000-8000-000000000001' });
     expect([401, 403]).toContain(response.status);
     expectApiFailure(response.body);
+  });
+
+  it.skipIf(!runServiceHealthChecks)('notification service health should return ApiResponse success', async () => {
+    const response = await request(notificationServiceUrl).get('/health');
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+  });
+
+  it.skipIf(!runServiceHealthChecks)('ops evidence service health should return ApiResponse success', async () => {
+    const response = await request(opsEvidenceServiceUrl).get('/health');
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
   });
 });

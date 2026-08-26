@@ -30,7 +30,7 @@ Phase 2 là data/domain/API foundation. Phase này không cố ship toàn bộ U
 - live Prisma schemas của Course, Learning và Media;
 - Course/Learning/Media controllers, internal clients, Kafka/outbox code, Kong configs và service package scripts;
 - instructor authoring, learner player, certificate, transcript actions và support/admin surfaces trong web client;
-- test inventory, root scripts, `.github/workflows/phase-01.yml` và Git state tại baseline trên.
+- test inventory, root scripts, `.github/workflows/ci.yml` và Git state tại baseline trên.
 
 Source code tại `HEAD 0f40953` là source of truth. Các audit có baseline `e68ec45` chỉ là historical discovery evidence; trạng thái sau Phase 1 được lấy từ source và [Phase 1 closeout](../phase-01/README.md#144-closeout-evidence-và-finding-registry).
 
@@ -487,7 +487,7 @@ pnpm test
 pnpm test:architecture
 pnpm build
 pnpm lint
-pnpm test:smoke:disposable
+pnpm test:smoke
 ```
 
 Thêm service-local migration integration và backfill verification commands đã được review. `prisma:generate` không authorize migration.

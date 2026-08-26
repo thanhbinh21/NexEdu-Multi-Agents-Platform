@@ -55,6 +55,16 @@ pnpm prisma generate  # If Prisma schema changed
 
 If validation cannot be run, explain why and provide manual steps.
 
+## Unified Test and Runtime Workflow
+
+- Keep application code in `src/` and tests in a separate `test/` tree mirroring the domain. Do not scatter test/spec files beside production or generated code unless that package already has a deliberate exception.
+- Exercise features through the repository's normal package scripts, current servers, Kong routes, service boundaries, Prisma migrations, seeds, Kafka, PostgreSQL and Docker Compose infrastructure.
+- Do not create phase-specific test projects, environments, Docker stacks, servers, databases, migrations, toolchains, `node_modules`, or command runners. Test doubles stay under `test/` and only replace unavailable external boundaries.
+- For runtime proof, start the existing service as a developer would. Run the normal migration flow only against a verified development/disposable database; never rewrite migration history or delete `_prisma_migrations` records as a workaround.
+- Run the smallest relevant check first and broaden only when risk warrants it. Avoid repeated full-workspace commands or parallel processes that add no evidence.
+- A passing simulation or source-text assertion is not proof that production code, a migration chain, or a cross-service flow works.
+- Do not change machine-level environment or commit generated/dependency artifacts to bypass local workflow problems. Report the exact missing API key or secret instead of inventing one.
+
 ## Local Development & Testing Permissions
 
 ### 1. Autonomous Actions (Chủ động thực hiện, không cần hỏi lại)
@@ -213,5 +223,5 @@ Template: see `.claude/skills/documentation-and-adrs/SKILL.md`.
 
 ### Task Files
 
-`/plan` saves to `tasks/plan.md` and `tasks/todo.md`.
+`/plan` uses an in-session plan by default. Save to `tasks/plan.md` and `tasks/todo.md` only for a requested persistent handoff or work that genuinely resumes across sessions; do not create phase-specific planning artifacts for a one-off task.
 `/build` reads from `tasks/todo.md` and checks off items as they are implemented.
