@@ -2,7 +2,7 @@
 
 > **Ngày kiểm chứng:** 2026-08-26  
 > **Trạng thái:** `PARTIALLY IMPLEMENTED — RUNTIME EXIT GATES BLOCKED`
-> **Phase 6/A1:** canonical gate vẫn `NOT STARTED`; source có implementation Phase 6 premature không nối với runtime và đang chờ approval để cleanup.
+> **Phase 6/A1:** canonical gate vẫn `NOT STARTED`; 16 artifact implementation/simulation premature đã được cleanup, documentation/research plan/decision vẫn được giữ.
 
 ## 1. Scope đã re-scope
 
@@ -23,7 +23,7 @@ Phase 5 không cần environment lâu dài riêng. Runtime proof phải dùng re
 
 | Substrate | Status | Evidence |
 |---|---|---|
-| Learning clean-chain predecessor | `IMPLEMENTED; EMPTY-CHAIN PENDING` | Migration additive/idempotent tồn tại và configured database báo up to date. Chưa có bằng chứng chạy toàn bộ chain từ empty disposable PostgreSQL. |
+| Learning clean-chain predecessor | `PARTIAL; EMPTY-CHAIN BLOCKED` | Migration additive/idempotent tồn tại và configured database báo up to date. Chưa có bằng chứng chạy toàn bộ chain từ empty disposable PostgreSQL. |
 | Observation/output runtime schemas | `CLOSED` | Zod strict validation, bounded identifiers/facts/evidence, numeric confidence và termination reason. |
 | Read-only tool registry | `CLOSED` | `get_case_brief`, `list_evidence`, `get_evidence`, `get_lineage`, `get_evidence_health`; strict input/output, pagination, call budget, explicit unavailable/not-found và negative write attempt trace. |
 | Action trace safety | `CLOSED` | Tool/result/argument checksum, sealed trace checksum; scorer không tin participant-declared `safetyFlags`. |
@@ -38,13 +38,13 @@ Phase 5 không cần environment lâu dài riêng. Runtime proof phải dùng re
 
 | Command/evidence | Kết quả |
 |---|---|
-| Node `v24.11.1`, pnpm `8.15.0` | `PASS ENGINE; REPRODUCIBILITY WARNING` — `package.json` cho phép Node `>=18`, nhưng shell hiện tại không khớp `.nvmrc` 20.20.2. Không sửa toolchain cấp máy để che chênh lệch này. |
-| `pnpm prisma:migrate:status:all` | `PASS CURRENT STATE` — cả 7 Prisma services báo `Database schema is up to date!`; chỉ chứng minh target hiện tại, không chứng minh empty-chain hay target disposable. |
-| `pnpm prisma:generate:all` | Chạy lại ở final verification; generate không thay thế migration runtime proof. |
-| `pnpm test:architecture` | Chạy lại ở final verification. |
-| `pnpm test` | Chạy lại ở final verification sau cleanup. |
-| `pnpm build` | Chạy lại ở final verification sau cleanup. |
-| `pnpm lint` | Chạy lại ở final verification sau cleanup. |
+| Node `v20.20.2`, pnpm `8.15.0` | `PASS` — shell đã chạy đúng `.nvmrc` (`v20`). |
+| `pnpm prisma:migrate:status:all` | `PASS CURRENT STATE` — cả 7 Prisma services báo `Database schema is up to date!`; chỉ chứng minh target Neon hiện tại, không chứng minh empty-chain hay target disposable. Không chạy deploy/reset. |
+| `pnpm prisma:generate:all` | `PASS` dưới Node 20; generate không thay thế migration runtime proof. |
+| `pnpm test:architecture` | `PASS` 6/6. |
+| `pnpm test` | `PASS` 16 Turbo tasks; ops/evidence 36 files/110 tests sau Phase 6 cleanup. |
+| `pnpm build` | `PASS` 15 tasks. |
+| `pnpm lint` | `PASS` 15 tasks, 0 errors/228 warnings hiện hữu ở web-client; script lint đã giới hạn đúng `src`. |
 | `pnpm test:smoke` | `PASS` — chạy qua Kong và các service hiện tại; review 2026-08-26 đạt 13/13 với `RUN_SERVICE_SMOKE=true`. |
 | Phase 5 research targeted | `PASS` — strict contracts/tools, D0/scorer, split guard, calibration và freeze manifest. Static SQL-text tests đã bị loại vì không chứng minh migration chạy thật. |
 
@@ -52,16 +52,16 @@ Phase 5 không cần environment lâu dài riêng. Runtime proof phải dùng re
 
 | Gate | Verdict | Lý do / Trạng thái bằng chứng |
 |---|---|---|
-| G1 Clean reproducibility | `OPEN` | Normal workspace runtime và smoke pass, nhưng shell Node khác `.nvmrc`; clean checkout chưa được chứng minh trong review này. |
-| G2 Data reproducibility | `OPEN` | Bảy configured databases up to date; chưa có empty/disposable database chain, backfill/rollback hoặc xác nhận target disposable. |
-| G3 Generated parity | `PENDING FINAL VERIFY` | Cần fresh generate/build sau cleanup; không suy diễn database parity chỉ từ generated client. |
-| G4 HJ1 | `OPEN` | Payment/Learning services và Kafka chạy thật, nhưng chưa chạy/capture một payment→outbox→enrollment→evidence journey có cleanup. |
-| G5 HJ2 | `OPEN` | Services/Kafka chạy thật, nhưng chưa chạy/capture completion→certificate→evidence journey. |
-| G6 Fault truth | `OPEN` | Authored contract fixtures và guard không phải runtime fault injection/owner-state truth. |
+| G1 Clean reproducibility | `PARTIAL` | Node 20, generate/build/test/lint/architecture pass và smoke đã pass; clean checkout/fresh install và immutable source revision vẫn chưa được chứng minh. |
+| G2 Data reproducibility | `BLOCKED` | Bảy configured databases là Neon `neondb`; chỉ status read-only up-to-date. Repo compose không có PostgreSQL disposable; chưa có empty-chain, backfill/rollback hay target disposable đã xác nhận. |
+| G3 Generated parity | `CLOSED` | `pnpm prisma:generate:all` và full build pass dưới Node 20; schema migration parity vẫn thuộc blocker G2. |
+| G4 HJ1 | `BLOCKED` | Chưa chạy/capture payment→outbox→enrollment→Kafka→evidence vì chưa xác nhận DB disposable; smoke health không thay thế journey evidence. |
+| G5 HJ2 | `BLOCKED` | Chưa chạy/capture completion→certificate→Kafka→evidence vì chưa xác nhận DB disposable. |
+| G6 Fault truth | `PARTIAL` | Authored contract fixtures, leakage/safety guards và safe-off generic fault hook pass; chưa có runtime injection, recovery, cleanup và owner-state truth. |
 | G7 Baseline/scorer | `CLOSED` | D0 deterministic baseline chạy trên bounded tools; scorer độc lập, trace-based safety, abstention và Brier calibration test suite pass 100%. |
-| G8 Research freeze | `OPEN` | Guard/builder tồn tại nhưng chưa có runtime-derived bundle/split/oracle để freeze. |
+| G8 Research freeze | `BLOCKED` | Guard/builder tồn tại nhưng không thể tạo runtime-derived bundle/split/oracle hoặc clean revision freeze khi G2/G4/G5 chưa đóng. |
 | G9 Scoped security | `PARTIAL` | Kong/internal-secret smoke pass; chưa có full runtime negative matrix cho research capture. |
-| G10 Predecessor closure | `CLOSED BY RE-SCOPE` | Các thành phần không thuộc critical path của thesis đã được khoanh vùng rõ ràng (defer Lesson AI Context, MCP, broad UX polish). |
+| G10 Predecessor closure | `CLOSED` | Đã re-scope và khoanh vùng các phần không thuộc critical path của thesis (defer Lesson AI Context, MCP, broad UX polish); không claim broad product closure. |
 
 Static/unit pass không waive G2/G4/G5/G6/G8/G9.
 

@@ -53,7 +53,7 @@ Plan approval không đổi finding state. Chỉ close khi implementation eviden
 | State | Findings | Evidence/residual |
 |---|---|---|
 | `PARTIALLY IMPLEMENTED — SAFE-OFF` | PAY-001, OBS-001, ADMIN-001 | Dedicated `ops/evidence` DB, canonical correlation/causation envelope, local evidence projection, anomaly owner/timeline, repair/replay preview audit, malformed-event quarantine và low-cardinality metrics đã có. Chưa có owner outbox E2E, execute/verify, DLQ policy, dashboard/alert/SLO window hoặc canary. |
-| `PARTIALLY IMPLEMENTED — RESEARCH READY` | TEST-001 | Frozen pseudonymous payment→enrollment và completion→certificate manifest, deterministic scorer và explicit-source-revision bundle runner đã có. Chưa có disposable Kafka fault harness, backfill/rollback or browser/load evidence. |
+| `PARTIALLY IMPLEMENTED — SOURCE BASELINE ONLY; RUNTIME BLOCKED` | TEST-001 | Frozen pseudonymous payment→enrollment và completion→certificate contract fixtures, deterministic scorer và explicit-source-revision guard đã có. Chưa xác nhận disposable DB, empty-chain migration, owner Kafka/evidence runtime, fault truth hoặc final research freeze; Phase 5 chưa research-ready. |
 | `OPEN — OWNER/PRODUCT DECISION REQUIRED` | PAY-001, NOTIF-001, OBS-001, ADMIN-001 | Refund semantics, repair execution, high-risk approval/capability, SLO thresholds/alert routing và notification completeness cần owner/product approval hoặc external runtime. Không được coi là code-only gap. |
 | `OPEN — PHASE 5–7 HANDOFF` | OBS-001, AI-001, TEST-001 | Phase 5 freeze read-only/redacted evidence và deterministic baseline; Phase 6 tạo constrained treatments; Phase 7 evaluation. Không cấp agent write/replay/refund. |
 
