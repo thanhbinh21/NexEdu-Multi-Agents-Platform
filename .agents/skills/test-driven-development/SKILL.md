@@ -24,7 +24,7 @@ Before writing the first test, discover how *this* repository tests:
 - **Test framework and configuration**
 - **Existing conventions** — where tests live, how files are named
 
-Keep new tests in the package's separate `test/` tree and mirror the domain. Use the repository's real production path and existing runtime; do not create a feature/phase-specific harness, server, database, toolchain, or dependency tree. Mock only unavailable external boundaries, and keep those doubles in `test/`.
+Keep new tests in the package's separate `test/` tree and mirror the domain. Use the repository's real production path and existing development/test runtime first. Create a disposable resource only when isolation, clean-state, or reproducibility is required and the existing environment cannot prove the behavior; state that gap before creating it. Do not create a feature/phase-specific harness, server, database, toolchain, or dependency tree for ordinary tests. Mock only unavailable external boundaries, and keep those doubles in `test/`.
 
 This repo uses: `pnpm test`, `pnpm build`, `pnpm lint`
 

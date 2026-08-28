@@ -27,6 +27,9 @@
     "prisma:generate:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:generate",
     "prisma:migrate:deploy:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:migrate:deploy",
     "prisma:migrate:status:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:migrate:status",
+    "research:migration:empty": "node scripts/research/phase5-empty-migration.mjs",
+    "research:capture:runtime": "node scripts/research/phase5-runtime-capture.mjs",
+    "research:manifest": "node scripts/research/phase5-environment-manifest.mjs",
     "setup": "pnpm install && pnpm docker:up && pnpm setup:db && pnpm seed",
     "setup:db": "pnpm warmup:db && pnpm prisma:migrate:deploy:all && pnpm prisma:generate:all",
     "docker:up": "node scripts/render-kong-config.mjs local && docker-compose up -d --remove-orphans",
@@ -56,7 +59,7 @@
   },
   "packageManager": "pnpm@8.15.0",
   "engines": {
-    "node": ">=18.0.0",
+    "node": "^24.0.0",
     "pnpm": ">=8.0.0"
   }
 }

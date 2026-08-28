@@ -71,6 +71,10 @@ Each increment changes one logical thing. Don't mix concerns.
 
 After each increment, the affected package must remain testable. Run broader package/workspace gates only when change risk or observed failures justify them.
 
+### Rule 2.5: Reuse Existing Runtime
+
+Use the repository's existing development/test environment, services, databases, package scripts, and toolchain for each increment. Create a disposable resource only when isolation, clean-state, or reproducibility is required and the existing environment cannot provide sufficient evidence; state the reason and keep cleanup explicit. Do not create new infrastructure for ordinary tests.
+
 ### Rule 3: Feature Flags for Incomplete Features
 
 ```typescript

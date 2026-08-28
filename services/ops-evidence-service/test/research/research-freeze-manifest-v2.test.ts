@@ -6,6 +6,9 @@ const input = {
   pnpmLockChecksum: 'b'.repeat(64),
   runtimeCaseBundleChecksum: 'c'.repeat(64),
   runtimeSplitBundleChecksum: 'd'.repeat(64),
+  evaluationSeedCommitment: 'e'.repeat(64),
+  evaluationOracleCommitment: 'f'.repeat(64),
+  evaluationCustodianRole: 'USER_RESEARCHER' as const,
 };
 
 describe('research freeze manifest v2', () => {
@@ -18,7 +21,7 @@ describe('research freeze manifest v2', () => {
       sourceRevision: input.sourceRevision,
       runtimeCaseBundleChecksum: input.runtimeCaseBundleChecksum,
       runtimeSplitBundleChecksum: input.runtimeSplitBundleChecksum,
-      toolSchemaRevision: 'research-read-tools-v2.1',
+      toolSchemaRevision: 'research-read-tools-v2.2',
     });
     expect(first.manifestChecksum).toMatch(/^[a-f0-9]{64}$/);
   });

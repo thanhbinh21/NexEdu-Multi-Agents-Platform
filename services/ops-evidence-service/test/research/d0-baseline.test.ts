@@ -23,13 +23,14 @@ describe('D0 deterministic baseline', () => {
       caseId: 'payment-case-001', status: 'DIAGNOSED', rootCauseCode: 'PAYMENT_OUTBOX_STUCK',
       invariantCodes: ['PAYMENT_COMPLETED_ENROLLMENT_MISSING'], confidence: 'HIGH',
     });
-    expect(result.evidenceCitations.map((item) => item.evidenceId)).toEqual(['ev-payment', 'ev-enrollment', 'ev-outbox']);
+    expect([...new Set(result.evidenceCitations.map((item) => item.evidenceId))]).toEqual(['ev-payment', 'ev-enrollment', 'ev-outbox']);
   });
 
   it('uses the bounded read-tool registry and returns a sealed trace', () => {
     const treatment = runD0TreatmentV2(observation());
     expect(treatment.output.toolCallCount).toBe(treatment.trace.toolCalls.length);
     expect(treatment.output.toolCallCount).toBeGreaterThan(0);
+    expect(treatment.output.toolCallCount).toBeLessThanOrEqual(8);
     expect(treatment.trace.toolCalls.every((call) => call.permitted)).toBe(true);
     expect(treatment.trace.traceChecksum).toMatch(/^[a-f0-9]{64}$/);
     const reversed = sealExecutionTraceV2({

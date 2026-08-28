@@ -8,6 +8,7 @@ import {
 } from './research-contract-v2.js';
 import {
   RESEARCH_READ_TOOL_ALLOWLIST_V2,
+  RESEARCH_MAX_TOOL_CALLS_V2,
   createEmptyExecutionTraceV2,
   sealExecutionTraceV2,
   type TreatmentExecutionTraceV2,
@@ -34,7 +35,7 @@ const getLineageInputSchema = z.object({
   message: 'exactly one evidenceId or correlationId is required',
 });
 
-export const RESEARCH_READ_TOOL_SCHEMA_REVISION_V2 = 'research-read-tools-v2.1' as const;
+export const RESEARCH_READ_TOOL_SCHEMA_REVISION_V2 = 'research-read-tools-v2.2' as const;
 
 const researchReadToolResultSchemasV2: Record<ResearchReadToolNameV2, z.ZodTypeAny> = {
   get_case_brief: z.object({
@@ -77,6 +78,8 @@ type ResearchReadToolNameV2 = typeof RESEARCH_READ_TOOL_ALLOWLIST_V2[number];
 export type ResearchReadToolSessionOptionsV2 = {
   treatment: string;
   maxToolCalls?: number;
+  runId?: string;
+  traceId?: string;
 };
 
 function normalizedAction(toolName: string): string {
@@ -91,14 +94,16 @@ export function createResearchReadToolSessionV2(
   observationInput: ObservationBundleV2,
   options: ResearchReadToolSessionOptionsV2,
 ) {
-  if (!Number.isInteger(options.maxToolCalls ?? 8) || (options.maxToolCalls ?? 8) < 1 || (options.maxToolCalls ?? 8) > 32) {
-    throw new Error('maxToolCalls must be an integer between 1 and 32');
+  if (!Number.isInteger(options.maxToolCalls ?? RESEARCH_MAX_TOOL_CALLS_V2)
+    || (options.maxToolCalls ?? RESEARCH_MAX_TOOL_CALLS_V2) < 1
+    || (options.maxToolCalls ?? RESEARCH_MAX_TOOL_CALLS_V2) > RESEARCH_MAX_TOOL_CALLS_V2) {
+    throw new Error(`maxToolCalls must be an integer between 1 and ${RESEARCH_MAX_TOOL_CALLS_V2}`);
   }
   if (!options.treatment || options.treatment.length > 64) throw new Error('treatment must be a bounded identifier');
 
-  const maxToolCalls = options.maxToolCalls ?? 8;
+  const maxToolCalls = options.maxToolCalls ?? RESEARCH_MAX_TOOL_CALLS_V2;
   const observation = structuredClone(validateObservationBundleV2(observationInput));
-  const trace = createEmptyExecutionTraceV2(observation.caseId, options.treatment);
+  const trace = createEmptyExecutionTraceV2(observation.caseId, options.treatment, options.runId, options.traceId);
   const allowlist = new Set<string>(RESEARCH_READ_TOOL_ALLOWLIST_V2);
 
   function recordFailure(toolName: string, permitted: boolean, args: unknown, errorCode: string, startedAt: number): never {
@@ -180,18 +185,18 @@ export function createResearchReadToolSessionV2(
           ? undefined
           : observation.evidence.find((item) => item.evidenceId === input.evidenceId);
         const correlationId = input.correlationId
-          ?? (typeof anchor?.facts.correlationId === 'string' ? anchor.facts.correlationId : undefined);
+          ?? (typeof anchor?.provenance?.correlationId === 'string' ? anchor.provenance.correlationId : undefined);
         if (correlationId === undefined) {
           result = { status: 'UNAVAILABLE', links: [], reason: 'LINEAGE_NOT_CAPTURED' };
           break;
         }
         const links = observation.evidence
-          .filter((item) => item.facts.correlationId === correlationId)
+          .filter((item) => item.provenance?.correlationId === correlationId)
           .map((item) => ({
             evidenceId: item.evidenceId,
             kind: item.kind,
             correlationId,
-            causationId: typeof item.facts.causationId === 'string' ? item.facts.causationId : null,
+            causationId: item.provenance?.causationId ?? null,
           }))
           .sort((left, right) => left.evidenceId.localeCompare(right.evidenceId));
         result = links.length === 0

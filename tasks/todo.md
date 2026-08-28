@@ -12,13 +12,12 @@
 
 - [x] Lập/review detailed Phase 5 plan từ live source và re-scope theo thesis critical path.
 - [x] Harden runtime contracts, bounded read-only tools, D0, scorer, confidence và split leakage guard.
-- [x] Thêm additive Learning predecessor migration artifact; chưa chạy migration.
-- [x] Chạy generate/build/test/lint và smoke qua Kong/services hiện tại.
-- [ ] Có explicit authorization và chạy relevant empty-DB migrations trên disposable PostgreSQL.
+- [x] Thêm additive/idempotent Learning predecessor migration artifact và verify empty-chain.
+- [x] Chạy Node 24 generate/build/test/lint/architecture và baseline smoke qua existing Kong/Kafka.
+- [x] Chạy relevant empty-DB migrations trên run-labelled disposable PostgreSQL.
 - [ ] Chạy/capture HJ1 và HJ2 trên disposable runtime, gồm retry/reorder/restart/cleanup.
 - [ ] Freeze runtime-derived split/oracle và final clean source/checksum manifest.
 
-## Stop conditions
+## Historical planning stop conditions
 
-- Không sửa application code, schema hoặc config trong roadmap update này.
-- Không cài package, chạy migration, deploy, mở write command hoặc bắt đầu AI/Agent.
+- Không mở Phase 6 model/provider hoặc write/remediation path khi Phase 5 runtime/custody/freeze gate còn đỏ.

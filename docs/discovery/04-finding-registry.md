@@ -53,7 +53,7 @@ Plan approval không đổi finding state. Chỉ close khi implementation eviden
 | State | Findings | Evidence/residual |
 |---|---|---|
 | `PARTIALLY IMPLEMENTED — SAFE-OFF` | PAY-001, OBS-001, ADMIN-001 | Dedicated `ops/evidence` DB, canonical correlation/causation envelope, local evidence projection, anomaly owner/timeline, repair/replay preview audit, malformed-event quarantine và low-cardinality metrics đã có. Chưa có owner outbox E2E, execute/verify, DLQ policy, dashboard/alert/SLO window hoặc canary. |
-| `PARTIALLY IMPLEMENTED — SOURCE BASELINE ONLY; RUNTIME BLOCKED` | TEST-001 | Frozen pseudonymous payment→enrollment và completion→certificate contract fixtures, deterministic scorer và explicit-source-revision guard đã có. Chưa xác nhận disposable DB, empty-chain migration, owner Kafka/evidence runtime, fault truth hoặc final research freeze; Phase 5 chưa research-ready. |
+| `PARTIALLY IMPLEMENTED — SOURCE + EMPTY-CHAIN; RUNTIME BLOCKED` | TEST-001 | Node 24 source gates, v2.2 contracts/scorer và run-labelled disposable empty-chain migration đã pass. Chưa có owner Kafka/evidence runtime, fault/recovery truth, sealed custody/split hoặc final research freeze; Phase 5 chưa research-ready. |
 | `OPEN — OWNER/PRODUCT DECISION REQUIRED` | PAY-001, NOTIF-001, OBS-001, ADMIN-001 | Refund semantics, repair execution, high-risk approval/capability, SLO thresholds/alert routing và notification completeness cần owner/product approval hoặc external runtime. Không được coi là code-only gap. |
 | `OPEN — PHASE 5–7 HANDOFF` | OBS-001, AI-001, TEST-001 | Phase 5 freeze read-only/redacted evidence và deterministic baseline; Phase 6 tạo constrained treatments; Phase 7 evaluation. Không cấp agent write/replay/refund. |
 
@@ -63,7 +63,7 @@ Plan approval không đổi finding state. Chỉ close khi implementation eviden
 - **Phase 6 — constrained AI/Agent treatments:** xây A1 trước; chỉ giữ A2 Investigator + Challenger nếu có incremental hypothesis/pilot evidence. Tool contract chỉ trả sanitized facts, freshness, correlation/causation và audit provenance; không raw payload, direct DB hoặc write command.
 - **Phase 7 — controlled thesis experiment/handoff:** chạy held-out/repeated evaluation trên frozen artifacts, báo accuracy/evidence/safety/calibration/cost/latency và negative results.
 - **Deferred khỏi thesis critical path:** product AI workflows, MCP, full refund/replay automation, full dashboard/alert/canary và broad production polish.
-- **Entry gate Phase 5 còn mở:** clean dependency/toolchain reproducibility, Phase 2 migration closeout, owner outbox/consumer E2E, bounded browser/a11y, fault harness, observation baseline và rollback rehearsal.
+- **Entry gate Phase 5 còn mở:** clean CI/source freeze, owner outbox/consumer E2E, bounded browser/a11y/security matrix, fault/recovery harness, runtime observation baseline, sealed custody/split và rollback/cleanup rehearsal. Empty-chain migration đã có local disposable evidence nhưng cần giữ checksum trong final manifest.
 
 ## 3. P0 findings
 

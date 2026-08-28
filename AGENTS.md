@@ -22,9 +22,9 @@ Allowed local operations include:
 
 - Start, stop, and restart existing repository servers, services, containers, and processes.
 - Run existing tests, builds, lint, typecheck, validation, smoke, integration, E2E, browser, and API test commands.
-- Run migration status or apply migrations, seed data, and reset test fixtures when the target is clearly a disposable or test database.
+- Run migration status or apply migrations, seed data, and reset test fixtures when the exact target is verified as local development, disposable, or test-only.
 - Edit `.env` / `.env.local` for local testing while preserving existing credentials and never printing or committing secret values.
-- Create, update, and delete test data or disposable local test resources used by the current task.
+- Create, update, and delete test data or disposable local test resources used by the current task when the existing environment cannot provide the required isolation, clean-state, or reproducibility.
 - Restart local processes, clear local caches, and perform other routine reversible actions required to reproduce or debug an issue.
 
 Ask the user before any destructive, high-impact, shared, or difficult-to-reverse operation, including:
@@ -128,7 +128,9 @@ If validation cannot be run, explain why and provide manual validation steps.
 
 - Keep production code under `src/` and tests in a separate `test/` tree that may mirror the domain, for example `test/assessment`, `test/learning`, or `test/observability`. Do not place `*.test.*` or `*.spec.*` beside controllers, services, models, domain code, or generated code unless the target package already has an intentional, established exception.
 - Test behavior through the same package scripts, servers, migrations, infrastructure, routes, and service boundaries used by normal development. A test harness must exercise the real production path; it must not replace that path with a phase-specific simulation.
-- Reuse the repository workspace, root toolchain, `node_modules`, Docker Compose services, Kafka, PostgreSQL targets, Kong, seeds, and migration flow. Do not create phase-specific test directories, Docker stacks, servers, databases, migrations, package installations, command runners, or toolchains when the repository already provides the capability.
+- Prefer the repository's existing development/test environment: reuse the workspace, root toolchain, `node_modules`, package scripts, running services, Docker Compose services, Kafka, PostgreSQL targets, Kong, seeds, migrations, and normal service boundaries before creating anything new.
+- Create a disposable environment or resource only when the test explicitly requires isolation, clean-state, or reproducibility and the existing environment cannot provide sufficient evidence. Before doing so, state why the existing environment is insufficient and keep the disposable scope and cleanup explicit.
+- Do not create phase-specific test directories, Docker stacks, servers, databases, migrations, package installations, command runners, or toolchains for ordinary tests when the repository already provides the capability.
 - Start the existing server when runtime evidence is required. Apply the existing migration flow only to a verified local development or disposable database. Never edit migration history or delete `_prisma_migrations` records to make a check pass.
 - Run the narrowest relevant test or build first. Expand to service-level or workspace-level gates only when change risk or failure evidence justifies it. Avoid repeated generate/build/test commands and parallel processes that do not add new evidence.
 - Prefer real integration or runtime evidence over tests that only inspect source text, migration SQL strings, mocks, or a harness's own behavior. Test doubles belong in `test/` and should be limited to external boundaries that cannot be exercised locally.

@@ -8,7 +8,7 @@
 
 **Giới hạn:** audit và planning; chưa cho phép triển khai feature, migration hay thay đổi contract
 
-> **Lifecycle update — 2026-08-25:** baseline evidence trong bộ `01`–`05` được chụp trước Phase 1 và phải được giữ như historical evidence. Live status/next direction nằm tại [master roadmap §0](./06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): Phase 1 `CLOSED`; Phase 2/3 `IMPLEMENTED — EXIT GATE OPEN`; Phase 4 `PARTIAL — SAFE-OFF`; Phase 5 foundation closure là next planning target. Roadmap không authorize implementation.
+> **Lifecycle update — 2026-08-28:** baseline evidence trong bộ `01`–`05` được chụp trước Phase 1 và phải được giữ như historical evidence. Live status/next direction nằm tại [master roadmap §0](./06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): Phase 1 `CLOSED`; Phase 2/3 `IMPLEMENTED — EXIT GATE OPEN`; Phase 4 `PARTIAL — SAFE-OFF`; Phase 5 `IMPLEMENTED SUBSTRATE — RUNTIME GATES BLOCKED`; Phase 6 vẫn `NOT STARTED`. Roadmap không tự mở Phase 6 implementation.
 
 ## 1. Cách đọc baseline
 
@@ -31,7 +31,7 @@ Không được suy luận `Implemented = production-ready`. Một capability ch
 | [05-ai-agent-thesis-opportunities.md](./05-ai-agent-thesis-opportunities.md) | Product thesis, AI/Agent/MCP opportunity map và research gates |
 | [06-master-roadmap.md](./06-master-roadmap.md) | Canonical post-Phase-4 roadmap, phase dependencies, scope defer và reusable planning protocol |
 
-Detailed plans: [Phase 1](../phases/phase-01/README.md) `CLOSED`; [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md) đã implement nhưng Exit Gates còn mở; [Phase 4](../phases/phase-04/README.md) partial safe-off và đã dừng để review roadmap. Phase 5 mới chỉ có catalogue/pointer, chưa có detailed implementation authorization.
+Detailed plans: [Phase 1](../phases/phase-01/README.md) `CLOSED`; [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md) đã implement nhưng Exit Gates còn mở; [Phase 4](../phases/phase-04/README.md) partial safe-off; [Phase 5](../phases/phase-05/README.md) đã được harden ở source và empty-chain nhưng runtime Exit Gates còn mở. Phase 6 vẫn chỉ là treatment-only plan dependency-locked.
 
 ## 3. Canonicality của tài liệu cũ
 

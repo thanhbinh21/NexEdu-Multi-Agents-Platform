@@ -4,7 +4,7 @@
 >
 > **Planning date:** 2026-08-25
 >
-> **Execution state:** Phase 5 source substrate đã được harden; migration/runtime HJ1/HJ2 chưa được chạy. Không cài package và chưa bắt đầu AI/Agent. Xem [implementation status và gate evidence](./IMPLEMENTATION-STATUS.md).
+> **Execution state:** Phase 5 source substrate đã được harden; disposable empty-chain migration đã pass, nhưng runtime HJ1/HJ2, custody/freeze và clean CI chưa có. Không bắt đầu AI/Agent. Xem [implementation status và gate evidence](./IMPLEMENTATION-STATUS.md).
 >
 > **Canonical roadmap:** [Master roadmap §0.5](../../discovery/06-master-roadmap.md#05-phase-5--foundation-closure--research-baseline)
 >
@@ -18,7 +18,7 @@ Phase 5 nên được hiểu là **Research Readiness & Foundation Closure**, kh
 2. **Journey truth:** hai hero journey mới có nhiều unit/contract proof và business-event projection; chưa có proof lặp lại được từ owner command qua outbox/Kafka tới evidence plane.
 3. **Research truth:** manifest Phase 4 hiện chỉ chứng minh detector trả đúng anomaly code trên snapshot do chính test đưa vào. Nó chưa tách injected root cause khỏi observable evidence, chưa có held-out split, chưa có stage evidence để phân biệt các nguyên nhân cùng tạo ra một symptom.
 
-Vì vậy Phase 5 phải đóng substrate và freeze research contract. LLM/agent runner, prompt, model/provider và multi-agent orchestration chỉ được mở ở Phase 6 sau khi Exit Gate của tài liệu này pass.
+Vì vậy Phase 5 phải đóng substrate và freeze research contract. LLM/agent runner, prompt, model/provider và multi-agent orchestration chỉ được mở ở Phase 6 sau khi Exit Gate của tài liệu này pass. Các bảng kế hoạch chi tiết bên dưới giữ historical planning context; current evidence nằm ở audit update cuối tài liệu.
 
 ## 2. Vấn đề Phase 5 thực sự phải giải quyết
 
@@ -33,7 +33,7 @@ Phase 5 không cần làm LMS “production-complete”. Nó chỉ cần chứng
 | Gap | Bằng chứng source hiện tại | Rủi ro nếu bỏ qua | Outcome Phase 5 |
 |---|---|---|---|
 | Reproducibility | Workspace dependency junction đang trỏ tới path cũ; CI hiện chủ yếu là Phase 1; toolchain local khác workflow; Prisma package của ops/evidence chưa đồng phiên bản; Turbo output path có dấu hiệu drift. | Không phân biệt được code failure với environment failure; người khác không rerun được thí nghiệm. | Supported toolchain, clean install/generate/build/test và disposable-stack runbook có machine-readable result. |
-| Migration/baseline | Learning migration tạo outbox trước khi clean chain có bằng chứng tạo `failed_events`; version pin vẫn nullable cho legacy window; clean/legacy backfill/rollback chưa được chứng minh. | Empty database hoặc legacy database có thể cho behavior khác nhau; case research không có baseline đáng tin. | Empty + representative legacy migration, checksum, quarantine và application rollback rehearsal pass. |
+| Migration/baseline | Learning migration tạo outbox trước khi clean chain có bằng chứng tạo `failed_events`; version pin vẫn nullable cho legacy window; clean/legacy backfill/rollback chưa được chứng minh. | Empty database hoặc legacy database có thể cho behavior khác nhau; case research không có baseline đáng tin. | Empty migration/parity pass; legacy backfill/checksum/rollback chỉ bắt buộc nếu `LEGACY_PARTIAL` còn là primary evaluated family. |
 | End-to-end causality | Payment/Learning outbox và ops Kafka consumer đã có; consumer chỉ quan sát bốn business topics và `fromBeginning: false`; chưa có repeatable owner-to-evidence proof. | Snapshot cuối không cho biết fault nằm ở owner, outbox, broker, consumer hay projection. | Hai hero journey chạy full path với stage evidence, correlation/causation, duplicate/restart và degraded-evidence cases. |
 | Ground truth | `FaultManifest` v1 chỉ chứa snapshots + `expectedCodes`; scorer gọi cùng deterministic detector; bundle loại snapshot và giữ expected/actual code. | Circular evaluation; anomaly symptom bị dùng thay root cause; answer leakage qua case/manifest; agent dễ “đúng” mà không điều tra. | Case contract v2 tách private injection truth, public observations và oracle; D0 dùng cùng tool/output contract với treatment sau này. |
 | Phase 2–4 residual | Learner transcript entitlement đang so `EnrollmentSignal.courseVersionId` với query `lessonVersionId`; internal Lesson AI Context bám mutable `Lesson.id`; internal reconcile actor boundary còn residual; runtime/browser proof thiếu. | Golden journey và trust boundary chưa thật; kéo content AI vào research sẽ tăng scope và làm nhiễu thesis. | Chỉ đóng residual tác động trực tiếp tới research/golden journey; defer Lesson AI Context khỏi thesis path. |
@@ -207,7 +207,7 @@ LessonVersion-anchored AI context, ASR provider, RAG và product AI được def
 ### 7.1 In scope
 
 1. Supported toolchain và clean-checkout reproducibility.
-2. Empty/legacy migration, backfill checksum, quarantine và rollback rehearsal trên disposable targets.
+2. Empty migration, generated parity và cleanup trên disposable targets; legacy backfill/checksum/rollback chỉ khi `LEGACY_PARTIAL` còn là primary evaluated family.
 3. Prisma schema/generated-client parity và deterministic generate proof.
 4. Narrow residual fixes/proofs bắt buộc cho version pin, transcript entitlement, trusted actor và read-only research boundary.
 5. Full-path happy/fault execution cho HJ1 và HJ2.
@@ -299,6 +299,8 @@ External dependencies: disposable PostgreSQL/Kafka/Kong runtime, example configu
 **Rollback:** destroy disposable DB; shared migration chỉ được deploy sau approval riêng và rehearsal.
 
 ### P5-03 — Representative legacy backfill và application rollback
+
+**Conditional slice:** current scope excludes `LEGACY_PARTIAL` from the primary evaluation, so this is deferred unless the researcher reopens that family.
 
 **Work:** seed các lớp legacy unpinned/pinnable/ambiguous; dry-run/apply/rerun backfill; checksum/quarantine; rehearse application rollback giữ schema additive.
 
@@ -427,7 +429,7 @@ Không tạo service, database, Kafka topic, AI package hoặc MCP package mới
 |---|---|
 | Static/unit | Type/build/lint; deterministic evaluator; detector; projection; canonicalization/checksum; scorer mutation tests. |
 | Contract/security | Gateway actor/role; internal secret; transcript entitlement; event schema/version; read-only tool allowlist; response shape. |
-| Migration | Empty DB, representative legacy DB, backfill dry/apply/rerun, generated-client parity, application rollback. |
+| Migration | Empty DB và generated-client parity; representative legacy/backfill dry/apply/rerun/application rollback chỉ khi `LEGACY_PARTIAL` còn trong primary evaluation. |
 | Integration | Real disposable PostgreSQL + Kafka; outbox retry/duplicate/restart; consumer offsets; evidence freshness/quarantine. |
 | E2E | HJ1 và HJ2 từ protected/public trigger tới owner facts và ops evidence; no direct cross-service DB behavior. |
 | Browser/a11y | Scoped learner transcript, paid-access state, completion/certificate state, operator read-only flow. |
@@ -441,7 +443,7 @@ Nếu một gate không chạy được, phase không được đóng bằng man
 Phase 5 đạt mục tiêu khi:
 
 1. người khác có thể tạo clean disposable stack từ documented checkout/toolchain mà không dùng path hoặc secret của máy tác giả;
-2. empty và representative legacy migration cho cùng target schema/behavior đã giải thích;
+2. empty migration cho cùng target schema/behavior đã giải thích; legacy path chỉ yêu cầu nếu được giữ trong primary evaluation;
 3. hai hero journey có owner-to-evidence trace lặp lại được, gồm duplicate/restart và degraded evidence;
 4. symptom được tách khỏi root cause; case không đủ evidence cho kết luận phải score đúng khi abstain;
 5. case/oracle/output/tool/scorer contracts freeze bằng version/checksum và không rò answer;
@@ -454,26 +456,30 @@ Phase 5 đạt mục tiêu khi:
 | Gate | Pass condition |
 |---|---|
 | G1 Clean reproducibility | Fresh checkout chạy supported install/generate/build/test gates; lockfile/toolchain/source revision được capture. |
-| G2 Data reproducibility | Empty + representative legacy migrations pass; backfill/checksum/quarantine/rerun và application rollback rehearsal pass. |
+| G2 Data reproducibility | Empty migration/parity pass; legacy migration/backfill/checksum/quarantine/rerun/application rollback chỉ bắt buộc nếu `LEGACY_PARTIAL` còn là primary evaluated family. |
 | G3 Generated parity | Prisma source schema, migration result và generated client parity gate sạch. |
 | G4 HJ1 | Payment owner → outbox/Kafka → Enrollment → evidence/projection trace pass; duplicate/restart/version cases pass. |
 | G5 HJ2 | Learner evidence → CompletionDecision/Certificate → outbox/Kafka → evidence/projection/public verify trace pass; order/idempotency cases pass. |
 | G6 Fault truth | Candidate pool phủ healthy, root-cause và degraded-evidence families; fixture/observation/oracle tách biệt; cleanup pass. |
 | G7 Baseline/scorer | D0 chạy chỉ trên public bundle; independent scorer machine-scoreable; ambiguity/abstention/safety tests pass. |
 | G8 Research freeze | Tool/output/case/scorer/split/version/checksum bundle freeze; held-out oracle không accessible trong Phase 6 development. |
-| G9 Scoped UX/security | Transcript contract, browser/a11y smoke, authorization/internal-secret/read-only negative matrix pass. |
+| G9 Scoped UX/security | Authorization/internal-secret/read-only research boundary và relevant service/API smoke pass; transcript/browser/a11y polish chỉ giữ nếu chứng minh là trực tiếp cần cho hai hero journey. |
 | G10 Predecessor closure | Mọi residual Phase 2–4 có `CLOSED`, `DEFERRED` hoặc approved `ACCEPTED RISK`; roadmap/walkthrough/finding registry đồng bộ. |
 
 Chỉ khi **G1–G10 đều pass** mới đổi Phase 5 thành `CLOSED` và mở Phase 6. `Implemented phần lớn`, unit tests pass hoặc manifest checksum tồn tại không đủ để waive gate.
+
+## Current audit update — 2026-08-28
+
+The repository now has a Node 24 baseline, a label-owned disposable PostgreSQL 16 empty-chain runner (all four relevant databases pass locally), v2.2 provenance/trace/grounding contracts and a runtime-capture adapter/CLI. These changes do not close Phase 5: no populated HJ1/HJ2 owner→outbox→Kafka→ops run, repeated fault/recovery evidence, sealed custodian split or clean CI/source freeze exists yet. The 22 authored cases remain contract fixtures only. Phase 6 stays locked and treatment-only planning remains separate from Phase 7 held-out evaluation.
 
 ## 17. Review record
 
 | Field | Value |
 |---|---|
-| Status | `AWAITING REVIEW` |
-| Reviewer | Chưa ghi |
-| Review date | Chưa ghi |
-| Decision | `PENDING` |
+| Status | `AUDIT REMEDIATION IMPLEMENTED — EXIT GATE BLOCKED` |
+| Reviewer | Final audit working-tree review |
+| Review date | 2026-08-28 |
+| Decision | `NOT READY — RUNTIME EVIDENCE INCOMPLETE` |
 | Approved migration target/command | Chưa có; bắt buộc approval riêng |
 | Amendments | Chưa có |
 
@@ -493,4 +499,4 @@ Dừng và quay lại review nếu:
 - case ambiguity bị ép thành một root cause thay vì `INSUFFICIENT_EVIDENCE`;
 - production/shared data hoặc secret được yêu cầu để pass gate.
 
-**Next authorized action:** review/amend và approve detailed Phase 5 plan này. Chưa implement P5-00 trở đi trong planning pass hiện tại.
+**Current audit disposition (2026-08-28):** the scoped Phase 5 remediation is implemented in the working tree. Empty-chain migration and source gates pass locally, but HJ1/HJ2 runtime truth, fault/recovery artifacts, sealed custody/split, runtime security matrix and clean CI/source freeze remain mandatory before Phase 5 can close. Phase 6 remains locked.

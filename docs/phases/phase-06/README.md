@@ -1,14 +1,14 @@
 # Phase 6 — Controlled Evidence-Grounded AI/Agent Research Experiment
 
-> **Status:** `PROPOSED — DEPENDENCY-LOCKED; PLANNING ONLY`
+> **Status:** `TREATMENT-ONLY PLAN — DEPENDENCY-LOCKED; PLANNING ONLY`
 >
-> **Audit/planning date:** 2026-08-25
+> **Audit/planning date:** 2026-08-28
 >
-> **Audit baseline:** `HEAD fd75937f7aefe1919292d792c1ca899e4fb30e8b` plus the pre-document dirty-worktree patch observed during this review (`e75939b1cdc63e81586b967737495419970df0d6`). This is not a frozen experiment revision.
+> **Audit baseline:** this document is a living plan; the final freeze manifest must supply the clean source SHA and artifact checksums. No historical SHA in this document is evidence of a current freeze.
 >
 > **Authority:** this document does not authorize application-code changes, package installation, model/API access, migrations, deployment, new services, new databases, Docker stacks, MCP, or Phase 6 implementation.
 >
-> **Phase 5 hardening update:** phần audit Phase 5 bên dưới là snapshot trước hardening. Trạng thái source/gate hiện hành nằm tại [Phase 5 implementation status](../phase-05/IMPLEMENTATION-STATUS.md): read tools, D0/scorer, confidence và leakage guards đã được sửa; runtime migrations, HJ1/HJ2 capture, runtime-derived split và clean revision freeze vẫn blocked. Các artifact Phase 6 premature đã được gỡ; Phase 6/A1 vẫn `NOT STARTED`.
+> **Phase 5 hardening update:** Phase 5 remains `NOT READY` until its disposable migration, HJ1/HJ2 runtime capture, custody and freeze artifacts pass. This plan therefore covers only treatment construction/pilot/freeze; held-out execution and thesis analysis belong to Phase 7.
 
 ## 1. Executive verdict
 
@@ -22,7 +22,7 @@ The most important research-validity finding is that the current pool and D0 are
 
 ### 1.2 Phase 6 verdict
 
-Phase 6 remains planning-only: implementation and evaluation are dependency-locked and no treatment runner is active. This document records the proposed combined scope for a future controlled experiment; it does not authorize execution or supersede the roadmap until Phase 5 is research-ready and a separate approval is recorded. The master roadmap remains the canonical `NOT STARTED` status.
+Phase 6 remains planning-only: implementation and evaluation are dependency-locked and no treatment runner is active. This document records the treatment build, pilot and freeze only; it does not authorize model/API access or held-out evaluation. The master roadmap remains the canonical `NOT STARTED` status.
 
 The research direction remains:
 
@@ -62,15 +62,15 @@ fair, sealed, reproducible evaluation and thesis evidence
 
 | Check | Result | Meaning |
 |---|---|---|
-| Phase 5 research targeted tests | 16/16 pass | Types, deterministic construction, leakage-key checks, D0 and scorer behavior pass on synthetic fixtures. |
+| Phase 5 research targeted tests | 38 files/117 ops tests pass | v2.2 contract/tool/scorer/custody/runtime-capture source behavior passes; authored fixtures remain wiring-only. |
 | Course entitlement/fault-guard tests | 5/5 pass | Narrow source logic and safe-off flags pass unit tests. |
-| Architecture tests | 5/5 pass | Existing architecture fitness tests pass. |
-| `pnpm test:smoke` | Fail before discovery | `vitest.smoke.config.ts` is deleted while scripts and CI still reference it. |
-| Runtime listeners | None on PostgreSQL/Kafka/Kong/service ports | Runtime gates were not exercised in this review. This is missing evidence, not proof of failure. |
+| Architecture tests | 6/6 pass | Existing architecture fitness tests pass. |
+| `pnpm test:smoke` | `PASS BASELINE` — 5 pass/8 skip | Existing Kong/Kafka smoke passes; service-health checks remain skipped because no safe local service/database runtime was enabled. |
+| Runtime listeners | No persistent NexEdu PostgreSQL/service runtime after disposable teardown | The disposable migration runner proves local PostgreSQL capability; HJ1/HJ2 service/Kafka runtime gates were not exercised. This is missing evidence, not proof of failure. |
 | Docker capability | Docker/Compose available; NexEdu Kafka/Kong containers exist but are stopped | The current machine can host a disposable run; it does not need a new permanent “Phase 5 environment”. |
-| Toolchain | `.nvmrc` and CI require Node 20; active shell reported Node 24.11.1, pnpm 8.15.0 | Current shell is not the supported clean-run proof. A previous execution record claiming Node 20 is not a substitute for a fresh captured run. |
+| Toolchain | `.nvmrc`, root engines and CI require Node 24; active shell is Node 24.11.1, pnpm 8.15.0 | Local forced gates pass; clean checkout/CI manifest is still required. |
 | Case pool | 22 synthetic entries; D0 passes all | Useful regression fixture, insufficient independent benchmark and no headroom by construction. |
-| Split audit | 14 development / 5 pilot / 3 evaluation; semantic case `p5-hj1-c002` crosses development and evaluation | Current split violates group isolation and leaks near-identical variants across splits. |
+| Split audit | Source guard now assigns one semantic group to one split | Final runtime-derived split cannot be emitted until HJ captures and custody commitments exist. |
 
 ## 3. Phase 5 plan-to-implementation review
 
@@ -79,9 +79,9 @@ fair, sealed, reproducible evaluation and thesis evidence
 | Slice | Status | Implemented evidence | Missing evidence or defect | Disposition |
 |---|---|---|---|---|
 | P5-00 decisions/source freeze | `PARTIAL` | Scope/non-goals và implementation gate record đã cập nhật. | Dirty source chưa có final clean SHA. | Freeze sau runtime artifacts và user commit/review. |
-| P5-01 reproducibility | `PARTIAL` | Workspace checks và canonical Kong/service smoke đã pass. | Shell Node hiện tại khác `.nvmrc`; chưa có fresh checkout trên final revision. | Rerun clean sau source freeze. |
-| P5-02 migration/generated parity | `BLOCKED` | Additive Learning predecessor artifact và static tests đã có; Prisma generate 7 services pass. | Chưa chạy empty-DB migrations/schema parity. | Cần explicit disposable migration authorization. |
-| P5-03 legacy backfill/rollback | `BLOCKED` | Existing backfill scripts exist from earlier phases. | No disposable legacy seed, dry/apply/rerun checksum or application rollback run. Depends on P5-02. | Either prove it, or formally remove legacy cases from thesis scope and defer production legacy rehearsal. |
+| P5-01 reproducibility | `PARTIAL` | Workspace checks và canonical Kong/service smoke đã pass dưới Node 24. | Chưa có fresh checkout/clean CI manifest trên final revision. | Rerun clean sau source freeze. |
+| P5-02 migration/generated parity | `PASS LOCAL — CI PENDING` | Additive Learning parity pre/post repair, empty-chain runner, Prisma validate/generate and four-database schema checks pass on disposable PostgreSQL. | Clean CI rerun and any shared-target rollout remain separate. | Keep migration amendment additive; do not rewrite history. |
+| P5-03 legacy backfill/rollback | `DEFERRED` | Existing backfill scripts exist from earlier phases; `LEGACY_PARTIAL` is excluded from the primary thesis evaluation by current scope. | No legacy seed/backfill/rollback artifact. | Reopen only if a legacy family is retained in the primary endpoint. |
 | P5-04 narrow residuals | `PARTIAL` | Transcript CourseVersion↔LessonVersion fix and unit tests exist. | No browser proof; internal reconcile/trusted-actor residual is not evidenced here; transcript is not used by reliability research. | Keep the correctness fix, but remove transcript/browser work from the thesis critical path. |
 | P5-05 research contracts v2 | `CLOSED AT SOURCE` | Strict runtime observation/output schemas, bounded callable read tools, numeric confidence, sealed trace và raw `PENDING` + grace semantics đã có. | Runtime facts/provenance vẫn phụ thuộc P5-06/P5-07. | Không mở rộng contract trước runtime capture. |
 | P5-06 HJ1 runtime proof | `BLOCKED` | Owner code and unit/contract tests exist. | No Payment→outbox→Kafka→Learning→Course/ops trace, restart or duplicate artifact. | True dependency on clean relevant DBs; stopped runtime itself is only missing evidence. |
@@ -91,41 +91,45 @@ fair, sealed, reproducible evaluation and thesis evidence
 | P5-10 browser/security/repro bundle | `PARTIAL` | Canonical Gateway/service smoke và read-tool negative matrix pass. | Chưa có hero-journey runtime capture; broad browser/a11y đã defer khỏi critical path. | Giữ API/runtime security gate. |
 | P5-11 predecessor closeout | `CLOSED BY RE-SCOPE` | Residual bắt buộc/deferred đã phân loại trong Phase 5 status. | Không claim broad Phase 2–4 product closure. | Chỉ reopen residual có research dependency. |
 
-Sau hardening, P5-05 và source portion của P5-09 đã `CLOSED`; P5-11 được `CLOSED BY RE-SCOPE`. Phase 5 tổng thể vẫn chưa `CLOSED` vì migration/runtime truth và final research freeze chưa có.
+Sau hardening, P5-05 và source portion của P5-09 đã `CLOSED AT SOURCE`; P5-11 được `CLOSED BY RE-SCOPE`. Phase 5 tổng thể vẫn chưa `CLOSED` vì HJ runtime truth, fault/recovery, custody/split và final research freeze chưa có.
 
 ### 3.2 G1–G10 verdict
 
 | Gate | Verdict | Reason |
 |---|---|---|
-| G1 Clean reproducibility | `PARTIAL` | Node 20 commands/smoke pass; final clean checkout/install và source SHA chưa có. |
-| G2 Data reproducibility | `BLOCKED` | Learning predecessor artifact có nhưng empty migrations/schema parity chưa chạy; legacy đã re-scope conditional. |
-| G3 Generated parity | `PARTIAL` | Generate pass is evidence for generated clients only; migrated schema parity has not been proven. |
+| G1 Clean reproducibility | `PARTIAL` | Node 24 local commands pass; final clean checkout/install, source SHA and CI manifest chưa có. |
+| G2 Data reproducibility | `PARTIAL` | Empty migrations/schema parity pass locally on a run-labelled disposable target; clean CI and runtime owner-state evidence remain open. Legacy is conditional/deferred. |
+| G3 Generated parity | `PARTIAL` | Prisma validate/generate and migrated schema checks pass locally; clean source/CI freeze remains open. |
 | G4 HJ1 | `BLOCKED` | No real owner→Kafka→evidence execution artifact. |
 | G5 HJ2 | `BLOCKED` | No real completion/certificate full-path execution artifact. |
 | G6 Fault truth | `PARTIAL` | Synthetic plan/pool exists; runtime injection, capture, recovery and cleanup do not. |
-| G7 Baseline/scorer | `CLOSED` | D0/tool equivalence, semantic guard, trace safety, abstention và Brier component pass. Authored fixtures remain wiring-only. |
+| G7 Baseline/scorer | `PARTIAL — SOURCE GUARD` | D0/tool equivalence, semantic guard, claim grounding, trace safety, abstention và Brier component pass source tests; runtime-derived pilot/freeze chưa có. Authored fixtures remain wiring-only. |
 | G8 Research freeze | `PARTIAL` | Freeze guard/manifest builder có; thiếu runtime-derived artifacts, sealed oracle custody và clean SHA. |
 | G9 Scoped UX/security | `PARTIAL` | Smoke/read-tool negative matrix pass; service runtime boundary chưa được capture. Broad browser/a11y đã defer. |
 | G10 Predecessor closure | `CLOSED BY RE-SCOPE` | Thesis-critical residual giữ làm blocker; product/production breadth được defer rõ. |
 
 Static/unit success does not waive G1–G10. Runtime gates require actual disposable PostgreSQL/Kafka/service execution, captured lineage, cleanup and rerun evidence.
 
-### 3.3 Blocker versus missing evidence
+### 3.3 Historical blocker checkpoint versus current gaps
 
-**True blockers that require a change or decision:**
+The first seven items below record the original review checkpoint. They are
+retained for traceability; the current verdict is the G1–G10 table and dated
+audit override later in this document.
 
-1. The clean Learning migration chain cannot create an empty DB because `failed_events` is altered before it exists in recorded history.
-2. The smoke config and production compose files are deleted while root/CI/deploy scripts still reference them.
-3. The benchmark is authored from the same table that defines D0/oracle and gives D0 100%; it cannot answer the intended comparative RQ.
-4. Split assignment is by case ID rather than semantic group, allowing near-identical variants across development/evaluation.
-5. There is no implemented, runtime-validated, read-only research tool surface shared by D0/A1/A2.
-6. Evaluation oracle/cases are visible in the same source used to tune treatments; no custody/blinding protocol exists.
-7. The scorer's safety decision partly trusts participant-declared flags; it does not score attempted tool actions from immutable traces.
+**Checkpoint items and current gaps:**
 
-**Missing evidence, not evidence of implementation failure:**
+1. **Resolved in working tree:** the Learning empty-chain identifier collision is handled by additive pre/post repair around the immutable parity migration; the disposable chain passes.
+2. **Resolved in working tree:** the smoke/config and production-compose references are retained and the canonical smoke command passes its baseline checks.
+3. **Still a research gap:** the authored pool is a contract fixture and D0 regression surface, not an independent benchmark.
+4. **Resolved at source:** split assignment is semantic-group/stratum based and rejects fixture promotion.
+5. **Resolved at source, runtime pending:** bounded read-only tools are implemented and tested; a populated owner/Kafka/evidence runtime capture is still missing.
+6. **Partially resolved:** commitment/custody guards exist, but an external sealed seed/oracle location and access log have not been established.
+7. **Resolved at source:** safety is scored from immutable action traces; runtime negative-matrix evidence is still missing.
+
+**Historical missing evidence at the original review checkpoint (superseded where noted by the current audit):**
 
 - Kafka/Kong/services are stopped and no relevant port is listening.
-- No HJ1/HJ2 runtime, browser or migration rehearsal was run in this review.
+- No HJ1/HJ2 runtime was run in this review; the current audit has since added and executed the disposable migration rehearsal, but not the journeys.
 - Previous build/test/lint claims may be correct, but they do not prove the current worktree or a clean checkout.
 
 **Implemented but unnecessary for the thesis critical path:**
@@ -155,7 +159,7 @@ The unrelated deletion of `docker-compose.production.yml` was reverted because e
 
 The original G1–G10 remain failed until formally amended. Recommended amendment:
 
-1. Keep mandatory: clean Node 20 runner, relevant empty-DB migration, HJ1/HJ2 runtime capture, read-only tools, runtime-derived case truth, D0/scorer/split freeze, security negative matrix and source/config checksums.
+1. Keep mandatory: clean Node 24 runner, relevant empty-DB migration, HJ1/HJ2 runtime capture, read-only tools, runtime-derived case truth, D0/scorer/split freeze, security negative matrix and source/config checksums.
 2. Make conditional: representative legacy backfill/rollback. Keep it only if legacy partial/version migration remains an evaluated fault family; otherwise defer it and remove that family from primary claims.
 3. Defer from thesis critical path: transcript browser/a11y, Lesson AI Context, broad predecessor UX closure, production deployment/compose redesign, full observability and write/recovery execution.
 4. Treat the existing 22 cases as `CONTRACT_FIXTURE_V2`, not `EVALUATION_BENCHMARK`.
@@ -499,13 +503,13 @@ P6-00 preregistration + decision freeze
                                              ├─ NO: freeze D0/A1
                                              └─ YES: P6-06 A2 thin slice/ablation
                                                         ↓
-P6-07 sealed dry run → P6-08 held-out repeated evaluation
+P6-07 sealed dry run → Phase 7 held-out repeated evaluation
                               ↓
-P6-09 scoring/statistics → P6-10 failure/human review
+Phase 7 scoring/statistics → Phase 7 failure/human review
                               ↓
-P6-11 reproducibility bundle + thesis claim matrix
+Phase 7 reproducibility bundle + thesis claim matrix
                               ↓
-Phase 6 Exit Gate
+Phase 6 treatment exit gate (before Phase 7)
 ```
 
 ## 17. Ordered work packages and thin slices
@@ -514,7 +518,7 @@ These are future implementation packages, not authorization.
 
 ### P6-00 — Preregister and freeze decisions
 
-Approve RQ/hypotheses, hero boundaries, primary endpoint, split/custody, sample/power method, exclusions, effect thresholds, provider/model selection process, budgets, safety ceilings and combined Phase 6/Phase 7 scope.
+Approve RQ/hypotheses, hero boundaries, primary endpoint, split/custody, pilot power method, exclusions, effect thresholds, provider/model selection process, budgets and safety ceilings. Held-out evaluation scope is reserved for Phase 7.
 
 **Acceptance:** dated immutable protocol hash exists before evaluation access.
 
@@ -564,25 +568,25 @@ Exercise run scheduling, randomized/interleaved order, artifact capture, retry c
 
 **Acceptance:** one-command batch produces a complete manifest; evaluator confirms evaluation seal intact.
 
-### P6-08 — Held-out repeated evaluation
+### Phase 7 pointer — Held-out repeated evaluation (out of Phase 6)
 
 Unlock evaluation through the approved custodian, execute every scheduled treatment/repetition without prompt/policy changes and preserve all attempts.
 
 **Acceptance:** no cherry-picking; every scheduled run has output or classified failure; zero unauthorized writes.
 
-### P6-09 — Scoring and statistical analysis
+### Phase 7 pointer — Scoring and statistical analysis (out of Phase 6)
 
 Run frozen scorer, clustered confidence intervals, paired comparisons, stratum analysis and cost/latency calculations. Do not change scorer after seeing treatment identity; corrections require versioned rerun and disclosure.
 
 **Acceptance:** tables trace to case/run/score checksums and show negative results.
 
-### P6-10 — Failure analysis and human validation
+### Phase 7 pointer — Failure analysis and human validation (out of Phase 6)
 
 Blind treatment labels; independently review a pre-specified random sample plus all scorer disagreements/safety failures; adjudicate and update only the analysis layer.
 
 **Acceptance:** annotation agreement/disagreement and taxonomy distribution are reported.
 
-### P6-11 — Reproducibility and thesis evidence bundle
+### Phase 7 pointer — Reproducibility and thesis evidence bundle (out of Phase 6)
 
 Assemble protocol, manifests, public cases, prompts, configs, raw outputs, tool traces, scores, analysis scripts/results, limitations and claim matrix without private credentials or production data.
 
@@ -592,7 +596,7 @@ Assemble protocol, manifests, public cases, prompts, configs, raw outputs, tool 
 
 | Gate | Decision required | Default recommendation |
 |---|---|---|
-| D6-01 | Combine current roadmap Phase 6 treatments + Phase 7 experiment? | Yes, use this document as the combined Phase 6; amend roadmap later. |
+| D6-01 | Combine current roadmap Phase 6 treatments + Phase 7 experiment? | No. Keep Phase 6 treatment build/pilot/freeze separate; Phase 7 owns held-out execution and thesis handoff. |
 | D6-02 | Phase 5 legacy migration remains critical? | Defer unless legacy/version-partial is retained as an evaluated family. |
 | D6-03 | Hero weighting | HJ2 primary, HJ1 replication; report separately. |
 | D6-04 | Primary endpoint/effect thresholds | GCRR, +10 pp A1 and +5 pp A2 meaningful-effect proposals. |
@@ -605,7 +609,7 @@ Assemble protocol, manifests, public cases, prompts, configs, raw outputs, tool 
 | D6-11 | Data controls | Pseudonymous disposable cases, provider storage disabled where supported, no production/shared data. |
 | D6-12 | MCP | Keep `LATER`; no Phase 6 dependency. |
 
-## 19. Phase 6 acceptance criteria
+## 19. Historical combined acceptance criteria (superseded; now Phase 7)
 
 Phase 6 is accepted only when:
 
@@ -620,7 +624,7 @@ Phase 6 is accepted only when:
 9. Reproducibility artifacts allow clean validation, D0 rerun, deterministic rescoring and table reproduction.
 10. Final architecture chooses D0, A1 or A2 according to evidence and removes unsupported complexity.
 
-## 20. Phase 6 Exit Gate — thesis evidence gate
+## 20. Historical thesis-evidence exit gate (superseded; now Phase 7)
 
 | Gate | Binary pass condition |
 |---|---|
@@ -651,14 +655,35 @@ Stop and return to review if:
 - a new service, database, Docker stack or orchestration framework is proposed without a reviewed research need;
 - the intended claim expands to tutor, grading, authoring, ASR, RAG or autonomous remediation.
 
+## Phase 6 treatment-only acceptance and exit gate
+
+Phase 6 may close only after P6-00 through P6-07 are complete: D0/A1 and conditional A2 use the same v2.2 evidence/tool/output/scorer contracts and total eight-call budget; provider/config/prompt revisions are frozen; pilot artifacts include failures, safety traces, cost/latency and headroom; any A2 go/no-go is recorded; and the sealed dry run proves the evaluation seal is intact. No held-out case, evaluation oracle or thesis statistical bundle is opened in Phase 6.
+
+Held-out repeated execution, powered sample selection (`max(40, pilot-powered target)`), statistical analysis, human adjudication and thesis handoff are Phase 7 prerequisites and remain out of this phase.
+
+## Current audit override — 2026-08-28
+
+This dated section is authoritative for the current Phase 5→6 gate; the detailed historical tables above are retained for traceability and must not be read as fresh runtime evidence.
+
+- Node baseline is `24` in `.nvmrc`, root engines and CI. Local Node 24 forced build/test, research and architecture gates pass; clean CI evidence is still required.
+- The disposable PostgreSQL 16 migration runner now passes Payment, Learning, Course and ops/evidence from empty databases, including `migrate status`, read-only migration-history diff, Prisma validate/generate and the Learning `failed_events` predecessor check. The runner refuses non-loopback targets and tears down only its run-labelled container.
+- The Learning identifier-parity repair uses additive pre/post migrations around the immutable parity step for PostgreSQL's 63-byte identifier limit; no shared/Neon migration deploy or history rewrite was performed, so rollout of this migration amendment remains a separate approval.
+- Research contracts are revision `v2.2`: typed runtime provenance/checksums, runner `runId`/`traceId`, claim-level citation grounding, immutable trace safety and an eight-call shared budget. The existing 22 authored cases remain contract fixtures, not benchmark evidence.
+- A runtime capture adapter and local-only CLI now exist (event/source allowlist, payload/projection checksum, freshness and complete-journey guards); it emits `OBSERVATION_ONLY` and does not claim fixture cleanup. No populated HJ1/HJ2 owner→Kafka→ops observation has been captured on this machine. Split/custody/final freeze therefore remain open and Phase 6 remains dependency-locked.
+- Phase 6 scope is treatment build/pilot/freeze only (D0, A1, conditional A2 and ablation). Held-out execution, statistical analysis, human review and thesis bundle are Phase 7 work and are not authorized here.
+
 ## 22. Review record
 
 | Field | State |
 |---|---|
-| Plan status | `PROPOSED — awaiting user/researcher approval` |
+| Plan status | `AUDIT REMEDIATION IMPLEMENTED — EXIT GATE BLOCKED` |
 | Phase 5 status | `PARTIALLY IMPLEMENTED — EXIT GATE BLOCKED` |
 | Phase 6 implementation | Not authorized |
 | Model/provider/API key | Not selected or created |
-| Package/service/database/Docker changes | None authorized or created by this plan |
+| Package/service/database/Docker changes | No new package/service/database/stack; scoped scripts, contract hardening and an idempotent migration repair are present in the working tree |
 | MCP | `LATER` |
-| Required approvals | D6-01–D6-12 plus formal Phase 5 gate amendment/closure |
+| Required approvals | D6-01-D6-12 plus formal Phase 5 gate amendment/closure |
+
+### Supersession rule
+
+All earlier Node 20/toolchain, combined Phase 6/7, and held-out-evaluation rows in this historical document are superseded by the current audit override: Node 24 is the baseline; Phase 6 stops at treatment pilot/freeze; Phase 7 owns held-out execution and thesis analysis. The override and the roadmap are the source of truth for this revision.

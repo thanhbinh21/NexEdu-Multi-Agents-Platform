@@ -59,6 +59,12 @@ describe('research contract v2', () => {
     expect(() => freezeResearchCase({ fixture, observation: { ...observation, caseId: 'other-case' }, oracle })).toThrow(/caseId/i);
   });
 
+  it('rejects oracle evidence that is not present in the public observation', () => {
+    expect(() => freezeResearchCase({
+      fixture, observation, oracle: { ...oracle, requiredEvidenceIds: ['missing-evidence'] },
+    })).toThrow(/not present|unbound/i);
+  });
+
   it('validates public observations strictly at runtime', () => {
     expect(validateObservationBundleV2(observation)).toEqual(observation);
     expect(() => validateObservationBundleV2({ ...observation, unexpected: true })).toThrow(/observation bundle/i);
@@ -68,6 +74,7 @@ describe('research contract v2', () => {
     expect(validateTreatmentOutputV2(runD0Baseline(observation))).toMatchObject({
       confidenceScore: 1,
       terminationReason: 'COMPLETED',
+      treatmentMetadata: { treatmentRevision: 'd0-v2.2', provider: null, model: null },
     });
     expect(() => validateTreatmentOutputV2({
       ...runD0Baseline(observation),

@@ -26,6 +26,9 @@ Use this skill when the task does not clearly belong to a single specialized wor
 - Produce a short plan before modifying files.
 - Keep changes minimal and scoped to the user objective.
 - Preserve existing API, event, database, UI, and response contracts unless the user explicitly asks to change them.
+- Prefer the repository's existing development/test environment, services, databases, package scripts, and toolchain for validation.
+- Create disposable resources only when isolation, clean-state, or reproducibility is required and the existing environment cannot provide sufficient evidence; state that reason and keep cleanup explicit.
+- Do not create new infrastructure merely to run ordinary tests.
 - Never print or modify real secrets. Use `.env.example`, docs, or config schemas instead of real `.env`.
 - Report changed files.
 - Report validation commands run and their results.
