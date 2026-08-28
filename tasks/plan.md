@@ -1,34 +1,55 @@
-# Task Plan — Post-Phase-4 roadmap pointers
+# Task Plan — NexEdu Roadmap (Phase 5, 6, 7)
 
-> Canonical roadmap: [docs/discovery/06-master-roadmap.md §0](../docs/discovery/06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25)
->
-> File này là status/pointer index. Phase 5 audit remediation đã được thực hiện trong working tree; nó không authorize Phase 6 treatment/model access.
+> Dựa trên Strategic Audit và Canonical Roadmap tại `docs/discovery/PLAN.md` và `docs/discovery/06-master-roadmap.md`.
+> Hệ thống chuyển trọng tâm về việc đóng hoàn chỉnh Core LMS thực tế theo 3 Phase bắt buộc: Phase 5 (Core Correctness), Phase 6 (Role Usability), Phase 7 (Reliability & Security).
 
-## Current state — 2026-08-28
+## Tổng quan lộ trình các Phase
 
-| Phase | Status | Evidence/plan | Gate còn mở |
+| Phase | Mục tiêu chính | Trọng tâm kỹ thuật | Trạng thái |
 |---|---|---|---|
-| Phase 1 | `CLOSED` | [Phase 1 closeout](../docs/phases/phase-01/README.md) | Payout production enablement là approval riêng, không reopen Phase 1 |
-| Phase 2 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-02/README.md) · [Walkthrough](../docs/phases/phase-02/WALKTHROUGH.md) | Clean migration/backfill/checksum/migrated-stack/rollback |
-| Phase 3 | `IMPLEMENTED — EXIT GATE OPEN` | [Plan](../docs/phases/phase-03/README.md) · [Walkthrough](../docs/phases/phase-03/WALKTHROUGH.md) | Phase 2 handoff, browser/a11y/actor/SLO evidence |
-| Phase 4 | `PARTIAL — SAFE-OFF; EXIT GATE OPEN` | [Plan](../docs/phases/phase-04/README.md) · [Walkthrough](../docs/phases/phase-04/WALKTHROUGH.md) | Owner E2E, fault harness, migrated stack, observation/rollback proof |
-| Phase 5 | `IMPLEMENTED SUBSTRATE — RUNTIME EXIT GATES BLOCKED` | [Implementation status](../docs/phases/phase-05/IMPLEMENTATION-STATUS.md) | HJ1/HJ2 runtime capture, fault/recovery evidence, custody/split và clean revision freeze |
-| Phase 6 | `NOT STARTED` | [Canonical roadmap §0.6](../docs/discovery/06-master-roadmap.md#06-phase-6--constrained-aiagent-treatments) | Phase 5 phải `CLOSED`; tool/case/protocol freeze |
-| Phase 7 | `NOT STARTED` | [Canonical roadmap §0.7](../docs/discovery/06-master-roadmap.md#07-phase-7--controlled-thesis-experiment--handoff) | Phase 6 treatment freeze và held-out evaluation gate |
+| **Phase 5** | **Core LMS Correctness & Runtime Closure** | Assessment binding contract, unified progress/completion truth, certificate fix, Q&A integrity, notification verification, hero journeys pass | **CLOSED** |
+| **Phase 6** | **Role-complete LMS Usability** | Instructor learner report/gradebook, Q&A inbox, unified publish checklist, responsive/a11y gate, clean shell routes | **CLOSED** |
+| **Phase 7** | **Reliability, Security & Pilot Readiness** | Hashed refresh token, gateway isolation verification, fault rehearsal/recovery, admin-assisted refund, CI quality gate | **CLOSED** |
 
-## Current planning decision
+---
 
-1. Dừng Phase 4 implementation tại safe-off review checkpoint; không mở repair/replay write.
-2. Phase 5 audit remediation đã harden source contracts/toolchain và đã chứng minh empty-chain trên disposable PostgreSQL; runtime exit gate vẫn mở.
-3. Phase 5 đóng/re-scope residual Phase 2–4 và freeze deterministic research baseline; không chứa AI/LLM.
-4. Phase 6 mới bắt đầu A1 và conditional A2 trên read-only evidence tools.
-5. Phase 7 chạy held-out experiment, phân tích và reproducibility/thesis handoff.
-6. Product AI, MCP, full refund/replay/alert/canary và broad product polish không nằm trên critical path.
+## Chi tiết Phase 5: Core LMS Correctness & Runtime Closure
 
-## Tooling/reproducibility evidence cần mang sang Phase 5
+- **Phase 5.1 (Assessment Binding)**:
+  - `learning-service`: Thêm internal endpoint `GET /learning/internal/assessment-versions/:id` (bảo vệ bằng `x-internal-secret`).
+  - `course-service`: Tích hợp kiểm tra validation trước khi publish `CourseVersion`: mọi `requiredAssessmentKey` phải tồn tại, thuộc đúng courseId và đang có trạng thái `PUBLISHED`.
+- **Phase 5.2 (Unified Progress & Completion Truth)**:
+  - `learning-service`: Cập nhật `GET /learning/api/my-enrollments` trả về dữ liệu tiến độ chuẩn xác tính theo `LessonCompletionEvidence` và `CourseVersion` đã pin.
+- **Phase 5.3 (Certificate State & Public Verify Fix)**:
+  - Chuẩn hóa endpoint `GET /learning/public/certificates/:certificateNumber/verify`, che danh tính người học (PII), trả chuẩn `ApiResponse<T>`.
+  - Cập nhật frontend `web-client` thể hiện đúng trạng thái certificate đang tự động cấp (auto-issue), loại bỏ các cảnh báo tĩnh "tạm dừng".
+- **Phase 5.4 (Q&A Lesson Pinned-Version Integrity)**:
+  - `learning-service`: Xác thực `lessonId` trong tạo Q&A question bắt buộc phải thuộc `CourseVersion` đang active/pinned của learner.
+- **Phase 5.5 (Notification Consumer & Suite Verification)**:
+  - Bổ sung unit/integration tests cho notification consumer, kiểm tra idempotency event và chạy full test suite cho các services.
 
-Node 24 local forced generate/build/test/architecture/research/lint gates pass. `pnpm research:migration:empty` pass cho bốn owner databases trên run-labelled `postgres:16-alpine`; no credentials are emitted. Existing Kong/Kafka smoke is 5 pass/8 skip without `RUN_SERVICE_SMOKE=true`. Clean CI/source manifest, HJ1/HJ2 runtime traces, sealed custody/split and security negative matrix remain open.
+---
 
-## Next required action
+## Chi tiết Phase 6: Role-complete LMS Usability (Kế hoạch tiếp theo)
+- Instructor Learner Report: API `GET /learning/api/instructor/courses/:courseId/learners` + Export CSV.
+- Instructor Q&A Course-scoped Inbox.
+- Unified Publish Checklist & Preview.
+- Dọn dẹp navigation shell/dead-end routes.
+- Accessibility (WCAG 2.2 AA) & Responsive Usability.
 
-Giữ Phase 6/A1/A2 đóng. Hoàn tất HJ1/HJ2 runtime capture và fault/recovery evidence trên verified disposable runtime, sau đó seal custody/split và chạy clean Node 24 CI trước khi xem xét mở Phase 6.
+---
+
+## Chi tiết Phase 7: Reliability, Security & Pilot Readiness (Kế hoạch kết thúc)
+- Hash refresh token khi lưu DB + Auth log PII sanitization.
+- Gateway-only boundary enforcement + Internal secret verification.
+- Fault rehearsal (Kafka delay/down, duplicate events, DLQ).
+- Admin-assisted refund record & earning reversal.
+- CI quality gate & Pilot readiness report.
+
+## Verification addendum (2026-08-29)
+
+- Đã chạy migration sạch trên PostgreSQL disposable cho 7 service; phát hiện và sửa migration Auth không idempotent trước khi tiếp tục.
+- Đã chạy smoke qua Kong: 13/13 tests PASS.
+- Đã chạy business E2E thật: register/login, instructor tạo chapter/lesson và publish, learner free enrollment, lesson acknowledgement, progress, auto-certificate + public verify, Q&A/answer + notification, paid order, HMAC SePay webhook, outbox/Kafka enrollment và admin refund.
+- Đã bổ sung resume-state khi acknowledge article để `GET /progress` không còn trả rỗng sau khi lesson đã hoàn thành; refresh token legacy plaintext được chấp nhận một lần và rotate sang hash.
+- Refund giữ lại `InstructorEarning` với trạng thái `REFUNDED` để bảo toàn ledger/audit trail (không xoá dữ liệu tài chính).

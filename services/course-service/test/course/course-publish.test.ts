@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CourseVersionService } from '../../src/course/course-version.service.js';
+import * as learningClient from '../../src/lib/learning-client.js';
+
+vi.mock('../../src/lib/learning-client.js', () => ({
+  fetchInternalAssessmentVersion: vi.fn(),
+}));
 
 const promise = {
   outcomes: ['Nắm vững kiến thức cốt lõi'],
@@ -121,5 +126,77 @@ describe('CourseVersionService.publish', () => {
     expect(second.id).not.toBe(first.id);
     expect(prisma.versions.find((version) => version.id === first.id)?.status).toBe('RETIRED');
     expect(prisma.versions.filter((version) => version.status === 'PUBLISHED')).toHaveLength(1);
+  });
+
+  it('rejects publishing when required assessment version does not exist', async () => {
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValueOnce(null);
+
+    await expect(
+      service.publish('course-1', {
+        promise,
+        requiredAssessmentKeys: ['assessment-nonexistent'],
+      }),
+    ).rejects.toThrow('Required assessment version assessment-nonexistent does not exist in learning-service');
+  });
+
+  it('rejects publishing when required assessment belongs to another course', async () => {
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValueOnce({
+      id: 'assessment-v1',
+      assessmentId: 'assessment-parent',
+      courseId: 'course-other',
+      status: 'PUBLISHED',
+      passScore: 80,
+      attemptLimit: 3,
+      timeLimitSec: 1800,
+      versionNumber: 1,
+    });
+
+    await expect(
+      service.publish('course-1', {
+        promise,
+        requiredAssessmentKeys: ['assessment-v1'],
+      }),
+    ).rejects.toThrow('belongs to course course-other, not course-1');
+  });
+
+  it('rejects publishing when required assessment is still in DRAFT', async () => {
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValueOnce({
+      id: 'assessment-v1',
+      assessmentId: 'assessment-parent',
+      courseId: 'course-1',
+      status: 'DRAFT',
+      passScore: 80,
+      attemptLimit: 3,
+      timeLimitSec: 1800,
+      versionNumber: 1,
+    });
+
+    await expect(
+      service.publish('course-1', {
+        promise,
+        requiredAssessmentKeys: ['assessment-v1'],
+      }),
+    ).rejects.toThrow('must be PUBLISHED before course publish');
+  });
+
+  it('allows publishing when required assessment is valid and PUBLISHED', async () => {
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValueOnce({
+      id: 'assessment-v1',
+      assessmentId: 'assessment-parent',
+      courseId: 'course-1',
+      status: 'PUBLISHED',
+      passScore: 80,
+      attemptLimit: 3,
+      timeLimitSec: 1800,
+      versionNumber: 1,
+    });
+
+    const version = await service.publish('course-1', {
+      promise,
+      requiredAssessmentKeys: ['assessment-v1'],
+    });
+
+    expect(version.status).toBe('PUBLISHED');
+    expect(version.completionPolicy.requiredAssessmentKeys).toContain('assessment-v1');
   });
 });

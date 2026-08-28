@@ -47,6 +47,9 @@ const resetPasswordSchema = z.object({
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
 const BCRYPT_SALT_ROUNDS = 10;
+function hashRefreshToken(rawToken: string): string {
+  return hashOAuthSecret(rawToken);
+}
 const REFRESH_TOKEN_DAYS = 7;
 const RESET_TOKEN_MINUTES = 15;
 const OAUTH_STATE_MINUTES = 10;
@@ -104,12 +107,12 @@ export class AuthService {
     refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
 
     await withRetry(() => this.prisma.refreshToken.create({
-      data: { token: tokens.refreshToken, userId: user.id, expiresAt: refreshTokenExpiry },
+      data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
     }));
 
     await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
 
-    logger.info({ userId: user.id, email: user.email }, 'User registered successfully');
+    logger.info({ userId: user.id }, 'User registered successfully');
 
     return {
       success: true, code: 201, message: 'Đăng ký thành công',
@@ -163,13 +166,13 @@ export class AuthService {
     await withRetry(() => this.prisma.$transaction([
       this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
       this.prisma.refreshToken.create({
-        data: { token: tokens.refreshToken, userId: user.id, expiresAt: refreshTokenExpiry },
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
       }),
     ]));
 
     await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
 
-    logger.info({ userId: user.id, email: user.email }, 'User logged in successfully');
+    logger.info({ userId: user.id }, 'User logged in successfully');
 
     return {
       success: true, code: 200, message: 'Đăng nhập thành công',
@@ -192,7 +195,14 @@ export class AuthService {
       );
     }
 
+    const tokenHash = hashRefreshToken(parsed.data.refreshToken);
+    // Tokens issued before the hash-at-rest rollout were stored verbatim.
+    // Accept one such token during the transition and rotate it immediately;
+    // all newly persisted tokens remain hashed.
     const storedToken = await this.prisma.refreshToken.findUnique({
+      where: { token: tokenHash },
+      include: { user: true },
+    }) ?? await this.prisma.refreshToken.findUnique({
       where: { token: parsed.data.refreshToken },
       include: { user: true },
     });
@@ -231,7 +241,7 @@ export class AuthService {
 
     const rotated = await this.prisma.$transaction(async (tx) => {
       const deleted = await tx.refreshToken.deleteMany({
-        where: { id: storedToken.id, token: parsed.data.refreshToken },
+        where: { id: storedToken.id, token: storedToken.token },
       });
       if (deleted.count === 0) return null;
 
@@ -244,7 +254,7 @@ export class AuthService {
       refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
 
       await tx.refreshToken.create({
-        data: { token: nextTokens.refreshToken, userId: storedToken.user.id, expiresAt: refreshTokenExpiry },
+        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: storedToken.user.id, expiresAt: refreshTokenExpiry },
       });
 
       return nextTokens;
@@ -623,7 +633,7 @@ export class AuthService {
       const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, getEnv().JWT_SECRET);
       const refreshTokenExpiry = new Date();
       refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
-      await tx.refreshToken.create({ data: { token: tokens.refreshToken, userId: user.id, expiresAt: refreshTokenExpiry } });
+      await tx.refreshToken.create({ data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry } });
       await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
       return { user, tokens };
     });

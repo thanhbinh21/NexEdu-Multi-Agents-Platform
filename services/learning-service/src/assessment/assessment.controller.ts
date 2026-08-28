@@ -160,6 +160,21 @@ export class AssessmentQuizController {
   }
 }
 
+@Controller('internal/assessment-versions')
+@UseGuards(InternalGuard)
+export class InternalAssessmentVersionController {
+  constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Get(':id')
+  async getAssessmentVersion(
+    @Param('id') id: string,
+    @TraceId() traceId: string,
+  ) {
+    const version = await this.attemptService.getAssessmentVersionInternal(id);
+    return createSuccessResponse(version, 'Assessment version retrieved', traceId);
+  }
+}
+
 @Controller(['internal/quiz', 'ai/internal/quiz'])
 @UseGuards(InternalGuard)
 export class InternalAssessmentQuizController {

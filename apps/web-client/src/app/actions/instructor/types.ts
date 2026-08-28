@@ -275,6 +275,34 @@ export interface InstructorPayoutProfileDto {
   updatedAt: string;
 }
 
+export interface InstructorCourseLearnerDto {
+  enrollmentId: string;
+  userId: string;
+  name: string;
+  email: string;
+  courseVersionId: string | null;
+  versionNumber: number | null;
+  enrolledAt: string;
+  totalRequiredLessons: number;
+  completedLessons: number;
+  progressPercent: number;
+  completionOutcome: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE';
+  passedAssessmentCount: number;
+  certificateNumber: string | null;
+  certificateStatus: string | null;
+  lastActivityAt: string;
+}
+
+export interface InstructorCourseLearnersResponseDto {
+  courseId: string;
+  courseTitle: string;
+  totalLearners: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  learners: InstructorCourseLearnerDto[];
+}
+
 export interface InstructorPayoutDto {
   id: string;
   instructorId: string;

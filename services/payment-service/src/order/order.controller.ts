@@ -723,4 +723,90 @@ export class OrderController {
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
+
+  @Post('api/admin/orders/:orderId/refund')
+  @UseGuards(AdminGuard)
+  async refundOrderAdmin(
+    @Param('orderId') orderId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const adminId = ((req as any).user?.userId as string) || (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
+    const { refundReason, externalRefundReference } = (req.body ?? {}) as {
+      refundReason?: string;
+      externalRefundReference?: string;
+    };
+
+    if (!refundReason || refundReason.trim().length < 5) {
+      return apiError(res, 400, 'A refund reason of at least 5 characters is required', traceId);
+    }
+
+    try {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+      });
+
+      if (!order) {
+        return apiError(res, 404, 'Order not found', traceId);
+      }
+
+      if (order.status === 'REFUNDED') {
+        return res.status(200).json({
+          success: true,
+          code: 200,
+          message: 'Order already refunded',
+          data: toDto(order as PaymentOrderRecord),
+          trace_id: traceId,
+        });
+      }
+
+      if (order.status !== 'COMPLETED') {
+        return apiError(res, 400, `Cannot refund order with status ${order.status}`, traceId);
+      }
+
+      const updated = await this.prisma.$transaction(async (tx) => {
+        await lockOrderForEventAppend(tx, orderId);
+
+        await appendOrderEvents(tx, orderId, [
+          {
+            eventType: ORDER_EVENT_TYPES.ORDER_REFUNDED,
+            payload: {
+              orderId,
+              adminId,
+              refundReason: refundReason.trim(),
+              externalRefundReference: externalRefundReference?.trim() || null,
+              refundedAt: new Date().toISOString(),
+            },
+            metadata: { traceId, actorRole: 'ADMIN' },
+          },
+        ]);
+
+        // Preserve the earning ledger for audit/reconciliation. A refund is a
+        // state transition, not a destructive delete of financial history.
+        await tx.instructorEarning.updateMany({
+          where: { orderId },
+          data: { status: 'REFUNDED' },
+        });
+
+        return tx.order.update({
+          where: { id: orderId },
+          data: { status: 'REFUNDED' },
+        });
+      });
+
+      logger.info({ orderId, adminId, traceId }, 'Admin refunded order and reversed earning');
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Order refunded successfully',
+        data: toDto(updated as PaymentOrderRecord),
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, orderId, traceId }, 'refundOrderAdmin error');
+      return apiError(res, 500, 'Internal server error', traceId);
+    }
+  }
 }
