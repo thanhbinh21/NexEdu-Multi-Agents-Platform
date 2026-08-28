@@ -85,4 +85,30 @@ describe('foldOrderEvents', () => {
     expect(state.failureReason).toBe('code=24 status=02');
     expect(state.providerResponseCode).toBe('24');
   });
+
+  it('rebuilds a refunded order with refunded event', () => {
+    const state = foldOrderEvents([
+      event(1, ORDER_EVENT_TYPES.ORDER_CREATED, {
+        orderId: 'order-1',
+        userId: 'user-1',
+        courseId: 'course-1',
+        instructorId: 'instructor-1',
+        amount: 150000,
+        currency: 'VND',
+        paymentCode: 'NEXEDU-ORDER-1',
+      }),
+      event(2, ORDER_EVENT_TYPES.ORDER_COMPLETED, {
+        orderId: 'order-1',
+        paidAt: '2026-05-23T00:00:05.000Z',
+      }),
+      event(3, ORDER_EVENT_TYPES.ORDER_REFUNDED, {
+        orderId: 'order-1',
+        adminId: 'admin-1',
+        refundReason: 'Customer request within 7 days',
+      }),
+    ]);
+
+    expect(state.status).toBe('REFUNDED');
+    expect(state.version).toBe(3);
+  });
 });

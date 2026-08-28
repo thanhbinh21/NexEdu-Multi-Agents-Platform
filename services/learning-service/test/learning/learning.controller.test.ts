@@ -172,6 +172,28 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     }), 'trace-question');
   });
 
+  it('rejects question creation if specified lessonId does not belong to the pinned course version', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1',
+      courseId: 'course-1',
+      sections: [
+        {
+          id: 'sec-1',
+          lessons: [{ id: 'lesson-1', stableLessonKey: 'lesson:lesson-1' }],
+        },
+      ],
+    });
+
+    const response = await controller.createQuestion({
+      headers: { 'x-trace-id': 'trace-qa-err' }, params: { courseId: 'course-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'learner-1', userRole: 'STUDENT' },
+      body: { title: 'Hỏi bài không thuộc khoá', content: 'Nội dung câu hỏi', lessonId: 'lesson-unrelated' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 400 });
+  });
+
   it('notifies the question owner only when the instructor answers', async () => {
     mockPrisma.question.findUnique.mockResolvedValue({
       id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,

@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { AssessmentService } from './assessment.service.js';
-import { AdminAssessmentSupportController, AssessmentQuizController, InternalAssessmentQuizController } from './assessment.controller.js';
+import {
+  AdminAssessmentSupportController,
+  AssessmentQuizController,
+  InternalAssessmentQuizController,
+  InternalAssessmentVersionController,
+} from './assessment.controller.js';
 import { AdminGuard } from '@lms/nestjs-common';
 import { AssessmentAttemptController, AssessmentAuthoringController } from './assessment.controller.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
@@ -13,6 +18,7 @@ import { DeterministicGradingService } from './deterministic-grading.service.js'
   controllers: [
     AssessmentQuizController,
     InternalAssessmentQuizController,
+    InternalAssessmentVersionController,
     AssessmentAttemptController,
     AssessmentAuthoringController,
     AdminAssessmentSupportController,

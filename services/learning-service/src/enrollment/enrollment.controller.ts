@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCourseById } from '../lib/course-client.js';
+import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { enqueueEnrollmentCreatedOutbox } from '../lib/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
@@ -121,20 +121,51 @@ export class EnrollmentController {
         orderBy: { enrolledAt: 'desc' },
       });
 
-      // Lay progress cho tung khoa hoc
+      const enrollmentIds = enrollments.map((e) => e.id);
       const courseIds = enrollments.map((e) => e.courseId);
-      const progresses = await this.prisma.lessonProgress.findMany({
-        where: { userId, courseId: { in: courseIds } },
-        select: {
-          courseId: true,
-          lessonId: true,
-          isCompleted: true,
-          lastWatched: true,
-          updatedAt: true,
-        },
-      });
 
-      // Tinh toan completedCount / watchedSeconds / lastAccessed per course
+      const [progresses, evidences, completionDecisions] = await Promise.all([
+        this.prisma.lessonProgress.findMany({
+          where: { userId, courseId: { in: courseIds } },
+          select: {
+            courseId: true,
+            lessonId: true,
+            isCompleted: true,
+            lastWatched: true,
+            updatedAt: true,
+          },
+        }),
+        this.prisma.lessonCompletionEvidence.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: {
+            enrollmentId: true,
+            stableLessonKey: true,
+          },
+        }),
+        this.prisma.completionDecision.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          orderBy: { evaluatedAt: 'desc' },
+        }),
+      ]);
+
+      // Map versioned evidence per enrollment
+      const evidenceMap: Record<string, Set<string>> = {};
+      for (const ev of evidences) {
+        if (!evidenceMap[ev.enrollmentId]) {
+          evidenceMap[ev.enrollmentId] = new Set();
+        }
+        evidenceMap[ev.enrollmentId].add(ev.stableLessonKey);
+      }
+
+      // Map latest completion decision per enrollment
+      const decisionMap: Record<string, any> = {};
+      for (const dec of completionDecisions) {
+        if (!decisionMap[dec.enrollmentId]) {
+          decisionMap[dec.enrollmentId] = dec;
+        }
+      }
+
+      // Tinh toan completedCount / watchedSeconds / lastAccessed per course (legacy fallback)
       const completedMap: Record<string, number> = {};
       const watchedSecondsMap: Record<string, number> = {};
       const lastWatchedMap: Record<string, Date> = {};
@@ -149,20 +180,40 @@ export class EnrollmentController {
         }
       }
 
-      // Lay thong tin course tu course-service (parallel, best-effort)
+      // Lay thong tin course va course-version tu course-service (parallel, best-effort)
       const courseDetails: Record<string, any> = {};
-      await Promise.allSettled(
-        courseIds.map(async (id) => {
+      const versionDetails: Record<string, any> = {};
+      await Promise.allSettled([
+        ...courseIds.map(async (id) => {
           const c = await getCourseById(id);
           if (c) courseDetails[id] = c;
         }),
-      );
+        ...enrollments.filter((e) => e.courseVersionId).map(async (e) => {
+          const v = await getCourseVersionById(e.courseVersionId!);
+          if (v) versionDetails[e.courseVersionId!] = v;
+        }),
+      ]);
 
       const result = enrollments.map((e) => {
         const course = courseDetails[e.courseId] || {};
-        const totalLessons = course.totalLessons || 0;
-        const completedCount = completedMap[e.courseId] || 0;
-        const progressPercent = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
+        const version = e.courseVersionId ? versionDetails[e.courseVersionId] : null;
+
+        let totalLessons = course.totalLessons || 0;
+        let completedLessons = completedMap[e.courseId] || 0;
+        let requiredLessonCount = totalLessons;
+        let completedRequiredLessonCount = completedLessons;
+
+        if (version && Array.isArray(version.completionPolicy?.requiredLessonKeys)) {
+          const requiredKeys: string[] = version.completionPolicy.requiredLessonKeys;
+          requiredLessonCount = requiredKeys.length;
+          const completedSet = evidenceMap[e.id] || new Set<string>();
+          completedRequiredLessonCount = requiredKeys.filter((k) => completedSet.has(k)).length;
+          totalLessons = requiredLessonCount;
+          completedLessons = completedRequiredLessonCount;
+        }
+
+        const progressPercent = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
+        const decision = decisionMap[e.id];
 
         return {
           id: course.id || e.courseId,
@@ -176,10 +227,15 @@ export class EnrollmentController {
           enrolledAt: e.enrolledAt,
           enrollmentType: e.orderId.startsWith('FREE-') ? 'FREE' : 'PAID',
           progressPercent: Math.min(progressPercent, 100),
-          completedLessons: completedCount,
+          completedLessons,
           totalWatchedSeconds: watchedSecondsMap[e.courseId] || 0,
           lastLessonId: lastLessonMap[e.courseId] || null,
           lastAccessedAt: lastWatchedMap[e.courseId] || e.enrolledAt,
+          courseVersionId: e.courseVersionId ?? null,
+          requiredLessonCount,
+          completedRequiredLessonCount,
+          completionOutcome: decision ? decision.outcome : (completedRequiredLessonCount >= requiredLessonCount && requiredLessonCount > 0 ? 'ELIGIBLE' : 'IN_PROGRESS'),
+          missingRequirements: decision ? decision.missingRequirements : [],
         };
       });
 

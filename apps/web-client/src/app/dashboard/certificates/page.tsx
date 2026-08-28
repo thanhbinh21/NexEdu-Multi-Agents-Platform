@@ -59,7 +59,7 @@ export default function CertificatesPage() {
           </div>
           <h1 className="workspace-page-title">Chứng chỉ của tôi</h1>
           <p className="workspace-page-description">
-            Xem lại các chứng chỉ đã được cấp trước đó. Việc cấp mới đang tạm dừng trong giai đoạn hoàn thiện tiêu chí hoàn thành.
+            Quản lý và tải các chứng chỉ bạn đã nhận được sau khi hoàn thành toàn bộ bài học và bài kiểm tra bắt buộc của khóa học.
           </p>
         </div>
         <Button asChild variant="outline" className="w-full rounded-xl font-semibold md:w-auto">
@@ -101,7 +101,7 @@ export default function CertificatesPage() {
           <Award className="mb-4 size-16 text-amber-500/35" />
           <h3 className="mb-2 text-xl font-bold">Chưa có chứng chỉ nào</h3>
           <p className="mb-6 max-w-md text-sm font-medium text-muted-foreground">
-            Chưa có chứng chỉ đã cấp để hiển thị. Việc cấp chứng chỉ mới hiện đang tạm dừng.
+            Bạn chưa hoàn thành khóa học nào. Hãy hoàn thành các bài học và bài kiểm tra bắt buộc để tự động nhận chứng chỉ!
           </p>
           <Button asChild className="rounded-xl px-8 font-bold shadow-md">
             <Link href="/courses">Khám phá khóa học</Link>

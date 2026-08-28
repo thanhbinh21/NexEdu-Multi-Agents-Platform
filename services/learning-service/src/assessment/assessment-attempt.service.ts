@@ -73,6 +73,26 @@ export class AssessmentAttemptService {
     });
   }
 
+  async getAssessmentVersionInternal(assessmentVersionId: string) {
+    const version = await this.prisma.assessmentVersion.findUnique({
+      where: { id: assessmentVersionId },
+      include: { assessment: true },
+    });
+    if (!version) {
+      throw new NotFoundException('Assessment version not found');
+    }
+    return {
+      id: version.id,
+      assessmentId: version.assessmentId,
+      courseId: version.assessment.courseId,
+      status: version.status,
+      passScore: version.passScore,
+      attemptLimit: version.attemptLimit,
+      timeLimitSec: version.timeLimitSec,
+      versionNumber: version.versionNumber,
+    };
+  }
+
   async startAttempt(userId: string, assessmentVersionId: string) {
     const version = await this.prisma.assessmentVersion.findUnique({
       where: { id: assessmentVersionId },

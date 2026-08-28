@@ -62,7 +62,11 @@ describe('AuthService containment policy', () => {
     authMocks.compare.mockResolvedValue(true);
     authMocks.generateTokenPair.mockReturnValue({ accessToken: 'access', refreshToken: 'refresh' });
     authMocks.axiosPost.mockResolvedValue({ status: 202 });
-    prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => callback(prisma));
+    prisma.$transaction.mockImplementation(async (arg: any) => {
+      if (typeof arg === 'function') return arg(prisma);
+      if (Array.isArray(arg)) return Promise.all(arg);
+      return arg;
+    });
   });
 
   it.each(['SUSPENDED', 'BANNED'])('does not mint tokens for a %s account during login', async (status) => {
@@ -89,6 +93,43 @@ describe('AuthService containment policy', () => {
 
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
     expect(authMocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('hashes the refresh token before storing it in the database on login and refresh', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
+    });
+
+    await service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login');
+
+    expect(prisma.refreshToken.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        token: expect.stringMatching(/^[a-f0-9]{64}$/), // SHA-256 hex hash
+        userId: 'user-1',
+      }),
+    });
+  });
+
+  it('accepts a legacy plaintext refresh token once and rotates it to a hash', async () => {
+    prisma.refreshToken.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'legacy-refresh', token: 'legacy-token', expiresAt: new Date(Date.now() + 60_000),
+        user: { id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' },
+      });
+    prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+    authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
+
+    const result = await service.refresh({ refreshToken: 'legacy-token' }, 'trace-refresh');
+
+    expect(result.success).toBe(true);
+    expect(prisma.refreshToken.findUnique).toHaveBeenNthCalledWith(2, {
+      where: { token: 'legacy-token' }, include: { user: true },
+    });
+    expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: 'legacy-refresh', token: 'legacy-token' } });
+    expect(prisma.refreshToken.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ token: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+    });
   });
 
   it('keeps the legacy become-educator endpoint as a non-mutating forbidden response', async () => {

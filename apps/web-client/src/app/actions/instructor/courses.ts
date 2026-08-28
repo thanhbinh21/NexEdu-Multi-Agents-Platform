@@ -24,6 +24,7 @@ import type {
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,
   InstructorPayoutDto,
+  InstructorCourseLearnersResponseDto,
   TranscriptDto,
 } from './types';
 
@@ -201,4 +202,12 @@ export async function updateCourseCertificateTemplatesAction(courseId: string, t
 
 export async function getCoursePublishGuardAction(courseId: string) {
   return callApi<PublishGuardDto>(`/course/api/instructor/courses/${courseId}/publish-guard`, { method: 'GET' }, true);
+}
+
+export async function getInstructorCourseLearnersAction(courseId: string, page = 1, pageSize = 20) {
+  return callApi<InstructorCourseLearnersResponseDto>(
+    `/learning/api/instructor/courses/${encodeURIComponent(courseId)}/learners?page=${page}&pageSize=${pageSize}`,
+    { method: 'GET' },
+    true,
+  );
 }

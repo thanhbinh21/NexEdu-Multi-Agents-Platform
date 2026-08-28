@@ -1714,26 +1714,30 @@ export default function CourseWizardPage() {
                     <span>Giá: {Number(course.price || 0).toLocaleString('vi-VN')} đ</span>
                   </div>
                 </div>
-                {course.status === 'PUBLISHED' ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm">
-                    <p className="font-semibold text-emerald-800 flex items-center gap-2">
-                      <CheckCircle2 className="size-4 text-emerald-600" />
-                      Khóa học đã xuất bản
-                    </p>
-                    <p className="text-emerald-700 mt-1">Học viên có thể tìm thấy khóa học này. Bạn có thể chỉnh sửa nội dung và cập nhật.</p>
-                    <Button variant="outline" asChild className="mt-3 rounded-xl font-semibold gap-1.5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 pt-4">
+                  <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12">
+                    <Link href={`/instructor/courses/${course.id}/detail`} target="_blank">
+                      <Eye className="size-4" /> Xem trang Preview khóa học
+                    </Link>
+                  </Button>
+
+                  {course.status === 'PUBLISHED' ? (
+                    <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12">
                       <Link href={`/courses/${course.slug}`} target="_blank">
                         <ExternalLink className="size-4" /> Xem trang công khai
                       </Link>
                     </Button>
-                  </div>
-                ) : (
-                  <Button onClick={() => setConfirmPublishOpen(true)} disabled={!canPublish || publishing}
-                    className="w-full rounded-xl font-bold text-base h-14 shadow-lg gap-2">
-                    {publishing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />}
-                    {canPublish ? 'Xuất bản khóa học' : 'Chưa đủ điều kiện xuất bản'}
-                  </Button>
-                )}
+                  ) : (
+                    <Button
+                      onClick={() => setConfirmPublishOpen(true)}
+                      disabled={!canPublish || publishing}
+                      className="rounded-xl font-bold text-base h-12 shadow-lg gap-2 px-8"
+                    >
+                      {publishing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />}
+                      {canPublish ? 'Xuất bản khóa học' : 'Chưa đủ điều kiện xuất bản'}
+                    </Button>
+                  )}
+                </div>
               </CardContent>
             </Card>
 
