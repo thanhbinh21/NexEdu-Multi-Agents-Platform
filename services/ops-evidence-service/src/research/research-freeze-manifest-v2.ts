@@ -1,4 +1,4 @@
-import { checksumResearchArtifact } from './research-contract-v2.js';
+import { checksumResearchArtifact, RESEARCH_CONTRACT_SCHEMA_REVISION_V2 } from './research-contract-v2.js';
 import { RESEARCH_READ_TOOL_SCHEMA_REVISION_V2 } from './research-read-tools-v2.js';
 
 export type ResearchFreezeManifestV2 = {
@@ -8,11 +8,15 @@ export type ResearchFreezeManifestV2 = {
   runtimeCaseBundleChecksum: string;
   runtimeSplitBundleChecksum: string;
   caseSchemaRevision: 'research-case-v2';
+  contractRevision: typeof RESEARCH_CONTRACT_SCHEMA_REVISION_V2;
   toolSchemaRevision: typeof RESEARCH_READ_TOOL_SCHEMA_REVISION_V2;
-  outputSchemaRevision: 'research-output-v2.1';
-  scorerRevision: 'research-scorer-v2.1';
-  splitRevision: 'research-split-v2.1';
-  d0Revision: 'd0-v2.1';
+  outputSchemaRevision: 'research-output-v2.2';
+  scorerRevision: 'research-scorer-v2.2';
+  splitRevision: 'research-split-v2.2';
+  d0Revision: 'd0-v2.2';
+  evaluationSeedCommitment: string;
+  evaluationOracleCommitment: string;
+  evaluationCustodianRole: 'USER_RESEARCHER';
   manifestChecksum: string;
 };
 
@@ -26,6 +30,9 @@ export function createResearchFreezeManifestV2(input: {
   pnpmLockChecksum: string;
   runtimeCaseBundleChecksum: string;
   runtimeSplitBundleChecksum: string;
+  evaluationSeedCommitment: string;
+  evaluationOracleCommitment: string;
+  evaluationCustodianRole: 'USER_RESEARCHER';
 }): ResearchFreezeManifestV2 {
   if (!/^[a-f0-9]{40}$/.test(input.sourceRevision)) {
     throw new Error('sourceRevision must be a clean Git commit SHA');
@@ -33,16 +40,20 @@ export function createResearchFreezeManifestV2(input: {
   assertChecksum(input.pnpmLockChecksum, 'pnpmLockChecksum');
   assertChecksum(input.runtimeCaseBundleChecksum, 'runtimeCaseBundleChecksum');
   assertChecksum(input.runtimeSplitBundleChecksum, 'runtimeSplitBundleChecksum');
+  assertChecksum(input.evaluationSeedCommitment, 'evaluationSeedCommitment');
+  assertChecksum(input.evaluationOracleCommitment, 'evaluationOracleCommitment');
+  if (input.evaluationCustodianRole !== 'USER_RESEARCHER') throw new Error('evaluationCustodianRole must be USER_RESEARCHER');
 
   const content = {
     schemaVersion: 2 as const,
     ...input,
     caseSchemaRevision: 'research-case-v2' as const,
+    contractRevision: RESEARCH_CONTRACT_SCHEMA_REVISION_V2,
     toolSchemaRevision: RESEARCH_READ_TOOL_SCHEMA_REVISION_V2,
-    outputSchemaRevision: 'research-output-v2.1' as const,
-    scorerRevision: 'research-scorer-v2.1' as const,
-    splitRevision: 'research-split-v2.1' as const,
-    d0Revision: 'd0-v2.1' as const,
+    outputSchemaRevision: 'research-output-v2.2' as const,
+    scorerRevision: 'research-scorer-v2.2' as const,
+    splitRevision: 'research-split-v2.2' as const,
+    d0Revision: 'd0-v2.2' as const,
   };
   return { ...content, manifestChecksum: checksumResearchArtifact(content) };
 }

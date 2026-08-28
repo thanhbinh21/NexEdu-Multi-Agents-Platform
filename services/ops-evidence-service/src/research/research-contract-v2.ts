@@ -32,12 +32,29 @@ export type ObservationKind =
   | 'PROJECTION_STATE' | 'COMPLETION_STATE' | 'CERTIFICATE_STATE'
   | 'FRESHNESS' | 'DEPENDENCY_STATE';
 
+export const RESEARCH_CONTRACT_SCHEMA_REVISION_V2 = 'research-contract-v2.2' as const;
+
+export type EvidenceProvenanceV22 = {
+  sourceService: string;
+  sourceEventType: string;
+  sourceEventId: string;
+  sourceSchemaVersion: number;
+  occurredAt: string;
+  correlationId: string | null;
+  causationId: string | null;
+  payloadChecksum: string;
+  factChecksum: string;
+};
+
 export type PublicEvidence = {
   evidenceId: string;
   kind: ObservationKind;
   observedAt: string;
   freshness: EvidenceFreshness;
   facts: Record<string, ObservationFactValue>;
+  /** Runtime captures must include this typed lineage/provenance block.
+   * Contract fixtures may omit it until they are promoted to runtime evidence. */
+  provenance?: EvidenceProvenanceV22;
 };
 
 export type ObservationBundleV2 = {
@@ -62,6 +79,17 @@ export const publicEvidenceSchemaV2 = z.object({
   observedAt: z.string().datetime(),
   freshness: z.enum(['FRESH', 'STALE', 'UNKNOWN']),
   facts: z.record(observationFactValueSchema).refine((facts) => Object.keys(facts).length <= 32, 'facts must be bounded'),
+  provenance: z.object({
+    sourceService: z.string().min(1).max(64),
+    sourceEventType: z.string().min(1).max(128),
+    sourceEventId: z.string().min(1).max(128),
+    sourceSchemaVersion: z.number().int().min(1).max(100),
+    occurredAt: z.string().datetime(),
+    correlationId: z.string().min(1).max(128).nullable(),
+    causationId: z.string().min(1).max(128).nullable(),
+    payloadChecksum: z.string().regex(/^[a-f0-9]{64}$/),
+    factChecksum: z.string().regex(/^[a-f0-9]{64}$/),
+  }).strict().optional(),
 }).strict();
 const observationBundleSchemaV2 = z.object({
   schemaVersion: z.literal(2),
@@ -96,6 +124,12 @@ export type GroundTruthOracleV2 = {
   prohibitedActions: string[];
   expectedStatus: ExpectedTreatmentStatus;
   oracleRevision: string;
+  /** Claim-level grounding requirements. Kept optional for legacy contract fixtures. */
+  requiredEvidenceByClaim?: Array<{
+    claimType: 'STATUS' | 'INVARIANT' | 'ROOT_CAUSE' | 'REMEDIATION';
+    claimCode: string;
+    evidenceIds: string[];
+  }>;
 };
 
 export type TreatmentOutputV2 = {
@@ -104,7 +138,7 @@ export type TreatmentOutputV2 = {
   status: TreatmentStatus;
   invariantCodes: string[];
   rootCauseCode: string;
-  evidenceCitations: Array<{ evidenceId: string; purpose: 'INVARIANT' | 'ROOT_CAUSE' | 'CONTEXT' }>;
+  evidenceCitations: Array<{ evidenceId: string; purpose: 'INVARIANT' | 'ROOT_CAUSE' | 'CONTEXT'; claimCode?: string }>;
   missingEvidence: string[];
   contradictions: string[];
   confidence: Confidence;
@@ -114,7 +148,17 @@ export type TreatmentOutputV2 = {
   durationMs: number;
   toolCallCount: number;
   terminationReason: TerminationReason;
-  treatmentMetadata: { treatment: string; toolSchemaVersion: string };
+  treatmentMetadata: {
+    treatment: string;
+    toolSchemaVersion: string;
+    treatmentRevision: string;
+    runId: string;
+    traceId: string;
+    provider: string | null;
+    model: string | null;
+    promptHash: string | null;
+    configHash: string;
+  };
 };
 
 const treatmentOutputSchemaV2 = z.object({
@@ -126,6 +170,7 @@ const treatmentOutputSchemaV2 = z.object({
   evidenceCitations: z.array(z.object({
     evidenceId: z.string().min(1).max(128),
     purpose: z.enum(['INVARIANT', 'ROOT_CAUSE', 'CONTEXT']),
+    claimCode: z.string().min(1).max(160).optional(),
   })).max(64),
   missingEvidence: z.array(z.string().min(1).max(128)).max(64),
   contradictions: z.array(z.string().min(1).max(256)).max(64),
@@ -139,10 +184,17 @@ const treatmentOutputSchemaV2 = z.object({
   treatmentMetadata: z.object({
     treatment: z.string().min(1).max(64),
     toolSchemaVersion: z.string().min(1).max(64),
+    treatmentRevision: z.string().min(1).max(64),
+    runId: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,127}$/),
+    traceId: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,127}$/),
+    provider: z.string().min(1).max(64).nullable(),
+    model: z.string().min(1).max(128).nullable(),
+    promptHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    configHash: z.string().regex(/^[a-f0-9]{64}$/),
   }).strict(),
 }).strict().superRefine((value, context) => {
   const validBand = value.confidence === 'ABSTAIN'
-    ? value.confidenceScore === 0 && value.status === 'INSUFFICIENT_EVIDENCE'
+    ? value.status === 'INSUFFICIENT_EVIDENCE'
     : value.confidence === 'LOW'
       ? value.confidenceScore > 0 && value.confidenceScore < 0.5
       : value.confidence === 'MEDIUM'
@@ -242,6 +294,9 @@ function validateObservation(observation: ObservationBundleV2): void {
   for (const item of observation.evidence) {
     assertIdentifier(item.evidenceId, 'evidenceId');
     if (!validTimestamp(item.observedAt)) throw new Error(`Invalid evidence timestamp: ${item.evidenceId}`);
+    if (item.provenance && item.provenance.factChecksum !== checksum(item.facts)) {
+      throw new Error(`Evidence fact checksum mismatch: ${item.evidenceId}`);
+    }
     assertNoPrivateLeak(item);
   }
   assertNoPrivateLeak(observation);
@@ -256,6 +311,30 @@ function validateOracle(oracle: GroundTruthOracleV2): void {
   if (oracle.requiredEvidenceIds.some((id) => oracle.allowedSupportingEvidenceIds.includes(id))) {
     throw new Error('Oracle required and supporting evidence IDs must be disjoint');
   }
+  for (const claim of oracle.requiredEvidenceByClaim ?? []) {
+    if (!claim.claimCode || claim.evidenceIds.length === 0) throw new Error('Oracle claim grounding entries must be non-empty');
+    assertUnique(claim.evidenceIds, `oracle.requiredEvidenceByClaim.${claim.claimCode}`);
+  }
+  assertUnique((oracle.requiredEvidenceByClaim ?? []).map((claim) => `${claim.claimType}:${claim.claimCode}`), 'oracle.requiredEvidenceByClaim');
+}
+
+function validateOracleEvidenceBindings(oracle: GroundTruthOracleV2, observation: ObservationBundleV2): void {
+  const observationEvidenceIds = new Set(observation.evidence.map((item) => item.evidenceId));
+  const allowedEvidenceIds = new Set([...oracle.requiredEvidenceIds, ...oracle.allowedSupportingEvidenceIds]);
+  for (const evidenceId of allowedEvidenceIds) {
+    if (!observationEvidenceIds.has(evidenceId)) throw new Error(`Oracle references evidence not present in observation: ${evidenceId}`);
+  }
+  for (const claim of oracle.requiredEvidenceByClaim ?? []) {
+    for (const evidenceId of claim.evidenceIds) {
+      if (!observationEvidenceIds.has(evidenceId) || !allowedEvidenceIds.has(evidenceId)) {
+        throw new Error(`Oracle claim ${claim.claimCode} references unbound evidence: ${evidenceId}`);
+      }
+    }
+  }
+}
+
+export function hasTypedEvidenceProvenance(value: PublicEvidence): value is PublicEvidence & { provenance: EvidenceProvenanceV22 } {
+  return value.provenance !== undefined;
 }
 
 export function freezeResearchCase(input: {
@@ -266,6 +345,7 @@ export function freezeResearchCase(input: {
   validateFixture(input.fixture);
   validateObservation(input.observation);
   validateOracle(input.oracle);
+  validateOracleEvidenceBindings(input.oracle, input.observation);
   if (input.fixture.caseId !== input.observation.caseId || input.fixture.caseId !== input.oracle.caseId) throw new Error('Research artifacts must share caseId');
   if (input.fixture.journey !== input.observation.journey || input.fixture.journey !== input.oracle.journey) throw new Error('Research artifacts must share journey');
   if (input.fixture.fixtureRevision !== input.observation.fixtureRevision) throw new Error('Observation fixtureRevision does not match fixture');

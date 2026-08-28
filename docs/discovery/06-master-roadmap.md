@@ -81,7 +81,7 @@ Detailed plan đã được đối chiếu với live source tại [`../phases/p
 **Scope bắt buộc:**
 
 - khôi phục clean-install/build/test reproducibility và ghi supported toolchain;
-- chứng minh empty/legacy migration, backfill checksum và application rollback trên disposable stack;
+- chứng minh empty migration trên disposable stack; chỉ chạy legacy backfill/checksum/application rollback nếu `LEGACY_PARTIAL` được giữ làm primary evaluated family;
 - chạy hai hero journey owner→outbox/Kafka→evidence qua Kong/runtime phù hợp;
 - hoàn thiện bounded fault harness cho missing, duplicate, delayed, reorder và evidence-degraded cases;
 - freeze read-only evidence tool schema, invariant oracle, output schema, scorer, case split và D0 deterministic baseline;
@@ -92,7 +92,7 @@ Detailed plan đã được đối chiếu với live source tại [`../phases/p
 
 **Non-goals:** product AI, LLM/agent runner, MCP, production deployment, full observability suite, refund/replay automation và broad UI redesign.
 
-**Exit Gate:** clean checkout chạy được documented gates; migration/backfill/rollback reproducible; hai hero journey trace end-to-end; fault manifest tái tạo cùng ground truth/checksum; D0 machine-scoreable; Phase 2–4 không còn status mơ hồ.
+**Exit Gate:** clean checkout chạy được documented gates; empty migration reproducible (legacy path chỉ khi còn trong primary scope); hai hero journey trace end-to-end; fault manifest tái tạo cùng ground truth/checksum; D0 machine-scoreable; Phase 2–4 không còn status mơ hồ.
 
 ### 0.6 Phase 6 — Constrained AI/Agent treatments
 
@@ -131,7 +131,14 @@ Detailed plan đã được đối chiếu với live source tại [`../phases/p
 
 Stop và review lại nếu Phase 5 bị biến thành feature phase; migration không thể tạo/reconcile historical evidence; các baseline dùng tool/evidence/budget khác nhau; agent cần raw DB/Kafka hoặc write permission; AI được dùng làm correctness fallback; A2 được giữ chỉ vì nhãn “multi-agent”; hoặc một capability mới đi vào implementation/critical path khi chưa có technology discovery và verdict `REUSE`/`ADAPT`/`COMPOSE`/`BUILD` được review.
 
-Sau review này, action tiếp theo chỉ là **review/approve detailed Phase 5 plan**. Không có authorization để sửa code, cài package, chạy migration, deploy hoặc bắt đầu agent.
+Sau audit remediation 2026-08-28, Phase 5 vẫn là `IMPLEMENTED SUBSTRATE — RUNTIME GATES BLOCKED`: source/toolchain đã được harden và empty-chain disposable đã pass, nhưng HJ1/HJ2 runtime capture, fault/recovery, custody/split/freeze và clean CI còn mở. Không mở Phase 6 treatment/model/provider hoặc write path trước khi Phase 5 exit gate pass.
+
+### 0.9.1 Current audit evidence — 2026-08-28
+
+- Node 24 is the documented baseline (`.nvmrc`, root engines, CI); local forced generate/build/test/lint/architecture gates pass.
+- `pnpm research:migration:empty` passes Payment, Learning, Course and ops/evidence from empty run-labelled PostgreSQL 16 databases with migration-history diff + Prisma validate/generate, Learning predecessor/order check and label-verified teardown (latest run `p5-migration-e84e0cbc`, report checksum `897c8506fb97154bb150dd7137cabd30ead66e57087501b09da4b14f98188ed9`).
+- Research contract/tool/output/scorer/D0 revisions are v2.2 with typed provenance, claim-level grounding, immutable safety trace and shared eight-call budget.
+- No populated HJ1/HJ2 owner→outbox→Kafka→ops evidence, repeated fault/recovery artifact, sealed evaluation custody, final split/manifest or clean CI run exists yet. Phase 6 remains `NOT STARTED — DEPENDS ON PHASE 5 CLOSED`; Phase 7 retains held-out execution/statistics/thesis handoff.
 
 ---
 

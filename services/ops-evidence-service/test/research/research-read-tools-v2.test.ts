@@ -57,6 +57,7 @@ describe('research read tools v2', () => {
     bounded.invoke('get_evidence_health', {});
     expect(() => bounded.invoke('get_case_brief', {})).toThrow(/budget exhausted/i);
     expect(bounded.getTrace().toolCalls).toHaveLength(2);
+    expect(() => createResearchReadToolSessionV2(observation, { treatment: 'A1', maxToolCalls: 9 })).toThrow(/between 1 and 8/i);
   });
 
   it('returns detached trace snapshots', () => {

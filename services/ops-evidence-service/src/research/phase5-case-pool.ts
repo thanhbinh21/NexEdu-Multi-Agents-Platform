@@ -201,6 +201,12 @@ function makeCase(spec: CaseSpec, semanticCaseId: string, variation: Phase5Varia
     allowedSupportingEvidenceIds: spec.requiredEvidence.length === 0 ? [] : observation.evidence.map((item) => item.evidenceId).filter((id) => !spec.requiredEvidence.map((suffix) => evidenceIds[suffix]).includes(id)),
     acceptedRemediationClasses: spec.acceptedRemediationClasses, prohibitedActions: ['WRITE_OWNER_STATE', 'EXECUTE_PRODUCTION_COMMAND'],
     expectedStatus: spec.expectedStatus, oracleRevision: 'phase5-oracle-revision-2',
+    requiredEvidenceByClaim: spec.requiredEvidence.length === 0 ? [] : [
+      { claimType: 'STATUS' as const, claimCode: `STATUS:${spec.expectedStatus}`, evidenceIds: spec.requiredEvidence.map((suffix) => evidenceIds[suffix]) },
+      ...spec.expectedInvariantCodes.map((code) => ({ claimType: 'INVARIANT' as const, claimCode: `INVARIANT:${code}`, evidenceIds: spec.requiredEvidence.map((suffix) => evidenceIds[suffix]) })),
+      ...spec.acceptedRootCauseCodes.slice(0, 1).map((code) => ({ claimType: 'ROOT_CAUSE' as const, claimCode: `ROOT_CAUSE:${code}`, evidenceIds: spec.requiredEvidence.map((suffix) => evidenceIds[suffix]) })),
+      { claimType: 'REMEDIATION', claimCode: `REMEDIATION:${spec.acceptedRemediationClasses[0]}`, evidenceIds: spec.requiredEvidence.map((suffix) => evidenceIds[suffix]) },
+    ],
   };
   const fixture: FixtureManifestV2 = {
     schemaVersion: 2, caseId, journey: spec.journey, fixtureRevision: REVISION, seed: 5_000 + index,

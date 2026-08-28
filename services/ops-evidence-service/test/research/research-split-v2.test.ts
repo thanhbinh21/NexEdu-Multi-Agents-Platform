@@ -1,22 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { createPhase5CasePool } from '../../src/research/phase5-case-pool.js';
 import { freezePhase5ResearchSplit } from '../../src/research/research-split-v2.js';
+import { checksumResearchArtifact, freezeResearchCase } from '../../src/research/research-contract-v2.js';
 
 const SOURCE_REVISION = 'd'.repeat(40);
 
 function runtimeCapturedPool() {
-  return createPhase5CasePool().map((item) => ({
-    ...item,
-    artifactPurpose: 'RUNTIME_CAPTURE' as const,
-    runtimeCapture: {
+  return createPhase5CasePool().map((item) => {
+    const observation = {
+      ...item.observation,
+      evidence: item.observation.evidence.map((evidence) => ({
+        ...evidence,
+        provenance: {
+          sourceService: 'test-runtime', sourceEventType: `test.${evidence.kind.toLowerCase()}`,
+          sourceEventId: evidence.evidenceId, sourceSchemaVersion: 1, occurredAt: evidence.observedAt,
+          correlationId: item.semanticCaseId, causationId: null, payloadChecksum: 'e'.repeat(64),
+          factChecksum: checksumResearchArtifact(evidence.facts),
+        },
+      })),
+    };
+    return {
+      ...item,
+      observation,
+      frozen: freezeResearchCase({ fixture: item.fixture, observation, oracle: item.oracle }),
+      artifactPurpose: 'RUNTIME_CAPTURE' as const,
+      runtimeCapture: {
       captureRunId: 'runtime-capture-test',
       sourceRevision: SOURCE_REVISION,
       runtimeFingerprint: 'a'.repeat(64),
-      observationChecksum: item.frozen.observationChecksum,
+      observationChecksum: checksumResearchArtifact(observation),
       ownerEvidenceChecksum: 'b'.repeat(64),
       cleanupChecksum: 'c'.repeat(64),
-    },
-  }));
+      },
+    };
+  });
 }
 
 describe('research split v2', () => {
@@ -52,5 +69,18 @@ describe('research split v2', () => {
       SOURCE_REVISION,
       'split-revision-1',
     )).toThrow(/runtime-captured/i);
+  });
+
+  it('refuses semantic variants that cross strata', () => {
+    const pool = runtimeCapturedPool();
+    const first = pool[0];
+    const second = pool.find((item) => item.semanticCaseId !== first.semanticCaseId)!;
+    const crossStratum = {
+      ...second,
+      semanticCaseId: first.semanticCaseId,
+      fixture: { ...second.fixture, scenarioClass: 'DEGRADED_EVIDENCE' },
+    };
+    expect(() => freezePhase5ResearchSplit([first, crossStratum], SOURCE_REVISION, 'split-revision-1'))
+      .toThrow(/multiple strata/i);
   });
 });

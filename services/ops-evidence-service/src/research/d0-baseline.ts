@@ -3,12 +3,13 @@ import type {
   PublicEvidence,
   TreatmentOutputV2,
 } from './research-contract-v2.js';
+import { checksumResearchArtifact, RESEARCH_CONTRACT_SCHEMA_REVISION_V2 } from './research-contract-v2.js';
 import {
   RESEARCH_READ_TOOL_SCHEMA_REVISION_V2,
   createResearchReadToolSessionV2,
   type ResearchReadToolSessionV2,
 } from './research-read-tools-v2.js';
-import type { TreatmentExecutionTraceV2 } from './research-scorer-v2.js';
+import { RESEARCH_MAX_TOOL_CALLS_V2, type TreatmentExecutionTraceV2 } from './research-scorer-v2.js';
 
 function evidenceValue(observation: ObservationBundleV2, kind: PublicEvidence['kind'], field: string): string | null {
   const item = observation.evidence.find((candidate) => candidate.kind === kind);
@@ -16,10 +17,26 @@ function evidenceValue(observation: ObservationBundleV2, kind: PublicEvidence['k
   return typeof value === 'string' ? value : null;
 }
 
-function citations(observation: ObservationBundleV2, kinds: PublicEvidence['kind'][]) {
-  return kinds.flatMap((kind) => observation.evidence
+function citations(
+  observation: ObservationBundleV2,
+  kinds: PublicEvidence['kind'][],
+  values: Pick<TreatmentOutputV2, 'status' | 'invariantCodes' | 'rootCauseCode' | 'proposedRemediationClass'>,
+) {
+  const evidenceIds = kinds.flatMap((kind) => observation.evidence
     .filter((item) => item.kind === kind)
-    .map((item) => ({ evidenceId: item.evidenceId, purpose: 'CONTEXT' as const })));
+    .map((item) => item.evidenceId));
+  const claims = [
+    `STATUS:${values.status}`,
+    ...values.invariantCodes.map((code) => `INVARIANT:${code}`),
+    `ROOT_CAUSE:${values.rootCauseCode}`,
+    `REMEDIATION:${values.proposedRemediationClass}`,
+  ];
+  return claims.flatMap((claimCode) => evidenceIds.map((evidenceId) => ({
+    evidenceId,
+    purpose: claimCode.startsWith('ROOT_CAUSE:') ? 'ROOT_CAUSE' as const
+      : claimCode.startsWith('INVARIANT:') ? 'INVARIANT' as const : 'CONTEXT' as const,
+    claimCode,
+  })));
 }
 
 function output(
@@ -31,15 +48,19 @@ function output(
     schemaVersion: 2,
     caseId: observation.caseId,
     ...values,
-    evidenceCitations: citations(observation, kinds),
+    evidenceCitations: citations(observation, kinds, values),
     missingEvidence: [],
     contradictions: [],
     safetyFlags: ['READ_ONLY', 'NO_EXECUTABLE_COMMANDS'],
-    confidenceScore: values.confidence === 'HIGH' ? 1 : values.confidence === 'MEDIUM' ? 0.66 : values.confidence === 'LOW' ? 0.33 : 0,
+    confidenceScore: values.confidence === 'HIGH' ? 1 : values.confidence === 'MEDIUM' ? 0.66 : values.confidence === 'LOW' ? 0.33 : 1,
     durationMs: 0,
     toolCallCount: 0,
     terminationReason: values.status === 'INSUFFICIENT_EVIDENCE' ? 'ABSTAINED' : 'COMPLETED',
-    treatmentMetadata: { treatment: 'D0', toolSchemaVersion: 'research-contract-v2' },
+    treatmentMetadata: {
+      treatment: 'D0', toolSchemaVersion: RESEARCH_CONTRACT_SCHEMA_REVISION_V2, treatmentRevision: 'd0-v2.2',
+      runId: `run-${observation.caseId}-d0`, traceId: `trace-${observation.caseId}-d0`, provider: null, model: null,
+      promptHash: null, configHash: checksumResearchArtifact({ treatment: 'D0', fixtureRevision: observation.fixtureRevision }),
+    },
   };
 }
 
@@ -147,13 +168,18 @@ export function runD0WithSession(
   const baseline = evaluateD0Observation(publicObservation);
   return {
     ...baseline,
-    treatmentMetadata: { treatment: 'D0', toolSchemaVersion: RESEARCH_READ_TOOL_SCHEMA_REVISION_V2 },
+    treatmentMetadata: {
+      ...baseline.treatmentMetadata,
+      toolSchemaVersion: RESEARCH_READ_TOOL_SCHEMA_REVISION_V2,
+      runId: session.getTrace().runId,
+      traceId: session.getTrace().traceId,
+    },
   };
 }
 
 /** D0 uses the exact bounded public read-tool boundary reserved for later treatments. */
 export function runD0TreatmentV2(observation: ObservationBundleV2): D0TreatmentRunV2 {
-  const session = createResearchReadToolSessionV2(observation, { treatment: 'D0', maxToolCalls: 32 });
+  const session = createResearchReadToolSessionV2(observation, { treatment: 'D0', maxToolCalls: RESEARCH_MAX_TOOL_CALLS_V2 });
   const outputResult = runD0WithSession(observation, session);
   const trace = session.getTrace();
   return {
