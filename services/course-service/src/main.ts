@@ -7,7 +7,7 @@ import { validateCourseServiceEnv } from '@lms/env-validator';
 import { initCache, closeCache } from '@lms/cache';
 import prisma from './lib/prisma.js';
 import { disconnectProducer } from './lib/kafka-producer.js';
-import { startKafkaConsumers } from './lib/kafka-consumer.js';
+import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import {
   isCourseEmbeddedWorkersEnabled,
   isTranscriptWorkerEnabled,
@@ -100,6 +100,7 @@ async function bootstrap(): Promise<void> {
     try {
       await app.close();
       await transcriptWorker?.stop(signal);
+      await stopKafkaConsumers();
       await disconnectProducer();
       await prisma.$disconnect();
       await closeCache();

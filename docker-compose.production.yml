@@ -13,16 +13,19 @@ x-service-defaults: &service-defaults
   networks: [default]
 
 services:
-  zookeeper:
-    ports: !reset []
-
   kafka:
+    image: apache/kafka:4.3.1
     ports: !reset []
     environment:
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092
+      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:29092
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
     healthcheck:
-      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+      test: ["CMD-SHELL", "nc -z localhost 29092"]
       interval: 10s
       timeout: 5s
       retries: 10

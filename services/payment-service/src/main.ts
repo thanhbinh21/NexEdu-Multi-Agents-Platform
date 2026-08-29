@@ -7,7 +7,7 @@ import { logger } from '@lms/logger';
 import { validatePaymentServiceEnv } from '@lms/env-validator';
 import prisma from './lib/prisma.js';
 import { startPaymentOutboxWorker, stopPaymentOutboxWorker } from './lib/outbox.js';
-import { startKafkaConsumers } from './lib/kafka-consumer.js';
+import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { AppModule } from './app.module.js';
 import { PaymentExceptionFilter } from './common/filters/payment-exception.filter.js';
 
@@ -48,6 +48,7 @@ async function bootstrap(): Promise<void> {
     try {
       await app.close();
       await stopPaymentOutboxWorker();
+      await stopKafkaConsumers();
       await prisma.$disconnect();
       clearTimeout(forceExit);
       logger.info('payment-service closed');

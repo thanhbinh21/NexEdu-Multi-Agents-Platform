@@ -7,7 +7,7 @@ Database runtime: các Neon database hiện hữu của từng service. Không d
 
 **PASS.**
 
-- Docker dependencies: `lms-kafka`, `lms-zookeeper`, `lms-kafka-ui`, `lms-kong-gateway` đều healthy/running; Kong lắng nghe `localhost:8000`.
+- **Historical infrastructure evidence (superseded 2026-08-29):** evidence cũ ghi `lms-kafka`, `lms-zookeeper`, `lms-kafka-ui`, `lms-kong-gateway`. ZooKeeper và Kafka UI đã được loại khỏi runtime; topology chuẩn hiện tại là KRaft single-node với `lms-kafka` và `lms-kong-gateway`.
 - Migration status trên Neon: Auth 10, Course 17, Learning 14, Media 2, Notification 3, Ops Evidence 9, Payment 12; tất cả báo `Database schema is up to date`.
 - Backfill apply đã chạy: Course tạo 15 `CourseVersion` legacy-partial và pin 116 enrollment signals; Learning pin 117 enrollments, tạo 1.044 resume states và 462 completion evidence; Payment không còn order pending cần xử lý, 69 historical orders được quarantine đúng policy không suy diễn purchase-time version.
 - Runtime qua Kong: free/paid learning, progress, completion/certificate, order history và role boundaries đã được kiểm tra trên service đang chạy.
@@ -50,3 +50,16 @@ Lệnh tái tạo metric snapshot:
 ```text
 pnpm --filter @lms/learning-service exec tsx src/scripts/collect-phase2-metrics.ts --baseline-before=2026-08-29T14:00:00.000Z
 ```
+
+## Runtime handoff sau Kafka optimization (2026-08-29)
+
+Phase 2 vẫn mở với status **Implementation PASS; exit gate metrics CHƯA PASS** và các blocker hiện có ở trên. Task tối ưu runtime này **không resume Phase 2, không thu thập metrics, không chạy migration/seed/browser acceptance và không thay đổi product evidence**.
+
+Khi tiếp tục Phase 2, áp dụng runtime assumptions mới:
+
+1. Dọn process/container cũ, sau đó chạy `pnpm docker:up` (chỉ Kafka KRaft + Kong).
+2. Chạy `pnpm docker:health`; chỉ khi Kafka/Kong healthy mới start từng service cần cho scenario.
+3. Chạy narrow test/smoke trước, smoke API/event luôn đi qua Kong; mở rộng verification tuần tự sau khi PASS.
+4. Chạy `pnpm docker:down` và `pnpm dev:kill-ports` ngay khi scenario kết thúc.
+
+Không quay lại Kafka/ZooKeeper topology, Kafka UI mặc định, `docker-compose` command cũ hoặc workflow mở toàn bộ service/process. Global Working Rule trong `AGENTS.md` và `CLAUDE.md` là mặc định cho mọi phase tiếp theo.

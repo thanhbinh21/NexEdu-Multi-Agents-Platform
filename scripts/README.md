@@ -1,15 +1,16 @@
 # Scripts runbook
 
-Review the target environment and use placeholder/example configuration only in documentation. Scripts that mutate data, deploy or delete local artifacts are manual-only.
+Review the target environment and use placeholder/example configuration only in documentation. Scripts that mutate data, deploy or delete local artifacts are manual-only. Runtime work is sequential: start only the required scope, verify it, then clean it up before the next process.
 
 ## Development helpers
 
 | Script | Called by | Side effects / prerequisites |
 |---|---|---|
-| `prepare-dev.mjs` | `pnpm prepare:dev`, root dev commands | Frees configured development ports and clears a stale Next lock. Terminates matching local processes. |
+| `prepare-dev.mjs` | `pnpm prepare:dev`, root dev commands | Frees configured development ports and clears a stale Next lock. Use `--scope web|services|ops-evidence|all` to terminate only matching local processes. |
 | `kill-dev-ports.mjs` | `pnpm dev:kill-ports` | Terminates application processes on fixed development ports; leaves Docker-owned Kong ports 8000/8001 running. |
 | `kill-dev-ports.ps1` | Manual Windows fallback | Same class of local process termination; verify ports first. |
 | `render-kong-config.mjs` | `pnpm docker:up`, production wrapper | Renders ignored Kong config from environment. `--check` validates without writing. Never commit rendered output. |
+| `docker compose` | `pnpm docker:up`, `pnpm docker:down`, `pnpm docker:health` | Default local infrastructure is Kafka KRaft + Kong only; stop the Compose project when the scenario ends. |
 | `warmup-neon-db.js` | `pnpm warmup:db`, `pnpm setup:db` | Opens database connections; requires configured service database URLs. |
 | `prisma-postinstall.cjs` | Service build/install scripts | Copies an existing generated Prisma client to service output; does not migrate data. |
 

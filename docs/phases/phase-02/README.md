@@ -36,6 +36,10 @@ Source code tại `HEAD 0f40953` là source of truth. Các audit có baseline `e
 
 ### 2.2 Assumption đã hiệu chỉnh
 
+#### Runtime handoff (2026-08-29)
+
+Khi resume Phase 2, runtime chuẩn là Kafka KRaft single-node, không ZooKeeper và không Kafka UI mặc định. Local `docker compose` chỉ khởi động Kafka và Kong; Kong vẫn bắt buộc cho smoke/browser acceptance. Agent phải start Kafka → verify healthy → start Kong → start từng service thật sự cần → smoke qua Kong → cleanup theo đúng Global Working Rule. Không khôi phục topology Kafka/ZooKeeper, Kafka UI mặc định hoặc workflow mở toàn bộ process cũ. Handoff này không thay đổi status/evidence/metrics của Phase 2.
+
 | Claim cũ | Live-state classification | Hiệu chỉnh dùng cho plan |
 |---|---|---|
 | Assessment đang là một module khả dụng trong Learning | `REMOVED` khỏi runtime, nhưng source/schema là `PARTIAL` residue | Không nối lại prototype. Thiết kế lifecycle mới; legacy `AssessmentSession` chỉ là nguồn migration có chất lượng `LEGACY_PARTIAL`. |
@@ -482,15 +486,26 @@ Plan review không đồng nghĩa được chạy migration. Review record phả
 Closeout command candidates, chỉ chạy phù hợp với approved environment:
 
 ```text
+pnpm test:architecture
+pnpm --filter @lms/kafka-client build
+pnpm --filter @lms/payment-service test
+pnpm --filter @lms/course-service test
+pnpm --filter @lms/learning-service test
+pnpm --filter @lms/notification-service test
+pnpm --filter @lms/payment-service build
+pnpm --filter @lms/course-service build
+pnpm --filter @lms/learning-service build
+pnpm --filter @lms/notification-service build
 pnpm prisma:generate:all
 pnpm test
-pnpm test:architecture
 pnpm build
 pnpm lint
 pnpm test:smoke
 ```
 
 Thêm service-local migration integration và backfill verification commands đã được review. `prisma:generate` không authorize migration.
+
+Khi resume runtime verification, chạy tuần tự và narrow-first: `pnpm docker:up` (Kafka + Kong) → `pnpm docker:health` → start đúng service cần thiết → smoke qua Kong → `pnpm docker:down` và cleanup process. Chỉ mở rộng sang các gate ở trên sau khi narrow check PASS; không chạy Phase 2 implementation/metric collection trong handoff này.
 
 ## 15. Acceptance criteria
 

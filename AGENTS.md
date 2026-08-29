@@ -137,6 +137,20 @@ If validation cannot be run, explain why and provide manual validation steps.
 - Do not modify machine-level environment, install a separate runtime, or commit generated/dependency artifacts to work around a repository workflow that already runs.
 - Missing API keys, secrets, or credentials are blockers to the affected external integration test; report the exact missing item without fabricating it.
 
+## Global Working Rule: Resource-Constrained Execution
+
+This rule applies to every task and phase in this repository:
+
+- Work sequentially, one focused task/process at a time.
+- Start only the service, container, test runner, or tool required by the current step.
+- Run the narrowest relevant test first; broaden verification only after it passes.
+- Run tests, builds, lint, smoke checks, and migrations sequentially unless parallelism is required for correctness.
+- Stop and clean up processes, containers, and temporary resources as soon as they are no longer needed.
+- Do not run parallel heavy workloads or multiple agents when a sequential path provides the required evidence.
+- Monitor RAM/CPU and prefer stability and resource efficiency over throughput.
+- A started service/process is not evidence of success; every step requires a relevant passing check.
+- When a phase is blocked, resolve the blocker or report it explicitly before moving to another phase.
+
 ## Git Rules
 
 - Do not commit automatically.

@@ -117,8 +117,10 @@ Phase 2 chưa được phép đóng chỉ bằng compile/unit test. Còn bắt b
 2. chạy migrations theo thứ tự và lưu migration status;
 3. chạy dry-run, review quarantine, sau đó approve/apply backfill;
 4. đối chiếu counts/checksums và historical pinned-version replay;
-5. chạy API/Kafka smoke qua Kong trên stack đã migrate;
-6. diễn tập rollback application + additive-schema compatibility;
-7. ghi reviewer sign-off và cập nhật finding registry.
+5. dọn process/container cũ; chạy `pnpm docker:up` để start Kafka KRaft và Kong, rồi `pnpm docker:health` để xác nhận healthy;
+6. start tuần tự từng service thật sự cần cho scenario, chạy API/Kafka smoke qua Kong trên stack đã migrate;
+7. cleanup bằng `pnpm docker:down` và `pnpm dev:kill-ports` trước bước tiếp theo;
+8. diễn tập rollback application + additive-schema compatibility;
+9. ghi reviewer sign-off và cập nhật finding registry.
 
-Cho đến khi các bước trên có evidence, trạng thái đúng là `IMPLEMENTED — EXIT GATE PENDING`, không phải `CLOSED`.
+Cho đến khi các bước trên có evidence, trạng thái đúng là `IMPLEMENTED — EXIT GATE PENDING`, không phải `CLOSED`. Không dùng lại ZooKeeper/Kafka UI hoặc workflow start toàn bộ process; mọi verification phải theo Global Working Rule và không chạy đồng thời workload nặng.

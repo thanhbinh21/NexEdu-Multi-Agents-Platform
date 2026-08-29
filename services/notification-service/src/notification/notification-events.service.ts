@@ -4,7 +4,7 @@ import { withRetry } from '@lms/db-prisma';
 import {
   createConsumer,
   createProducer,
-  consumeWithRetry,
+  consumeTopicRoutes,
   ENROLLMENT_CREATED_RETRY,
   PAYMENT_ORDER_COMPLETED_RETRY,
   TOPICS,
@@ -12,10 +12,7 @@ import {
   type KafkaEventEnvelope,
   type KafkaTopic,
   type PaymentOrderCompletedEvent,
-  type CompletionDecidedEvent,
-  type CertificateIssuedEvent,
-  type QaQuestionCreatedEvent,
-  type QaAnswerCreatedEvent,
+  type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getEnrollmentCreatedTemplate, getPaymentSuccessTemplate, sendEmail } from '../lib/mailer.js';
@@ -52,7 +49,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   private async startConsumers(): Promise<void> {
     if (this.startPromise) return this.startPromise;
 
-    this.startPromise = this.createConsumers().catch((err) => {
+    this.startPromise = this.createConsumers().catch(async (err) => {
+      await Promise.all(this.consumers.map((consumer) => consumer.disconnect().catch(() => undefined)));
+      this.consumers.length = 0;
+      await this.producer?.disconnect().catch(() => undefined);
+      this.producer = null;
       this.startPromise = null;
       throw err;
     });
@@ -97,6 +98,9 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   private async createConsumers(): Promise<void> {
     const producer = await createProducer();
     this.producer = producer;
+    const consumer = await createConsumer('notification-service.events.v1');
+    this.consumers.push(consumer);
+    const routes: Array<TopicConsumerRoute<any>> = [];
 
     const paymentHandler = async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => {
       const { order_id, user_id, course_id, amount, currency } = event.data;
@@ -147,20 +151,12 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
     ];
 
-    await Promise.all(
-      paymentTopics.map(async (topic) => {
-        const consumer = await createConsumer(`notification-service.payment.${topic}`);
-        this.consumers.push(consumer);
-        await consumeWithRetry<PaymentOrderCompletedEvent>(consumer, producer, {
-          topic,
-          groupId: `notification-service.payment.${topic}`,
-          retry: PAYMENT_ORDER_COMPLETED_RETRY,
-          handler: paymentHandler,
-          onError: (err) => logger.error({ err, topic }, 'Payment notification consumer failed'),
-        });
-        logger.info({ topic }, 'Subscribed to payment.order.completed flow');
-      }),
-    );
+    routes.push(...paymentTopics.map((topic) => ({
+      topic,
+      retry: PAYMENT_ORDER_COMPLETED_RETRY,
+      handler: paymentHandler,
+      onError: (err: unknown) => logger.error({ err, topic }, 'Payment notification consumer failed'),
+    })));
 
     const enrollmentHandler = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
       const { user_id, course_id, order_id } = event.data;
@@ -206,26 +202,15 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       TOPICS.ENROLLMENT_CREATED_RETRY_1M,
     ];
 
-    await Promise.all(
-      enrollmentTopics.map(async (topic) => {
-        const consumer = await createConsumer(`notification-service.enrollment.${topic}`);
-        this.consumers.push(consumer);
-        await consumeWithRetry<EnrollmentCreatedEvent>(consumer, producer, {
-          topic,
-          groupId: `notification-service.enrollment.${topic}`,
-          retry: ENROLLMENT_CREATED_RETRY,
-          handler: enrollmentHandler,
-          onError: (err) => logger.error({ err, topic }, 'Enrollment notification consumer failed'),
-        });
-        logger.info({ topic }, 'Subscribed to learning.enrollment.created flow');
-      }),
-    );
+    routes.push(...enrollmentTopics.map((topic) => ({
+      topic,
+      retry: ENROLLMENT_CREATED_RETRY,
+      handler: enrollmentHandler,
+      onError: (err: unknown) => logger.error({ err, topic }, 'Enrollment notification consumer failed'),
+    })));
 
-    const completionConsumer = await createConsumer('notification-service.completion.v1');
-    this.consumers.push(completionConsumer);
-    await consumeWithRetry<CompletionDecidedEvent>(completionConsumer, producer, {
+    routes.push({
       topic: TOPICS.COMPLETION_DECIDED,
-      groupId: 'notification-service.completion.v1',
       handler: async (event) => {
         if (event.data.outcome !== 'COMPLETED') return;
         await withRetry(() => this.prisma.notification.upsert({
@@ -250,14 +235,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err) => logger.error({ err }, 'Completion notification consumer failed'),
+      onError: (err: unknown) => logger.error({ err }, 'Completion notification consumer failed'),
     });
 
-    const certificateConsumer = await createConsumer('notification-service.certificate.v1');
-    this.consumers.push(certificateConsumer);
-    await consumeWithRetry<CertificateIssuedEvent>(certificateConsumer, producer, {
+    routes.push({
       topic: TOPICS.CERTIFICATE_ISSUED,
-      groupId: 'notification-service.certificate.v1',
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -281,14 +263,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err) => logger.error({ err }, 'Certificate notification consumer failed'),
+      onError: (err: unknown) => logger.error({ err }, 'Certificate notification consumer failed'),
     });
 
-    const questionConsumer = await createConsumer('notification-service.qa-question.v1');
-    this.consumers.push(questionConsumer);
-    await consumeWithRetry<QaQuestionCreatedEvent>(questionConsumer, producer, {
+    routes.push({
       topic: TOPICS.QA_QUESTION_CREATED,
-      groupId: 'notification-service.qa-question.v1',
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -315,14 +294,11 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err) => logger.error({ err }, 'Q&A question notification consumer failed'),
+      onError: (err: unknown) => logger.error({ err }, 'Q&A question notification consumer failed'),
     });
 
-    const answerConsumer = await createConsumer('notification-service.qa-answer.v1');
-    this.consumers.push(answerConsumer);
-    await consumeWithRetry<QaAnswerCreatedEvent>(answerConsumer, producer, {
+    routes.push({
       topic: TOPICS.QA_ANSWER_CREATED,
-      groupId: 'notification-service.qa-answer.v1',
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -350,7 +326,13 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
           update: {},
         }));
       },
-      onError: (err) => logger.error({ err }, 'Q&A answer notification consumer failed'),
+      onError: (err: unknown) => logger.error({ err }, 'Q&A answer notification consumer failed'),
     });
+
+    await consumeTopicRoutes(consumer, producer, {
+      routes,
+      partitionsConsumedConcurrently: routes.length,
+    });
+    logger.info({ routeCount: routes.length }, 'Notification event consumer running');
   }
 }
