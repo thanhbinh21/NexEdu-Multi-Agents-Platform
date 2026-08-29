@@ -1,3 +1,4 @@
+import './lib/load-env.js';
 import 'reflect-metadata';
 import express from 'express';
 import helmet from 'helmet';

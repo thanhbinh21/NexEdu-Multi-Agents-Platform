@@ -54,32 +54,34 @@ enum CertificateStatus {
   SUPERSEDED
 }
 
-
 // ─── Models ───────────────────────────────────────────────────────────────────
 
 // Enrollment — source of truth cho access control
 // Populated boi Kafka consumer (payment.order.completed) hoac direct (free courses)
 model Enrollment {
-  id              String   @id @default(uuid())
-  userId          String   @map("user_id")
-  courseId        String   @map("course_id")
-  courseVersionId String?  @map("course_version_id") // Pinned CourseVersion
-  orderId         String   @unique @map("order_id") // idempotency key hoac FREE-{uuid}
-  enrolledAt      DateTime @default(now()) @map("enrolled_at")
+  id               String    @id @default(uuid())
+  userId           String    @map("user_id")
+  courseId         String    @map("course_id")
+  courseVersionId  String?   @map("course_version_id") // Pinned CourseVersion
+  orderId          String    @unique @map("order_id") // idempotency key hoac FREE-{uuid}
+  enrolledAt       DateTime  @default(now()) @map("enrolled_at")
+  revokedAt        DateTime? @map("revoked_at")
+  revocationReason String?   @map("revocation_reason")
 
-  lessonProgresses     LessonProgress[]
-  certificates         Certificate[]
-  lessonResumeStates   LessonResumeState[]
-  lessonEvidence       LessonCompletionEvidence[]
-  assessmentAttempts   AssessmentAttempt[]
-  completionDecisions  CompletionDecision[]
-  questions            Question[]
-  answers              Answer[]
+  lessonProgresses    LessonProgress[]
+  certificates        Certificate[]
+  lessonResumeStates  LessonResumeState[]
+  lessonEvidence      LessonCompletionEvidence[]
+  assessmentAttempts  AssessmentAttempt[]
+  completionDecisions CompletionDecision[]
+  questions           Question[]
+  answers             Answer[]
 
   @@unique([userId, courseId])
   @@index([userId])
   @@index([courseId])
   @@index([courseVersionId])
+  @@index([revokedAt])
   @@map("enrollments")
 }
 
@@ -88,7 +90,7 @@ model LessonProgress {
   id           String   @id @default(uuid())
   userId       String   @map("user_id")
   lessonId     String   @map("lesson_id")
-  courseId     String   @map("course_id")   // De-normalized: tinh progress nhanh hon
+  courseId     String   @map("course_id") // De-normalized: tinh progress nhanh hon
   enrollmentId String?  @map("enrollment_id")
   isCompleted  Boolean  @default(false) @map("is_completed")
   lastWatched  Int      @default(0) @map("last_watched") // giay da xem
@@ -106,15 +108,15 @@ model LessonProgress {
 // ─── Version-bound Learner Evidence (Phase 2) ───────────────────────────────────
 
 model LessonResumeState {
-  id              String     @id @default(uuid())
-  enrollmentId    String     @map("enrollment_id")
-  lessonVersionId String     @map("lesson_version_id")
-  stableLessonKey String     @map("stable_lesson_key")
-  positionSec     Int        @default(0) @map("position_sec")
-  revision        Int        @default(1)
-  updatedAt       DateTime   @updatedAt @map("updated_at")
+  id              String   @id @default(uuid())
+  enrollmentId    String   @map("enrollment_id")
+  lessonVersionId String   @map("lesson_version_id")
+  stableLessonKey String   @map("stable_lesson_key")
+  positionSec     Int      @default(0) @map("position_sec")
+  revision        Int      @default(1)
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
-  enrollment      Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
 
   @@unique([enrollmentId, lessonVersionId])
   @@index([enrollmentId])
@@ -122,16 +124,16 @@ model LessonResumeState {
 }
 
 model LessonCompletionEvidence {
-  id              String     @id @default(uuid())
-  enrollmentId    String     @map("enrollment_id")
-  lessonVersionId String     @map("lesson_version_id")
-  stableLessonKey String     @map("stable_lesson_key")
-  ruleType        String     @map("rule_type") // WATCH_THRESHOLD | ACKNOWLEDGE | ASSESSMENT_PASS
-  evidenceSnapshot Json      @map("evidence_snapshot")
-  evidenceHash    String     @map("evidence_hash")
-  completedAt     DateTime   @default(now()) @map("completed_at")
+  id               String   @id @default(uuid())
+  enrollmentId     String   @map("enrollment_id")
+  lessonVersionId  String   @map("lesson_version_id")
+  stableLessonKey  String   @map("stable_lesson_key")
+  ruleType         String   @map("rule_type") // WATCH_THRESHOLD | ACKNOWLEDGE | ASSESSMENT_PASS
+  evidenceSnapshot Json     @map("evidence_snapshot")
+  evidenceHash     String   @map("evidence_hash")
+  completedAt      DateTime @default(now()) @map("completed_at")
 
-  enrollment      Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
 
   @@unique([enrollmentId, lessonVersionId])
   @@index([enrollmentId])
@@ -141,14 +143,14 @@ model LessonCompletionEvidence {
 // ─── Assessment & Quiz Engine (Phase 2) ────────────────────────────────────────
 
 model Assessment {
-  id          String              @id @default(uuid())
-  courseId    String              @map("course_id")
-  scope       String              @default("FINAL_COURSE") // LESSON | FINAL_COURSE
-  lessonId    String?             @map("lesson_id")
-  createdAt   DateTime            @default(now()) @map("created_at")
-  updatedAt   DateTime            @updatedAt @map("updated_at")
+  id        String   @id @default(uuid())
+  courseId  String   @map("course_id")
+  scope     String   @default("FINAL_COURSE") // LESSON | FINAL_COURSE
+  lessonId  String?  @map("lesson_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  versions    AssessmentVersion[]
+  versions AssessmentVersion[]
 
   @@index([courseId])
   @@index([lessonId])
@@ -156,23 +158,23 @@ model Assessment {
 }
 
 model AssessmentVersion {
-  id               String                 @id @default(uuid())
-  assessmentId     String                 @map("assessment_id")
-  versionNumber    Int                    @map("version_number")
-  status           AssessmentStatus       @default(DRAFT)
-  title            String
-  description      String?
-  passScore        Int                    @default(80) @map("pass_score")
-  attemptLimit     Int                    @default(3) @map("attempt_limit")
-  retryDelaySec    Int                    @default(0) @map("retry_delay_sec")
-  timeLimitSec     Int?                   @map("time_limit_sec")
-  feedbackPolicy   String                 @default("ON_SUBMIT") @map("feedback_policy") // IMMEDIATE | ON_SUBMIT | AFTER_PASS
-  createdAt        DateTime               @default(now()) @map("created_at")
-  updatedAt        DateTime               @updatedAt @map("updated_at")
+  id             String           @id @default(uuid())
+  assessmentId   String           @map("assessment_id")
+  versionNumber  Int              @map("version_number")
+  status         AssessmentStatus @default(DRAFT)
+  title          String
+  description    String?
+  passScore      Int              @default(80) @map("pass_score")
+  attemptLimit   Int              @default(3) @map("attempt_limit")
+  retryDelaySec  Int              @default(0) @map("retry_delay_sec")
+  timeLimitSec   Int?             @map("time_limit_sec")
+  feedbackPolicy String           @default("ON_SUBMIT") @map("feedback_policy") // IMMEDIATE | ON_SUBMIT | AFTER_PASS
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
 
-  assessment       Assessment             @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
-  items            AssessmentItemVersion[]
-  attempts         AssessmentAttempt[]
+  assessment Assessment              @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  items      AssessmentItemVersion[]
+  attempts   AssessmentAttempt[]
 
   @@unique([assessmentId, versionNumber])
   @@index([assessmentId, status])
@@ -180,18 +182,18 @@ model AssessmentVersion {
 }
 
 model AssessmentItemVersion {
-  id                  String             @id @default(uuid())
-  assessmentVersionId String             @map("assessment_version_id")
-  itemKey             String             @map("item_key") // "Q1", "Q2"
-  order               Int                @default(0)
-  prompt              String             @db.Text
-  choices             Json               // [{ key: "A", text: "..." }]
-  correctKey          String             @map("correct_key") // Server-only
-  rationale           String?            @db.Text
-  points              Int                @default(10)
-  createdAt           DateTime           @default(now()) @map("created_at")
+  id                  String   @id @default(uuid())
+  assessmentVersionId String   @map("assessment_version_id")
+  itemKey             String   @map("item_key") // "Q1", "Q2"
+  order               Int      @default(0)
+  prompt              String   @db.Text
+  choices             Json // [{ key: "A", text: "..." }]
+  correctKey          String   @map("correct_key") // Server-only
+  rationale           String?  @db.Text
+  points              Int      @default(10)
+  createdAt           DateTime @default(now()) @map("created_at")
 
-  assessmentVersion   AssessmentVersion  @relation(fields: [assessmentVersionId], references: [id], onDelete: Cascade)
+  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id], onDelete: Cascade)
 
   @@unique([assessmentVersionId, itemKey])
   @@index([assessmentVersionId])
@@ -199,25 +201,25 @@ model AssessmentItemVersion {
 }
 
 model AssessmentAttempt {
-  id                  String             @id @default(uuid())
-  enrollmentId        String             @map("enrollment_id")
-  assessmentVersionId String             @map("assessment_version_id")
-  attemptNumber       Int                @map("attempt_number")
-  status              AttemptStatus      @default(CREATED)
-  scoreEarned         Int?               @map("score_earned")
-  totalPoints         Int?               @map("total_points")
+  id                  String        @id @default(uuid())
+  enrollmentId        String        @map("enrollment_id")
+  assessmentVersionId String        @map("assessment_version_id")
+  attemptNumber       Int           @map("attempt_number")
+  status              AttemptStatus @default(CREATED)
+  scoreEarned         Int?          @map("score_earned")
+  totalPoints         Int?          @map("total_points")
   percentage          Int?
-  isPassed            Boolean?           @map("is_passed")
-  startedAt           DateTime           @default(now()) @map("started_at")
-  submittedAt         DateTime?          @map("submitted_at")
-  expiresAt           DateTime?          @map("expires_at")
-  createdAt           DateTime           @default(now()) @map("created_at")
-  updatedAt           DateTime           @updatedAt @map("updated_at")
+  isPassed            Boolean?      @map("is_passed")
+  startedAt           DateTime      @default(now()) @map("started_at")
+  submittedAt         DateTime?     @map("submitted_at")
+  expiresAt           DateTime?     @map("expires_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
 
-  enrollment          Enrollment         @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  assessmentVersion   AssessmentVersion  @relation(fields: [assessmentVersionId], references: [id], onDelete: Restrict)
-  answers             AttemptAnswer[]
-  gradingDecisions    GradingDecision[]
+  enrollment        Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id], onDelete: Restrict)
+  answers           AttemptAnswer[]
+  gradingDecisions  GradingDecision[]
 
   @@unique([enrollmentId, assessmentVersionId, attemptNumber])
   @@index([enrollmentId])
@@ -226,14 +228,14 @@ model AssessmentAttempt {
 }
 
 model AttemptAnswer {
-  id          String            @id @default(uuid())
-  attemptId   String            @map("attempt_id")
-  itemKey     String            @map("item_key")
-  selectedKey String            @map("selected_key")
-  revision    Int               @default(1)
-  savedAt     DateTime          @default(now()) @map("saved_at")
+  id          String   @id @default(uuid())
+  attemptId   String   @map("attempt_id")
+  itemKey     String   @map("item_key")
+  selectedKey String   @map("selected_key")
+  revision    Int      @default(1)
+  savedAt     DateTime @default(now()) @map("saved_at")
 
-  attempt     AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
   @@unique([attemptId, itemKey])
   @@index([attemptId])
@@ -241,18 +243,18 @@ model AttemptAnswer {
 }
 
 model GradingDecision {
-  id                   String            @id @default(uuid())
-  attemptId            String            @map("attempt_id")
-  totalPoints          Int               @map("total_points")
-  scoreEarned          Int               @map("score_earned")
+  id                   String   @id @default(uuid())
+  attemptId            String   @map("attempt_id")
+  totalPoints          Int      @map("total_points")
+  scoreEarned          Int      @map("score_earned")
   percentage           Int
-  isPassed             Boolean           @map("is_passed")
-  gradedBy             String            @default("SYSTEM_DETERMINISTIC") @map("graded_by")
-  supersedesDecisionId String?           @map("supersedes_decision_id")
-  itemResults          Json              @map("item_results") // [{ itemKey, selectedKey, isCorrect, pointsEarned, rationale }]
-  gradedAt             DateTime          @default(now()) @map("graded_at")
+  isPassed             Boolean  @map("is_passed")
+  gradedBy             String   @default("SYSTEM_DETERMINISTIC") @map("graded_by")
+  supersedesDecisionId String?  @map("supersedes_decision_id")
+  itemResults          Json     @map("item_results") // [{ itemKey, selectedKey, isCorrect, pointsEarned, rationale }]
+  gradedAt             DateTime @default(now()) @map("graded_at")
 
-  attempt              AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
   @@index([attemptId])
   @@map("grading_decisions")
@@ -272,44 +274,43 @@ model CompletionDecision {
   missingRequirements Json              @default("[]") @map("missing_requirements")
   evaluatedAt         DateTime          @default(now()) @map("evaluated_at")
 
-  enrollment          Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  certificates        Certificate[]
+  enrollment   Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  certificates Certificate[]
 
+  @@unique([decisionFingerprint])
   @@index([enrollmentId])
   @@index([courseId])
-  @@unique([decisionFingerprint])
   @@map("completion_decisions")
 }
 
 // Chung chi hoan thanh khoa hoc
 model Certificate {
-  id                   String              @id @default(uuid())
-  certificateNumber    String              @unique @map("certificate_number")
-  userId               String              @map("user_id")
-  courseId             String              @map("course_id")
-  courseVersionId      String              @map("course_version_id")
-  enrollmentId         String              @map("enrollment_id")
-  completionDecisionId String              @unique @map("completion_decision_id")
-  templateId           String?             @map("template_id")
-  status               CertificateStatus   @default(ISSUED)
-  recipientName        String?             @map("recipient_name")
-  courseTitle          String?             @map("course_title")
-  revokedAt            DateTime?           @map("revoked_at")
-  revokeReason         String?             @map("revoke_reason")
-  issuedAt             DateTime            @default(now()) @map("issued_at")
-  completedAt          DateTime            @default(now()) @map("completed_at")
-  createdAt            DateTime            @default(now()) @map("created_at")
-  updatedAt            DateTime            @updatedAt @map("updated_at")
+  id                   String            @id @default(uuid())
+  certificateNumber    String            @unique @map("certificate_number")
+  userId               String            @map("user_id")
+  courseId             String            @map("course_id")
+  courseVersionId      String            @map("course_version_id")
+  enrollmentId         String            @map("enrollment_id")
+  completionDecisionId String            @unique @map("completion_decision_id")
+  templateId           String?           @map("template_id")
+  status               CertificateStatus @default(ISSUED)
+  recipientName        String?           @map("recipient_name")
+  courseTitle          String?           @map("course_title")
+  revokedAt            DateTime?         @map("revoked_at")
+  revokeReason         String?           @map("revoke_reason")
+  issuedAt             DateTime          @default(now()) @map("issued_at")
+  completedAt          DateTime          @default(now()) @map("completed_at")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
 
-  enrollment           Enrollment          @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  completionDecision   CompletionDecision  @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
+  enrollment         Enrollment         @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  completionDecision CompletionDecision @relation(fields: [completionDecisionId], references: [id], onDelete: Restrict)
 
   @@index([userId, issuedAt(sort: Desc)])
   @@index([courseId])
   @@index([certificateNumber])
   @@map("certificates")
 }
-
 
 // DLQ — Dead Letter Queue cho cac Kafka event that bai
 model FailedEvent {
@@ -325,9 +326,9 @@ model FailedEvent {
   createdAt    DateTime          @default(now()) @map("created_at")
   retriedAt    DateTime?         @map("retried_at")
 
+  @@unique([topic, eventId])
   @@index([status])
   @@index([topic])
-  @@unique([topic, eventId])
   @@map("failed_events")
 }
 
@@ -374,25 +375,25 @@ model SupportActionAudit {
 
 // ─── Assessment & Quiz Sessions (Merged from AI-Service) ─────────────────────────
 model AssessmentSession {
-  id              String    @id @default(uuid())
-  userId          String    @map("user_id")
-  courseId        String    @map("course_id")
-  lessonId        String?   @map("lesson_id") // null = final course quiz
-  quizType        String    @default("LESSON") @map("quiz_type") // LESSON | FINAL_COURSE
-  status          String    @default("PENDING") @map("status")   // PENDING | SUBMITTED | EXPIRED
+  id       String  @id @default(uuid())
+  userId   String  @map("user_id")
+  courseId String  @map("course_id")
+  lessonId String? @map("lesson_id") // null = final course quiz
+  quizType String  @default("LESSON") @map("quiz_type") // LESSON | FINAL_COURSE
+  status   String  @default("PENDING") @map("status") // PENDING | SUBMITTED | EXPIRED
 
-  questions       Json      @map("questions_client") // Cau hoi KHONG kem dap an
-  correctData     Json      @map("correct_data")     // Dap an (server-only)
-  contextSnapshot Json?     @map("context_snapshot")
-  qualityReport   Json?     @map("quality_report")
+  questions       Json  @map("questions_client") // Cau hoi KHONG kem dap an
+  correctData     Json  @map("correct_data") // Dap an (server-only)
+  contextSnapshot Json? @map("context_snapshot")
+  qualityReport   Json? @map("quality_report")
 
-  score           Int?
-  totalQ          Int       @map("total_questions")
-  correctQ        Int?      @map("correct_answers")
+  score    Int?
+  totalQ   Int  @map("total_questions")
+  correctQ Int? @map("correct_answers")
 
-  submittedAt     DateTime? @map("submitted_at")
-  expiresAt       DateTime  @map("expires_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
+  submittedAt DateTime? @map("submitted_at")
+  expiresAt   DateTime  @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
 
   @@index([userId])
   @@index([lessonId])
@@ -403,22 +404,22 @@ model AssessmentSession {
 // ─── Q&A Module (Phase 3) ───────────────────────────────────────────────────────
 
 model Question {
-  id              String       @id @default(uuid())
-  courseId        String       @map("course_id")
-  courseVersionId String?      @map("course_version_id")
-  lessonId        String?      @map("lesson_id")
-  enrollmentId    String       @map("enrollment_id")
-  userId          String       @map("user_id")
+  id              String   @id @default(uuid())
+  courseId        String   @map("course_id")
+  courseVersionId String?  @map("course_version_id")
+  lessonId        String?  @map("lesson_id")
+  enrollmentId    String   @map("enrollment_id")
+  userId          String   @map("user_id")
   title           String
-  content         String       @db.Text
-  isAnswered      Boolean      @default(false) @map("is_answered")
-  isHidden        Boolean      @default(false) @map("is_hidden")
-  hiddenReason    String?      @map("hidden_reason")
-  createdAt       DateTime     @default(now()) @map("created_at")
-  updatedAt       DateTime     @updatedAt @map("updated_at")
+  content         String   @db.Text
+  isAnswered      Boolean  @default(false) @map("is_answered")
+  isHidden        Boolean  @default(false) @map("is_hidden")
+  hiddenReason    String?  @map("hidden_reason")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
-  enrollment      Enrollment   @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  answers         Answer[]
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  answers    Answer[]
 
   @@index([courseId])
   @@index([lessonId])
@@ -427,22 +428,214 @@ model Question {
 }
 
 model Answer {
-  id           String     @id @default(uuid())
-  questionId   String     @map("question_id")
-  enrollmentId String?    @map("enrollment_id")
-  userId       String     @map("user_id")
-  userRole     String     @default("STUDENT") @map("user_role")
-  content      String     @db.Text
-  isInstructor Boolean    @default(false) @map("is_instructor")
-  isHidden     Boolean    @default(false) @map("is_hidden")
-  hiddenReason String?    @map("hidden_reason")
-  createdAt    DateTime   @default(now()) @map("created_at")
-  updatedAt    DateTime   @updatedAt @map("updated_at")
+  id           String   @id @default(uuid())
+  questionId   String   @map("question_id")
+  enrollmentId String?  @map("enrollment_id")
+  userId       String   @map("user_id")
+  userRole     String   @default("STUDENT") @map("user_role")
+  content      String   @db.Text
+  isInstructor Boolean  @default(false) @map("is_instructor")
+  isHidden     Boolean  @default(false) @map("is_hidden")
+  hiddenReason String?  @map("hidden_reason")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  question     Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  enrollment   Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+  question   Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  enrollment Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
 
   @@index([questionId])
   @@index([userId])
   @@map("answers")
+}
+
+// Phase 2 learning foundation: learner goal, practice evidence and retention.
+model GoalPlan {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  goalId      String    @map("goal_id")
+  timeframe   String
+  experience  String
+  status      String    @default("ACTIVE")
+  activatedAt DateTime  @default(now()) @map("activated_at")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  events LearningJourneyEvent[]
+
+  @@index([userId, status])
+  @@index([goalId, status])
+  @@map("goal_plans")
+}
+
+model LearningJourneyEvent {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  goalPlanId String?  @map("goal_plan_id")
+  eventType  String   @map("event_type")
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  occurredAt DateTime @default(now()) @map("occurred_at")
+  metadata   Json     @default("{}")
+
+  goalPlan GoalPlan? @relation(fields: [goalPlanId], references: [id], onDelete: SetNull)
+
+  @@index([userId, occurredAt])
+  @@index([goalPlanId, eventType])
+  @@index([eventType, occurredAt])
+  @@map("learning_journey_events")
+}
+
+model PracticalTask {
+  id               String   @id @default(uuid())
+  courseId         String?  @map("course_id")
+  pathItemId       String?  @map("path_item_id")
+  goalId           String?  @map("goal_id")
+  title            String
+  brief            String   @db.Text
+  skillKeys        Json     @default("[]") @map("skill_keys")
+  rubric           Json     @default("[]")
+  evidenceMapping  Json     @default("[]") @map("evidence_mapping")
+  estimatedMinutes Int      @default(30) @map("estimated_minutes")
+  status           String   @default("DRAFT")
+  createdBy        String   @map("created_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  submissions     PracticalSubmission[]
+  masteryEvidence MasteryEvidence[]
+
+  @@index([courseId])
+  @@index([pathItemId])
+  @@index([goalId, status])
+  @@map("practical_tasks")
+}
+
+model PracticalSubmission {
+  id            String    @id @default(uuid())
+  taskId        String    @map("task_id")
+  userId        String    @map("user_id")
+  attemptNumber Int       @default(1) @map("attempt_number")
+  textContent   String?   @map("text_content") @db.Text
+  linkUrl       String?   @map("link_url")
+  fileUrl       String?   @map("file_url")
+  status        String    @default("SUBMITTED")
+  score         Int?
+  reviewerId    String?   @map("reviewer_id")
+  reviewNotes   String?   @map("review_notes") @db.Text
+  rubricResult  Json?     @map("rubric_result")
+  submittedAt   DateTime  @default(now()) @map("submitted_at")
+  reviewedAt    DateTime? @map("reviewed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  task            PracticalTask     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  masteryEvidence MasteryEvidence[]
+  reviews         PracticalReview[]
+
+  @@unique([taskId, userId, attemptNumber])
+  @@index([userId, status])
+  @@index([taskId, status])
+  @@map("practical_submissions")
+}
+
+model PracticalReview {
+  id           String   @id @default(uuid())
+  submissionId String   @map("submission_id")
+  reviewerId   String   @map("reviewer_id")
+  score        Int
+  reviewNotes  String?  @map("review_notes") @db.Text
+  rubricResult Json     @default("{}") @map("rubric_result")
+  reviewedAt   DateTime @default(now()) @map("reviewed_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  submission PracticalSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, reviewerId])
+  @@index([submissionId, reviewedAt])
+  @@index([reviewerId, reviewedAt])
+  @@map("practical_reviews")
+}
+
+model MasteryEvidence {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  skillKey   String    @map("skill_key")
+  sourceType String    @map("source_type")
+  sourceId   String    @map("source_id")
+  score      Int?
+  evidence   Json      @default("{}")
+  verifiedAt DateTime? @map("verified_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  task               PracticalTask?       @relation(fields: [sourceTaskId], references: [id], onDelete: SetNull)
+  submission         PracticalSubmission? @relation(fields: [sourceSubmissionId], references: [id], onDelete: SetNull)
+  sourceTaskId       String?              @map("source_task_id")
+  sourceSubmissionId String?              @map("source_submission_id")
+
+  @@unique([userId, sourceType, sourceId, skillKey])
+  @@index([userId, skillKey])
+  @@index([sourceType, sourceId])
+  @@map("mastery_evidence")
+}
+
+model SpacedReviewItem {
+  id             String    @id @default(uuid())
+  userId         String    @map("user_id")
+  cohortId       String?   @map("cohort_id")
+  skillKey       String    @map("skill_key")
+  prompt         String    @db.Text
+  expectedAnswer String?   @map("expected_answer") @db.Text
+  sourceType     String    @map("source_type")
+  sourceId       String    @map("source_id")
+  intervalDays   Int       @default(1) @map("interval_days")
+  repetitions    Int       @default(0)
+  easeFactor     Float     @default(2.5) @map("ease_factor")
+  dueAt          DateTime  @default(now()) @map("due_at")
+  lastCorrect    Boolean?  @map("last_correct")
+  lastReviewedAt DateTime? @map("last_reviewed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  cohort   SpacedReviewCohort?   @relation(fields: [cohortId], references: [id], onDelete: SetNull)
+  attempts SpacedReviewAttempt[]
+
+  @@unique([userId, sourceType, sourceId])
+  @@unique([cohortId])
+  @@index([userId, dueAt])
+  @@index([skillKey, dueAt])
+  @@map("spaced_review_items")
+}
+
+model SpacedReviewCohort {
+  id              String   @id @default(uuid())
+  experimentKey   String   @map("experiment_key")
+  userId          String   @map("user_id")
+  arm             String
+  assignedAt      DateTime @default(now()) @map("assigned_at")
+  delayedRecallAt DateTime @map("delayed_recall_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  item SpacedReviewItem?
+
+  @@unique([experimentKey, userId])
+  @@index([experimentKey, arm, delayedRecallAt])
+  @@map("spaced_review_cohorts")
+}
+
+model SpacedReviewAttempt {
+  id          String   @id @default(uuid())
+  itemId      String   @map("item_id")
+  userId      String   @map("user_id")
+  isCorrect   Boolean  @map("is_correct")
+  response    String?  @db.Text
+  attemptType String   @default("TRAINING") @map("attempt_type")
+  reviewedAt  DateTime @default(now()) @map("reviewed_at")
+
+  item SpacedReviewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([userId, reviewedAt])
+  @@index([itemId, reviewedAt])
+  @@map("spaced_review_attempts")
 }

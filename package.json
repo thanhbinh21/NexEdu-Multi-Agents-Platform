@@ -40,7 +40,8 @@
     "docker:prod:down": "docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml down",
     "deploy:lightsail": "bash scripts/deploy-lightsail.sh",
     "seed": "pnpm --filter @lms/auth-service exec npx tsx ../../scripts/seed-all.ts",
-    "seed:dlq-demo": "pnpm --filter @lms/learning-service exec npx tsx ../../scripts/seed-dlq-demo.ts"
+    "seed:dlq-demo": "pnpm --filter @lms/learning-service exec npx tsx ../../scripts/seed-dlq-demo.ts",
+    "backfill:phase2:dry-run": "pnpm --filter @lms/course-service backfill:phase2 && pnpm --filter @lms/learning-service backfill:phase2 && pnpm --filter @lms/payment-service backfill:phase2"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

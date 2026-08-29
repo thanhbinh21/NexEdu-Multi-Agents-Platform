@@ -1,3 +1,4 @@
+import './lib/load-env.js';
 import 'reflect-metadata';
 import fs from 'node:fs/promises';
 import helmet from 'helmet';

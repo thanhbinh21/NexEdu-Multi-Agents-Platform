@@ -5,12 +5,15 @@ vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock('@lms/kafka-client', () => ({
-  TOPICS: { PAYMENT_ORDER_COMPLETED: 'payment.order.completed' },
+  TOPICS: {
+    PAYMENT_ORDER_COMPLETED: 'payment.order.completed',
+    PAYMENT_ORDER_REFUNDED: 'payment.order.refunded.v1',
+  },
   createProducer: vi.fn(),
   publishEvent: vi.fn(),
 }));
 
-import { enqueuePaymentCompletedOutbox } from '../../src/lib/outbox.js';
+import { enqueuePaymentCompletedOutbox, enqueuePaymentRefundedOutbox } from '../../src/lib/outbox.js';
 
 const event = {
   order_id: 'order-1',
@@ -75,5 +78,27 @@ describe('payment completed outbox dedupe', () => {
       update: {},
       select: { id: true },
     });
+  });
+
+  it('creates a deduplicated refund outbox event', async () => {
+    tx.outboxEvent.findUnique.mockResolvedValue(null);
+    tx.outboxEvent.upsert.mockResolvedValue({ id: 'outbox-refund' });
+
+    await expect(enqueuePaymentRefundedOutbox(tx as never, {
+      order_id: 'order-1',
+      user_id: 'user-1',
+      course_id: 'course-1',
+      course_version_id: 'version-1',
+      refund_reason: 'Customer requested a refund',
+      refunded_at: '2026-08-29T00:00:00.000Z',
+    }, 'trace-refund')).resolves.toEqual({ id: 'outbox-refund', created: true });
+    expect(tx.outboxEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: 'payment.order.refunded:order-1' },
+      create: expect.objectContaining({
+        topic: 'payment.order.refunded.v1',
+        eventKey: 'order-1',
+        dedupeKey: 'payment.order.refunded:order-1',
+      }),
+    }));
   });
 });

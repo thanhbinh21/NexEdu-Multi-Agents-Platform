@@ -1,0 +1,52 @@
+# Evidence log — thực thi `docs/discovery/PLAN.md`
+
+Ngày ghi nhận: 2026-08-29  
+Database runtime: các Neon database hiện hữu của từng service. Không dùng disposable database và không tắt Neon.
+
+## Phase 0 — Product Truth & Acceptance Recovery
+
+**PASS.**
+
+- Docker dependencies: `lms-kafka`, `lms-zookeeper`, `lms-kafka-ui`, `lms-kong-gateway` đều healthy/running; Kong lắng nghe `localhost:8000`.
+- Migration status trên Neon: Auth 10, Course 17, Learning 14, Media 2, Notification 3, Ops Evidence 9, Payment 12; tất cả báo `Database schema is up to date`.
+- Backfill apply đã chạy: Course tạo 15 `CourseVersion` legacy-partial và pin 116 enrollment signals; Learning pin 117 enrollments, tạo 1.044 resume states và 462 completion evidence; Payment không còn order pending cần xử lý, 69 historical orders được quarantine đúng policy không suy diễn purchase-time version.
+- Runtime qua Kong: free/paid learning, progress, completion/certificate, order history và role boundaries đã được kiểm tra trên service đang chạy.
+- Payment acceptance: signature sai trả `401`; valid webhook lần đầu `CONFIRM_SUCCESS`; gửi lại cùng webhook trả `ALREADY_CONFIRMED`; admin refund order đã pin trả `200 REFUNDED` và xuất entitlement reversal.
+- Kafka reversal acceptance: sau refund, `my-enrollments` trả `accessStatus=REVOKED`, còn `GET /learning/api/learn/:courseId` trả `403 Quyền truy cập khóa học đã bị thu hồi`.
+- Verification: `pnpm test:smoke` với `RUN_SERVICE_SMOKE=true` đạt 13/13; `pnpm test` đạt 16/16 tasks; `pnpm build` đạt 15/15; `pnpm test:architecture` đạt 6/6.
+
+## Phase 1 — Role-complete Pilot LMS
+
+**PASS trong scope của roadmap.**
+
+- Student browser flow: login, dashboard, free learning/progress, paid learning, certificates, orders và unauthorized instructor redirect.
+- Instructor browser flow: studio/course list, learner report/gradebook + CSV action, Q&A inbox và unanswered filter.
+- Admin browser flow: orders/event-sourcing list, support, course moderation; order mới có pinned version được refund bằng form UI và list cập nhật sang `Hoàn tiền`.
+- Scoped Chrome accessibility tree audit sau bổ sung accessible names: Admin Orders, Student Dashboard, Instructor Learners và Instructor Q&A đều có 0 unnamed actionable nodes. Các nút/icon/select thiếu name trong scope đã được sửa.
+- Baseline activation/first-practice/completion/retention/support snapshot được thu thập bằng `collect-phase2-metrics.ts` từ dữ liệu Neon trước mốc `2026-08-29T14:00:00Z`.
+
+## Phase 2 — High-value Learning Foundation
+
+**Implementation PASS; exit gate metrics CHƯA PASS.**
+
+- Đã triển khai goal onboarding cho ba goal, controlled skill taxonomy, topic/path mapping, practical task + manual review → mastery evidence, spaced retrieval và content freshness metadata.
+- Đã seed idempotent: 4 skill domains, 9 skills, 3 published paths, 3 practical tasks và cohort `SPACED_RETRIEVAL_V1` gồm 10 treatment/10 control với delayed-recall window 24 giờ.
+- Runtime cả ba goal đều save thành công, mỗi goal có path/task; mọi path có skill, prerequisite ở sequence (item đầu có thể không cần prerequisite), outcome và evidence mapping.
+- Practical task runtime: submission `SUBMITTED` → hai Instructor review độc lập → aggregate score `83`, `reviewCount=2`, `agreementReady=true` → mastery evidence tạo cho các skill mapping.
+- Spaced review runtime: queue trả item, answer đúng trả `200`, `repetitions=1`, `intervalDays=1`, due date được dời về tương lai; controller phân biệt `TRAINING` và `DELAYED_RECALL` theo cohort window.
+- Test mới cho learning/course foundation đã pass; full test/build/lint/smoke cũng pass.
+- Metric snapshot lúc `2026-08-29T15:39:11.575Z`: baseline 117 enrollments, activation 100%, first-practice 91,45%, completion 3,42%; Phase 2 có 1 practical submission approved, 1/1 spaced review đúng, 20 cohort assignments và rubric agreement 100% trên 2 reviewer.
+
+### Exit-gate còn mở
+
+- `time-to-first-practice`: baseline hiện đo lesson evidence còn Phase 2 đo practical submission, chưa phải cùng định nghĩa/cohort nên không được claim cải thiện 15%.
+- `delayed recall`: control cohort và delayed-recall window 24 giờ đã được pre-register/seed; gate hiện `NOT_AVAILABLE` vì window chưa elapsed và chưa có outcome đủ tối thiểu 5 learner mỗi arm.
+- `rubric agreement`: gate hiện PASS ở evidence runtime: 2 reviewer độc lập, agreement `100%` (target `>=80%`, max rubric gap `15`).
+- `support incidents`: hiện 0 action trong Phase 2 và guardrail chưa tăng, nhưng chưa dùng dữ liệu này để bù cho các gate còn thiếu.
+- Vì time-to-first-practice chưa comparable và delayed recall chưa có outcome đủ window, Phase 2 chưa được đánh dấu `PASS/CLOSED`; Phase 3 chưa được triển khai.
+
+Lệnh tái tạo metric snapshot:
+
+```text
+pnpm --filter @lms/learning-service exec tsx src/scripts/collect-phase2-metrics.ts --baseline-before=2026-08-29T14:00:00.000Z
+```

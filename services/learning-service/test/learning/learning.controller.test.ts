@@ -117,6 +117,23 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(mockPrisma.lessonProgress.findMany).not.toHaveBeenCalled();
   });
 
+  it('denies the learning player when the enrollment entitlement was revoked', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: new Date('2026-08-29T00:00:00.000Z'),
+    });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+    });
+
+    const response = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-revoked' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-revoked' });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+  });
+
   it('returns curriculum for an enrolled learner', async () => {
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
     courseClientMock.getCourseById.mockResolvedValue({
@@ -136,6 +153,168 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     expect(response).toMatchObject({ success: true, code: 200, data: { enrolled: true, chapters: [] } });
     expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1');
+  });
+
+  it('returns completed evidence even when no resume heartbeat exists', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    mockPrisma.lessonResumeState.findMany.mockResolvedValue([]);
+    mockPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
+      {
+        lessonVersionId: 'lesson-version-1',
+        stableLessonKey: 'lesson:lesson-1',
+        completedAt: new Date('2026-08-20T00:00:00.000Z'),
+      },
+    ]);
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, title: 'Course 1', description: null,
+      completionPolicy: { requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] },
+      sections: [{
+        id: 'section-version-1', stableSectionKey: 'section:1', title: 'Section 1', order: 1,
+        lessons: [{
+          id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', title: 'Lesson 1', order: 1,
+          type: 'ARTICLE', videoSource: null, mediaAssetId: null, videoUrl: null, content: 'Read', duration: 1,
+          isRequired: true, isFree: true, completionRule: { type: 'ACKNOWLEDGE' },
+        }],
+      }],
+    });
+
+    const response = await controller.getCourseProgress({
+      headers: { 'x-trace-id': 'trace-progress-evidence' },
+      params: { courseId: 'course-1' },
+      query: {}, method: 'GET', url: '/api/courses/course-1/progress',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(response.data).toEqual([
+      expect.objectContaining({
+        lessonId: 'lesson-1',
+        lessonVersionId: 'lesson-version-1',
+        stableLessonKey: 'lesson:lesson-1',
+        isCompleted: true,
+        lastWatched: 0,
+        source: 'VERSIONED_EVIDENCE',
+      }),
+    ]);
+  });
+
+  it('does not count evidence from another course version in the current progress view', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-2' });
+    mockPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
+      { lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', completedAt: new Date('2026-08-20T00:00:00.000Z') },
+      { lessonVersionId: 'lesson-version-2', stableLessonKey: 'lesson:lesson-1', completedAt: new Date('2026-08-21T00:00:00.000Z') },
+    ]);
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-2', courseId: 'course-1', versionNumber: 2, title: 'Course 1 v2', description: null,
+      completionPolicy: { requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] },
+      sections: [{
+        id: 'section-version-2', stableSectionKey: 'section:2', title: 'Section 2', order: 1,
+        lessons: [{
+          id: 'lesson-version-2', stableLessonKey: 'lesson:lesson-1', title: 'Lesson 1', order: 1,
+          type: 'ARTICLE', videoSource: null, mediaAssetId: null, videoUrl: null, content: 'Read', duration: 1,
+          isRequired: true, isFree: true, completionRule: { type: 'ACKNOWLEDGE' },
+        }],
+      }],
+    });
+
+    const response = await controller.getCourseProgress({
+      headers: { 'x-trace-id': 'trace-version-filter' },
+      params: { courseId: 'course-1' }, query: {}, method: 'GET', url: '/api/courses/course-1/progress',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response.data).toHaveLength(1);
+    expect(response.data[0]).toMatchObject({ lessonVersionId: 'lesson-version-2', isCompleted: true });
+  });
+
+  it('returns complete ApiResponse envelopes from internal completion endpoints', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    mockPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
+      { lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
+      { lessonVersionId: 'old-lesson-version', stableLessonKey: 'lesson:lesson-1' },
+    ]);
+    mockPrisma.completionDecision.findFirst.mockResolvedValue({ outcome: 'COMPLETED' });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1,
+      completionPolicy: { requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] },
+      sections: [{ lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }] }],
+    });
+
+    const enrollmentResponse = await controller.internalCheckEnrollment({
+      headers: { 'x-trace-id': 'trace-internal-enrollment' }, query: { userId: 'learner-1', courseId: 'course-1' },
+      params: {}, method: 'GET', url: '/internal/enrollment/check',
+    });
+    const completionResponse = await controller.internalGetCourseCompletion({
+      headers: { 'x-trace-id': 'trace-internal-completion' }, query: { userId: 'learner-1' },
+      params: { courseId: 'course-1' }, method: 'GET', url: '/internal/courses/course-1/completion',
+    });
+
+    expect(enrollmentResponse).toMatchObject({ success: true, code: 200, message: expect.any(String), data: { enrolled: true }, trace_id: 'trace-internal-enrollment' });
+    expect(completionResponse).toMatchObject({
+      success: true, code: 200, message: expect.any(String), trace_id: 'trace-internal-completion',
+      data: { enrolled: true, totalLessons: 1, completedLessons: 1, progressPercent: 100, completed: true },
+    });
+  });
+
+  it('does not report a revoked enrollment as active or completed', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-revoked',
+      courseVersionId: 'version-1',
+      revokedAt: new Date('2026-08-29T00:00:00.000Z'),
+    });
+    mockPrisma.completionDecision.findFirst.mockResolvedValue({ outcome: 'COMPLETED' });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1',
+      courseId: 'course-1',
+      versionNumber: 1,
+      completionPolicy: { requiredLessonKeys: [], requiredAssessmentKeys: [] },
+      sections: [],
+    });
+
+    const response = await controller.internalGetCourseCompletion({
+      headers: { 'x-trace-id': 'trace-revoked-completion' },
+      query: { userId: 'learner-1' },
+      params: { courseId: 'course-1' },
+      method: 'GET',
+      url: '/internal/courses/course-1/completion',
+    });
+
+    expect(response).toMatchObject({
+      success: true,
+      code: 200,
+      trace_id: 'trace-revoked-completion',
+      data: { enrolled: false, accessStatus: 'REVOKED', completed: false },
+    });
+  });
+
+  it('exposes legacy progress as an explicitly labelled transition view for unpinned enrollments', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-legacy', courseVersionId: null });
+    mockPrisma.lessonResumeState.findMany.mockResolvedValue([]);
+    mockPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([]);
+    mockPrisma.lessonProgress.findMany.mockResolvedValue([
+      {
+        lessonId: 'legacy-lesson-1',
+        isCompleted: true,
+        lastWatched: 42,
+        updatedAt: new Date('2026-08-21T00:00:00.000Z'),
+      },
+    ]);
+
+    const response = await controller.getCourseProgress({
+      headers: { 'x-trace-id': 'trace-progress-legacy' },
+      params: { courseId: 'course-1' },
+      query: {}, method: 'GET', url: '/api/courses/course-1/progress',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response.data).toEqual([
+      expect.objectContaining({
+        lessonId: 'legacy-lesson-1',
+        isCompleted: true,
+        lastWatched: 42,
+        source: 'LEGACY',
+      }),
+    ]);
   });
 
   it('derives support command actor from the trusted request context', async () => {

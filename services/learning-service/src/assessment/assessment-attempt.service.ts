@@ -104,6 +104,7 @@ export class AssessmentAttemptService {
       where: { userId_courseId: { userId, courseId: version.assessment.courseId } },
     });
     if (!enrollment) throw new ForbiddenException('Enrollment is required');
+    if (enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (!enrollment.courseVersionId) throw new ConflictException('Enrollment has not been pinned to a course version');
     const courseVersion = await getCourseVersionById(enrollment.courseVersionId);
     if (!courseVersion || courseVersion.courseId !== enrollment.courseId) {
@@ -154,6 +155,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt is no longer editable');
     if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
       await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
@@ -183,6 +185,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (attempt.status === 'GRADED' && attempt.gradingDecisions[0]) return this.getAttempt(userId, attemptId);
     if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt cannot be submitted');
     if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
@@ -214,6 +217,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     const mayReview = attempt.status === 'GRADED' && (
       attempt.assessmentVersion.feedbackPolicy !== 'AFTER_PASS' || attempt.isPassed === true
     );

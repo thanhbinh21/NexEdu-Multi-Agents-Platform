@@ -117,6 +117,31 @@ describe('CourseVersionService.publish', () => {
     expect(prisma.tx.courseVersion.create).toHaveBeenCalledTimes(1);
   });
 
+  it('allows an explicitly marked legacy partial snapshot without inventing a transcript', async () => {
+    const course = courseFixture();
+    course.chapters[0].lessons[0].transcripts = [];
+    prisma.course.set(course);
+
+    const version = await service.publish('course-1', {
+      promise,
+      definitionQuality: 'LEGACY_PARTIAL',
+    });
+
+    expect(version.definitionQuality).toBe('LEGACY_PARTIAL');
+    expect(version.sections[0].lessons[0].type).toBe('VIDEO');
+    expect(prisma.tx.lessonTranscript.upsert).not.toHaveBeenCalled();
+  });
+
+  it('keeps the approved-transcript requirement for native snapshots', async () => {
+    const course = courseFixture();
+    course.chapters[0].lessons[0].transcripts = [];
+    prisma.course.set(course);
+
+    await expect(service.publish('course-1', { promise })).rejects.toThrow(
+      'requires an approved verbatim transcript before publish',
+    );
+  });
+
   it('retires the previous active version when source content changes', async () => {
     const first = await service.publish('course-1', { promise });
     prisma.course.set(courseFixture('NestJS nâng cao'));

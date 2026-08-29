@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   Award,
   CheckCircle2,
   Clock,
   Download,
-  FileSpreadsheet,
   GraduationCap,
   Loader2,
   RefreshCw,
@@ -21,13 +20,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { StatusMessage } from '@/components/ui/status-message';
 import {
   getInstructorCourseLearnersAction,
-  type InstructorCourseLearnerDto,
   type InstructorCourseLearnersResponseDto,
 } from '@/app/actions/instructor';
 
 export default function InstructorCourseLearnersPage() {
   const params = useParams();
-  const router = useRouter();
   const courseId = String(params.courseId);
 
   const [data, setData] = useState<InstructorCourseLearnersResponseDto | null>(null);
@@ -35,7 +32,7 @@ export default function InstructorCourseLearnersPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [page, setPage] = useState(1);
 
-  const loadLearners = async (targetPage = 1) => {
+  const loadLearners = useCallback(async (targetPage = 1) => {
     setLoading(true);
     setErrorMessage('');
     const res = await getInstructorCourseLearnersAction(courseId, targetPage, 20);
@@ -46,11 +43,14 @@ export default function InstructorCourseLearnersPage() {
       setErrorMessage(res.message || 'Không thể tải danh sách học viên.');
     }
     setLoading(false);
-  };
+  }, [courseId]);
 
   useEffect(() => {
-    void loadLearners(1);
-  }, [courseId]);
+    const timerId = window.setTimeout(() => {
+      void loadLearners(1);
+    }, 0);
+    return () => window.clearTimeout(timerId);
+  }, [loadLearners]);
 
   const handleExportCSV = () => {
     if (!data || !data.learners.length) return;
@@ -105,7 +105,7 @@ export default function InstructorCourseLearnersPage() {
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-3">
           <Link href="/instructor/courses">
-            <Button variant="ghost" size="icon" className="rounded-xl">
+            <Button variant="ghost" size="icon" className="rounded-xl" aria-label="Quay lại danh sách khóa học">
               <ArrowLeft className="size-5" />
             </Button>
           </Link>
@@ -251,7 +251,11 @@ export default function InstructorCourseLearnersPage() {
                         {learner.passedAssessmentCount}
                       </td>
                       <td className="py-3.5 pr-4">
-                        {learner.completionOutcome === 'COMPLETED' ? (
+                        {learner.completionOutcome === 'REVOKED' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                            <Clock className="size-3" /> Đã thu hồi
+                          </span>
+                        ) : learner.completionOutcome === 'COMPLETED' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
                             <CheckCircle2 className="size-3" /> Hoàn thành
                           </span>

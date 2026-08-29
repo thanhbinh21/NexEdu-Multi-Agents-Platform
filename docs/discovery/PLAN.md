@@ -1,281 +1,373 @@
-# Strategic audit và roadmap mới cho NexEdu
+# NexEdu Product Acceptance, Discovery & Evidence-Gated Roadmap
 
-## 1. Kết luận điều hành
+## 1. Product Acceptance baseline
 
-NexEdu hiện là một **Education MVP có kiến trúc và domain model tương đối mạnh**, nhưng **chưa đạt mức một LMS thực tế, hoàn chỉnh và sẵn sàng cho người dùng**.
+### Product thesis và phạm vi role
 
-Hệ thống đã có phần lớn lát cắt nghiệp vụ quan trọng trong source: authentication, course authoring, versioned publishing, payment, enrollment, learning, assessment, completion, certificate, Q&A và notification. Tuy nhiên, chưa thể gọi là hoàn chỉnh vì:
+NexEdu được định vị là nền tảng học công nghệ theo hành trình:
 
-- Chưa có bằng chứng runtime xuyên suốt qua Kong, PostgreSQL, Kafka và các service.
-- Một số business journey có thể tạo trạng thái không thể hoàn thành.
-- UI, API và tài liệu đang mô tả khác nhau về cùng một capability.
-- Progress còn hai nguồn sự thật legacy/versioned.
-- Instructor có sales analytics nhưng thiếu learning analytics/gradebook.
-- Nhiều thành phần research/ops đã phát triển sâu hơn mức hoàn thiện của LMS core.
+**Goal → Skill gap → Learning → Practice → Verified mastery evidence**
 
-Mức đánh giá dùng trong audit:
+Chỉ phục vụ tối đa ba role:
 
-- `S4`: đã chứng minh end-to-end trên migrated runtime.
-- `S3`: source và automated test mạnh, chưa có runtime proof.
-- `S2`: có implementation nhưng business outcome còn hở.
-- `S1`: shell, compatibility path hoặc UI gây hiểu nhầm.
-- `S0`: chưa có.
+- **Student:** đạt mục tiêu học tập và chứng minh năng lực.
+- **Instructor:** thiết kế, cập nhật, hỗ trợ và đánh giá learning.
+- **Admin:** vận hành marketplace, payment integrity, content quality và product safety.
 
-Không capability cốt lõi nào hiện được xếp `S4`.
+Ba learning goal chính:
 
-Bằng chứng kiểm tra mới:
+1. Học nền tảng có cấu trúc.
+2. Học nhanh để phỏng vấn/chuyển việc.
+3. Cập nhật công nghệ hoặc workflow mới.
 
-- Architecture: 6/6 test pass.
-- Auth: 21/21; Course: 23/23; Learning: 50/50; Payment: 24/24; Notification: 7/7.
-- Web production build thành công với 57 route.
-- Docker/Kafka/Kong và các app port đều không chạy.
-- Database của các service đang cấu hình tới target non-local, nên audit không khởi động runtime hoặc chạy migration.
-- Lint trước đó pass nhưng còn 228 warning; chưa có browser E2E hay accessibility gate.
-- Worktree vẫn sạch, không có file nào bị thay đổi.
+### Product Acceptance Report
 
-Nguồn sự thật roadmap hiện tại là [master roadmap](/F:/khoaluan_final/nexedu/docs/discovery/06-master-roadmap.md); Phase 5–6 hiện được mô tả tại [Phase 5](/F:/khoaluan_final/nexedu/docs/phases/phase-05/README.md) và [Phase 6](/F:/khoaluan_final/nexedu/docs/phases/phase-06/README.md).
+| Journey | Status | Runtime/source evidence | UX và business gap | Priority |
+|---|---|---|---|---|
+| Authentication/role access | PARTIAL | Login qua Kong thành công cho ba role; chưa có full browser/session-expiry evidence | Chưa đủ bằng chứng pilot security/recovery | P1 |
+| Catalog/course detail | PASS | Public catalog runtime hoạt động | Discovery vẫn course-first | P1 |
+| Purchase/order history | BROKEN | `/payment/api/orders/my` bị route `:id` bắt trước, trả 404 | Student không xem được giao dịch; giảm trust | P0 |
+| Enrollment | BROKEN | Enrollment tồn tại nhưng không có usable pinned `CourseVersion` | Đã mua/đã enroll nhưng không học được | P0 |
+| Learning player | BROKEN | Năm enrollment runtime đều trả 409 khi vào learning | Hero journey bị chặn hoàn toàn | P0 |
+| Progress | BROKEN | Enrollment hiển thị 100% trong khi canonical progress trả rỗng | Trạng thái mâu thuẫn, analytics không đáng tin | P0 |
+| Assessment | PARTIAL | Versioned assessment và tests tồn tại; chưa chạy được current journey | Legacy quiz và versioned assessment cùng tồn tại | P0 |
+| Completion | BROKEN | Có deterministic decision ở source nhưng current data không nhất quán | Không xác định được learner thật sự hoàn thành | P0 |
+| Certificate | PARTIAL | List/verify và masked public identity hoạt động; issuance mới chưa chứng minh end-to-end | Credential chưa có complete evidence chain | P0 |
+| Q&A | PARTIAL | Lesson/course Q&A đọc được; Instructor inbox tồn tại | Chưa có prioritization/SLA; community đã retire | P1 |
+| Notification | PARTIAL | In-app read và tests pass; email/preferences chưa được chứng minh | Re-engagement và operational delivery chưa đáng tin | P1 |
+| Instructor author/publish | PARTIAL | Source/tests có publish guard và assessment binding | Internal version mechanics còn phức tạp | P1 |
+| Instructor learners/gradebook | PARTIAL | Source/tests có report/CSV; thiếu browser acceptance | Chưa giúp Instructor phát hiện learner mắc kẹt | P1 |
+| Instructor earnings | PASS | Read workflow runtime hoạt động | Refund/reversal cần giải thích rõ | P1 |
+| Instructor payout | DEFER | Chưa đủ operational/compliance evidence | Không mở khi business chưa vận hành payout thật | P3 |
+| Admin read workflows | PASS | Users/stats/orders/history hoạt động | Dashboard thiên về system metrics hơn learner health | P1 |
+| Admin refund/reconciliation | PARTIAL | Source/tests có nhưng chưa chạy mutation runtime | Incident vẫn có thể cần developer | P0 |
+| Browser/a11y acceptance | MISSING | Chưa có full E2E qua Kong | Chưa đủ chuẩn pilot thực tế | P1 |
+| `ops-evidence` research stack | DEFER | Nhiều source/tests nhưng safe-off và chưa tạo learner value | Maintenance cost lớn hơn product value được chứng minh | P3 |
 
-## 2. Capability map theo ba role thực tế
+**Verdict:** `NOT ACCEPTED FOR PILOT`. Phase sản phẩm mới không được mở trước khi mọi P0 đạt runtime browser evidence.
 
-Role chính được khóa theo source và lựa chọn audit: `STUDENT`, `INSTRUCTOR`, `ADMIN`.
+---
 
-| Capability | Role | Implementation và runtime behavior hiện tại | Mức | Blocker/dependency | Ưu tiên |
-|---|---|---|---:|---|---|
-| Authentication và session | Cả ba | Email/password, Google OAuth PKCE/state/nonce, refresh rotation, logout, recover/reset; cookie web là `httpOnly` | S3 | Chưa browser-test qua Kong; refresh token persist dạng bearer token; logging còn nguy cơ PII | MUST |
-| Authorization | Cả ba | Kong inject user headers; service guards và `/internal/*` secret; instructor ownership/admin guard tồn tại | S3 | Chưa có runtime negative matrix qua Gateway; cần kiểm tra service không bị expose trực tiếp | MUST |
-| Catalog, search và course detail | Student/Admin | Public discovery, category/filter, instructor profile, curriculum, price, review | S3 | Chưa browser/runtime proof; accessibility và empty/error state chưa đủ bằng chứng | MUST |
-| Course authoring | Instructor/Admin | CRUD course/chapter/lesson, reorder, optimistic revision, autosave recovery, media upload/Youtube, transcript workflow | S3 | Wizard quá lớn, usability và recovery chưa được browser-test | MUST |
-| Course publishing/versioning | Instructor/Admin | Immutable `CourseVersion`, snapshot curriculum/promise/completion policy, retire version cũ, idempotent fingerprint | S2 | `requiredAssessmentKeys` do client gửi nhưng Course không xác thực với Learning; publish guard UI yếu hơn validation thật; có thể publish course không thể complete | MUST |
-| Media và transcript | Instructor/Student | Authorized upload/delivery, Youtube, transcript manual/ASR, review và learner entitlement theo lesson version | S3 | Runtime storage/worker chưa chứng minh; transcript readiness làm publish fail muộn | MUST |
-| Purchase/payment | Student/Admin/Instructor | SePay QR, HMAC/provider verification, exact amount, replay protection, transactional order/event/earning/outbox | S3 | Chưa chạy webhook→outbox→Kafka thực; chưa có refund workflow thực tế | MUST |
-| Free enrollment | Student | Kiểm tra course published, active version và giá bằng 0; tạo enrollment/outbox transactionally | S3 | Chưa runtime proof qua Kong và DB đã migrate | MUST |
-| Paid enrollment | Student/Admin | Consumer idempotent tạo enrollment được pin vào `CourseVersion` từ payment event | S3 | Owner→outbox→Kafka→consumer chưa chạy thực; Kafka/downstream recovery chưa chứng minh | MUST |
-| Learning/lesson delivery | Student; Instructor/Admin preview | Curriculum theo pinned version, signed media, article/video, transcript, resume và preview có ownership | S3 | Video completion dựa trên progress do client khai báo; phù hợp MVP nhưng không phải strong learning evidence | MUST |
-| Progress tracking | Student/Instructor | Learn page dùng `LessonResumeState` và `LessonCompletionEvidence` versioned | S2 | Dashboard/my-enrollments vẫn tính từ legacy `LessonProgress` và course hiện tại; có thể lệch với pinned version/completion | MUST |
-| Assessment/quiz | Student/Instructor/Admin | Versioned single-choice assessment, attempts, autosave, retry/time/pass policy, deterministic grading, regrade support | S2 | Publish binding hở; authoring chỉ phù hợp final quiz đơn giản; thiếu edit/reporting; legacy `/quiz` và `/ai/api/quiz` còn tồn tại nhưng không có creation journey tương ứng | MUST |
-| Completion | Student/Admin support | Deterministic policy evaluator, decision fingerprint, lesson/assessment requirements, reconcile idempotent | S3 | Phụ thuộc assessment binding và progress truth; chưa chạy full runtime | MUST |
-| Certificate | Student/Admin | Backend tự động cấp, supersede/revoke, public verification che tên, printable UI | S2 | UI vẫn báo “cấp mới tạm dừng”; template được quản lý ở Course nhưng không đi vào certificate; “sắp hoàn thành” bỏ qua assessment | MUST |
-| Learner Q&A | Student/Instructor/Admin | Q&A nhúng trong lesson, answer, moderation, outbox notification | S2 | Các hub Q&A/community chỉ redirect; `lessonId` chưa được xác thực thuộc pinned course version; test rất mỏng | SHOULD, lỗi integrity là MUST |
-| Notification | Cả ba | In-app inbox/read state; consumer tạo email/in-app từ payment, enrollment, completion, certificate và Q&A | S2 | Chỉ có controller tests; chưa có consumer/E2E delivery proof; chưa có preference/reminder | MUST cho transactional, SHOULD cho preference |
-| Review và moderation | Student/Admin | Learner đã complete có thể review; admin flag/delete | S3 | Phụ thuộc completion truth và runtime service call | SHOULD |
-| Support và bounded repair | Student/Admin | Ticket/reply, order timeline, enrollment/completion reconciliation, assessment regrade, audit reason/idempotency | S3 | Ops UI rộng, một số write path safe-off; chưa có runtime authorization/audit proof | MUST cho support cơ bản |
-| Instructor learning analytics | Instructor/Admin | Chỉ có tổng enrollment, order, earnings và revenue chart | S1 | Không xem learner progress, assessment result, completion, learner-at-risk hoặc export; đây là khoảng trống LMS rõ ràng | MUST |
-| Accessibility/responsive usability | Cả ba | Responsive component và semantic UI có từng phần | S1 | Không có browser test, keyboard/screen-reader/a11y gate; wizard và learning page chưa được kiểm chứng | MUST trước pilot |
+## 2. Feature Evaluation Framework
 
-## 3. Business journey audit
+### 2.1 Evidence levels
 
-| Journey | Business outcome hiện tại | Verdict và blocker |
-|---|---|---|
-| Register/login → session restore → role access | Logic khá đầy đủ, bao gồm Google OAuth và password reset | `SOURCE-READY`; cần chạy browser qua Kong, negative authorization và session expiry |
-| Student → instructor request → admin approval → authoring | Request/approval và role UI/API đã có | `SOURCE-READY`; cần chứng minh token/role refresh và ownership sau approval |
-| Create course → curriculum/media/transcript → assessment → publish → catalog | Authoring rộng và CourseVersion tốt | `BLOCKED`: assessment version không được xác thực khi bind; publish guard không phản ánh toàn bộ blocker |
-| Free course → enroll → learn | Contract hợp lý và pin version | `RUNTIME-UNPROVEN`; cần DB/Kong E2E |
-| Paid course → QR → webhook → order completed → enrollment | Payment integrity ở source mạnh | `RUNTIME-UNPROVEN`: chưa có owner→outbox→Kafka→Learning trace và retry/restart proof |
-| Resume lesson → complete evidence → progress | Learn page dùng versioned state | `PARTIAL`: dashboard vẫn dùng legacy truth; client có thể gửi trực tiếp watched position |
-| Assessment → grade → completion → certificate → public verify | Deterministic flow và public verify đã có | `BLOCKED`: publish binding; UI certificate sai trạng thái; template là capability rỗng |
-| Question → instructor answer → learner notification | Embedded Q&A thực sự tồn tại | `PARTIAL`: lesson integrity hở, instructor không có Q&A inbox thực, notification consumer chưa chứng minh |
-| Admin điều tra paid-no-access / eligible-no-cert | Evidence timeline và bounded reconcile tồn tại | `SOURCE-READY`; chỉ giữ scope hỗ trợ cụ thể, không mở rộng thành operations platform |
-| Refund/payment dispute | Ticket và order inspection có | `INCOMPLETE`: chưa có bounded refund record/earning reversal journey |
+- **E0 — Idea:** giả thuyết hoặc trend, chưa có evidence.
+- **E1 — External signal:** benchmark/vendor/market evidence nhưng chưa gắn với NexEdu.
+- **E2 — Triangulated:** local product gap cộng với ít nhất hai nguồn độc lập hoặc user signal.
+- **E3 — Validated MVP:** prototype/concierge test/usability test cho thấy expected outcome.
+- **E4 — Pilot outcome:** production-like pilot đạt learning và business guardrails.
 
-Verdict cuối: NexEdu chỉ được xem là **LMS usable-ready** khi các journey publish, paid/free enrollment, learn, assessment, completion, certificate và Q&A/notification đều chạy qua production path hiện hữu trên một local disposable runtime và không còn nguồn sự thật mâu thuẫn.
+Feature mới chỉ được đưa vào implementation roadmap khi đạt tối thiểu **E2**. Feature có AI, automated assessment, sandbox hoặc risk ≥4 phải đạt **E3** trước khi product implementation.
 
-## 4. Research findings và missing-feature analysis
+### 2.2 Education-first scorecard
 
-Các LMS thực tế không được đánh giá bằng số lượng service/API mà bằng learning loop và khả năng quan sát outcome:
+Mỗi dimension chấm từ 1–5.
 
-- Moodle tách activity completion và course completion, với điều kiện dựa trên view, pass grade, attempt, submission và dependency; đây là lý do NexEdu phải có một completion truth duy nhất. [Moodle activity completion](https://docs.moodle.org/402/en/Activity_completion_settings), [Moodle course completion](https://docs.moodle.org/502/en/Course_completion)
-- Open edX coi build–preview–publish, learner progress và grade report là capability vận hành cốt lõi của educator. [Unit publish workflow](https://docs.openedx.org/en/latest/educators/references/course_development/unit_workflow_and_status.html), [progress page](https://docs.openedx.org/en/latest/educators/references/data/progress_page.html), [grade report](https://docs.openedx.org/en/latest/educators/references/data/grade_report.html)
-- Course discussion là interaction gắn với course/content, không cần biến thành social network tổng quát. [Open edX course discussions](https://docs.openedx.org/en/latest/educators/concepts/communication/about_course_discussions.html)
-- Notification có giá trị khi gắn với quiz, grading, forum và course completion; chỉ có inbox CRUD chưa đủ. [Moodle notifications](https://docs.moodle.org/501/en/Notifications)
-- Accessibility phải là acceptance criterion của learner journey theo WCAG 2.2, không phải polish hậu kỳ. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
-- QTI, LTI và Open Badges là chuẩn hệ sinh thái hợp lệ, nhưng không cần cho một thesis LMS chưa có interoperability requirement. [1EdTech standards](https://build.1edtech.org/standards), [QTI](https://www.1edtech.org/standards/qti/index)
+Positive value:
 
-### Chức năng mới phù hợp NexEdu
+- **UV — User Value:** giải quyết pain có thật cho target role.
+- **EV — Education Value:** cải thiện mastery, retention, transfer hoặc learning agency.
+- **MR — Modern/Relevance Value:** phù hợp nhu cầu học công nghệ hiện tại, không chỉ theo trend.
+- **DIF — Differentiation:** tạo khác biệt có ý nghĩa và khó thay bằng generic tool.
 
-| Đề xuất | Vấn đề/giá trị | Cần thiết | Quyết định |
-|---|---|---:|---|
-| Instructor learner report/gradebook tối thiểu | Instructor hiện chỉ thấy doanh thu; không thể biết ai đang học, pass/fail hay complete | MUST | Implement |
-| Course publish checklist thống nhất | UI báo ready nhưng backend có thể từ chối hoặc publish course không thể complete | MUST | Implement |
-| Instructor Q&A inbox theo course | Q&A chỉ nhúng từng lesson nên instructor khó phản hồi | SHOULD | Implement trong usability phase |
-| Course announcement một chiều | Cần kênh thông báo thay đổi nội dung/lịch học cho learner đã enroll | SHOULD | Implement sau core gate nếu pilot xác nhận |
-| Bounded refund record | Payment thật cần cách ghi nhận dispute/refund và đảo earning an toàn | SHOULD | Implement admin-assisted; không tự động chuyển tiền |
-| Notification preference cơ bản | Tránh email không mong muốn nhưng vẫn giữ transactional notification | SHOULD | Implement sau delivery correctness |
-| Learner bookmark/note | Tăng khả năng quay lại nội dung và tự học | OPTIONAL | Chỉ làm từ feedback pilot |
-| Transcript search | Hữu ích cho video dài nhưng không đóng core learning loop | OPTIONAL | Defer đến khi transcript runtime ổn định |
-| Multi-question type, essay/manual grading, question bank lớn | Mở rộng assessment đáng kể | DEFER | Single-choice đủ scope hiện tại |
-| General community/social feed/chat | Chi phí moderation cao, ít giá trị hơn course Q&A | DEFER | Không xây |
-| Gamification, recommendation, subscription, coupon, affiliate | Không cần để chứng minh LMS core | DEFER | Không xây |
-| SCORM/LTI/QTI/Open Badges | Chỉ có giá trị khi có yêu cầu tích hợp bên ngoài | DEFER | Không nằm thesis scope |
-| Mobile app/offline/live class/proctoring | Tăng mạnh platform scope | DEFER | Không xây |
-| MCP, autonomous agent, multi-agent operations | Không giải quyết trực tiếp learner/admin outcome | DEFER | Không tạo phase bắt buộc |
+Cost:
 
-## 5. Over-engineering và review Phase 5–9
+- **CX — Complexity:** độ khó product/engineering/UX.
+- **DEP — Dependency:** mức phụ thuộc dữ liệu, capability hoặc bên thứ ba.
+- **MC — Maintenance Cost:** content, moderation, operations và technical upkeep.
+- **RK — Risk:** education, safety, privacy, cost, credential hoặc platform risk.
 
-### Over-engineering hiện tại
+Công thức:
 
-- `ops-evidence-service` có 117 test và hệ thống case/scorer/custody/split/freeze trong khi core chưa có browser E2E và migrated-stack journey. Dừng mở rộng; chỉ giữ evidence/support trực tiếp phục vụ paid-no-access, eligible-no-cert và regrade.
-- Phase 5 trộn hai mục tiêu khác nhau: đóng runtime foundation và chuẩn bị benchmark AI. Chỉ phần foundation phục vụ LMS được giữ trên critical path.
-- Phase 6 là một treatment/evaluation plan rất lớn dù product chưa usable-ready.
-- Legacy assessment APIs, duplicate progress models, compatibility routes và nhiều page redirect làm tăng surface nhưng không tăng business outcome.
-- Certificate template là feature shell: CRUD/link có thật nhưng không ảnh hưởng certificate được cấp.
-- Payout/replay/repair UI tồn tại khi write-side bị safe-off; không nên tiếp tục mở rộng trước core LMS.
-- Canonical và historical roadmap cùng nằm trong một file dài, dễ khiến phase cũ được hiểu nhầm là còn hiệu lực.
+```text
+Value Score =
+  30% UV + 40% EV + 15% MR + 15% DIF
 
-### Quyết định Phase 5–9
+Cost Score =
+  35% CX + 20% DEP + 25% MC + 20% RK
 
-| Phase hiện tại | Quyết định | Phần giữ lại |
-|---|---|---|
-| Phase 5 — Research readiness | `TÁCH VÀ THAY SCOPE` | Giữ migration/runtime reproducibility và hai hero journey; defer scorer, custody, held-out split và benchmark freeze |
-| Phase 6 — AI/Agent treatments | `BỎ KHỎI CRITICAL PATH` | Chuyển thành optional research backlog sau LMS-ready |
-| Phase 7 — Thesis experiment | `KHÔNG CÒN PHASE BẮT BUỘC` | Chỉ khôi phục nếu sau này có research question và deliverable được phê duyệt riêng |
-| Phase 8 | `LOẠI BỎ` | Không có canonical implementation plan hiện hữu |
-| Phase 9 | `LOẠI BỎ` | Không có canonical implementation plan hiện hữu |
+Value/Cost Index = Value Score / Cost Score
+```
 
-Theo quyết định đã khóa, AI/Agent experiment không phải deliverable bắt buộc của khóa luận. Roadmap mới chỉ có ba phase bắt buộc tiếp theo: Phase 5–7. Không tạo Phase 8–9 để chứa backlog giả.
+### 2.3 Promotion rules
 
-## 6. Roadmap thay thế
+| Classification | Điều kiện |
+|---|---|
+| **MUST HAVE** | E2+, Value ≥4.0, Index ≥1.60, risk đã có mitigation; hoặc là core integrity/compliance blocker |
+| **SHOULD HAVE** | E2+, Value ≥3.6, Index ≥1.30, có dependency owner và measurable outcome |
+| **EXPERIMENTAL** | Evidence dưới E2, Index 0.90–1.29, risk ≥4 hoặc outcome còn bất định |
+| **DEFER/REJECT** | Index dưới 0.90, không có education outcome riêng, maintenance cao hoặc chỉ chạy theo trend |
 
-### Phase 5 mới — Core LMS Correctness & Runtime Closure
+Mỗi feature phải có:
 
-**Mục tiêu:** đóng vòng lặp author → publish → enroll → learn → assess → complete → certify bằng một nguồn sự thật versioned.
+- Problem.
+- Target role.
+- Expected outcome.
+- MVP nhỏ nhất.
+- Scorecard.
+- Evidence level.
+- Success metric và kill criteria.
 
-**Vấn đề cần giải quyết:** core implementation đã rộng nhưng assessment binding, progress, certificate và event runtime còn không nhất quán.
+Không dùng số lượt click, thời gian sử dụng hoặc AI response satisfaction làm primary education evidence.
 
-**Phạm vi:**
+---
 
-- Course gọi internal Learning contract để xác thực mọi `requiredAssessmentKey` là published assessment version, thuộc đúng course và có policy hợp lệ trước khi publish.
-- Dùng `CourseVersion`, `LessonCompletionEvidence`, assessment attempts và `CompletionDecision` làm nguồn duy nhất cho dashboard, progress và certificate eligibility.
-- Giữ generic NexEdu certificate; ẩn/deprecate certificate-template UI và giữ API/schema tương thích cho tới khi có value case thật.
-- Sửa toàn bộ copy/UI để phản ánh certificate đang auto-issue; public verify vẫn hoạt động không cần đăng nhập.
-- Xác thực Q&A `lessonId` thuộc pinned course version.
-- Chuẩn hóa các response còn thiếu `ApiResponse<T>` fields.
-- Chạy migration/status/generate trên target local disposable; không dùng các database non-local hiện tại.
-- Chứng minh free journey và paid SePay journey qua Kong, owner outbox, Kafka, consumer, pinned enrollment và notification.
-- Thêm consumer/integration tests cho Notification, duplicate event, restart và retry/DLQ.
-- Giữ ops/evidence read-only và safe-off; không phát triển thêm research benchmark.
+## 3. Feature portfolio assessment
 
-**Outcome:** course đã publish không thể chứa assessment binding vô hiệu; mọi màn hình hiển thị cùng progress/completion truth; certificate có lifecycle trung thực; hai enrollment path chạy thực.
+Score được ghi theo:
 
-**Điều kiện chuyển phase:**
+`UV/EV/MR/DIF | CX/DEP/MC/RK → Value, Cost, Index`
 
-- Publish bị từ chối khi assessment thiếu/sai course/chưa published.
-- Free và paid hero journey pass qua Kong trên migrated disposable stack.
-- Duplicate webhook/event và consumer restart không tạo order, enrollment, decision hay certificate trùng.
-- Lesson + assessment đủ điều kiện tạo đúng một active certificate và public verify thành công.
-- Dashboard, learn page và certificate page trả cùng completion state.
-- Không còn blocker P0 về authorization, payment, enrollment hoặc completion.
+### 3.1 Đủ điều kiện implementation roadmap
 
-### Phase 6 mới — Role-complete LMS Usability
+| Feature | Problem → role → expected outcome | MVP nhỏ nhất | Score và evidence | Quyết định |
+|---|---|---|---|---|
+| Goal onboarding | Student không biết nên học foundation, interview hay new-tech → chọn được goal trong phiên đầu | Ba goal cố định, target timeframe và experience level; không dùng AI | `5/4/4/2 \| 1/1/1/1 → 4.00, 1.00, 4.00`; E2 | **MUST HAVE** |
+| Topic learning overlay | Student phải học cả course để lấy một topic → giảm time-to-first-value | Topic page deep-link tới lesson hiện có; entitlement vẫn course-based | `5/5/5/4 \| 2/2/2/2 → 4.85, 2.00, 2.42`; E2 | **MUST HAVE** |
+| Curated learning paths | Một curriculum không phù hợp mọi goal → có sequence phù hợp mục tiêu | Instructor/Admin compose path từ topic/lesson hiện có; không copy content | `5/5/5/3 \| 2/2/2/2 → 4.70, 2.00, 2.35`; E2 | **MUST HAVE** |
+| Spaced retrieval | Course completion không đảm bảo retention → learner nhớ và vận dụng lâu hơn | Review queue từ câu hỏi đã review, không dùng generation | `4/5/4/3 \| 2/2/2/2 → 4.25, 2.00, 2.13`; E2 | **MUST HAVE** |
+| Practical task/project MVP | Quiz không chứng minh khả năng làm việc → tạo verified evidence | Task brief, rubric, text/link/file submission và manual Instructor review | `5/5/5/4 \| 3/2/3/3 → 4.85, 2.80, 1.73`; E2 | **MUST HAVE** |
+| Content freshness metadata | Tech content nhanh lỗi thời → learner biết độ mới và Instructor biết việc cần review | `lastReviewedAt`, owner, technology version, stale status và change note | `4/4/5/3 \| 2/2/3/2 → 4.00, 2.25, 1.78`; E2 | **MUST HAVE** |
+| Skill taxonomy/map v1 | Course không thể biểu diễn prerequisite hoặc skill gap → tạo shared language cho paths và evidence | 3–5 domains, controlled skill list, prerequisite và outcome mapping; chưa cần graph visualization | `5/5/5/3 \| 3/3/4/3 → 4.70, 3.25, 1.45`; E2 | **SHOULD HAVE** |
+| Rules-first recommendation | Learner không biết học gì tiếp theo → có next-best-action giải thích được | Rule theo goal, prerequisite, mastery, freshness và entitlement | `4/4/4/2 \| 2/3/2/2 → 3.70, 2.20, 1.68`; E2 sau skill/path data | **SHOULD HAVE** |
+| Interview sprint | Learner cần lấp gap nhanh thay vì học cả stack → rút ngắn preparation path | Một role pilot, curated topics, timed practice và project rubric | `5/4/5/4 \| 3/3/3/3 → 4.45, 3.00, 1.48`; E1 hiện tại | **CONDITIONAL SHOULD**; chỉ promote khi goal data đạt E2 |
 
-**Mục tiêu:** biến core đúng về dữ liệu thành sản phẩm thực sự dùng được cho Student, Instructor và Admin.
+### 3.2 Experimental/Research backlog
 
-**Vấn đề cần giải quyết:** instructor thiếu learning operations; nhiều page là shell/redirect; authoring và error recovery chưa được kiểm chứng trong browser.
+| Feature | Problem → role → expected outcome | MVP/research nhỏ nhất | Score và promotion gate | Trạng thái |
+|---|---|---|---|---|
+| Short diagnostic | Student có thể học lại kiến thức đã biết → placement tốt hơn | 10–15 câu cho một skill domain, learner được override | `5/4/5/3 \| 3/3/3/4 → Index 1.34`; cần E3 về placement accuracy | **EXPERIMENTAL** |
+| Mastery challenges | Learner thiếu repetition/feedback → practice thường xuyên | Một weekly challenge, không XP/leaderboard | `4/4/4/3 \| 3/3/3/3 → 1.28`; cần retention lift | **EXPERIMENTAL** |
+| Instructor learning analytics | Instructor không biết ai mắc kẹt → intervention sớm | Một report: stalled learners, missing evidence, unanswered Q&A | `4/4/4/3 \| 3/3/3/3 → 1.28`; cần chứng minh giảm intervention time | **EXPERIMENTAL** |
+| Trend Brief → learning | Tech news không tạo learning action → chuyển trend thành skill/practice | Admin-curated brief có source/date/skill/path/practice | `3/3/5/4 \| 2/3/4/3 → 1.19`; cần test click-to-learning và mastery | **EXPERIMENTAL** |
+| Prompt/AI workflow practice | Learner dùng AI nhưng thiếu verification skills → làm việc với AI an toàn hơn | Tool-agnostic task yêu cầu prompt, test, critique và final explanation | `4/4/5/4 \| 3/3/4/4 → 1.20`; cần rubric reliability | **EXPERIMENTAL** |
+| Grounded AI tutor | Learner cần hỗ trợ tức thời → nhận hint mà không mất learning agency | Một course, content-grounded, hint-first, citation, abstention | `5/4/5/3 \| 4/4/5/5 → 0.97`; cần E3 learning-lift experiment | **RESEARCH** |
+| AI author/update assistant | Instructor tốn thời gian cập nhật content → giảm draft/update time | Draft change summary và suggested edits; không tự publish | `4/3/5/3 \| 4/4/4/4 → 0.90`; cần đo acceptance/edit rate | **RESEARCH** |
+| AI-generated practice | Cần thêm practice items → tăng coverage có kiểm soát | Sinh draft từ outcome; expert review trước khi vào item bank | `4/4/5/3 \| 4/4/5/5 → 0.90`; cần item-quality pilot | **RESEARCH** |
+| Adaptive path | Static path không phù hợp mọi learner → sequence cá nhân hóa | Offline recommendation experiment trên mastery data | `5/4/5/4 \| 5/5/5/5 → 0.89`; chưa đủ data | **RESEARCH/DEFER** |
+| AI mock interview | Student cần luyện reasoning/communication → feedback nhanh hơn | One-role structured interview với fixed rubric và human sampling | `4/3/5/3 \| 4/3/4/4 → 0.95`; cần bias/reliability evaluation | **RESEARCH** |
+| Agent workflow labs | Learner cần biết sử dụng coding agents → thực hành delegation và verification | Một repo task có requirement, tests và review checklist | `4/4/5/4 \| 4/4/5/5 → 0.93`; cần chứng minh transfer | **RESEARCH** |
+| Universal coding playground | Một số topic cần execution → feedback runtime | Chỉ feasibility spike cho một topic không thể dạy bằng project repo | `4/4/5/2 \| 5/5/5/5 → 0.77` | **DEFER** |
 
-**Phạm vi:**
+AI tutor research phải tuân theo grounded, hint-first và teacher-control vì general chatbot có thể cải thiện output nhưng không cải thiện learning. [OECD Digital Education Outlook 2026](https://www.oecd.org/en/publications/oecd-digital-education-outlook-2026_062a7394-en.html)
 
-- Thêm instructor learner report theo course: learner, pinned version, required lesson progress, assessment result, completion outcome và last activity.
-- Cho phép export CSV từ chính report data, không tạo reporting service/database.
-- Thay instructor Q&A redirect bằng inbox course-scoped với unanswered filter và deep link về lesson.
-- Hợp nhất publish guard và backend validation thành cùng một checklist; hỗ trợ preview trước publish.
-- Hoàn thiện pending/error/retry states cho payment, enrollment propagation, media/transcript và notification.
-- Xóa khỏi navigation các route shell không có outcome; không khôi phục general community.
-- Kiểm tra learner, instructor và admin journey trên desktop/mobile, keyboard navigation, focus/error semantics và WCAG 2.2 mức AA cho các flow cốt lõi.
-- Giảm warning liên quan hook, accessibility và dead UI; không yêu cầu redesign toàn bộ giao diện.
+Prompt/agent practice phải dạy verification, debugging và security, không dạy “Vibe Coding” như mục tiêu độc lập; developer survey cho thấy trust và debugging cost vẫn là vấn đề lớn. [Stack Overflow Developer Survey 2025](https://survey.stackoverflow.co/2025/ai)
 
-**Outcome:** cả ba role có thể hoàn thành công việc chính mà không cần gọi API thủ công hoặc hiểu kiến trúc service.
+### 3.3 Reject backlog
 
-**Điều kiện chuyển phase:**
+| Feature | Score | Lý do |
+|---|---:|---|
+| Generic technology news feed | Index `0.55` | Clickbait/content treadmill; không có direct education outcome |
+| Full social/community | Index `0.43` | Network/moderation cost cao; Q&A hiện tại chưa chứng minh nhu cầu social |
+| Leaderboard-first gamification | Index `0.60` | Tối ưu vanity engagement, dễ gây gaming và discouragement |
+| Blockchain credential | Index `0.29` | Không giải quyết gap verification hiện tại |
+| Autonomous AI grading/certification | Không chấm promotion | Credential và education risk không chấp nhận được |
+| Reliability multi-agent platform | Không chấm promotion | Không giải quyết learner/Instructor/Admin problem trong product scope |
 
-- Browser E2E pass cho auth, course creation/publish, free/paid enrollment, learning/assessment/certificate, Q&A và admin support.
-- Instructor nhìn thấy learning outcome thực của learner, không chỉ doanh thu.
-- Publish checklist và publish result không mâu thuẫn.
-- Không còn dead-end navigation trên critical journeys.
-- Critical screens pass keyboard, responsive và automated accessibility checks.
+---
 
-### Phase 7 mới — Reliability, Security & Pilot Readiness
+## 4. Over-engineering decisions
 
-**Mục tiêu:** chuẩn bị một pilot LMS an toàn, có thể vận hành và phục hồi mà không mở rộng thành production platform quá mức.
+### Roadmap cũ
 
-**Vấn đề cần giải quyết:** source tests chưa chứng minh fault recovery, security boundary và data lifecycle trên runtime thực.
+- Thu hồi trạng thái product-level `CLOSED` của Phase 5–7.
+- Source/tests/smoke health không thay thế hero-journey evidence.
+- Không mặc định giữ Phase 8–9.
+- Reliability-agent/thesis experiment không nằm trên product critical path.
 
-**Phạm vi:**
+### `ops-evidence`
 
-- Hash refresh token khi persist, giữ rotation/revocation semantics; loại PII không cần thiết khỏi auth log.
-- Chứng minh service protected routes chỉ được truy cập qua trusted Gateway boundary và internal secret.
-- Fault rehearsal tối thiểu cho Kafka unavailable, duplicate/delayed event, notification failure và downstream restart.
-- Hoàn thiện admin-assisted refund record: external refund reference, idempotent order transition, earning reversal và audit reason; không tự động chuyển tiền.
-- Xác minh backup/restore, migration rollback/application rollback và secret/config validation trên môi trường disposable.
-- Biến CI thành quality gate sạch cho generate, architecture, unit/integration, web build, migrated smoke và browser hero journeys.
-- Chạy pilot có kiểm soát, thu thập task completion, lỗi support, publish failures và learner drop-off; không thêm feature trước khi phân tích pilot.
+- **Giữ:** owner outbox/idempotency và tối đa hai critical journey projections:
+  - payment → enrollment;
+  - completion → certificate.
+- **Simplify:** read-only anomaly detection/repair preview cho critical financial/credential incidents.
+- **Archive khỏi product runtime:** case pool, scorer, split, custody, freeze manifests và treatment research.
+- `ops-evidence-service` không được là startup dependency của web smoke hoặc learner journey.
+- Nếu dependency audit chứng minh owner services và existing metrics đủ đáp ứng hai projections, sunset service bằng ADR riêng.
 
-**Outcome:** NexEdu đạt mức credible practical LMS cho scope đề tài, với evidence về correctness, usability, security và recovery.
+### Các capability cần gộp/bỏ
 
-**Điều kiện hoàn tất:**
+- Một canonical progress/completion source.
+- Versioned assessment là canonical; legacy quiz có sunset date.
+- Không khôi phục community; giữ course/lesson Q&A.
+- Một default certificate template; defer customization.
+- Defer payout automation đến khi finance workflow thật tồn tại.
+- Bỏ fake streak dựa trên `lastAccessedAt`.
+- Không xây skill graph visualization trước skill taxonomy và user-navigation test.
 
-- CI chạy mới, không dựa vào cache để đưa ra release verdict.
-- Fault injection không làm mất entitlement, cấp trùng certificate hoặc sai order state.
-- Authorization matrix pass qua Kong cho cả ba role và internal API.
-- Refund/support action có audit trail và không sửa trực tiếp database.
-- Pilot không còn blocker khiến learner không thể mua/enroll/học/complete hoặc instructor không thể publish/hỗ trợ course.
+---
 
-## 7. Interface changes bắt buộc
+## 5. Evidence-gated roadmap mới
 
-Giữ toàn bộ response theo `ApiResponse<T>` và ưu tiên additive compatibility.
+### North-star metric
 
-- Thêm `GET /learning/internal/assessment-versions/:id`, bắt buộc `x-internal-secret`; trả assessment version ID, course ID, published status và pass policy để Course validate trước publish.
-- Mở rộng `GET /learning/api/my-enrollments` bằng các field optional: `courseVersionId`, `requiredLessonCount`, `completedRequiredLessonCount`, `completionOutcome`, `missingRequirements`. Giữ field cũ nhưng tính lại từ versioned truth.
-- Thêm `GET /learning/api/instructor/courses/:courseId/learners?page=&pageSize=`, chỉ course owner hoặc Admin; trả paginated learning outcome, không trả raw answers hoặc dữ liệu không cần thiết.
-- Giữ `GET /learning/public/certificates/:certificateNumber/verify` là public verification contract; chuẩn hóa lỗi và `trace_id`, không expose full learner identity.
-- Đánh dấu legacy `/api/quiz` và `/ai/api/quiz` deprecated; không xóa cho tới khi inventory xác nhận không còn consumer.
-- Không thêm service, database, Kafka topic hoặc dependency mới cho các interface trên.
+**Weekly Goal-Aligned Mastery Learners:** số learner mỗi tuần tạo ít nhất một verified mastery evidence thuộc goal đang theo đuổi.
 
-## 8. Test plan và ưu tiên backlog
+Guardrails:
 
-### MUST HAVE
+- Payment-to-learning success.
+- Completion/certificate integrity.
+- Time-to-first-practice.
+- Knowledge retention.
+- Weekly learner retention.
+- Instructor update/review effort.
+- Content freshness.
+- Refund/support incident rate.
+- AI factual/safety errors.
 
-- Contract test cho assessment binding, ownership và publish rejection.
-- Integration test thật cho SePay webhook → outbox → Kafka → enrollment.
-- Versioned progress/completion/certificate consistency tests.
-- Notification consumer idempotency và delivery-state tests.
-- Q&A lesson/version entitlement và role matrix.
+### Phase 0 — Product Truth & Acceptance Recovery
+
+**Problem:** Core journey đang broken.
+
+**Capabilities:**
+
+- Order history route.
+- Enrollment/CourseVersion backfill và pinning.
+- Canonical progress, completion và certificate truth.
+- Versioned assessment migration.
+- Payment/refund/entitlement reconciliation.
+- Tách safe-off services khỏi startup dependency.
+- Disposable runtime acceptance dataset.
+
+**Outcome:** paid/free learner journey hoạt động và các role không cần manual DB intervention.
+
+**Exit gate:**
+
+- Không còn P0 `BROKEN`.
+- Free và paid hero journeys PASS bằng browser qua Kong.
+- Retry, duplicate webhook, refund và negative authorization PASS.
+- Dashboard/API/certificate thống nhất.
+- Không cần developer sửa dữ liệu để hoàn thành workflow.
+
+### Phase 1 — Role-complete Pilot LMS
+
+**Problem:** Các workflow tồn tại nhưng chưa đủ browser/UX/operational evidence.
+
+**Capabilities:**
+
+- Student orders, learning, assessment, completion, certificate, Q&A và notification states.
+- Instructor publish guard, learners, gradebook và Q&A triage.
+- Admin order/refund/support/content-quality workflows.
+- Accessibility, responsive và product analytics.
+
+**Outcome:** pilot ba role vận hành qua UI.
+
+**Exit gate:**
+
+- Critical browser E2E PASS cho ba role.
+- Không có critical/serious accessibility issue.
+- Instructor/Admin workflow không cần API hoặc DB.
+- Baseline activation, first-practice, completion, retention và support metrics được ghi nhận.
+
+### Phase 2 — High-value Learning Foundation
+
+Chỉ chứa feature hiện đã vượt implementation gate.
+
+**Capabilities theo thứ tự dependency:**
+
+1. Goal onboarding.
+2. Skill taxonomy v1.
+3. Topic learning overlay.
+4. Curated learning paths.
+5. Practical task/project MVP.
+6. Spaced retrieval.
+7. Content freshness metadata.
+8. Rules-first recommendation sau khi có mastery/path data.
+
+**Outcome:** learner có thể học theo goal/topic và tạo mastery evidence sớm hơn.
+
+**Exit gate:**
+
+- Ba goal journeys hoạt động nhưng không yêu cầu adaptive AI.
+- Mọi path có skill, prerequisite, outcome và evidence mapping.
+- Time-to-first-practice cải thiện ít nhất 15% so với Phase 1 baseline.
+- Spaced-review cohort cải thiện delayed recall so với control.
+- Practical-task rubric đạt mức agreement được định nghĩa trước giữa reviewers.
+- Không tăng support incidents quá 5%.
+
+### Phase 3 — Conditional Career Expansion
+
+Phase này chưa phải unconditional implementation commitment.
+
+**Entry gate:**
+
+- Interview/career là một trong hai goal có demand cao nhất trong Phase 2.
+- Ít nhất 20% activated learners chọn goal này hoặc user research E3 chứng minh pain mạnh.
+- Đủ content, skill taxonomy và practical rubric cho một target role.
+
+**Candidate capabilities:**
+
+- Interview sprint cho một role.
+- Role readiness gap.
+- Project evidence/portfolio view.
+- Rules-first career recommendation.
+
+**Outcome:** giảm thời gian từ goal selection đến verified interview/job evidence.
+
+**Exit gate:**
+
+- Pilot đạt expected outcome đã pre-register.
+- Không đưa claim “job guarantee”.
+- Không mở role thứ hai trước khi role pilot đạt retention và completion guardrails.
+
+### Experimental/Research Lane — Không nằm trong committed implementation phases
+
+Các experiment chạy độc lập, có hypothesis và kill criteria:
+
+1. Short diagnostic.
+2. Mastery challenges.
+3. Instructor learning analytics.
+4. Trend Brief → learning.
+5. Prompt/AI-assisted workflow practice.
+6. Grounded AI tutor.
+7. AI author/update.
+8. AI-generated practice.
+9. AI mock interview.
+10. Adaptive path.
+11. Agent workflow labs.
+12. Topic-specific playground feasibility.
+
+Một experiment chỉ được promote khi:
+
+- Evidence tăng lên E3.
+- Scorecard được tính lại với actual cost.
+- Index đạt implementation threshold.
+- Primary learning outcome đạt.
+- Guardrails không suy giảm.
+- Có owner cho maintenance/content quality.
+
+Nếu không vượt gate, experiment bị dừng hoặc giữ trong research backlog; không tự động chuyển thành Phase tiếp theo.
+
+### Planned domain/interface direction
+
+Không thay đổi API/schema trong lượt này. Khi capability được promote:
+
+- `Course` tiếp tục là commercial/entitlement container.
+- Minimum concepts: `Skill`, `LearningUnit`, `LearningPath`, `GoalPlan`, `MasteryEvidence`, `PracticalTask`, `Submission`, `ContentFreshnessRecord`.
+- Chỉ tạo `TrendBrief`, diagnostic hoặc AI contracts sau khi experiment đạt promotion gate.
+- Course/content concepts thuộc existing Course domain; goal/progress/mastery/practice thuộc existing Learning domain.
+- Không tạo service, database, vector store hoặc sandbox infrastructure mới trước khi scorecard và evidence chứng minh cần thiết.
+- Giữ Kong/JWT/internal secret, service-owned database và `ApiResponse<T>`.
+
+### Acceptance and experiment test plan
+
 - Browser E2E qua Kong cho ba role.
-- Accessibility và responsive gates cho critical journeys.
-- Instructor learner report và admin support journey.
-- Security tests cho refresh rotation, internal secret và direct-service boundary.
+- Paid journey: success, cancel, retry, duplicate webhook, refund và reversal.
+- Learning: resume, progress, assessment retry, completion và certificate.
+- Negative matrix: role, ownership, direct-service và internal-secret boundaries.
+- Accessibility: automated checks cộng keyboard/manual review.
+- Education experiments: pre-test/post-test hoặc delayed recall, transfer task và completion guardrails.
+- AI experiments: fixed gold set, human-reviewed rubric, unsupported-answer rate, abstention, safety, cost và learning outcome.
+- Feature scorecard phải được cập nhật sau pilot bằng actual complexity, dependency và maintenance cost.
 
-### SHOULD HAVE
+### Assumptions đã khóa
 
-- Instructor Q&A inbox.
-- Course announcement một chiều.
-- Notification preference cơ bản.
-- Admin-assisted refund record.
-- CSV learning report.
-- Review/moderation runtime proof.
-
-### OPTIONAL
-
-- Learner bookmark/note.
-- Transcript search.
-- Reminder học tập đơn giản dựa trên inactivity.
-- Limited content scheduling nếu pilot cho thấy nhu cầu.
-
-### DEFER
-
-- Product AI, reliability agent và multi-agent evaluation.
-- MCP hoặc agent write/recovery.
-- General community/social network.
-- Advanced assessment types, proctoring và adaptive learning.
-- SCORM/LTI/QTI/Open Badges.
-- Recommendation, gamification, subscription/coupon/affiliate.
-- Mobile native/offline/live classroom.
-- Full observability/on-call platform và payout automation.
-
-## 9. Assumptions đã khóa
-
-- Capability map dùng đủ ba role `STUDENT`, `INSTRUCTOR`, `ADMIN`.
-- AI/Agent không phải deliverable bắt buộc và không nằm trên critical path.
-- Không tạo service, database, infrastructure stack hoặc dependency mới.
-- Certificate dùng một generic template trong scope hiện tại; custom template được giữ tương thích nhưng rút khỏi product surface.
-- Single-choice deterministic assessment đủ cho thesis LMS; không mở rộng question type trước pilot.
-- Mọi runtime/migration test chỉ chạy trên target đã xác nhận local và disposable; không chạm database non-local hiện đang cấu hình.
-- Không gọi NexEdu là LMS hoàn chỉnh cho tới khi Phase 5–7 exit gate có bằng chứng runtime và browser thực.
+- Chọn **Education-first weighting**.
+- Chỉ có Student, Instructor và Admin.
+- Vietnam-first, technology sources có thể global.
+- Course vẫn là commercial container trong giai đoạn đầu.
+- Không dùng trend hoặc differentiation để bù cho Education Value thấp.
+- Feature chưa đạt evidence gate nằm trong Experimental/Research backlog, dù có Value Score cao.
+- Current remote databases không được coi là disposable.
+- Lượt này không implement code, không sửa file, không tạo service/database/infrastructure/dependency.

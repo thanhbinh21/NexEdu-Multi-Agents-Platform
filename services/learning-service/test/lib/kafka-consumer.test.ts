@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const findFirst = vi.fn();
+const findUnique = vi.fn();
 const create = vi.fn();
+const update = vi.fn();
+const updateMany = vi.fn();
 const transaction = vi.fn();
 const enqueueEnrollmentCreatedOutbox = vi.fn();
 const getCourseById = vi.fn();
@@ -10,8 +13,11 @@ vi.mock('../../src/lib/prisma.js', () => ({
   default: {
     enrollment: {
       findFirst,
+      findUnique,
       create,
+      update,
     },
+    certificate: { updateMany },
     $transaction: transaction,
   },
 }));
@@ -47,7 +53,12 @@ vi.mock('@lms/logger', () => ({
   },
 }));
 
-const { handlePaymentOrderCompletedEvent, InvalidPaymentOrderCompletedEventError } = await import(
+const {
+  handlePaymentOrderCompletedEvent,
+  handlePaymentOrderRefundedEvent,
+  InvalidPaymentOrderCompletedEventError,
+  InvalidPaymentOrderRefundedEventError,
+} = await import(
   '../../src/lib/kafka-consumer.js'
 );
 
@@ -121,6 +132,24 @@ describe('handlePaymentOrderCompletedEvent', () => {
     );
   });
 
+  it('reactivates a revoked enrollment for a new paid order', async () => {
+    findFirst.mockResolvedValue({
+      id: 'enr-revoked', orderId: 'old-order', userId: 'user-1',
+      courseId: '22222222-2222-4222-8222-222222222222', revokedAt: new Date('2026-08-28T00:00:00.000Z'),
+    });
+    update.mockResolvedValue({ id: 'enr-revoked', enrolledAt: new Date('2026-05-23T00:00:05.000Z') });
+    enqueueEnrollmentCreatedOutbox.mockResolvedValue({ id: 'outbox-reactivated', created: true });
+    transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({ enrollment: { update } }));
+
+    const result = await handlePaymentOrderCompletedEvent(validPaymentEvent({ order_id: '44444444-4444-4444-8444-444444444444' }));
+
+    expect(result).toBe('ENROLLMENT_REACTIVATED');
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'enr-revoked' },
+      data: expect.objectContaining({ orderId: '44444444-4444-4444-8444-444444444444', revokedAt: null, revocationReason: null }),
+    }));
+  });
+
   it('rejects a paid enrollment event without a pinned course version', async () => {
     findFirst.mockResolvedValue(null);
 
@@ -153,5 +182,97 @@ describe('handlePaymentOrderCompletedEvent', () => {
         data: { order_id: 'not-a-uuid' } as never,
       }),
     ).rejects.toBeInstanceOf(InvalidPaymentOrderCompletedEventError);
+  });
+
+  it('revokes the entitlement and issued certificates when a refund is processed', async () => {
+    findFirst.mockResolvedValue({
+      id: 'enr-paid', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+    });
+    update.mockResolvedValue({ id: 'enr-paid', revokedAt: new Date('2026-08-29T00:00:00.000Z') });
+    findUnique.mockResolvedValue({
+      id: 'enr-paid', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+    });
+    updateMany.mockResolvedValue({ count: 1 });
+    transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
+      enrollment: { update },
+      certificate: { updateMany },
+    }));
+
+    const result = await handlePaymentOrderRefundedEvent({
+      event_id: 'refund-event-1', trace_id: 'trace-refund', data: {
+        order_id: '11111111-1111-4111-8111-111111111111',
+        user_id: 'user-1',
+        course_id: '22222222-2222-4222-8222-222222222222',
+        course_version_id: '33333333-3333-4333-8333-333333333333',
+        refund_reason: 'Customer requested a refund',
+        refunded_at: '2026-08-29T00:00:00.000Z',
+      },
+    });
+
+    expect(result).toBe('ENTITLEMENT_REVOKED');
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'enr-paid' },
+      data: expect.objectContaining({ revocationReason: 'Customer requested a refund' }),
+    }));
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { enrollmentId: 'enr-paid', status: 'ISSUED' },
+      data: expect.objectContaining({ status: 'REVOKED' }),
+    }));
+  });
+
+  it('rejects a refund event whose order ownership does not match the enrollment', async () => {
+    findUnique.mockResolvedValue({
+      id: 'enr-paid',
+      orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'different-user',
+      courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333',
+      revokedAt: null,
+    });
+
+    await expect(handlePaymentOrderRefundedEvent({
+      event_id: 'refund-event-mismatch',
+      trace_id: 'trace-refund-mismatch',
+      data: {
+        order_id: '11111111-1111-4111-8111-111111111111',
+        user_id: 'user-1',
+        course_id: '22222222-2222-4222-8222-222222222222',
+        course_version_id: '33333333-3333-4333-8333-333333333333',
+        refund_reason: 'Customer requested a refund',
+        refunded_at: '2026-08-29T00:00:00.000Z',
+      },
+    })).rejects.toBeInstanceOf(InvalidPaymentOrderRefundedEventError);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('ignores a refund event for an order superseded by a newer enrollment order', async () => {
+    findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'enr-current',
+        orderId: '44444444-4444-4444-8444-444444444444',
+        userId: 'user-1',
+        courseId: '22222222-2222-4222-8222-222222222222',
+      });
+
+    const result = await handlePaymentOrderRefundedEvent({
+      event_id: 'refund-event-stale',
+      trace_id: 'trace-refund-stale',
+      data: {
+        order_id: '11111111-1111-4111-8111-111111111111',
+        user_id: 'user-1',
+        course_id: '22222222-2222-4222-8222-222222222222',
+        course_version_id: '33333333-3333-4333-8333-333333333333',
+        refund_reason: 'Customer requested a refund',
+        refunded_at: '2026-08-29T00:00:00.000Z',
+      },
+    });
+
+    expect(result).toBe('REFUND_IGNORED_STALE_ORDER');
+    expect(transaction).not.toHaveBeenCalled();
   });
 });

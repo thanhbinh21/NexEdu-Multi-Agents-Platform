@@ -69,13 +69,14 @@ function lessonRule(lesson: LegacyLesson): LessonCompletionRule {
 
 export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCourseVersionInput) {
   const promise = validateCoursePromise(input.promise);
+  const allowLegacyIncompleteTranscript = input.definitionQuality === 'LEGACY_PARTIAL';
   const sections = course.chapters.map((chapter) => ({
     stableSectionKey: `section:${chapter.id}`,
     title: chapter.title,
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = lesson.videoUrl ? 'VIDEO' as const : 'ARTICLE' as const;
-      if (type === 'VIDEO' && !(lesson.transcripts?.length)) {
+      if (type === 'VIDEO' && !(lesson.transcripts?.length) && !allowLegacyIncompleteTranscript) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires an approved verbatim transcript before publish`);
       }
       return {

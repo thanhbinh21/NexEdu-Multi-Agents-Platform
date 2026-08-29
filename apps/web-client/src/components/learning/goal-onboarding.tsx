@@ -1,0 +1,222 @@
+'use client';
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { BriefcaseBusiness, Check, Compass, LibraryBig, RotateCcw, Target } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { getCurrentGoalPlanAction, saveGoalPlanAction } from '@/app/actions/learning';
+
+export type LearningGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
+type LearningTimeframe = 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
+type LearningExperience = 'BEGINNER' | 'SOME_EXPERIENCE' | 'WORKING_DEVELOPER';
+
+type GoalSelection = {
+  goalId: LearningGoalId;
+  timeframe: LearningTimeframe;
+  experience: LearningExperience;
+};
+
+export const LEARNING_GOALS: Array<{
+  id: LearningGoalId;
+  title: string;
+  description: string;
+  icon: typeof LibraryBig;
+}> = [
+  {
+    id: 'FOUNDATION',
+    title: 'Xây nền tảng',
+    description: 'Học có cấu trúc để hiểu chắc các khái niệm và workflow cốt lõi.',
+    icon: LibraryBig,
+  },
+  {
+    id: 'INTERVIEW',
+    title: 'Chuẩn bị phỏng vấn',
+    description: 'Tập trung vào skill gap, bài tập thực tế và bằng chứng năng lực.',
+    icon: BriefcaseBusiness,
+  },
+  {
+    id: 'TECHNOLOGY_UPDATE',
+    title: 'Cập nhật công nghệ',
+    description: 'Học nhanh một công nghệ hoặc workflow mới có giá trị thực tế.',
+    icon: Compass,
+  },
+];
+
+const TIMEFRAMES: Array<{ value: LearningTimeframe; label: string }> = [
+  { value: 'FLEXIBLE', label: 'Linh hoạt' },
+  { value: 'ONE_MONTH', label: 'Trong 1 tháng' },
+  { value: 'THREE_MONTHS', label: 'Trong 3 tháng' },
+];
+
+const EXPERIENCES: Array<{ value: LearningExperience; label: string }> = [
+  { value: 'BEGINNER', label: 'Mới bắt đầu' },
+  { value: 'SOME_EXPERIENCE', label: 'Đã có trải nghiệm' },
+  { value: 'WORKING_DEVELOPER', label: 'Đang đi làm' },
+];
+
+function storageKey(userId: string) {
+  return `nexedu.learning-goal.v1:${userId}`;
+}
+
+function readSelection(userId: string): GoalSelection | null {
+  try {
+    const raw = window.localStorage.getItem(storageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GoalSelection>;
+    if (!parsed.goalId || !LEARNING_GOALS.some((goal) => goal.id === parsed.goalId)) return null;
+    if (!parsed.timeframe || !TIMEFRAMES.some((item) => item.value === parsed.timeframe)) return null;
+    if (!parsed.experience || !EXPERIENCES.some((item) => item.value === parsed.experience)) return null;
+    return parsed as GoalSelection;
+  } catch {
+    return null;
+  }
+}
+
+export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoalChange?: (goalId: LearningGoalId) => void }) {
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false,
+  );
+  const [selectionOverride, setSelectionOverride] = useState<GoalSelection | null | undefined>(undefined);
+  const [goalId, setGoalId] = useState<LearningGoalId>('FOUNDATION');
+  const [timeframe, setTimeframe] = useState<LearningTimeframe>('FLEXIBLE');
+  const [experience, setExperience] = useState<LearningExperience>('BEGINNER');
+  const [serverSelection, setServerSelection] = useState<GoalSelection | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!mounted) return;
+    void getCurrentGoalPlanAction().then((result) => {
+      if (result.success && result.data) {
+        const next = { goalId: result.data.goalId, timeframe: result.data.timeframe, experience: result.data.experience };
+        setServerSelection(next);
+        setGoalId(next.goalId);
+        setTimeframe(next.timeframe);
+        setExperience(next.experience);
+        onGoalChange?.(next.goalId);
+      }
+    });
+  }, [mounted, onGoalChange, userId]);
+
+  const persistedSelection = useMemo(
+    () => (mounted ? readSelection(userId) : null),
+    [mounted, userId],
+  );
+  const selection = selectionOverride === undefined ? (serverSelection ?? persistedSelection) : selectionOverride;
+
+  useEffect(() => {
+    if (selection?.goalId) onGoalChange?.(selection.goalId);
+  }, [onGoalChange, selection?.goalId]);
+
+  const selectedGoal = useMemo(
+    () => LEARNING_GOALS.find((goal) => goal.id === selection?.goalId) ?? null,
+    [selection],
+  );
+
+  if (!mounted) return null;
+
+  const saveSelection = async () => {
+    const nextSelection = { goalId, timeframe, experience };
+    setSaving(true);
+    setSyncMessage(null);
+    try {
+      window.localStorage.setItem(storageKey(userId), JSON.stringify(nextSelection));
+    } catch {
+      // Private browsing or storage quotas must not block the current session.
+    }
+    const result = await saveGoalPlanAction(nextSelection);
+    if (result.success) {
+      setServerSelection(nextSelection);
+      setSelectionOverride(nextSelection);
+      onGoalChange?.(nextSelection.goalId);
+      setSyncMessage('Đã đồng bộ với tài khoản của bạn.');
+    } else {
+      setSyncMessage('Không thể đồng bộ lúc này; lựa chọn vẫn được giữ trên thiết bị.');
+    }
+    setSaving(false);
+  };
+
+  if (selection && selectedGoal) {
+    return (
+      <Card className="rounded-2xl border-primary/20 bg-primary/[0.04]">
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Target className="size-4" />
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Mục tiêu học tập</p>
+              <p className="mt-1 font-bold text-slate-800">{selectedGoal.title}</p>
+              <p className="mt-1 text-sm text-muted-foreground">Mục tiêu được lưu vào tài khoản để dùng cho path và gợi ý tiếp theo.</p>
+            </div>
+          </div>
+          <Button type="button" variant="outline" className="rounded-xl" onClick={() => setSelectionOverride(null)}>
+            <RotateCcw className="size-4" />
+            Đổi mục tiêu
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="rounded-2xl border-primary/20 bg-white/70 shadow-sm">
+      <CardHeader className="pb-3">
+        <div className="flex items-center gap-2 text-primary">
+          <Target className="size-5" />
+          <CardTitle className="text-lg">Bạn muốn đạt điều gì tiếp theo?</CardTitle>
+        </div>
+        <CardDescription>Chọn một mục tiêu để NexEdu ưu tiên nội dung phù hợp. Bạn có thể đổi bất cứ lúc nào.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <fieldset>
+          <legend className="sr-only">Mục tiêu học tập</legend>
+          <div className="grid gap-3 md:grid-cols-3">
+            {LEARNING_GOALS.map((goal) => {
+              const Icon = goal.icon;
+              const active = goal.id === goalId;
+              return (
+                <button
+                  key={goal.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setGoalId(goal.id)}
+                  className={`rounded-xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${active ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <Icon className={`size-5 ${active ? 'text-primary' : 'text-slate-500'}`} />
+                    {active && <Check className="size-4 text-primary" aria-hidden="true" />}
+                  </div>
+                  <p className="mt-3 text-sm font-bold text-slate-800">{goal.title}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{goal.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="space-y-2 text-sm font-semibold text-slate-700">
+            Khoảng thời gian
+            <select value={timeframe} onChange={(event) => setTimeframe(event.target.value as LearningTimeframe)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              {TIMEFRAMES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+          <label className="space-y-2 text-sm font-semibold text-slate-700">
+            Kinh nghiệm hiện tại
+            <select value={experience} onChange={(event) => setExperience(event.target.value as LearningExperience)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              {EXPERIENCES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" className="rounded-xl font-bold" onClick={() => void saveSelection()} disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu mục tiêu'}</Button>
+          {syncMessage && <p className="text-xs font-medium text-muted-foreground" role="status">{syncMessage}</p>}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

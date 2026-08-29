@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft,
   CheckCircle2,
   Filter,
   HelpCircle,
@@ -58,7 +57,7 @@ export default function InstructorQaInboxPage() {
   }, []);
 
   // Load Q&A questions for selected course
-  const loadQuestions = async (courseId: string, unanswered: boolean) => {
+  const loadQuestions = useCallback(async (courseId: string, unanswered: boolean) => {
     if (!courseId) return;
     setLoadingQuestions(true);
     setErrorMessage('');
@@ -69,13 +68,17 @@ export default function InstructorQaInboxPage() {
       setErrorMessage(res.message || 'Không thể tải danh sách câu hỏi Q&A.');
     }
     setLoadingQuestions(false);
-  };
+  }, []);
 
   useEffect(() => {
     if (selectedCourseId) {
-      void loadQuestions(selectedCourseId, filterUnanswered);
+      const timerId = window.setTimeout(() => {
+        void loadQuestions(selectedCourseId, filterUnanswered);
+      }, 0);
+      return () => window.clearTimeout(timerId);
     }
-  }, [selectedCourseId, filterUnanswered]);
+    return undefined;
+  }, [selectedCourseId, filterUnanswered, loadQuestions]);
 
   const handleSendReply = async (questionId: string) => {
     const content = (replyContentByQuestion[questionId] || '').trim();
@@ -136,6 +139,7 @@ export default function InstructorQaInboxPage() {
             Khóa học:
           </span>
           <select
+            aria-label="Chọn khóa học để xem Q&A"
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 min-w-48 max-w-xs truncate"
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}

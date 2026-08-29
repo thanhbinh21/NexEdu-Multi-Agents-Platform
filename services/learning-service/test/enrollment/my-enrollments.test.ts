@@ -30,10 +30,13 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       },
       lessonCompletionEvidence: {
         findMany: vi.fn().mockResolvedValue([
-          { enrollmentId: 'enrollment-1', stableLessonKey: 'lesson:lesson-1' },
+          { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
         ]),
       },
       completionDecision: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      lessonResumeState: {
         findMany: vi.fn().mockResolvedValue([]),
       },
     };
@@ -42,6 +45,24 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
   });
 
   it('calculates progress percentage and completed count from pinned courseVersion completionPolicy', async () => {
+    prismaMock.lessonProgress.findMany.mockResolvedValue([
+      {
+        courseId: 'course-1',
+        lessonId: 'legacy-lesson',
+        isCompleted: true,
+        lastWatched: 999,
+        updatedAt: new Date('2026-08-22T00:00:00Z'),
+      },
+    ]);
+    prismaMock.lessonResumeState.findMany.mockResolvedValue([
+      {
+        enrollmentId: 'enrollment-1',
+        lessonVersionId: 'lesson-version-1',
+        stableLessonKey: 'lesson:lesson-1',
+        positionSec: 42,
+        updatedAt: new Date('2026-08-21T00:00:00Z'),
+      },
+    ]);
     vi.mocked(courseClient.getCourseById).mockResolvedValueOnce({
       id: 'course-1',
       title: 'Khoá học mẫu',
@@ -68,7 +89,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
         requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'], // Pinned version requires 2 lessons
         requiredAssessmentKeys: [],
       },
-      sections: [],
+      sections: [{
+        lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }],
+      }],
     });
 
     const reqMock: any = {
@@ -94,9 +117,66 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
             totalLessons: 2,
             progressPercent: 50, // 1/2 = 50%
             completionOutcome: 'IN_PROGRESS',
+            totalWatchedSeconds: 42,
+            lastLessonId: 'lesson-1',
           }),
         ]),
       }),
     );
+  });
+
+  it('does not claim eligibility from lesson progress when a completion decision is absent', async () => {
+    prismaMock.lessonCompletionEvidence.findMany.mockResolvedValue([
+      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
+      { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
+    ]);
+    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce({
+      id: 'course-1',
+      title: 'Khoá học mẫu',
+      slug: 'khoa-hoc-mau',
+      thumbnail: null,
+      totalLessons: 10,
+      totalDuration: 1000,
+      level: 'BEGINNER',
+      instructorId: 'instructor-1',
+      price: 0,
+      status: 'PUBLISHED',
+    });
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce({
+      id: 'version-1',
+      courseId: 'course-1',
+      versionNumber: 1,
+      status: 'PUBLISHED',
+      title: 'Khoá học mẫu V1',
+      description: null,
+      completionPolicy: {
+        schemaVersion: 1,
+        evaluatorVersion: 'v2.0.0',
+        requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'],
+        requiredAssessmentKeys: ['assessment-version-1'],
+      },
+      sections: [{
+        lessons: [
+          { id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
+          { id: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
+        ],
+      }],
+    });
+
+    const res = await controller.getMyEnrollments({
+      user: { userId: 'user-1' },
+      headers: { 'x-trace-id': 'test-trace-assessment' },
+      params: {},
+      query: {},
+    } as any);
+
+    expect(res).toEqual(expect.objectContaining({
+      success: true,
+      data: [expect.objectContaining({
+        progressPercent: 100,
+        completionOutcome: 'IN_PROGRESS',
+        missingRequirements: [],
+      })],
+    }));
   });
 });
