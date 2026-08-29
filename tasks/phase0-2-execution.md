@@ -15,6 +15,16 @@ Database runtime: các Neon database hiện hữu của từng service. Không d
 - Kafka reversal acceptance: sau refund, `my-enrollments` trả `accessStatus=REVOKED`, còn `GET /learning/api/learn/:courseId` trả `403 Quyền truy cập khóa học đã bị thu hồi`.
 - Verification: `pnpm test:smoke` với `RUN_SERVICE_SMOKE=true` đạt 13/13; `pnpm test` đạt 16/16 tasks; `pnpm build` đạt 15/15; `pnpm test:architecture` đạt 6/6.
 
+### Current Phase 0 continuation — 2026-08-30
+
+- Runtime hiện tại giữ Neon làm database; `pnpm docker:up` + `pnpm docker:health` xác nhận Kafka KRaft single-node và Kong healthy. Kafka runtime có đủ 17 declared topics và 5 consumer groups; `ensureKafkaTopics()` được gọi trước consumer subscription để startup trên broker mới không gặp `UNKNOWN_TOPIC_OR_PARTITION`.
+- Đã sửa service dev workflow để sáu persistent services có đủ concurrency (`dev:services --concurrency=7`) và bổ sung regression test `INV-08`.
+- Acceptance qua Kong và Neon: free course enrollment/access, paid order creation/continue, SePay invalid signature `401`, valid webhook `CONFIRM_SUCCESS`, replay `ALREADY_CONFIRMED`, order `COMPLETED` với pinned `CourseVersion`, refund idempotent → access `403`/`REVOKED`, sau đó repurchase → entitlement được cấp lại đúng pinned version. Negative authorization trả `401/403`; dashboard, order history, learning progress, certificates và public certificate verification nhất quán. Không có developer data intervention; state được tạo/cập nhật qua các API runtime bình thường.
+- Browser acceptance: login, student dashboard, free course detail → learner workspace, paid course detail, order history và certificates page đã render qua web app; browser console không có error/exception.
+- Fresh verification: `pnpm test:smoke` mặc định đạt `5 passed, 8 skipped`; `RUN_SERVICE_SMOKE=true pnpm test:smoke` đạt `13/13`; `pnpm test:architecture` đạt `8/8`; Kafka client test đạt `4/4`; `pnpm test` đạt `16/16 tasks`; `pnpm build` đạt `15/15`; `pnpm lint` exit `0` với `0 errors` (còn 225 legacy warnings); toàn bộ 7 Neon databases báo `Database schema is up to date`.
+
+**Phase 0 exit gate: PASS. Không mở hoặc triển khai Phase 1/2/3 trong continuation này.**
+
 ## Phase 1 — Role-complete Pilot LMS
 
 **PASS trong scope của roadmap.**
