@@ -37,16 +37,26 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
    KONG_JWT_SECRET=replace-with-local-development-secret-32-chars node scripts/render-kong-config.mjs local
    ```
 
-4. Chạy sáu owner service và web:
+4. Start supporting infrastructure tối thiểu (Kafka KRaft + Kong), rồi kiểm tra health:
 
    ```bash
-   pnpm dev:services
-   pnpm dev:web
+   pnpm docker:up
+   pnpm docker:health
    ```
 
-`pnpm docker:up` chỉ khởi động supporting infrastructure đã khai báo trong Compose; nó không tự thay thế các database secret, migration hay evidence rollout.
+   Kafka UI và ZooKeeper không thuộc default runtime.
 
-5. Sau khi tạo `services/ops-evidence-service/.env` từ `.env.example` riêng, có thể chạy evidence service ở chế độ safe-off:
+5. Chạy service/web theo nhu cầu, tuần tự và chỉ giữ process cần thiết:
+
+   ```bash
+   pnpm --filter @lms/course-service dev
+   ```
+
+   Chỉ khi cần full integration mới chạy `pnpm dev:services` và web ở terminal riêng.
+
+`pnpm dev:services` là workflow integration tùy chọn; với task hẹp, ưu tiên `pnpm --filter <service> dev`. `pnpm dev:web` chỉ start web. Không chạy đồng thời build/test/lint/smoke nặng; cleanup bằng `pnpm docker:down` và `pnpm dev:kill-ports` khi xong.
+
+6. Sau khi tạo `services/ops-evidence-service/.env` từ `.env.example` riêng, có thể chạy evidence service ở chế độ safe-off:
 
    ```bash
    pnpm --filter @lms/ops-evidence-service dev

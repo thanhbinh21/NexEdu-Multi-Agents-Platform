@@ -54,8 +54,11 @@ export class EvidenceKafkaConsumer implements OnModuleInit, OnApplicationShutdow
     const sourceByTopic = new Map(EVIDENCE_TOPICS.map((entry) => [entry.topic, entry.sourceService]));
     const consumer = await createConsumer('ops-evidence-service.reconciliation.v1');
     this.consumer = consumer;
-    await Promise.all(EVIDENCE_TOPICS.map(({ topic }) => consumer.subscribe({ topic, fromBeginning: false })));
+    for (const { topic } of EVIDENCE_TOPICS) {
+      await consumer.subscribe({ topic, fromBeginning: false });
+    }
     await consumer.run({
+      partitionsConsumedConcurrently: EVIDENCE_TOPICS.length,
       eachMessage: async ({ topic, message }) => {
         const sourceService = sourceByTopic.get(topic as KafkaTopic);
         if (!sourceService) throw new Error(`Unsupported evidence topic: ${topic}`);

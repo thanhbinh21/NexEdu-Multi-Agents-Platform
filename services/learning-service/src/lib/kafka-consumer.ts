@@ -1,7 +1,7 @@
 import {
   createConsumer,
   createProducer,
-  consumeWithRetry,
+  consumeTopicRoutes,
   TOPICS,
   PAYMENT_ORDER_COMPLETED_RETRY,
   PAYMENT_ORDER_REFUNDED_RETRY,
@@ -12,6 +12,8 @@ import {
   validateKafkaEvent,
   PaymentOrderCompletedSchema,
   PaymentOrderRefundedSchema,
+  type Consumer,
+  type Producer,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
@@ -29,6 +31,10 @@ import { Prisma } from '../generated/prisma/index.js';
  */
 
 const HANDLER_GROUP = 'learning-service.enrollment-creator';
+
+let consumer: Consumer | null = null;
+let producer: Producer | null = null;
+let startPromise: Promise<void> | null = null;
 
 export type PaymentOrderCompletedHandlingResult =
   | 'ENROLLMENT_CREATED'
@@ -256,48 +262,70 @@ export async function handlePaymentOrderRefundedEvent(
   return 'ENTITLEMENT_REVOKED';
 }
 
-export async function startKafkaConsumers(): Promise<void> {
-  const producer = await createProducer();
+export function startKafkaConsumers(): Promise<void> {
+  if (startPromise) return startPromise;
+  startPromise = (async () => {
+    let nextProducer: Producer | null = null;
+    let nextConsumer: Consumer | null = null;
+    try {
+      nextProducer = await createProducer();
+      nextConsumer = await createConsumer(HANDLER_GROUP);
+      producer = nextProducer;
+      consumer = nextConsumer;
 
-  const completedTopics: KafkaTopic[] = [
-    TOPICS.PAYMENT_ORDER_COMPLETED,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
-  ];
-  const refundedTopics: KafkaTopic[] = [
-    TOPICS.PAYMENT_ORDER_REFUNDED,
-    TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S,
-    TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S,
-    TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M,
-  ];
+      const completedTopics: KafkaTopic[] = [
+        TOPICS.PAYMENT_ORDER_COMPLETED,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
+      ];
+      const refundedTopics: KafkaTopic[] = [
+        TOPICS.PAYMENT_ORDER_REFUNDED,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M,
+      ];
 
-  await Promise.all([
-    ...completedTopics.map(async (topic) => {
-      const consumer = await createConsumer(`${HANDLER_GROUP}.${topic}`);
-      await consumeWithRetry<PaymentOrderCompletedEvent>(consumer, producer, {
-        topic,
-        groupId: `${HANDLER_GROUP}.${topic}`,
-        retry: PAYMENT_ORDER_COMPLETED_RETRY,
-        handler: async (event) => {
-          await handlePaymentOrderCompletedEvent(event);
-        },
-        onError: (err) => logger.error({ err, topic }, '[learning-service] Consumer handler failed'),
+      await consumeTopicRoutes(nextConsumer, nextProducer, {
+        routes: [
+          ...completedTopics.map((topic) => ({
+            topic,
+            retry: PAYMENT_ORDER_COMPLETED_RETRY,
+            handler: async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => {
+              await handlePaymentOrderCompletedEvent(event);
+            },
+            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Consumer handler failed'),
+          })),
+          ...refundedTopics.map((topic) => ({
+            topic,
+            retry: PAYMENT_ORDER_REFUNDED_RETRY,
+            handler: async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => {
+              await handlePaymentOrderRefundedEvent(event);
+            },
+            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Refund consumer failed'),
+          })),
+        ],
+        partitionsConsumedConcurrently: completedTopics.length + refundedTopics.length,
       });
-      logger.info({ topic }, '[learning-service] Kafka consumer running');
-    }),
-    ...refundedTopics.map(async (topic) => {
-      const consumer = await createConsumer(`${HANDLER_GROUP}.${topic}`);
-      await consumeWithRetry<PaymentOrderRefundedEvent>(consumer, producer, {
-        topic,
-        groupId: `${HANDLER_GROUP}.${topic}`,
-        retry: PAYMENT_ORDER_REFUNDED_RETRY,
-        handler: async (event) => {
-          await handlePaymentOrderRefundedEvent(event);
-        },
-        onError: (err) => logger.error({ err, topic }, '[learning-service] Refund consumer failed'),
-      });
-      logger.info({ topic }, '[learning-service] Refund consumer running');
-    }),
-  ]);
+      logger.info({ topics: [...completedTopics, ...refundedTopics] }, '[learning-service] Kafka consumers running');
+    } catch (err) {
+      await nextConsumer?.disconnect().catch(() => undefined);
+      await nextProducer?.disconnect().catch(() => undefined);
+      consumer = null;
+      producer = null;
+      startPromise = null;
+      throw err;
+    }
+  })();
+  return startPromise;
+}
+
+export async function stopKafkaConsumers(): Promise<void> {
+  const activeConsumer = consumer;
+  const activeProducer = producer;
+  consumer = null;
+  producer = null;
+  startPromise = null;
+  await activeConsumer?.disconnect().catch(() => undefined);
+  await activeProducer?.disconnect().catch(() => undefined);
 }

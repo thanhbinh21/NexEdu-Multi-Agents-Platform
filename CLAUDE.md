@@ -65,6 +65,20 @@ If validation cannot be run, explain why and provide manual steps.
 - A passing simulation or source-text assertion is not proof that production code, a migration chain, or a cross-service flow works.
 - Do not change machine-level environment or commit generated/dependency artifacts to bypass local workflow problems. Report the exact missing API key or secret instead of inventing one.
 
+## Global Working Rule: Resource-Constrained Execution
+
+This is the default operating rule for every task and phase:
+
+- Work sequentially, one focused task/process at a time.
+- Start only the service, container, test runner, or tool required by the current step.
+- Run the narrowest relevant test first, then broaden verification after it passes.
+- Run tests, builds, lint, smoke checks, and migrations sequentially unless parallelism is required for correctness.
+- Stop and clean up processes, containers, and temporary resources immediately after they are no longer needed.
+- Do not run parallel heavy workloads or multiple agents when sequential execution provides sufficient evidence.
+- Monitor RAM/CPU and prioritize stability and resource efficiency to avoid OOM.
+- A started process is not evidence of success; require a relevant passing check for each step.
+- Do not move past a blocked phase without resolving or explicitly reporting its blocker.
+
 ## Local Development & Testing Permissions
 
 ### 1. Autonomous Actions (Chủ động thực hiện, không cần hỏi lại)
