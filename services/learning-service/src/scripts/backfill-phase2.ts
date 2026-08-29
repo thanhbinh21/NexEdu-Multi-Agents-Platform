@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import '../lib/load-env.js';
 import { PrismaClient, type Prisma } from '../generated/prisma/index.js';
 import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 

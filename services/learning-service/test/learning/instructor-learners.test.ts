@@ -38,6 +38,7 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
         findMany: vi.fn().mockResolvedValue([
           {
             enrollmentId: 'enrollment-1',
+            lessonVersionId: 'lesson-version-1',
             stableLessonKey: 'lesson:lesson-1',
             completedAt: new Date('2026-08-20T01:00:00.000Z'),
           },
@@ -143,7 +144,12 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
         requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'],
         requiredAssessmentKeys: ['assessment-v1'],
       },
-      sections: [],
+      sections: [{
+        lessons: [
+          { id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
+          { id: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
+        ],
+      }],
     });
 
     const req: any = {
@@ -177,5 +183,74 @@ describe('LearningController - getInstructorCourseLearners (Gradebook / Learner 
         ]),
       }),
     });
+  });
+
+  it('does not mark a learner completed from 100% lesson progress without a decision', async () => {
+    mockPrisma.lessonCompletionEvidence.findMany.mockResolvedValue([
+      {
+        enrollmentId: 'enrollment-1',
+        lessonVersionId: 'lesson-version-1',
+        stableLessonKey: 'lesson:lesson-1',
+        completedAt: new Date('2026-08-20T01:00:00.000Z'),
+      },
+      {
+        enrollmentId: 'enrollment-1',
+        lessonVersionId: 'lesson-version-2',
+        stableLessonKey: 'lesson:lesson-2',
+        completedAt: new Date('2026-08-20T01:01:00.000Z'),
+      },
+    ]);
+    mockPrisma.completionDecision.findMany.mockResolvedValue([]);
+    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce({
+      id: 'course-1',
+      title: 'NestJS Masterclass',
+      instructorId: 'instructor-1',
+      price: 100000,
+      level: 'BEGINNER',
+      slug: 'nestjs-masterclass',
+      status: 'PUBLISHED',
+      totalLessons: 2,
+      totalDuration: 1000,
+    });
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce({
+      id: 'version-1',
+      courseId: 'course-1',
+      versionNumber: 1,
+      status: 'PUBLISHED',
+      title: 'NestJS Masterclass V1',
+      description: null,
+      completionPolicy: {
+        schemaVersion: 1,
+        evaluatorVersion: 'v2.0.0',
+        requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'],
+        requiredAssessmentKeys: ['assessment-v1'],
+      },
+      sections: [{
+        lessons: [
+          { id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
+          { id: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
+        ],
+      }],
+    });
+    vi.mocked(authClient.getUsersBatch).mockResolvedValueOnce({
+      'student-1': {
+        name: 'Nguyễn Văn A',
+        email: 'vana@example.com',
+        username: 'vana',
+        role: 'STUDENT',
+      },
+    });
+
+    const res: any = await controller.getInstructorCourseLearners({
+      params: { courseId: 'course-1' },
+      query: { page: '1', pageSize: '10' },
+      headers: { 'x-trace-id': 'trace-100-percent' },
+      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+    } as any);
+
+    expect(res.data.learners[0]).toEqual(expect.objectContaining({
+      progressPercent: 100,
+      completionOutcome: 'IN_PROGRESS',
+    }));
   });
 });

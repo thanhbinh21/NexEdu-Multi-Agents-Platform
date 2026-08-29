@@ -41,3 +41,11 @@ export async function getAdminOrderEventHistoryAction(
     true,
   );
 }
+
+export async function refundAdminOrderAction(orderId: string, input: { refundReason: string; externalRefundReference?: string }) {
+  return callApi<AdminOrderDto>(
+    `/payment/api/admin/orders/${encodeURIComponent(orderId)}/refund`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}

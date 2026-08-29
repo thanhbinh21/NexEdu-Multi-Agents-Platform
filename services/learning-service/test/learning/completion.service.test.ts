@@ -63,7 +63,8 @@ describe('CompletionService.reconcileEnrollment', () => {
       courseVersionId: '33333333-3333-4333-8333-333333333333',
     });
     prisma.lessonCompletionEvidence.findMany.mockResolvedValue([
-      { stableLessonKey: 'lesson:a' }, { stableLessonKey: 'lesson:b' },
+      { lessonVersionId: 'lesson-version-a', stableLessonKey: 'lesson:a' },
+      { lessonVersionId: 'lesson-version-b', stableLessonKey: 'lesson:b' },
     ]);
     prisma.assessmentAttempt.findMany.mockResolvedValue([]);
     getCourseVersionById.mockResolvedValue({
@@ -73,6 +74,12 @@ describe('CompletionService.reconcileEnrollment', () => {
         schemaVersion: 1, evaluatorVersion: 'v2.0.0',
         requiredLessonKeys: ['lesson:a', 'lesson:b'], requiredAssessmentKeys: [],
       },
+      sections: [{
+        lessons: [
+          { id: 'lesson-version-a', stableLessonKey: 'lesson:a' },
+          { id: 'lesson-version-b', stableLessonKey: 'lesson:b' },
+        ],
+      }],
     });
     service = new CompletionService(prisma as never);
   });
@@ -95,5 +102,21 @@ describe('CompletionService.reconcileEnrollment', () => {
     expect(second.certificate?.id).toBe(first.certificate?.id);
     expect(prisma.tx.completionDecision.create).toHaveBeenCalledTimes(1);
     expect(prisma.tx.certificate.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores evidence from another pinned course version', async () => {
+    prisma.lessonCompletionEvidence.findMany.mockResolvedValue([
+      { lessonVersionId: 'lesson-version-a', stableLessonKey: 'lesson:a' },
+      { lessonVersionId: 'old-lesson-version-a', stableLessonKey: 'lesson:a' },
+    ]);
+
+    await service.reconcileEnrollment('11111111-1111-4111-8111-111111111111');
+
+    expect(prisma.tx.completionDecision.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        outcome: 'INELIGIBLE',
+        evidenceSummary: expect.objectContaining({ completedLessonKeys: ['lesson:a'] }),
+      }),
+    }));
   });
 });

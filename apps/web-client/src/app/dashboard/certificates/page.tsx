@@ -41,9 +41,10 @@ export default function CertificatesPage() {
   }, [isAuthenticated, isLoading, router]);
 
   const isFetching = certificates === null || enrollments === null;
-  const receivedCerts = certificates ?? [];
+  const receivedCerts = (certificates ?? []).filter((certificate) => certificate.status === 'ISSUED');
   const nearCompletion = useMemo(
     () => (enrollments ?? [])
+      .filter((item) => item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'REVOKED')
       .filter((item) => item.progressPercent >= 70 && item.progressPercent < 100)
       .sort((a, b) => b.progressPercent - a.progressPercent),
     [enrollments],

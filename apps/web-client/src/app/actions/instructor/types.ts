@@ -286,7 +286,7 @@ export interface InstructorCourseLearnerDto {
   totalRequiredLessons: number;
   completedLessons: number;
   progressPercent: number;
-  completionOutcome: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE';
+  completionOutcome: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE' | 'REVOKED';
   passedAssessmentCount: number;
   certificateNumber: string | null;
   certificateStatus: string | null;

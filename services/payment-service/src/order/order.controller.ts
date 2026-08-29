@@ -9,6 +9,7 @@ import { logger } from '@lms/logger';
 import { buildSePayPaymentInfo, loadSePayConfig } from '../lib/sepay.js';
 import { fetchCourseById, type CourseLite } from '../lib/course-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
 import { AdminGuard, AuthGuard } from '@lms/nestjs-common';
 
 const createOrderSchema = z.object({
@@ -466,6 +467,33 @@ export class OrderController {
     }
   }
 
+  @Get('api/orders/my')
+  @UseGuards(AuthGuard)
+  async getMyOrders(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = res.locals.userId as string;
+
+    try {
+      const orders = await this.prisma.order.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+
+      const response: ApiResponse<OrderDto[]> = {
+        success: true,
+        code: 200,
+        message: 'OK',
+        data: orders.map(toDto),
+        trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      logger.error({ err, userId }, 'getMyOrders error');
+      return apiError(res, 500, 'Internal server error', traceId);
+    }
+  }
+
   @Get('api/orders/:id')
   @UseGuards(AuthGuard)
   async getOrder(
@@ -491,33 +519,6 @@ export class OrderController {
       return res.status(200).json(response);
     } catch (err) {
       logger.error({ err, id }, 'getOrder error');
-      return apiError(res, 500, 'Internal server error', traceId);
-    }
-  }
-
-  @Get('api/orders/my')
-  @UseGuards(AuthGuard)
-  async getMyOrders(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
-    const traceId = (req.headers['x-trace-id'] as string) || '';
-    const userId = res.locals.userId as string;
-
-    try {
-      const orders = await this.prisma.order.findMany({
-        where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      });
-
-      const response: ApiResponse<OrderDto[]> = {
-        success: true,
-        code: 200,
-        message: 'OK',
-        data: orders.map(toDto),
-        trace_id: traceId,
-      };
-      return res.status(200).json(response);
-    } catch (err) {
-      logger.error({ err, userId }, 'getMyOrders error');
       return apiError(res, 500, 'Internal server error', traceId);
     }
   }
@@ -764,6 +765,11 @@ export class OrderController {
       if (order.status !== 'COMPLETED') {
         return apiError(res, 400, `Cannot refund order with status ${order.status}`, traceId);
       }
+      const courseVersionId = order.courseVersionId;
+      if (!courseVersionId) {
+        return apiError(res, 409, 'Order is missing its purchase-time course version and cannot be safely refunded', traceId);
+      }
+      const refundedAt = new Date().toISOString();
 
       const updated = await this.prisma.$transaction(async (tx) => {
         await lockOrderForEventAppend(tx, orderId);
@@ -776,7 +782,7 @@ export class OrderController {
               adminId,
               refundReason: refundReason.trim(),
               externalRefundReference: externalRefundReference?.trim() || null,
-              refundedAt: new Date().toISOString(),
+              refundedAt,
             },
             metadata: { traceId, actorRole: 'ADMIN' },
           },
@@ -789,10 +795,20 @@ export class OrderController {
           data: { status: 'REFUNDED' },
         });
 
-        return tx.order.update({
+        const refunded = await tx.order.update({
           where: { id: orderId },
           data: { status: 'REFUNDED' },
         });
+        await enqueuePaymentRefundedOutbox(tx, {
+          order_id: refunded.id,
+          user_id: refunded.userId,
+          course_id: refunded.courseId,
+          course_version_id: courseVersionId,
+          refund_reason: refundReason.trim(),
+          external_refund_reference: externalRefundReference?.trim() || null,
+          refunded_at: refundedAt,
+        }, traceId);
+        return refunded;
       });
 
       logger.info({ orderId, adminId, traceId }, 'Admin refunded order and reversed earning');

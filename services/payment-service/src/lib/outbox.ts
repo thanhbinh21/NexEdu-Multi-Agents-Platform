@@ -3,6 +3,7 @@ import {
   publishEvent,
   TOPICS,
   type PaymentOrderCompletedEvent,
+  type PaymentOrderRefundedEvent,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
@@ -78,6 +79,33 @@ export async function enqueuePaymentCompletedOutbox(
   return { id: outbox.id, created: true };
 }
 
+export async function enqueuePaymentRefundedOutbox(
+  tx: PaymentOutboxTx,
+  data: PaymentOrderRefundedEvent,
+  traceId?: string,
+): Promise<{ id: string; created: boolean }> {
+  const dedupeKey = `payment.order.refunded:${data.order_id}`;
+  const existing = await tx.outboxEvent.findUnique({
+    where: { dedupeKey },
+    select: { id: true },
+  });
+  if (existing) return { id: existing.id, created: false };
+
+  const outbox = await tx.outboxEvent.upsert({
+    where: { dedupeKey },
+    create: {
+      topic: TOPICS.PAYMENT_ORDER_REFUNDED,
+      eventKey: data.order_id,
+      dedupeKey,
+      payload: data as unknown as Prisma.InputJsonValue,
+      traceId,
+    },
+    update: {},
+    select: { id: true },
+  });
+  return { id: outbox.id, created: true };
+}
+
 function getNextAttemptAt(retryCount: number): Date {
   const delayMs = Math.min(60_000, 5_000 * Math.max(1, 2 ** retryCount));
   return new Date(Date.now() + delayMs);
@@ -111,21 +139,35 @@ async function publishOutboxBatch(): Promise<void> {
 
       let publishAttempted = false;
       try {
-        if (event.topic !== TOPICS.PAYMENT_ORDER_COMPLETED) {
+        const isSupportedTopic = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED || event.topic === TOPICS.PAYMENT_ORDER_REFUNDED;
+        if (!isSupportedTopic) {
           throw new Error(`Unsupported payment outbox topic: ${event.topic}`);
         }
 
         publishAttempted = true;
-        await publishEvent(
-          producer,
-          TOPICS.PAYMENT_ORDER_COMPLETED,
-          event.payload as unknown as PaymentOrderCompletedEvent,
-          {
-            traceId: event.traceId || undefined,
-            key: event.eventKey || undefined,
-            eventId: event.id,
-          },
-        );
+        if (event.topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
+          await publishEvent(
+            producer,
+            TOPICS.PAYMENT_ORDER_COMPLETED,
+            event.payload as unknown as PaymentOrderCompletedEvent,
+            {
+              traceId: event.traceId || undefined,
+              key: event.eventKey || undefined,
+              eventId: event.id,
+            },
+          );
+        } else {
+          await publishEvent(
+            producer,
+            TOPICS.PAYMENT_ORDER_REFUNDED,
+            event.payload as unknown as PaymentOrderRefundedEvent,
+            {
+              traceId: event.traceId || undefined,
+              key: event.eventKey || undefined,
+              eventId: event.id,
+            },
+          );
+        }
 
         await prisma.outboxEvent.update({
           where: { id: event.id },

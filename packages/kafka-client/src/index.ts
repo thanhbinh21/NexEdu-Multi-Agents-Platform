@@ -50,6 +50,10 @@ export const TOPICS = {
   PAYMENT_ORDER_COMPLETED_RETRY_5S: 'payment.order.completed.retry-5s',
   PAYMENT_ORDER_COMPLETED_RETRY_30S: 'payment.order.completed.retry-30s',
   PAYMENT_ORDER_COMPLETED_RETRY_1M: 'payment.order.completed.retry-1m',
+  PAYMENT_ORDER_REFUNDED: 'payment.order.refunded.v1',
+  PAYMENT_ORDER_REFUNDED_RETRY_5S: 'payment.order.refunded.retry-5s',
+  PAYMENT_ORDER_REFUNDED_RETRY_30S: 'payment.order.refunded.retry-30s',
+  PAYMENT_ORDER_REFUNDED_RETRY_1M: 'payment.order.refunded.retry-1m',
 
   // Enrollment flow (Phase 16)
   ENROLLMENT_CREATED: 'learning.enrollment.created',
@@ -114,6 +118,16 @@ export const PaymentOrderCompletedSchema = z.preprocess((input) => {
   platform_fee_ratio?: number;
 }>;
 
+export const PaymentOrderRefundedSchema = z.object({
+  order_id: z.string().uuid(),
+  user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().uuid(),
+  refund_reason: z.string().min(1),
+  external_refund_reference: z.string().min(1).nullable().optional(),
+  refunded_at: z.string().datetime(),
+});
+
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -143,6 +157,7 @@ export const CertificateIssuedSchema = z.object({
 });
 
 export type ValidatedPaymentOrderCompleted = z.infer<typeof PaymentOrderCompletedSchema>;
+export type ValidatedPaymentOrderRefunded = z.infer<typeof PaymentOrderRefundedSchema>;
 export type ValidatedEnrollmentCreated = z.infer<typeof EnrollmentCreatedSchema>;
 export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>;
 export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
@@ -202,6 +217,16 @@ export interface PaymentOrderCompletedEvent {
   platform_fee_ratio?: number;
 }
 
+export interface PaymentOrderRefundedEvent {
+  order_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  refund_reason: string;
+  external_refund_reference?: string | null;
+  refunded_at: string;
+}
+
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
@@ -258,6 +283,10 @@ export interface TopicEventMap {
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M]: PaymentOrderCompletedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M]: PaymentOrderRefundedEvent;
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
@@ -515,6 +544,16 @@ export const PAYMENT_ORDER_COMPLETED_RETRY: RetryPolicy = {
     { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, delayMs: 5_000 },
     { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S, delayMs: 30_000 },
     { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M, delayMs: 60_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PAYMENT_ORDER_REFUNDED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYMENT_ORDER_REFUNDED,
+  retryChain: [
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
