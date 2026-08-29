@@ -136,4 +136,12 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
     expect(packageJson.scripts['docker:up']).not.toContain('docker-compose');
     expect(fs.readFileSync(path.join(rootDir, 'turbo.json'), 'utf8')).toContain('"concurrency": "2"');
   });
+
+  it('INV-08: Service dev workflow leaves enough concurrency for all persistent services', () => {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const match = packageJson.scripts['dev:services']?.match(/--concurrency=(\d+)/);
+    expect(Number(match?.[1] || 0)).toBeGreaterThanOrEqual(7);
+  });
 });

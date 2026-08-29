@@ -3,6 +3,8 @@ import type { Consumer, EachMessagePayload, Producer } from 'kafkajs';
 import {
   TOPICS,
   consumeTopicRoutes,
+  ensureKafkaTopics,
+  kafka,
   type KafkaEventEnvelope,
   type RetryPolicy,
 } from '../src/index';
@@ -141,5 +143,29 @@ describe('consumeTopicRoutes', () => {
       topic: TOPICS.DEAD_LETTER,
     }));
     expect(kafka.consumer.commitOffsets).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Kafka topic provisioning', () => {
+  it('creates every declared platform topic before consumer subscription', async () => {
+    const admin = {
+      connect: vi.fn().mockResolvedValue(undefined),
+      createTopics: vi.fn().mockResolvedValue(true),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+    };
+    const adminSpy = vi.spyOn(kafka, 'admin').mockReturnValue(admin as never);
+
+    await ensureKafkaTopics();
+
+    expect(admin.createTopics).toHaveBeenCalledWith({
+      topics: Object.values(TOPICS).map((topic) => ({
+        topic,
+        numPartitions: 1,
+        replicationFactor: 1,
+      })),
+      waitForLeaders: true,
+    });
+    expect(admin.disconnect).toHaveBeenCalledOnce();
+    adminSpy.mockRestore();
   });
 });

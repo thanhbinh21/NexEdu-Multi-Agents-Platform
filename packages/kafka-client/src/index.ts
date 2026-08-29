@@ -13,6 +13,43 @@ const kafka = new Kafka({
   },
 });
 
+let topicsReadyPromise: Promise<void> | null = null;
+
+/**
+ * Provision the platform topics before a consumer subscribes to them.
+ *
+ * Kafka auto-topic creation is eventually consistent on a fresh single-node
+ * broker. Subscribing to a batch of topics while that metadata is converging
+ * can return UNKNOWN_TOPIC_OR_PARTITION for the later topics in the batch.
+ * Creating the complete, known topic set is idempotent and gives every local
+ * service the same startup contract.
+ */
+export async function ensureKafkaTopics(): Promise<void> {
+  if (topicsReadyPromise) return topicsReadyPromise;
+
+  topicsReadyPromise = (async () => {
+    const admin = kafka.admin();
+    await admin.connect();
+    try {
+      await admin.createTopics({
+        topics: Object.values(TOPICS).map((topic) => ({
+          topic,
+          numPartitions: 1,
+          replicationFactor: 1,
+        })),
+        waitForLeaders: true,
+      });
+    } finally {
+      await admin.disconnect().catch(() => undefined);
+    }
+  })().catch((err) => {
+    topicsReadyPromise = null;
+    throw err;
+  });
+
+  return topicsReadyPromise;
+}
+
 export const createProducer = async (): Promise<Producer> => {
   const producer = kafka.producer({
     createPartitioner: Partitioners.LegacyPartitioner,
@@ -30,6 +67,7 @@ export const createProducer = async (): Promise<Producer> => {
 };
 
 export const createConsumer = async (groupId: string): Promise<Consumer> => {
+  await ensureKafkaTopics();
   const consumer = kafka.consumer({
     groupId,
     allowAutoTopicCreation: true,
