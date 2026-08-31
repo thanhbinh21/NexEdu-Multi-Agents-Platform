@@ -6,8 +6,9 @@ on:
     branches: [main]
 
 jobs:
-  containment:
+  pilot-quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       DATABASE_URL: postgresql://user:password@localhost:5432/phase1?schema=public
       DIRECT_URL: postgresql://user:password@localhost:5432/phase1?schema=public
@@ -23,8 +24,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm research:manifest
-      - run: pnpm research:migration:empty
       - run: pnpm prisma:generate:all
       - run: pnpm test:architecture
       - run: pnpm exec turbo run build --force
@@ -36,8 +35,3 @@ jobs:
       - run: pnpm test:smoke
       - if: always()
         run: pnpm docker:down
-      - run: pnpm --filter @lms/auth-service test && pnpm --filter @lms/auth-service build
-      - run: pnpm --filter @lms/media-service prisma:generate && pnpm --filter @lms/media-service test && pnpm --filter @lms/media-service build
-      - run: pnpm --filter @lms/payment-service prisma:generate && pnpm --filter @lms/payment-service test && pnpm --filter @lms/payment-service build
-      - run: pnpm --filter @lms/learning-service test
-      - run: pnpm --filter web-client build

@@ -1,12 +1,14 @@
 # NexEdu Discovery & Planning Baseline
 
-**Trạng thái:** CANONICAL historical baseline + living roadmap
+**Trạng thái:** CANONICAL historical baseline + strategic master plan hiện hành
 
 **Mốc khảo sát:** 2026-08-19
 
 **Phạm vi:** product, architecture, education domain, AI/Agent research, NFR và roadmap
 
 **Giới hạn:** audit và planning; chưa cho phép triển khai feature, migration hay thay đổi contract
+
+> **Roadmap authority update — 2026-08-30:** [`00-strategic-master-plan.md`](./00-strategic-master-plan.md) là strategic master plan cấp dự án và chưa có plan mới hơn thay thế. Phase 0–6 tiếp tục là historical record; Phase 7 được quản lý tại [`../phases/phase-07/PLAN.md`](../phases/phase-07/PLAN.md), với Role-complete Pilot LMS tại [Phase 7.1](../phases/phase-07/phase-01/PLAN.md).
 
 > **Lifecycle update — 2026-08-28:** baseline evidence trong bộ `01`–`05` được chụp trước Phase 1 và phải được giữ như historical evidence. Live status/next direction nằm tại [master roadmap §0](./06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): Phase 1 `CLOSED`; Phase 2/3 `IMPLEMENTED — EXIT GATE OPEN`; Phase 4 `PARTIAL — SAFE-OFF`; Phase 5 `IMPLEMENTED SUBSTRATE — RUNTIME GATES BLOCKED`; Phase 6 vẫn `NOT STARTED`. Roadmap không tự mở Phase 6 implementation.
 
@@ -30,6 +32,7 @@ Không được suy luận `Implemented = production-ready`. Một capability ch
 | [04-finding-registry.md](./04-finding-registry.md) | Registry chuẩn hóa cho mọi finding và quyết định KEEP/IMPROVE/REPLACE/REMOVE |
 | [05-ai-agent-thesis-opportunities.md](./05-ai-agent-thesis-opportunities.md) | Product thesis, AI/Agent/MCP opportunity map và research gates |
 | [06-master-roadmap.md](./06-master-roadmap.md) | Canonical post-Phase-4 roadmap, phase dependencies, scope defer và reusable planning protocol |
+| [00-strategic-master-plan.md](./00-strategic-master-plan.md) | Strategic master plan cấp dự án, source of truth cho product direction và phase governance |
 
 Detailed plans: [Phase 1](../phases/phase-01/README.md) `CLOSED`; [Phase 2](../phases/phase-02/README.md) và [Phase 3](../phases/phase-03/README.md) đã implement nhưng Exit Gates còn mở; [Phase 4](../phases/phase-04/README.md) partial safe-off; [Phase 5](../phases/phase-05/README.md) đã được harden ở source và empty-chain nhưng runtime Exit Gates còn mở. Phase 6 vẫn chỉ là treatment-only plan dependency-locked.
 
@@ -44,7 +47,11 @@ Detailed plans: [Phase 1](../phases/phase-01/README.md) `CLOSED`; [Phase 2](../p
 | `ideas/DETAI_*` | ACTIVE research charter, PARTIAL current-state drift | Thesis direction còn giá trị; current-state claims được thay bởi tài liệu 05 |
 | `ideas/THESIS_PHASE_REFERENCE_MAP.md` | REFERENCE | Không phải execution roadmap; dùng tra cứu research artifacts |
 | `docs/decisions/ADR-*` | ACTIVE decision record | ADR vẫn có hiệu lực nếu không mâu thuẫn source; baseline ghi rõ phần thực thi dang dở |
-| `tasks/plan.md`, `tasks/todo.md` | Rebased to planning baseline | Không phải authorization để code |
+| `docs/discovery/00-strategic-master-plan.md` | ACTIVE strategic master plan | Authority cấp dự án; mọi phase plan phải trace về đây |
+| `docs/phases/phase-07/PLAN.md` | ACTIVE master plan | Source of truth cho Phase 7 |
+| `docs/phases/phase-07/phase-01/PLAN.md` | ACTIVE sub-phase plan | Source of truth cho Phase 7.1 |
+| `tasks/plan.md` | Compatibility pointer | Không chứa plan cạnh tranh; trỏ tới Phase 7/7.1 canonical |
+| `tasks/todo.md` | Historical/operational task record | Không phải roadmap authority hoặc authorization để code |
 
 Khi có mâu thuẫn: **source/schema/runtime evidence → ADR còn hiệu lực → baseline này → README/plan lịch sử**.
 

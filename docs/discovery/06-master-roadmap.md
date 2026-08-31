@@ -1,5 +1,7 @@
 # Master Roadmap & Phase Plans
 
+> **Authority update — 2026-08-30:** nội dung bên dưới được giữ làm roadmap provenance của Phase 0–6. [`00-strategic-master-plan.md`](./00-strategic-master-plan.md) là strategic master plan cấp dự án; Phase 7 và sub-phase của nó được quản lý tại [`../phases/phase-07/PLAN.md`](../phases/phase-07/PLAN.md). Các forecast cũ không còn là execution authority nếu mâu thuẫn với hierarchy này.
+
 ## 0. Canonical roadmap sau review Phase 4 — 2026-08-25
 
 > Phần này là roadmap hiện hành và thay thế phase direction cũ trong §1–§7 bên dưới. Các section cũ được giữ làm historical planning provenance; chúng không còn authorize hoặc bắt buộc Phase 5+.

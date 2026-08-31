@@ -2,17 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Users, BookOpen, GraduationCap, Flag, Sparkles, Headphones, CreditCard, AlertTriangle } from 'lucide-react';
+import { Users, BookOpen, GraduationCap, Flag, Sparkles, Headphones, BarChart3 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/admin/StatusBadge';
 import {
   getAdminUserStats,
   getAdminCourseStats,
-  getAdminFailedEventStats,
-  getAdminPayoutsAction,
+  getAdminPilotMetricsAction,
+  getAdminSupportMetricsAction,
 } from '@/app/actions/admin';
 import { getAdminSupportTicketsAction } from '@/app/actions/support';
-import type { AdminCourseStatsDto, AdminFailedEventStatsDto, AdminUserStatsDto } from '@/app/actions/admin/types';
+import type { AdminCourseStatsDto, AdminUserStatsDto } from '@/app/actions/admin/types';
+import type { PilotMetricsDto, SupportMetricsDto } from '@/app/actions/admin/metrics';
 
 interface StatCard {
   label: string;
@@ -26,37 +27,38 @@ interface StatCard {
 export default function AdminDashboardPage() {
   const [userStats, setUserStats] = useState<AdminUserStatsDto | null>(null);
   const [courseStats, setCourseStats] = useState<AdminCourseStatsDto | null>(null);
-  const [dlqStats, setDlqStats] = useState<AdminFailedEventStatsDto | null>(null);
   const [supportStats, setSupportStats] = useState<{ open: number; inProgress: number }>({ open: 0, inProgress: 0 });
-  const [payoutStats, setPayoutStats] = useState<{ pending: number }>({ pending: 0 });
+  const [pilotMetrics, setPilotMetrics] = useState<PilotMetricsDto | null>(null);
+  const [supportMetrics, setSupportMetrics] = useState<SupportMetricsDto | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchStats = async () => {
-      const [userRes, courseRes, dlqRes, supportOpenRes, supportInProgRes, payoutRes] = await Promise.all([
+      const [userRes, courseRes, pilotRes, supportOpenRes, supportInProgRes] = await Promise.all([
         getAdminUserStats(),
         getAdminCourseStats(),
-        getAdminFailedEventStats(),
+        getAdminPilotMetricsAction(),
         getAdminSupportTicketsAction({ page: 1, limit: 1, status: 'OPEN' }),
         getAdminSupportTicketsAction({ page: 1, limit: 1, status: 'IN_PROGRESS' }),
-        getAdminPayoutsAction({ page: 1, limit: 1, status: 'PENDING' }),
       ]);
       if (userRes.success) setUserStats(userRes.data);
       if (courseRes.success) setCourseStats(courseRes.data);
-      if (dlqRes.success) setDlqStats(dlqRes.data);
+      if (pilotRes.success && pilotRes.data) {
+        setPilotMetrics(pilotRes.data);
+        const supportMetricsRes = await getAdminSupportMetricsAction(pilotRes.data.cohort.eligibleEnrollments);
+        if (supportMetricsRes.success) setSupportMetrics(supportMetricsRes.data);
+      }
       const open = supportOpenRes.data?.pagination?.total ?? 0;
       const inProg = supportInProgRes.data?.pagination?.total ?? 0;
       setSupportStats({ open, inProgress: inProg });
-      const pending = payoutRes.data?.pagination?.total ?? 0;
-      setPayoutStats({ pending });
       setLoading(false);
     };
     void fetchStats();
   }, []);
 
   const totalSupport = supportStats.open + supportStats.inProgress;
-  const pendingCount = dlqStats?.pendingCount ?? 0;
   const flaggedReviews = courseStats?.flaggedReviews ?? 0;
+  const activationMetric = pilotMetrics?.metrics.find((metric) => metric.key === 'activation_24h');
 
   const statCards: StatCard[] = [
     {
@@ -92,22 +94,6 @@ export default function AdminDashboardPage() {
       icon: <Headphones className="size-5" />,
       variant: totalSupport > 0 ? 'warning' : 'default',
       href: '/admin/support',
-    },
-    {
-      label: 'Yêu cầu rút tiền',
-      value: loading ? '...' : String(payoutStats.pending),
-      hint: 'Chờ duyệt',
-      icon: <CreditCard className="size-5" />,
-      variant: payoutStats.pending > 0 ? 'warning' : 'default',
-      href: '/admin/payouts',
-    },
-    {
-      label: 'Sự kiện lỗi cần xử lý',
-      value: loading ? '...' : String(pendingCount),
-      hint: 'Chờ xử lý lại',
-      icon: <AlertTriangle className="size-5" />,
-      variant: pendingCount > 0 ? 'danger' : 'default',
-      href: '/admin/system',
     },
   ];
 
@@ -236,9 +222,9 @@ export default function AdminDashboardPage() {
 
       <div className="mt-8 grid gap-4 md:grid-cols-3">
         {[
-          { href: '/admin/support', title: 'Hỗ trợ & Giải quyết', desc: 'Xử lý yêu cầu hỗ trợ từ học viên và giảng viên' },
-          { href: '/admin/payouts', title: 'Yêu cầu rút tiền', desc: 'Duyệt yêu cầu rút tiền của giảng viên' },
-          { href: '/admin/system', title: 'Sự kiện lỗi hệ thống', desc: 'Giám sát và xử lý các sự kiện thất bại trong hệ thống' },
+          { href: '/admin/support', title: 'Hỗ trợ & Giải quyết', desc: 'Xử lý ticket có context từ học viên và giảng viên' },
+          { href: '/admin/courses', title: 'Kiểm duyệt khóa học', desc: 'Duyệt, archive và xem lịch sử moderation' },
+          { href: '/admin/reviews', title: 'Review bị gắn cờ', desc: 'Xử lý các review cần moderation' },
         ].map((item) => (
           <Link key={item.href} href={item.href}>
             <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md transition hover:bg-white/70">
@@ -250,6 +236,19 @@ export default function AdminDashboardPage() {
           </Link>
         ))}
       </div>
+
+      <Card className="mt-8 rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg"><BarChart3 className="size-5 text-primary" /> Pilot learning metrics</CardTitle>
+          <CardDescription>Chỉ hiển thị snapshot có cohort đủ dữ liệu; không thay thế operational work queue.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-border/60 bg-white/60 p-3"><p className="text-xs font-bold text-muted-foreground">Activation 24h</p><p className="mt-1 text-xl font-bold">{activationMetric?.status === 'AVAILABLE' ? `${activationMetric.value}%` : 'NOT_AVAILABLE'}</p></div>
+          <div className="rounded-xl border border-border/60 bg-white/60 p-3"><p className="text-xs font-bold text-muted-foreground">Eligible enrollments</p><p className="mt-1 text-xl font-bold">{pilotMetrics?.cohort.eligibleEnrollments ?? '—'}</p></div>
+          <div className="rounded-xl border border-border/60 bg-white/60 p-3"><p className="text-xs font-bold text-muted-foreground">Snapshot</p><p className="mt-1 text-sm font-semibold">{pilotMetrics ? new Date(pilotMetrics.capturedAt).toLocaleString('vi-VN') : 'Chưa có dữ liệu'}</p></div>
+          <div className="rounded-xl border border-border/60 bg-white/60 p-3"><p className="text-xs font-bold text-muted-foreground">Support incidents / 100 enrollments</p><p className="mt-1 text-xl font-bold">{supportMetrics?.ratePer100Enrollments.status === 'AVAILABLE' ? `${supportMetrics.ratePer100Enrollments.value}%` : 'NOT_AVAILABLE'}</p></div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

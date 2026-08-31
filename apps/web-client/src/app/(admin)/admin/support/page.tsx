@@ -214,7 +214,12 @@ export default function AdminSupportPage() {
         </CardContent>
       </Card>
       <div className="mt-6">
-        <SupportEvidencePanel key={selectedTicket?.id || 'no-ticket'} selectedUserId={selectedTicket?.userId} />
+        <SupportEvidencePanel
+          key={selectedTicket?.id || 'no-ticket'}
+          selectedUserId={selectedTicket?.userId}
+          selectedCourseId={selectedTicket?.courseId}
+          selectedOrderId={selectedTicket?.orderId}
+        />
       </div>
     </div>
   );

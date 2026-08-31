@@ -12,16 +12,22 @@ import {
   GraduationCap,
   Loader2,
   RefreshCw,
+  Search,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import {
   getInstructorCourseLearnersAction,
   type InstructorCourseLearnersResponseDto,
 } from '@/app/actions/instructor';
+
+function csvCell(value: unknown) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
 
 export default function InstructorCourseLearnersPage() {
   const params = useParams();
@@ -31,11 +37,14 @@ export default function InstructorCourseLearnersPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('all');
+  const [attention, setAttention] = useState('all');
 
   const loadLearners = useCallback(async (targetPage = 1) => {
     setLoading(true);
     setErrorMessage('');
-    const res = await getInstructorCourseLearnersAction(courseId, targetPage, 20);
+    const res = await getInstructorCourseLearnersAction(courseId, targetPage, 20, { search, status, attention, inactiveDays: 14 });
     if (res.success && res.data) {
       setData(res.data);
       setPage(targetPage);
@@ -43,12 +52,12 @@ export default function InstructorCourseLearnersPage() {
       setErrorMessage(res.message || 'Không thể tải danh sách học viên.');
     }
     setLoading(false);
-  }, [courseId]);
+  }, [attention, courseId, search, status]);
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
       void loadLearners(1);
-    }, 0);
+    }, 250);
     return () => window.clearTimeout(timerId);
   }, [loadLearners]);
 
@@ -71,18 +80,18 @@ export default function InstructorCourseLearnersPage() {
     ];
 
     const rows = data.learners.map((learner) => [
-      `"${learner.userId}"`,
-      `"${learner.name.replace(/"/g, '""')}"`,
-      `"${learner.email}"`,
-      `"V${learner.versionNumber ?? 1}"`,
-      `"${new Date(learner.enrolledAt).toLocaleDateString('vi-VN')}"`,
-      learner.totalRequiredLessons,
-      learner.completedLessons,
-      `${learner.progressPercent}%`,
-      learner.passedAssessmentCount,
-      `"${learner.completionOutcome}"`,
-      `"${learner.certificateNumber || 'N/A'}"`,
-      `"${new Date(learner.lastActivityAt).toLocaleString('vi-VN')}"`,
+      csvCell(learner.userId),
+      csvCell(learner.name),
+      csvCell(learner.email),
+      csvCell(`V${learner.versionNumber ?? 1}`),
+      csvCell(new Date(learner.enrolledAt).toLocaleDateString('vi-VN')),
+      csvCell(learner.totalRequiredLessons),
+      csvCell(learner.completedLessons),
+      csvCell(`${learner.progressPercent}%`),
+      csvCell(learner.passedAssessmentCount),
+      csvCell(learner.completionOutcome),
+      csvCell(learner.certificateNumber || 'N/A'),
+      csvCell(new Date(learner.lastActivityAt).toLocaleString('vi-VN')),
     ]);
 
     const csvContent = '﻿' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -188,6 +197,35 @@ export default function InstructorCourseLearnersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <div className="mb-5 grid gap-3 rounded-xl border border-border/60 bg-white/40 p-3 md:grid-cols-[minmax(0,1fr)_180px_180px_auto] md:items-end">
+            <div className="space-y-1.5">
+              <label htmlFor="learner-search" className="text-xs font-bold text-muted-foreground">Tìm theo tên, email hoặc user ID</label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input id="learner-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ví dụ: vana@example.com" className="h-10 rounded-lg pl-9" />
+              </div>
+            </div>
+            <label className="space-y-1.5 text-xs font-bold text-muted-foreground">
+              Trạng thái
+              <select aria-label="Lọc trạng thái học viên" value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-medium text-foreground">
+                <option value="all">Tất cả</option>
+                <option value="in-progress">Đang học</option>
+                <option value="stalled">Bị ngắt quãng</option>
+                <option value="assessment-needed">Thiếu assessment</option>
+                <option value="completed">Hoàn thành</option>
+                <option value="revoked">Đã thu hồi</option>
+              </select>
+            </label>
+            <label className="space-y-1.5 text-xs font-bold text-muted-foreground">
+              Attention
+              <select aria-label="Lọc attention học viên" value={attention} onChange={(event) => setAttention(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-medium text-foreground">
+                <option value="all">Tất cả</option>
+                <option value="stalled">Bị ngắt quãng</option>
+                <option value="assessment-needed">Thiếu assessment</option>
+              </select>
+            </label>
+            {(search || status !== 'all' || attention !== 'all') && <Button type="button" variant="ghost" className="h-10 rounded-lg" onClick={() => { setSearch(''); setStatus('all'); setAttention('all'); }}>Xóa lọc</Button>}
+          </div>
           {loading ? (
             <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
               <Loader2 className="mb-3 size-8 animate-spin text-primary" />

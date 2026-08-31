@@ -1,5 +1,36 @@
 # NexEdu Product Acceptance, Discovery & Evidence-Gated Roadmap
 
+**Trạng thái:** `CANONICAL STRATEGIC MASTER PLAN`
+**Ngày xác nhận authority:** 2026-08-30
+**Authority:** tài liệu này là source of truth cấp dự án cho product thesis, feature evaluation, strategic roadmap và quyết định mở/đóng phase.
+**Document level:** project-level plan; không phải Phase 7 hoặc bất kỳ phase/sub-phase nào.
+**Implementation authority:** không tự động. Implementation chỉ bắt đầu từ phase/sub-phase plan đã được review/approve và phải trace về strategic direction trong tài liệu này.
+
+## 0. Planning authority và mô hình phase
+
+Đây là plan chính để phát triển NexEdu cho tới khi có một strategic master plan mới được quyết định rõ là supersede tài liệu này. Không có phase plan, task plan, evidence log hoặc roadmap lịch sử nào mới hơn và có authority cao hơn tài liệu này.
+
+```text
+Project strategic master — docs/discovery/00-strategic-master-plan.md
+  └─ Phase 7 master — docs/phases/phase-07/PLAN.md
+       └─ Phase 7.1 — Role-complete Pilot LMS
+```
+
+| Cấp | Source of truth | Trách nhiệm |
+|---|---|---|
+| Project | [`00-strategic-master-plan.md`](./00-strategic-master-plan.md) | Product thesis, evaluation framework, portfolio decisions, strategic roadmap và phase governance |
+| Phase 7 | [`../phases/phase-07/PLAN.md`](../phases/phase-07/PLAN.md) | Boundary, thứ tự và lifecycle của Phase 7 |
+| Phase 7.1 | [`../phases/phase-07/phase-01/PLAN.md`](../phases/phase-07/phase-01/PLAN.md) | Scope, architecture direction, implementation order, acceptance và exit gate của Role-complete Pilot LMS |
+
+Quy tắc authority:
+
+1. Mọi phase/sub-phase/feature mới phải trace được về problem, outcome, evidence gate hoặc directional decision trong strategic master này.
+2. Phase plan được chi tiết hóa implementation trong boundary chiến lược, nhưng không được tự thay strategic thesis hoặc mở roadmap cạnh tranh.
+3. Phase 7.1 là sub-phase duy nhất hiện có plan canonical trong Phase 7.
+4. Các hướng roadmap khác trong tài liệu này chỉ là directional candidates; chưa có sub-phase number, directory hoặc implementation authority cho tới khi được audit riêng.
+5. Các tài liệu `docs/phases/phase-01/` đến `docs/phases/phase-06/` và roadmap cũ tiếp tục là historical record nguyên trạng.
+6. Artifact trong `tasks/` chỉ được làm evidence/checklist/pointer, không phải planning authority.
+
 ## 1. Product Acceptance baseline
 
 ### Product thesis và phạm vi role
@@ -216,7 +247,7 @@ Guardrails:
 - Refund/support incident rate.
 - AI factual/safety errors.
 
-### Phase 0 — Product Truth & Acceptance Recovery
+### Entry baseline — Product Truth & Acceptance Recovery
 
 **Problem:** Core journey đang broken.
 
@@ -240,7 +271,15 @@ Guardrails:
 - Dashboard/API/certificate thống nhất.
 - Không cần developer sửa dữ liệu để hoàn thành workflow.
 
-### Phase 1 — Role-complete Pilot LMS
+### Phase 7 — Evidence-gated Product Evolution
+
+**Phase master:** [`../phases/phase-07/PLAN.md`](../phases/phase-07/PLAN.md).
+
+Phase 7 đưa Core LMS tới một sản phẩm học công nghệ hiện đại, nhất quán và có evidence thực tế. Phase này tổ chức theo sub-phase được phân tích just-in-time; hiện chỉ Phase 7.1 có plan canonical và việc hoàn tất 7.1 không tự động mở phần tiếp theo.
+
+#### Phase 7.1 — Role-complete Pilot LMS
+
+**Plan canonical:** [`../phases/phase-07/phase-01/PLAN.md`](../phases/phase-07/phase-01/PLAN.md).
 
 **Problem:** Các workflow tồn tại nhưng chưa đủ browser/UX/operational evidence.
 
@@ -260,7 +299,9 @@ Guardrails:
 - Instructor/Admin workflow không cần API hoặc DB.
 - Baseline activation, first-practice, completion, retention và support metrics được ghi nhận.
 
-### Phase 2 — High-value Learning Foundation
+### Directional candidate — High-value Learning Foundation
+
+Hướng này được giữ trong master để bảo toàn strategic roadmap, nhưng chưa được gán sub-phase number, chưa có plan riêng và chưa có implementation authority.
 
 Chỉ chứa feature hiện đã vượt implementation gate.
 
@@ -281,18 +322,18 @@ Chỉ chứa feature hiện đã vượt implementation gate.
 
 - Ba goal journeys hoạt động nhưng không yêu cầu adaptive AI.
 - Mọi path có skill, prerequisite, outcome và evidence mapping.
-- Time-to-first-practice cải thiện ít nhất 15% so với Phase 1 baseline.
+- Time-to-first-practice cải thiện ít nhất 15% so với baseline Role-complete Pilot LMS.
 - Spaced-review cohort cải thiện delayed recall so với control.
 - Practical-task rubric đạt mức agreement được định nghĩa trước giữa reviewers.
 - Không tăng support incidents quá 5%.
 
-### Phase 3 — Conditional Career Expansion
+### Directional candidate — Conditional Career Expansion
 
-Phase này chưa phải unconditional implementation commitment.
+Hướng này chưa phải unconditional implementation commitment, chưa được gán sub-phase number và không được mở trước một planning audit riêng.
 
 **Entry gate:**
 
-- Interview/career là một trong hai goal có demand cao nhất trong Phase 2.
+- Interview/career là một trong hai goal có demand cao nhất trong learning-foundation evidence trước đó.
 - Ít nhất 20% activated learners chọn goal này hoặc user research E3 chứng minh pain mạnh.
 - Đủ content, skill taxonomy và practical rubric cho một target role.
 
@@ -337,7 +378,7 @@ Một experiment chỉ được promote khi:
 - Guardrails không suy giảm.
 - Có owner cho maintenance/content quality.
 
-Nếu không vượt gate, experiment bị dừng hoặc giữ trong research backlog; không tự động chuyển thành Phase tiếp theo.
+Nếu không vượt gate, experiment bị dừng hoặc giữ trong research backlog; không tự động chuyển thành sub-phase tiếp theo.
 
 ### Planned domain/interface direction
 
@@ -366,7 +407,7 @@ Không thay đổi API/schema trong lượt này. Khi capability được promot
 - **Runtime handoff (2026-08-29):** local Kafka chạy KRaft single-node (`apache/kafka-native:4.3.1`), không có ZooKeeper và không có Kafka UI trong default runtime. Production dùng `apache/kafka:4.3.1` với cùng topology KRaft; replication factor/min ISR của development là `1`.
 - **Gateway/acceptance:** Kong vẫn là gateway bắt buộc cho local smoke và browser acceptance; không chuyển verification sang direct-service để né Kong. Default Compose chỉ khởi động Kafka và Kong.
 - **Execution discipline:** mọi phase tuân Global Working Rule trong `AGENTS.md` và `CLAUDE.md`: làm tuần tự, narrow test trước broad verification, cleanup process/container ngay khi xong, và kiểm soát RAM/CPU để tránh OOM.
-- **Phase 2 handoff:** Phase 2 vẫn đang thực thi dở với các exit-gate metrics hiện tại; runtime migration này không thay đổi phase status, product evidence hoặc gate.
+- **Historical execution handoff:** ghi nhận Phase 2 của roadmap trước đây vẫn đang thực thi dở với các exit-gate metrics tại thời điểm chụp; dòng này được giữ làm provenance và không tạo một sub-phase Phase 7 mới.
 - Chọn **Education-first weighting**.
 - Chỉ có Student, Instructor và Admin.
 - Vietnam-first, technology sources có thể global.
@@ -374,4 +415,4 @@ Không thay đổi API/schema trong lượt này. Khi capability được promot
 - Không dùng trend hoặc differentiation để bù cho Education Value thấp.
 - Feature chưa đạt evidence gate nằm trong Experimental/Research backlog, dù có Value Score cao.
 - Current remote databases không được coi là disposable.
-- Lượt này không implement code, không sửa file, không tạo service/database/infrastructure/dependency.
+- Tài liệu này không cho phép implementation code, schema, migration, package, service/database/infrastructure/dependency; thay đổi hiện tại chỉ tổ chức planning authority.

@@ -69,6 +69,8 @@ If validation cannot be run, explain why and provide manual steps.
 
 This is the default operating rule for every task and phase:
 
+- Load and follow `.claude/skills/resource-constrained-execution/SKILL.md` before any domain workflow.
+
 - Work sequentially, one focused task/process at a time.
 - Start only the service, container, test runner, or tool required by the current step.
 - Run the narrowest relevant test first, then broaden verification after it passes.
@@ -140,6 +142,8 @@ interface ApiResponse<T> {
 
 Skills live in `.claude/skills/`. Claude Code discovers them automatically.
 
+For **every task**, load `resource-constrained-execution` first and keep it active alongside any domain skill. It controls process count, command scope, resource usage, artifact location, cleanup, and approval boundaries.
+
 ### Slash Commands (quick access)
 
 | Command | What it does |
@@ -155,6 +159,7 @@ These activate **without explicit invocation** when the task matches:
 
 | Context / Trigger | Skill |
 |---|---|
+| Every task, before any other skill | `resource-constrained-execution` |
 | Frontend or Next.js work | `frontend-ui-engineering` |
 | Backend NestJS service work | `incremental-implementation` |
 | Prisma or database work | `incremental-implementation` |
@@ -176,12 +181,13 @@ These activate **without explicit invocation** when the task matches:
 
 Apply in this order:
 
-1. **`spec-driven-development`** — clarify requirements (if spec unclear)
-2. **`planning-and-task-breakdown`** — break into verifiable slices → save to `tasks/`
-3. **Domain skill** — most specific skill from the table above
-4. **`incremental-implementation`** — build thin slices, test each
-5. **`test-driven-development`** — failing test first, then implementation
-6. **`code-review-and-quality`** — review before considering done
+1. **`resource-constrained-execution`** — bound processes, resource use, artifact location, and cleanup for the entire task
+2. **`spec-driven-development`** — clarify requirements (if spec unclear)
+3. **`planning-and-task-breakdown`** — break into verifiable slices; persist under `tasks/` only when a durable handoff is needed
+4. **Domain skill** — most specific skill from the table above
+5. **`incremental-implementation`** — build thin slices, test each
+6. **`test-driven-development`** — failing test first, then implementation
+7. **`code-review-and-quality`** — review before considering done
 
 ### All Available Skills
 
@@ -195,6 +201,7 @@ frontend-ui-engineering       git-workflow-and-versioning
 idea-refine                   incremental-implementation
 interview-me                  observability-and-instrumentation
 performance-optimization      planning-and-task-breakdown
+resource-constrained-execution
 security-and-hardening        shipping-and-launch
 source-driven-development     spec-driven-development
 test-driven-development       using-agent-skills

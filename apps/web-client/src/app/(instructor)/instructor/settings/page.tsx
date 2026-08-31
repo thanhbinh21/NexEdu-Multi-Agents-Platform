@@ -21,6 +21,7 @@ import {
   createInstructorPayoutAction,
   getInstructorEarningsAction,
   getInstructorEarningsSummaryAction,
+  getInstructorPayoutCapabilityAction,
   getInstructorPayoutProfileAction,
   getMyInstructorPayoutsAction,
   saveInstructorPayoutProfileAction,
@@ -69,6 +70,7 @@ export default function InstructorChannelSettingsPage() {
   const [summary, setSummary] = useState<InstructorEarningsSummary | null>(null);
   const [earnings, setEarnings] = useState<InstructorEarningDto[]>([]);
   const [payouts, setPayouts] = useState<InstructorPayoutDto[]>([]);
+  const [payoutCapability, setPayoutCapability] = useState<{ enabled: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -85,11 +87,12 @@ export default function InstructorChannelSettingsPage() {
   async function loadData() {
     setLoading(true);
     setLoadError('');
-    const [summaryRes, earningsRes, profileRes, payoutsRes] = await Promise.all([
+    const [summaryRes, earningsRes, profileRes, payoutsRes, capabilityRes] = await Promise.all([
       getInstructorEarningsSummaryAction(),
       getInstructorEarningsAction(),
       getInstructorPayoutProfileAction(),
       getMyInstructorPayoutsAction(),
+      getInstructorPayoutCapabilityAction(),
     ]);
 
     if (!summaryRes.success) {
@@ -101,6 +104,7 @@ export default function InstructorChannelSettingsPage() {
     }
     if (earningsRes.success && earningsRes.data) setEarnings(earningsRes.data);
     if (payoutsRes.success && payoutsRes.data) setPayouts(payoutsRes.data);
+    if (capabilityRes.success && capabilityRes.data) setPayoutCapability(capabilityRes.data);
     if (profileRes.success && profileRes.data) {
       setBankName(profileRes.data.bankName);
       setAccountHolder(profileRes.data.accountHolder);
@@ -120,14 +124,15 @@ export default function InstructorChannelSettingsPage() {
   const platformSharePct = latestShare?.platformFeePct ? Math.round(latestShare.platformFeePct * 100) : 100 - instructorSharePct;
   const recentEarnings = earnings.slice(0, 5);
   const payoutBlockReason = useMemo(() => {
+    if (payoutCapability && !payoutCapability.enabled) return 'Tính năng tạo payout hiện chưa được bật trong pilot settlement.';
     if (!summary || summary.availableBalance <= 0) return 'Chưa có số dư khả dụng để rút.';
     if (!bankAccountMasked) return 'Vui lòng lưu thông tin ngân hàng trước khi rút tiền.';
     if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
     if (!Number.isFinite(parsedPayoutAmount) || parsedPayoutAmount <= 0) return 'Nhập số tiền muốn rút lớn hơn 0.';
     if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
-  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, summary]);
-  const canRequestPayout = !payoutBlockReason && !requestingPayout;
+  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, summary]);
+  const canRequestPayout = payoutCapability?.enabled === true && !payoutBlockReason && !requestingPayout;
 
   async function savePayoutProfile() {
     setStatusMessage(null);
@@ -322,13 +327,20 @@ export default function InstructorChannelSettingsPage() {
             <CardHeader>
               <div className="flex items-center gap-2">
                 <ArrowDownToLine className="size-4 text-primary" />
-                <CardTitle className="text-base">Gửi yêu cầu rút tiền</CardTitle>
+                <CardTitle className="text-base">Payout capability</CardTitle>
               </div>
               <CardDescription className="text-xs">
-                Chính sách hiện tại chỉ cho phép một yêu cầu chờ xử lý tại một thời điểm.
+                Earnings trong pilot là read-only; payout chỉ khả dụng khi capability được bật.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {payoutCapability && !payoutCapability.enabled ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <p className="font-bold">Payout chưa khả dụng trong pilot</p>
+                  <p className="mt-1 text-xs">Earnings vẫn ở chế độ read-only. Tính năng tạo payout sẽ chỉ hiển thị khi capability được bật.</p>
+                </div>
+              ) : (
+                <>
               <div className="rounded-xl border border-slate-200/70 bg-white/60 p-3">
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Tối đa có thể rút</p>
                 <p className="text-2xl font-bold text-emerald-600">{summary ? formatVND(summary.availableBalance) : '...'}</p>
@@ -355,6 +367,8 @@ export default function InstructorChannelSettingsPage() {
                 {requestingPayout ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ArrowDownToLine className="mr-2 size-4" />}
                 Gửi yêu cầu rút tiền
               </Button>
+                </>
+              )}
             </CardContent>
           </Card>
         </div>

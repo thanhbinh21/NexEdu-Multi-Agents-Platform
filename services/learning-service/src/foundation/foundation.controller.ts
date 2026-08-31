@@ -130,7 +130,7 @@ export class FoundationController {
       const plan = await this.prisma.$transaction(async (tx) => {
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
         const next = await tx.goalPlan.create({ data: { userId: id, ...parsed.data } });
-        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', metadata: parsed.data } });
+        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: `${next.id}:GOAL_SELECTED`, metadata: parsed.data } });
         return next;
       });
       return created(res, trace, plan, 'Goal plan đã được lưu');
@@ -270,7 +270,7 @@ export class FoundationController {
           select: { id: true },
         });
         if (!previousPractice) {
-          await tx.learningJourneyEvent.create({ data: { userId: userId(req), goalPlanId: plan?.id, eventType: 'FIRST_PRACTICE_SUBMITTED', entityType: 'PRACTICAL_TASK', entityId: task.id, metadata: { submissionId: item.id } } });
+          await tx.learningJourneyEvent.create({ data: { userId: userId(req), goalPlanId: plan?.id ?? null, eventType: 'FIRST_PRACTICE_SUBMITTED', entityType: 'PRACTICAL_TASK', entityId: task.id, dedupeKey: `${item.id}:FIRST_PRACTICE_SUBMITTED`, metadata: { submissionId: item.id } } });
         }
         return item;
       });

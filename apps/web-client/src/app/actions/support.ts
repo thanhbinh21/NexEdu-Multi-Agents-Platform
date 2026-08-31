@@ -23,6 +23,10 @@ export interface SupportTicketDto {
   userId: string;
   userName?: string | null;
   userEmail?: string | null;
+  courseId?: string | null;
+  orderId?: string | null;
+  sourceRoute?: string | null;
+  traceId?: string | null;
   subject: string;
   description: string;
   category: SupportTicketCategory;
@@ -39,6 +43,10 @@ export async function createSupportTicketAction(payload: {
   description: string;
   category: SupportTicketCategory;
   priority?: SupportTicketPriority;
+  courseId?: string;
+  orderId?: string;
+  sourceRoute?: string;
+  traceId?: string;
 }): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets`,

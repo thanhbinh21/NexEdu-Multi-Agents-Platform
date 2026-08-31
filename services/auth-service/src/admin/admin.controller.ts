@@ -58,6 +58,11 @@ export class AdminController {
     return this.adminService.listSupportTickets(query, traceId);
   }
 
+  @Get('support/metrics')
+  async getSupportMetrics(@Query() query: any, @TraceId() traceId: string) {
+    return this.adminService.getSupportMetrics(query, traceId);
+  }
+
   @Patch('support/tickets/:id')
   async updateSupportTicket(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
     return this.adminService.updateSupportTicket(id, body, adminId, traceId);

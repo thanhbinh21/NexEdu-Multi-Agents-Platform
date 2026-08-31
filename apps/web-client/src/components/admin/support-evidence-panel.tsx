@@ -27,10 +27,14 @@ interface PendingCommand {
   reason: string;
 }
 
-export function SupportEvidencePanel({ selectedUserId }: { selectedUserId?: string }) {
+export function SupportEvidencePanel({
+  selectedUserId,
+  selectedCourseId,
+  selectedOrderId,
+}: { selectedUserId?: string; selectedCourseId?: string | null; selectedOrderId?: string | null }) {
   const [userId, setUserId] = useState(selectedUserId || '');
-  const [courseId, setCourseId] = useState('');
-  const [orderId, setOrderId] = useState('');
+  const [courseId, setCourseId] = useState(selectedCourseId || '');
+  const [orderId, setOrderId] = useState(selectedOrderId || '');
   const [courseVersionId, setCourseVersionId] = useState('');
   const [attemptId, setAttemptId] = useState('');
   const [reason, setReason] = useState('');

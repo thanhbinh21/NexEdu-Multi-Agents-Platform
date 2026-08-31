@@ -76,6 +76,7 @@ model Course {
   status          CourseStatus @default(DRAFT)
   categoryId      String?      @map("category_id")
   instructorId    String       @map("instructor_id")
+  moderationActions CourseModerationAction[]
   totalLessons    Int          @default(0) @map("total_lessons")
   totalDuration   Int          @default(0) @map("total_duration")
   averageRating   Float        @default(0) @map("average_rating")
@@ -107,6 +108,23 @@ model Course {
   @@index([status, level])
   @@index([status, createdAt(sort: Desc)])
   @@map("courses")
+}
+
+model CourseModerationAction {
+  id         String       @id @default(uuid())
+  courseId   String       @map("course_id")
+  actorId    String       @map("actor_id")
+  actorRole  String       @map("actor_role")
+  fromStatus CourseStatus  @map("from_status")
+  toStatus   CourseStatus  @map("to_status")
+  reason     String
+  traceId    String?      @map("trace_id")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  course     Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt(sort: Desc)])
+  @@index([actorId])
+  @@map("course_moderation_actions")
 }
 
 model Chapter {

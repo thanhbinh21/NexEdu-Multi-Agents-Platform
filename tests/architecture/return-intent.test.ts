@@ -17,6 +17,7 @@ describe('safe authentication return intent', () => {
 
   it('does not send an administrator to a learner return path', () => {
     expect(loginDestination('ADMIN', '/learn/12345678-1234-1234-1234-123456789012')).toBe('/admin');
+    expect(loginDestination('INSTRUCTOR', '/learn/12345678-1234-1234-1234-123456789012')).toBe('/instructor');
     expect(loginDestination('STUDENT', '/profile')).toBe('/dashboard');
     expect(withReturnIntent('/login', '/learn/12345678-1234-1234-1234-123456789012')).toContain('returnTo=');
   });

@@ -15,6 +15,10 @@ export type QaQuestion = {
   id: string;
   courseId: string;
   lessonId: string | null;
+  courseVersionId?: string | null;
+  courseTitle?: string | null;
+  courseSlug?: string | null;
+  lessonTitle?: string | null;
   title: string;
   content: string;
   isAnswered: boolean;
@@ -22,6 +26,12 @@ export type QaQuestion = {
   userRole?: string;
   createdAt: string;
   answers: QaAnswer[];
+};
+
+export type QaQuestionList = {
+  items: QaQuestion[];
+  status: 'all' | 'open' | 'answered';
+  pagination: { page: number; limit: number; total: number; totalPages: number };
 };
 
 export async function listQuestionsAction(
@@ -34,6 +44,19 @@ export async function listQuestionsAction(
   if (unanswered) params.set('unanswered', 'true');
   const query = params.toString() ? `?${params.toString()}` : '';
   return callApi(`/learning/api/courses/${courseId}/qa${query}`, { method: 'GET' }, true);
+}
+
+export async function listMyQuestionsAction(
+  status: 'all' | 'open' | 'answered' = 'all',
+  page = 1,
+  limit = 10,
+): Promise<ApiResponse<QaQuestionList>> {
+  const params = new URLSearchParams({ status, page: String(page), limit: String(limit) });
+  return callApi(`/learning/api/qa/my?${params.toString()}`, { method: 'GET' }, true);
+}
+
+export async function getQuestionAction(questionId: string): Promise<ApiResponse<QaQuestion>> {
+  return callApi(`/learning/api/qa/${encodeURIComponent(questionId)}`, { method: 'GET' }, true);
 }
 
 export async function createQuestionAction(courseId: string, input: { title: string; content: string; lessonId?: string }): Promise<ApiResponse<QaQuestion>> {

@@ -141,6 +141,10 @@ model SystemConfig {
 model SupportTicket {
   id          String                @id @default(uuid())
   userId      String                @map("user_id")
+  courseId    String?               @map("course_id")
+  orderId     String?               @map("order_id")
+  sourceRoute String?               @map("source_route")
+  traceId     String?               @map("trace_id")
   subject     String
   description String
   category    SupportTicketCategory @default(OTHER)
@@ -152,6 +156,8 @@ model SupportTicket {
   replies     SupportTicketReply[]
 
   @@index([userId])
+  @@index([courseId])
+  @@index([orderId])
   @@index([status])
   @@index([category])
   @@index([createdAt(sort: Desc)])
