@@ -46,6 +46,14 @@ Before any potentially destructive database or filesystem operation, resolve and
 - Keep standard technical terms in English when translating would reduce precision or make code/searching harder.
 - Never translate code identifiers, API routes, CLI commands, configuration keys, schema/model names, or established protocol names solely for style.
 
+## Phase Boundaries
+
+- Treat `PLANNING/RESEARCH` and `IMPLEMENTATION/VERIFICATION` as separate phases. A request to plan, research, assess options, or write a roadmap does not authorize code changes or implementation.
+- In planning, inspect source code and repository configuration first, identify the real problem and constraints, research current techniques or official documentation when freshness matters, compare viable options and trade-offs, then recommend one direction with assumptions, acceptance criteria, dependencies, risks, and a verification strategy for the later implementation phase.
+- Planning may use lightweight read-only checks only when needed to validate a decision-critical assumption. Do not run tests, builds, lint, smoke, E2E, browser automation, servers, Docker, Kafka, databases, migrations, seeds, or other runtime evidence by default during planning.
+- In a plan, describe the checks that implementation/verification should run; do not execute them merely because they appear in acceptance criteria or checkpoints.
+- Enter implementation or deep verification only when the user explicitly requests a change, fix, build, execution, or verification, or clearly approves proceeding from the plan.
+
 ## Skill Selection Policy
 
 Before starting a task, check whether a matching skill exists under `.agents/skills`.
@@ -87,9 +95,9 @@ These skills activate **without explicit invocation** when the task matches:
 | Express/Fastify to NestJS migration | `express-to-nestjs-migration` |
 | Mixed or unclear task | `general-task-workflow` |
 
-### Default Skill Stack for Any Non-Trivial Task
+### Default Skill Stack for Any Non-Trivial Implementation Task
 
-For any task touching more than 1-2 files, **always apply in this order**:
+For an authorized implementation expected to touch more than 1-2 files, apply in this order. For a planning-only request, stop after the planning/domain research skills and do not load implementation, TDD, or code-review workflows as an excuse to change or execute code.
 
 1. **`resource-constrained-execution`** — Bound processes, resource use, artifact location, and cleanup for the entire task
 2. **`using-agent-skills`** — Select the smallest applicable repository-local skill stack
@@ -121,7 +129,7 @@ If multiple skills match, prefer the most specific skill and state which skill i
 
 ## Validation
 
-When code is changed, run relevant validation if available:
+During implementation/verification, when code is changed, run relevant validation if available:
 
 - `pnpm build`
 - `pnpm lint`

@@ -20,6 +20,16 @@ Apply this skill before every other repository skill and keep it active for the 
 7. Stop every process started for the task and remove disposable task artifacts as soon as they are no longer needed. Do not leave background or watch processes running at handoff.
 8. A process starting successfully is not verification. Require the narrowest relevant passing check or runtime observation.
 
+## Planning/Research Mode
+
+When the user asks for a plan, research, options, an estimate, or an architecture proposal:
+
+- Prefer source inspection, static search, config/schema reading, and targeted documentation research.
+- Do not start servers, containers, browsers, Kafka, databases, test runners, watchers, or other runtime processes by default.
+- Do not run build, test, lint, smoke, E2E, migrations, seeds, or load checks merely to make the plan look verified.
+- Run at most a lightweight, read-only check when it is necessary to resolve a decision-critical assumption; state why it is needed.
+- Put deep validation commands in the plan for the later implementation/verification phase instead of executing them now.
+
 ## Stop and Ask First
 
 Pause and request user approval before an action that may:

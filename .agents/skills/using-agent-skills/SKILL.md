@@ -12,7 +12,14 @@ description: Use at the start of every Codex repository task to load the mandato
 3. Choose the smallest skill stack that fully covers the task. An explicitly requested skill takes precedence when it exists.
 4. Announce the selected skills and why they apply before taking task actions.
 5. Inspect source-of-truth files, make a short plan when changes are needed, then execute sequentially.
-6. Before completion, apply `code-review-and-quality` to changes and use fresh, proportionate verification evidence.
+6. Classify the request as `PLANNING/RESEARCH` or `IMPLEMENTATION/VERIFICATION` before choosing execution-oriented skills.
+7. Before completing an implementation, apply `code-review-and-quality` to changes and use fresh, proportionate verification evidence. For planning-only work, review the plan's evidence and internal consistency without running its future verification steps.
+
+## Phase Routing
+
+- `PLANNING/RESEARCH`: read source, clarify the problem, research current authoritative approaches when relevant, compare trade-offs, select a direction, and define acceptance criteria, risks, dependencies, and later verification. Do not modify application code or automatically continue into implementation.
+- `IMPLEMENTATION/VERIFICATION`: modify or execute only when the user asked for it or approved proceeding. Use implementation, testing, runtime, browser, and review skills in proportion to the change.
+- Domain skills may support planning in read-only mode. Their implementation or validation sections do not override the planning boundary.
 
 ## Routing
 
@@ -34,7 +41,7 @@ description: Use at the start of every Codex repository task to load the mandato
 
 ## Multi-File Changes
 
-For work touching more than one or two files, add only the lifecycle skills that are genuinely needed:
+For authorized implementation work touching more than one or two files, add only the lifecycle skills that are genuinely needed:
 
 1. `spec-driven-development` when requirements are unclear.
 2. `planning-and-task-breakdown` for a verifiable in-session plan; persist task files only for a requested or genuinely cross-session handoff.
