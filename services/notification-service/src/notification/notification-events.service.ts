@@ -308,16 +308,14 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
             channel: 'IN_APP',
             status: 'SENT',
             title: 'Câu hỏi của bạn đã có trả lời',
-            body: 'Mở bài học để xem câu trả lời mới từ giảng viên.',
+            body: 'Mở thread Q&A để xem câu trả lời mới từ giảng viên.',
             metadata: {
               answerId: event.data.answer_id,
               questionId: event.data.question_id,
               courseId: event.data.course_id,
               courseVersionId: event.data.course_version_id ?? null,
               lessonId: event.data.lesson_id ?? null,
-              route: event.data.lesson_id
-                ? `/learn/${encodeURIComponent(event.data.course_id)}/lesson/${encodeURIComponent(event.data.lesson_id)}?questionId=${encodeURIComponent(event.data.question_id)}`
-                : `/learn/${encodeURIComponent(event.data.course_id)}?questionId=${encodeURIComponent(event.data.question_id)}`,
+              route: `/qa/${encodeURIComponent(event.data.question_id)}`,
             },
             eventId: event.event_id,
             traceId: event.trace_id,

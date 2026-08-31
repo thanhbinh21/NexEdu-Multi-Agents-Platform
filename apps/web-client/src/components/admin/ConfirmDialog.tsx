@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -14,6 +15,11 @@ interface ConfirmDialogProps {
   loadingLabel?: string;
   loading?: boolean;
   variant?: 'danger' | 'default';
+  confirmationReason?: {
+    value: string;
+    onChange: (value: string) => void;
+    label?: string;
+  };
 }
 
 export function ConfirmDialog({
@@ -26,6 +32,7 @@ export function ConfirmDialog({
   loadingLabel = 'Đang xử lý...',
   loading = false,
   variant = 'default',
+  confirmationReason,
 }: ConfirmDialogProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
@@ -71,13 +78,19 @@ export function ConfirmDialog({
           </button>
         </div>
         <p className="mb-6 text-sm leading-relaxed text-muted-foreground">{message}</p>
+        {confirmationReason && (
+          <div className="mb-6 space-y-2">
+            <label htmlFor="confirmation-reason" className="text-sm font-semibold">{confirmationReason.label || 'Lý do'}</label>
+            <Input id="confirmation-reason" value={confirmationReason.value} onChange={(event) => confirmationReason.onChange(event.target.value)} placeholder="Nhập lý do để lưu lịch sử kiểm duyệt" maxLength={1000} />
+          </div>
+        )}
         <div className="flex justify-end gap-3">
           <Button variant="outline" onClick={onClose} disabled={busy}>
             Hủy
           </Button>
           <Button
             variant={variant === 'danger' ? 'destructive' : 'default'}
-            disabled={busy}
+            disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < 5)}
             onClick={async () => {
               setPending(true);
               try {

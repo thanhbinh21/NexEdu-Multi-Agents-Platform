@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowDownToLine,
   ArrowRight,
   BookOpen,
   CheckCircle2,
@@ -15,7 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';
-import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
+import { getCoursePublishGuardAction, getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
 
 const STATUS_LABEL: Record<NonNullable<CourseDto['status']>, string> = {
   DRAFT: 'Bản nháp',
@@ -32,6 +31,7 @@ export default function InstructorStudioHomePage() {
   const [courses, setCourses] = useState<CourseDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  const [publishGuardStats, setPublishGuardStats] = useState({ ready: 0, incomplete: 0, unknown: 0 });
 
   useEffect(() => {
     const fetchCourses = async () => {
@@ -45,6 +45,20 @@ export default function InstructorStudioHomePage() {
       }
 
       setCourses(result.data);
+      let ready = 0;
+      let incomplete = 0;
+      let unknown = 0;
+      for (const course of result.data) {
+        const guardResult = await getCoursePublishGuardAction(course.id);
+        if (!guardResult.success || !guardResult.data) {
+          unknown += 1;
+          continue;
+        }
+        const guard = guardResult.data;
+        if (guard.hasAtLeastOneLesson && guard.hasThumbnail && guard.priceValidForPaidCourse) ready += 1;
+        else incomplete += 1;
+      }
+      setPublishGuardStats({ ready, incomplete, unknown });
       setErrorMessage('');
       setLoading(false);
     };
@@ -57,9 +71,7 @@ export default function InstructorStudioHomePage() {
     const published = courses.filter((course) => course.status === 'PUBLISHED').length;
     const draft = courses.filter((course) => (course.status || 'DRAFT') === 'DRAFT').length;
     const totalEnrollments = courses.reduce((acc, course) => acc + (course._count?.enrollments || 0), 0);
-    const readyToPublish = courses.filter((course) => Boolean(course.thumbnail) && Number(course.totalLessons || 0) > 0).length;
-
-    return { total, published, draft, totalEnrollments, readyToPublish };
+    return { total, published, draft, totalEnrollments };
   }, [courses]);
 
   const recentCourses = useMemo(
@@ -101,8 +113,8 @@ export default function InstructorStudioHomePage() {
         {[
           { label: 'Tổng khóa học', value: overviewStats.total, hint: `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`, icon: BookOpen },
           { label: 'Học viên', value: overviewStats.totalEnrollments, hint: 'Tổng lượt ghi danh', icon: Users },
-          { label: 'Sẵn sàng xuất bản', value: overviewStats.readyToPublish, hint: 'Có thumbnail và ít nhất 1 bài học', icon: CheckCircle2 },
-          { label: 'Cần hoàn thiện', value: Math.max(overviewStats.total - overviewStats.readyToPublish, 0), hint: 'Thiếu nội dung hoặc ảnh đại diện', icon: CircleAlert },
+          { label: 'Sẵn sàng xuất bản', value: publishGuardStats.ready, hint: loading ? 'Đang kiểm tra canonical guard' : `${publishGuardStats.ready}/${overviewStats.total} course đã pass guard`, icon: CheckCircle2 },
+          { label: 'Cần hoàn thiện', value: publishGuardStats.incomplete + publishGuardStats.unknown, hint: publishGuardStats.unknown > 0 ? `${publishGuardStats.unknown} course chưa kiểm tra được` : 'Theo blocker từ Course Service', icon: CircleAlert },
         ].map((stat) => (
           <Card key={stat.label} className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -194,7 +206,7 @@ export default function InstructorStudioHomePage() {
       <div className="grid gap-4 md:grid-cols-3">
         {[
           { href: '/instructor/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và earning thực tế.', icon: TrendingUp },
-          { href: '/instructor/settings', title: 'Rút tiền', description: 'Cập nhật ngân hàng và gửi payout.', icon: ArrowDownToLine },
+          { href: '/instructor/qa', title: 'Triage Q&A', description: 'Xem câu hỏi chưa trả lời và mở đúng lesson context.', icon: CircleAlert },
         ].map((item) => (
           <Link key={item.href} href={item.href} className="block">
             <Card className="h-full rounded-2xl border-white/60 bg-white/50 backdrop-blur-md transition-colors hover:border-primary/30 hover:bg-white/80">

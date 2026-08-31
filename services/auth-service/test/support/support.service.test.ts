@@ -86,6 +86,46 @@ describe('support Nest services', () => {
     );
   });
 
+  it('stores bounded learning/order context for an auditable support handoff', async () => {
+    const created = ticket({ courseId: 'course-1', orderId: 'order-1', sourceRoute: '/learn/course-1', traceId: 'trace-context' });
+    prismaMock.supportTicket.create.mockResolvedValue(created);
+
+    await supportService.create(
+      {
+        subject: 'Chua vao duoc khoa hoc',
+        description: 'Toi da thanh toan nhung chua thay quyen truy cap khoa hoc.',
+        category: 'COURSE',
+        courseId: 'course-1',
+        orderId: 'order-1',
+        sourceRoute: '/learn/course-1',
+        traceId: 'trace-context',
+      },
+      'user-1',
+      'trace-request',
+    );
+
+    expect(prismaMock.supportTicket.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        courseId: 'course-1',
+        orderId: 'order-1',
+        sourceRoute: '/learn/course-1',
+        traceId: 'trace-context',
+      }),
+    }));
+  });
+
+  it('rejects external source routes instead of persisting arbitrary redirect context', async () => {
+    await expect(supportService.create({
+      subject: 'Can ho tro thanh toan',
+      description: 'Toi can kiem tra giao dich vua thanh toan',
+      category: 'PAYMENT',
+      sourceRoute: 'https://evil.example/redirect',
+    }, 'user-1', 'trace-unsafe')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 400,
+    );
+  });
+
   it('admin list, update va reply ticket', async () => {
     const existing = ticket();
     const updated = ticket({ status: 'IN_PROGRESS' });
@@ -117,5 +157,35 @@ describe('support Nest services', () => {
         data: expect.objectContaining({ actorId: 'admin-1', action: 'SUPPORT_TICKET_REPLIED' }),
       }),
     );
+  });
+
+  it('returns support incident counts and explicit rate unavailability without crossing into learning DB', async () => {
+    prismaMock.supportTicket.findMany.mockResolvedValue([
+      {
+        category: 'PAYMENT',
+        createdAt: new Date('2026-08-20T10:00:00Z'),
+        closedAt: new Date('2026-08-20T12:00:00Z'),
+        replies: [{ authorRole: 'ADMIN', createdAt: new Date('2026-08-20T10:30:00Z') }],
+      },
+    ]);
+
+    const response = await adminService.getSupportMetrics({}, 'trace-support-metrics');
+
+    expect(response.code).toBe(200);
+    expect(response.data.incidentsByCategory.PAYMENT).toBe(1);
+    expect(response.data.ratePer100Enrollments).toMatchObject({ status: 'NOT_AVAILABLE', value: null });
+    expect(response.data.responseTimeMinutes).toBe(30);
+    expect(response.data.resolutionTimeMinutes).toBe(120);
+  });
+
+  it('computes support incident rate when the caller supplies the learning cohort denominator', async () => {
+    prismaMock.supportTicket.findMany.mockResolvedValue([
+      { category: 'PAYMENT', createdAt: new Date('2026-08-20T10:00:00Z'), closedAt: null, replies: [] },
+      { category: 'SYSTEM', createdAt: new Date('2026-08-20T11:00:00Z'), closedAt: null, replies: [] },
+    ]);
+
+    const response = await adminService.getSupportMetrics({ enrollmentDenominator: '4' }, 'trace-support-rate');
+
+    expect(response.data.ratePer100Enrollments).toMatchObject({ status: 'AVAILABLE', value: 50, numerator: 2, denominator: 4 });
   });
 });

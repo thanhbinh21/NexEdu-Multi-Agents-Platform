@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
 import type { CreateAssessmentDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
+import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Injectable()
 export class AssessmentAttemptService {
@@ -141,6 +142,17 @@ export class AssessmentAttemptService {
         expiresAt: version.timeLimitSec ? new Date(startedAt.getTime() + version.timeLimitSec * 1000) : null,
       },
     });
+    if ((this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'PRACTICE_STARTED',
+        entityType: 'ASSESSMENT_ATTEMPT',
+        entityId: attempt.id,
+        dedupeKey: `${attempt.id}:PRACTICE_STARTED`,
+        occurredAt: startedAt,
+        metadata: { enrollmentId: enrollment.id, courseId: enrollment.courseId, requiresAssessment: true },
+      });
+    }
     return {
       attempt,
       assessment: { id: version.id, title: version.title, description: version.description, feedbackPolicy: version.feedbackPolicy },
@@ -201,7 +213,28 @@ export class AssessmentAttemptService {
     });
     if (transition.count !== 1) throw new ConflictException('Attempt was submitted concurrently');
     await this.grader.gradeAttempt(attemptId, attempt.answers.map((answer) => ({ itemKey: answer.itemKey, selectedKey: answer.selectedKey })));
-    await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    if ((this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'PRACTICE_SUBMITTED',
+        entityType: 'ASSESSMENT_ATTEMPT',
+        entityId: attempt.id,
+        dedupeKey: `${attempt.id}:PRACTICE_SUBMITTED`,
+        occurredAt: attempt.submittedAt || new Date(),
+        metadata: { enrollmentId: attempt.enrollmentId, courseId: attempt.enrollment.courseId },
+      });
+    }
+    const completion = await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    if (completion?.decision?.outcome === 'COMPLETED' && (this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'COURSE_COMPLETED',
+        entityType: 'ENROLLMENT',
+        entityId: attempt.enrollmentId,
+        dedupeKey: `${attempt.enrollmentId}:COURSE_COMPLETED`,
+        metadata: { courseId: attempt.enrollment.courseId },
+      });
+    }
     return this.getAttempt(userId, attemptId);
   }
 

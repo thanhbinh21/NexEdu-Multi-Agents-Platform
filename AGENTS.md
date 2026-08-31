@@ -50,6 +50,8 @@ Before any potentially destructive database or filesystem operation, resolve and
 
 Before starting a task, check whether a matching skill exists under `.agents/skills`.
 
+For **every task**, load `resource-constrained-execution` first, then `using-agent-skills`. Keep the resource skill active alongside the selected domain workflow. The base skill controls process count, command scope, resource usage, artifact location, cleanup, and when user approval is required; the meta-skill selects the smallest applicable skill stack.
+
 Repository-local skills can be invoked explicitly with either:
 
 - `$skill-name`
@@ -64,6 +66,8 @@ These skills activate **without explicit invocation** when the task matches:
 
 | Context / Trigger | Skill to Auto-Apply |
 |---|---|
+| Every task, before any other skill | `resource-constrained-execution` |
+| Every task, after the resource guard | `using-agent-skills` |
 | Frontend or Next.js work | `frontend-ui-engineering` → `frontend-nextjs-workflow` |
 | Backend service work | `backend-service-workflow` |
 | Prisma or database work | `database-prisma-workflow` |
@@ -87,12 +91,14 @@ These skills activate **without explicit invocation** when the task matches:
 
 For any task touching more than 1-2 files, **always apply in this order**:
 
-1. **`spec-driven-development`** — Clarify requirements before coding (if spec unclear)
-2. **`planning-and-task-breakdown`** — Break into verifiable tasks (save to `tasks/`)
-3. **Domain skill** — Apply the most specific domain skill from the table above
-4. **`incremental-implementation`** — Build in thin slices, test each slice
-5. **`test-driven-development`** — Write failing tests first, then implement
-6. **`code-review-and-quality`** — Review before considering done
+1. **`resource-constrained-execution`** — Bound processes, resource use, artifact location, and cleanup for the entire task
+2. **`using-agent-skills`** — Select the smallest applicable repository-local skill stack
+3. **`spec-driven-development`** — Clarify requirements before coding (if spec unclear)
+4. **`planning-and-task-breakdown`** — Break into verifiable tasks; persist under `tasks/` only when a durable handoff is needed
+5. **Domain skill** — Apply the most specific domain skill from the table above
+6. **`incremental-implementation`** — Build in thin slices, test each slice
+7. **`test-driven-development`** — Write failing tests first, then implement
+8. **`code-review-and-quality`** — Review before considering done
 
 If multiple skills match, prefer the most specific skill and state which skill is being applied.
 
@@ -140,6 +146,9 @@ If validation cannot be run, explain why and provide manual validation steps.
 ## Global Working Rule: Resource-Constrained Execution
 
 This rule applies to every task and phase in this repository:
+
+- Load and follow `.agents/skills/resource-constrained-execution/SKILL.md` before any domain workflow.
+- Load `.agents/skills/using-agent-skills/SKILL.md` immediately afterward to select the domain workflow.
 
 - Work sequentially, one focused task/process at a time.
 - Start only the service, container, test runner, or tool required by the current step.

@@ -475,14 +475,15 @@ model LearningJourneyEvent {
   eventType  String   @map("event_type")
   entityType String?  @map("entity_type")
   entityId   String?  @map("entity_id")
+  dedupeKey  String   @unique @map("dedupe_key")
   occurredAt DateTime @default(now()) @map("occurred_at")
   metadata   Json     @default("{}")
 
   goalPlan GoalPlan? @relation(fields: [goalPlanId], references: [id], onDelete: SetNull)
 
   @@index([userId, occurredAt])
-  @@index([goalPlanId, eventType])
   @@index([eventType, occurredAt])
+  @@index([goalPlanId, eventType])
   @@map("learning_journey_events")
 }
 

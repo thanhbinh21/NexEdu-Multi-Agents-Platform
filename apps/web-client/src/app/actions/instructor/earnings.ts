@@ -6,7 +6,16 @@ import type {
   InstructorEarningsSummary,
   InstructorPayoutDto,
   InstructorPayoutProfileDto,
+  InstructorPayoutCapabilityDto,
 } from './types';
+
+export async function getInstructorPayoutCapabilityAction() {
+  return callApi<InstructorPayoutCapabilityDto>(
+    `/payment/api/instructor/payout-capability`,
+    { method: 'GET' },
+    true,
+  );
+}
 
 export async function getInstructorEarningsSummaryAction() {
   return callApi<InstructorEarningsSummary>(

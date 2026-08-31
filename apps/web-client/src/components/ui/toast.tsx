@@ -94,6 +94,7 @@ export function ToastContainer() {
 
   return createPortal(
     <div
+      role="status"
       aria-live="polite"
       aria-label="Thông báo"
       className="pointer-events-none fixed right-4 top-4 z-[100] flex w-full max-w-sm flex-col gap-2"

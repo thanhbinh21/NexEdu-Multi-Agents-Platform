@@ -8,3 +8,4 @@ export * from './admin/payouts';
 export * from './admin/audit';
 export * from './admin/ops';
 export * from './admin/orders';
+export * from './admin/metrics';

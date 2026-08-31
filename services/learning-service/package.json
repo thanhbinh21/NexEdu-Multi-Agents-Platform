@@ -16,6 +16,7 @@
     "prisma:migrate:status": "prisma migrate status",
     "backfill:phase2": "tsx src/scripts/backfill-phase2.ts",
     "metrics:phase2": "tsx src/scripts/collect-phase2-metrics.ts",
+    "metrics:phase7": "tsx src/scripts/collect-phase7-metrics.ts",
     "prisma:studio": "prisma studio"
   },
   "dependencies": {

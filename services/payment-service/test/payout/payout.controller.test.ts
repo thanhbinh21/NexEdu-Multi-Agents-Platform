@@ -77,6 +77,20 @@ describe('payout controller', () => {
     expect(prismaMock.payout.create).not.toHaveBeenCalled();
   });
 
+  it('exposes payout creation capability without making a write request', async () => {
+    delete process.env.PAYOUT_CREATION_ENABLED;
+    const res = mockResponse();
+
+    await controller.getPayoutCapability({ headers: { 'x-trace-id': 'trace-capability' } } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      data: { enabled: false },
+      trace_id: 'trace-capability',
+    }));
+  });
+
   it('khong cho tao payout neu chua co payout profile', async () => {
     prismaMock.instructorPayoutProfile.findUnique.mockResolvedValue(null);
     prismaMock.payout.findFirst.mockResolvedValue(null);

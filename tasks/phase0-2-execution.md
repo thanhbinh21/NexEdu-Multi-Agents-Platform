@@ -1,4 +1,4 @@
-# Evidence log — thực thi `docs/discovery/PLAN.md`
+# Evidence log — thực thi `docs/discovery/00-strategic-master-plan.md`
 
 Ngày ghi nhận: 2026-08-29  
 Database runtime: các Neon database hiện hữu của từng service. Không dùng disposable database và không tắt Neon.

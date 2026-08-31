@@ -7,6 +7,7 @@ import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { enqueueEnrollmentCreatedOutbox } from '../lib/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
+import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Controller()
 @UseGuards(AuthGuard)
@@ -76,6 +77,18 @@ export class EnrollmentController {
         const enrollment = await tx.enrollment.create({
           data: { userId, courseId, courseVersionId, orderId },
         });
+
+        if ((tx as any).learningJourneyEvent) {
+          await recordLearningJourneyEvent(tx, {
+            userId,
+            eventType: 'ENROLLMENT_ACTIVATED',
+            entityType: 'ENROLLMENT',
+            entityId: enrollment.id,
+            dedupeKey: `${enrollment.id}:ENROLLMENT_ACTIVATED`,
+            occurredAt: enrollment.enrolledAt,
+            metadata: { courseId, courseVersionId, orderId },
+          });
+        }
 
         // Enrollment va event phai atomic de downstream khong bi lech counter/notification.
         return enqueueEnrollmentCreatedOutbox(

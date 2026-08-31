@@ -275,6 +275,10 @@ export interface InstructorPayoutProfileDto {
   updatedAt: string;
 }
 
+export interface InstructorPayoutCapabilityDto {
+  enabled: boolean;
+}
+
 export interface InstructorCourseLearnerDto {
   enrollmentId: string;
   userId: string;
@@ -291,6 +295,8 @@ export interface InstructorCourseLearnerDto {
   certificateNumber: string | null;
   certificateStatus: string | null;
   lastActivityAt: string;
+  status: 'in-progress' | 'stalled' | 'completed' | 'revoked';
+  attention: 'none' | 'stalled' | 'assessment-needed';
 }
 
 export interface InstructorCourseLearnersResponseDto {
@@ -300,6 +306,12 @@ export interface InstructorCourseLearnersResponseDto {
   page: number;
   pageSize: number;
   totalPages: number;
+  filters?: {
+    search: string;
+    status: string;
+    attention: string;
+    inactiveDays: number;
+  };
   learners: InstructorCourseLearnerDto[];
 }
 
