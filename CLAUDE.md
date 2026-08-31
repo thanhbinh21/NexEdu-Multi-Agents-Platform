@@ -42,9 +42,16 @@ packages/
 - Keep standard technical terms in English when translating would reduce precision or make code/searching harder.
 - Never translate code identifiers, API routes, CLI commands, configuration keys, schema/model names, or established protocol names solely for style.
 
+## Phase Boundaries
+
+- Treat `PLANNING/RESEARCH` and `IMPLEMENTATION/VERIFICATION` as separate phases. A plan, research request, roadmap, or option assessment does not authorize code changes or execution.
+- During planning, inspect source and repository configuration first, understand the problem and constraints, research current authoritative techniques when freshness matters, compare trade-offs, recommend one direction, and define assumptions, acceptance criteria, dependencies, risks, and later verification.
+- Do not run tests, builds, lint, smoke, E2E, browser automation, servers, Docker, Kafka, databases, migrations, seeds, or other runtime evidence by default in planning. Use only a lightweight read-only check when it is necessary to resolve a decision-critical assumption.
+- Describe deep verification in the plan for the implementation/verification phase; execute it only when the user asks to implement, run, fix, or verify, or explicitly approves proceeding.
+
 ## Validation
 
-Run these after any code change:
+During implementation/verification, run these after relevant code changes:
 
 ```bash
 pnpm build          # Full monorepo build (via Turborepo)
@@ -177,9 +184,9 @@ These activate **without explicit invocation** when the task matches:
 | Git workflow, branching, releases | `git-workflow-and-versioning` |
 | Deploying to production, launch checklist | `shipping-and-launch` |
 
-### Default Stack for Any Non-Trivial Task (> 1–2 files)
+### Default Stack for Any Non-Trivial Implementation Task (> 1–2 files)
 
-Apply in this order:
+Apply in this order only after implementation is authorized. For planning-only work, stop after planning and read-only domain research; do not continue into implementation, TDD, runtime, browser, or code-review workflows.
 
 1. **`resource-constrained-execution`** — bound processes, resource use, artifact location, and cleanup for the entire task
 2. **`spec-driven-development`** — clarify requirements (if spec unclear)

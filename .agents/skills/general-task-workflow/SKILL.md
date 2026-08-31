@@ -44,9 +44,10 @@ Use this skill when the task does not clearly belong to a single specialized wor
    - Medium: endpoint behavior, shared component, service logic, or validation change.
    - High: auth, payment, Kafka, Prisma schema, migrations, cross-service contracts, or production config.
 5. Produce a short implementation plan.
-6. Implement minimal changes.
-7. Validate with the narrowest useful commands first, then broader commands when risk justifies it.
-8. Summarize changed files, validation, residual risks, and useful follow-up recommendations only when they add value.
+6. If the user requested planning/research only, stop after source analysis, option/trade-off comparison, recommendation, acceptance criteria, and risks. Do not modify code or run deep validation/runtime workflows.
+7. If implementation is authorized, implement minimal changes.
+8. During implementation/verification, validate with the narrowest useful commands first, then broader commands when risk justifies it.
+9. Summarize changed files, validation, residual risks, and useful follow-up recommendations only when they add value.
 
 ## 6. Output Format
 
