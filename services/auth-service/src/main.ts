@@ -1,3 +1,4 @@
+import './lib/load-env';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
@@ -27,10 +28,6 @@ async function bootstrap() {
   );
 
   app.useGlobalFilters(new HttpExceptionFilter());
-
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const express = require('express');
-  app.use(express.json({ limit: '1mb' }));
 
   await initRedis(env.REDIS_URL);
 

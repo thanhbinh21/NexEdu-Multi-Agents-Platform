@@ -13,6 +13,43 @@ const kafka = new Kafka({
   },
 });
 
+let topicsReadyPromise: Promise<void> | null = null;
+
+/**
+ * Provision the platform topics before a consumer subscribes to them.
+ *
+ * Kafka auto-topic creation is eventually consistent on a fresh single-node
+ * broker. Subscribing to a batch of topics while that metadata is converging
+ * can return UNKNOWN_TOPIC_OR_PARTITION for the later topics in the batch.
+ * Creating the complete, known topic set is idempotent and gives every local
+ * service the same startup contract.
+ */
+export async function ensureKafkaTopics(): Promise<void> {
+  if (topicsReadyPromise) return topicsReadyPromise;
+
+  topicsReadyPromise = (async () => {
+    const admin = kafka.admin();
+    await admin.connect();
+    try {
+      await admin.createTopics({
+        topics: Object.values(TOPICS).map((topic) => ({
+          topic,
+          numPartitions: 1,
+          replicationFactor: 1,
+        })),
+        waitForLeaders: true,
+      });
+    } finally {
+      await admin.disconnect().catch(() => undefined);
+    }
+  })().catch((err) => {
+    topicsReadyPromise = null;
+    throw err;
+  });
+
+  return topicsReadyPromise;
+}
+
 export const createProducer = async (): Promise<Producer> => {
   const producer = kafka.producer({
     createPartitioner: Partitioners.LegacyPartitioner,
@@ -30,6 +67,7 @@ export const createProducer = async (): Promise<Producer> => {
 };
 
 export const createConsumer = async (groupId: string): Promise<Consumer> => {
+  await ensureKafkaTopics();
   const consumer = kafka.consumer({
     groupId,
     allowAutoTopicCreation: true,
@@ -50,6 +88,10 @@ export const TOPICS = {
   PAYMENT_ORDER_COMPLETED_RETRY_5S: 'payment.order.completed.retry-5s',
   PAYMENT_ORDER_COMPLETED_RETRY_30S: 'payment.order.completed.retry-30s',
   PAYMENT_ORDER_COMPLETED_RETRY_1M: 'payment.order.completed.retry-1m',
+  PAYMENT_ORDER_REFUNDED: 'payment.order.refunded.v1',
+  PAYMENT_ORDER_REFUNDED_RETRY_5S: 'payment.order.refunded.retry-5s',
+  PAYMENT_ORDER_REFUNDED_RETRY_30S: 'payment.order.refunded.retry-30s',
+  PAYMENT_ORDER_REFUNDED_RETRY_1M: 'payment.order.refunded.retry-1m',
 
   // Enrollment flow (Phase 16)
   ENROLLMENT_CREATED: 'learning.enrollment.created',
@@ -114,6 +156,16 @@ export const PaymentOrderCompletedSchema = z.preprocess((input) => {
   platform_fee_ratio?: number;
 }>;
 
+export const PaymentOrderRefundedSchema = z.object({
+  order_id: z.string().uuid(),
+  user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().uuid(),
+  refund_reason: z.string().min(1),
+  external_refund_reference: z.string().min(1).nullable().optional(),
+  refunded_at: z.string().datetime(),
+});
+
 export const EnrollmentCreatedSchema = z.object({
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
@@ -143,6 +195,7 @@ export const CertificateIssuedSchema = z.object({
 });
 
 export type ValidatedPaymentOrderCompleted = z.infer<typeof PaymentOrderCompletedSchema>;
+export type ValidatedPaymentOrderRefunded = z.infer<typeof PaymentOrderRefundedSchema>;
 export type ValidatedEnrollmentCreated = z.infer<typeof EnrollmentCreatedSchema>;
 export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>;
 export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
@@ -202,6 +255,16 @@ export interface PaymentOrderCompletedEvent {
   platform_fee_ratio?: number;
 }
 
+export interface PaymentOrderRefundedEvent {
+  order_id: string;
+  user_id: string;
+  course_id: string;
+  course_version_id: string;
+  refund_reason: string;
+  external_refund_reference?: string | null;
+  refunded_at: string;
+}
+
 export interface EnrollmentCreatedEvent {
   user_id: string;
   course_id: string;
@@ -258,6 +321,10 @@ export interface TopicEventMap {
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S]: PaymentOrderCompletedEvent;
   [TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M]: PaymentOrderCompletedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S]: PaymentOrderRefundedEvent;
+  [TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M]: PaymentOrderRefundedEvent;
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_1M]: EnrollmentCreatedEvent;
@@ -349,6 +416,23 @@ export interface ConsumeOptions<T> {
   onError?: (err: unknown, raw: EachMessagePayload) => void;
 }
 
+export interface TopicConsumerRoute<T = unknown> {
+  /** Topic to subscribe to. Multiple routes share one Kafka consumer. */
+  topic: KafkaTopic;
+  /** Handler for the decoded event envelope. Throw to activate retry/DLQ. */
+  handler: (event: KafkaEventEnvelope<T>, raw: EachMessagePayload) => Promise<void>;
+  /** Optional retry policy for this topic. */
+  retry?: RetryPolicy;
+  /** Optional error observer for this route. */
+  onError?: (err: unknown, raw: EachMessagePayload) => void;
+}
+
+export interface ConsumeTopicRoutesOptions {
+  routes: Array<TopicConsumerRoute<any>>;
+  /** Number of partitions processed concurrently by KafkaJS. */
+  partitionsConsumedConcurrently?: number;
+}
+
 function getNumberHeader(payload: EachMessagePayload, key: string): number {
   const raw = payload.message.headers?.[key];
   if (!raw) return 0;
@@ -380,131 +464,136 @@ async function commitMessage(consumer: Consumer, payload: EachMessagePayload): P
   ]);
 }
 
-/**
- * Subscribe mot topic va xu ly retry theo RetryPolicy.
- * Khi handler throw:
- *  - Neu con topic retry ke tiep -> sleep delay + republish sang topic do.
- *  - Neu het -> publish sang dead-letter topic.
- *  - Commit offset chi sau khi xu ly xong hoac da ban giao sang retry/DLQ.
- */
+async function processRoutedMessage(
+  consumer: Consumer,
+  producer: Producer,
+  route: TopicConsumerRoute<any>,
+  payload: EachMessagePayload,
+): Promise<void> {
+  const { topic, handler, retry, onError } = route;
+  const value = payload.message.value?.toString('utf-8') || '{}';
+  let envelope: KafkaEventEnvelope<any>;
+  try {
+    envelope = JSON.parse(value) as KafkaEventEnvelope<any>;
+  } catch {
+    if (retry) {
+      await producer.send({
+        topic: retry.deadLetterTopic,
+        messages: [{
+          key: payload.message.key,
+          value,
+          headers: {
+            'x-original-topic': topic,
+            'x-failure-reason': 'invalid-json',
+          },
+        }],
+      });
+      console.warn(JSON.stringify({
+        event: 'kafka.dlq',
+        message: `kafka.dlq published ${retry.deadLetterTopic}`,
+        sourceTopic: topic,
+        deadLetterTopic: retry.deadLetterTopic,
+        reason: 'invalid-json',
+      }));
+      await commitMessage(consumer, payload);
+      return;
+    }
+    throw new Error(`Invalid JSON message on ${topic}`);
+  }
+
+  try {
+    await handler(envelope, payload);
+    await commitMessage(consumer, payload);
+  } catch (err) {
+    onError?.(err, payload);
+    if (!retry) throw err;
+
+    const retryCount = getNumberHeader(payload, 'x-retry-count');
+    const nextStep = retry.retryChain[retryCount];
+    if (!nextStep) {
+      await producer.send({
+        topic: retry.deadLetterTopic,
+        messages: [{
+          key: payload.message.key,
+          value,
+          headers: {
+            'x-original-topic': retry.mainTopic,
+            'x-retry-count': String(retryCount),
+            'x-trace-id': envelope.trace_id,
+            'x-failure-reason': err instanceof Error ? err.message : String(err),
+          },
+        }],
+      });
+      console.warn(JSON.stringify({
+        event: 'kafka.dlq',
+        message: `kafka.dlq published ${retry.deadLetterTopic}`,
+        sourceTopic: retry.mainTopic,
+        deadLetterTopic: retry.deadLetterTopic,
+        retryCount,
+        reason: err instanceof Error ? err.message : String(err),
+      }));
+      await commitMessage(consumer, payload);
+      return;
+    }
+
+    await sleep(nextStep.delayMs);
+    await producer.send({
+      topic: nextStep.topic,
+      messages: [{
+        key: payload.message.key,
+        value,
+        headers: {
+          'x-retry-count': String(retryCount + 1),
+          'x-original-topic': retry.mainTopic,
+          'x-trace-id': envelope.trace_id,
+          'x-failure-reason': err instanceof Error ? err.message : String(err),
+        },
+      }],
+    });
+    console.warn(JSON.stringify({
+      event: 'kafka.retry',
+      message: `kafka.retry scheduled ${getRetryStage(nextStep.topic)}`,
+      sourceTopic: retry.mainTopic,
+      retryTopic: nextStep.topic,
+      retryCount: retryCount + 1,
+      delayMs: nextStep.delayMs,
+    }));
+    await commitMessage(consumer, payload);
+  }
+}
+
+/** Subscribe one consumer to several topics and dispatch each message by route. */
+export async function consumeTopicRoutes(
+  consumer: Consumer,
+  producer: Producer,
+  options: ConsumeTopicRoutesOptions,
+): Promise<void> {
+  if (options.routes.length === 0) throw new Error('At least one Kafka consumer route is required');
+  const routes = new Map<KafkaTopic, TopicConsumerRoute<any>>();
+  for (const route of options.routes) {
+    if (routes.has(route.topic)) throw new Error(`Duplicate Kafka consumer route: ${route.topic}`);
+    routes.set(route.topic, route);
+    await consumer.subscribe({ topic: route.topic, fromBeginning: false });
+  }
+
+  await consumer.run({
+    autoCommit: false,
+    partitionsConsumedConcurrently: Math.max(1, options.partitionsConsumedConcurrently ?? options.routes.length),
+    eachMessage: async (payload: EachMessagePayload) => {
+      const route = routes.get(payload.topic as KafkaTopic);
+      if (!route) throw new Error(`No Kafka consumer route configured for ${payload.topic}`);
+      await processRoutedMessage(consumer, producer, route, payload);
+    },
+  });
+}
+
+/** Backward-compatible single-topic wrapper. */
 export async function consumeWithRetry<T = unknown>(
   consumer: Consumer,
   producer: Producer,
   options: ConsumeOptions<T>,
 ): Promise<void> {
-  const { topic, handler, retry, onError } = options;
-
-  await consumer.subscribe({ topic, fromBeginning: false });
-
-  await consumer.run({
-    autoCommit: false,
-    eachMessage: async (payload: EachMessagePayload) => {
-      const value = payload.message.value?.toString('utf-8') || '{}';
-      let envelope: KafkaEventEnvelope<T>;
-      try {
-        envelope = JSON.parse(value) as KafkaEventEnvelope<T>;
-      } catch {
-        // Message rac -> day thang sang DLQ neu co.
-        if (retry) {
-          await producer.send({
-            topic: retry.deadLetterTopic,
-            messages: [
-              {
-                key: payload.message.key,
-                value,
-                headers: {
-                  'x-original-topic': topic,
-                  'x-failure-reason': 'invalid-json',
-                },
-              },
-            ],
-          });
-          console.warn(JSON.stringify({
-            event: 'kafka.dlq',
-            message: `kafka.dlq published ${retry.deadLetterTopic}`,
-            sourceTopic: topic,
-            deadLetterTopic: retry.deadLetterTopic,
-            reason: 'invalid-json',
-          }));
-          await commitMessage(consumer, payload);
-          return;
-        }
-        throw new Error(`Invalid JSON message on ${topic}`);
-      }
-
-      try {
-        await handler(envelope, payload);
-        await commitMessage(consumer, payload);
-      } catch (err) {
-        onError?.(err, payload);
-
-        if (!retry) {
-          // Khong co chinh sach retry -> re-throw de consumer Kafka retry mac dinh.
-          throw err;
-        }
-
-        const retryCount = getNumberHeader(payload, 'x-retry-count');
-        const nextStep = retry.retryChain[retryCount];
-
-        if (!nextStep) {
-          // Het retry -> DLQ.
-          await producer.send({
-            topic: retry.deadLetterTopic,
-            messages: [
-              {
-                key: payload.message.key,
-                value,
-                headers: {
-                  'x-original-topic': retry.mainTopic,
-                  'x-retry-count': String(retryCount),
-                  'x-trace-id': envelope.trace_id,
-                  'x-failure-reason': err instanceof Error ? err.message : String(err),
-                },
-              },
-            ],
-          });
-          console.warn(JSON.stringify({
-            event: 'kafka.dlq',
-            message: `kafka.dlq published ${retry.deadLetterTopic}`,
-            sourceTopic: retry.mainTopic,
-            deadLetterTopic: retry.deadLetterTopic,
-            retryCount,
-            reason: err instanceof Error ? err.message : String(err),
-          }));
-          await commitMessage(consumer, payload);
-          return;
-        }
-
-        // Delay truoc khi republish (Kafka khong ho tro delayed queue native).
-        await sleep(nextStep.delayMs);
-
-        await producer.send({
-          topic: nextStep.topic,
-          messages: [
-            {
-              key: payload.message.key,
-              value,
-              headers: {
-                'x-retry-count': String(retryCount + 1),
-                'x-original-topic': retry.mainTopic,
-                'x-trace-id': envelope.trace_id,
-                'x-failure-reason': err instanceof Error ? err.message : String(err),
-              },
-            },
-          ],
-        });
-        console.warn(JSON.stringify({
-          event: 'kafka.retry',
-          message: `kafka.retry scheduled ${getRetryStage(nextStep.topic)}`,
-          sourceTopic: retry.mainTopic,
-          retryTopic: nextStep.topic,
-          retryCount: retryCount + 1,
-          delayMs: nextStep.delayMs,
-        }));
-        await commitMessage(consumer, payload);
-      }
-    },
-  });
+  await consumeTopicRoutes(consumer, producer, { routes: [options] });
 }
 
 // ─── Default retry policy cho payment.order.completed ─────────────────────────
@@ -519,6 +608,16 @@ export const PAYMENT_ORDER_COMPLETED_RETRY: RetryPolicy = {
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };
 
+export const PAYMENT_ORDER_REFUNDED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PAYMENT_ORDER_REFUNDED,
+  retryChain: [
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S, delayMs: 5_000 },
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M, delayMs: 60_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
 export const ENROLLMENT_CREATED_RETRY: RetryPolicy = {
   mainTopic: TOPICS.ENROLLMENT_CREATED,
   retryChain: [
@@ -529,4 +628,5 @@ export const ENROLLMENT_CREATED_RETRY: RetryPolicy = {
 };
 
 export { kafka };
+export type { Consumer, Producer } from 'kafkajs';
 export default kafka;

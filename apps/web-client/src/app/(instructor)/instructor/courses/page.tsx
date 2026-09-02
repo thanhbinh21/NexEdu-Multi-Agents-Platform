@@ -206,6 +206,9 @@ export default function InstructorCoursesPage() {
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button variant="outline" size="sm" className="h-8 rounded-xl text-xs font-semibold" onClick={() => router.push(`/instructor/courses/${course.id}/learners`)}>
+                    <BookOpen className="mr-1.5 size-3.5" /> Học viên & Điểm
+                  </Button>
                   <Button variant="outline" size="sm" className="h-8 rounded-xl text-xs font-semibold" onClick={() => router.push(`/instructor/courses/${course.id}/detail`)}>
                     <Eye className="mr-1.5 size-3.5" /> Preview
                   </Button>

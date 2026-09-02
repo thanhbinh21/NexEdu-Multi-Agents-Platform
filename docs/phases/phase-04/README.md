@@ -1,14 +1,15 @@
 # Phase 4 — Business reconciliation, observability và evidence platform
 
-> **Status:** `IMPLEMENTATION AUTHORIZED — SAFE-OFF; EXIT GATE LOCKED`
+> **Status:** `PARTIALLY IMPLEMENTED — SAFE-OFF; EXIT GATE OPEN; IMPLEMENTATION STOPPED FOR ROADMAP REVIEW`
 > **Planning baseline:** 2026-08-20 · `HEAD 2328cdd` + Phase 2/3 working tree chưa close
 > **Predecessor gate:** [Phase 3](../phase-03/README.md) phải `CLOSED`
 > **Canonical source:** [Master roadmap § Phase 4](../../discovery/06-master-roadmap.md)
 > **Execution checklist:** [WALKTHROUGH.md](./WALKTHROUGH.md)
+> **Post-Phase-4 review — 2026-08-25:** Phase 4 được re-scope thành research-sufficient read-only evidence/anomaly substrate. Full refund/replay execution, full dashboard/alert/canary và broad production reconciliation không còn nằm trên thesis critical path. Residual bắt buộc được chuyển vào Phase 5 foundation closure; write commands vẫn safe-off.
 
 ## 1. Mục tiêu
 
-Phase 4 làm cho business state xuyên service có thể quan sát, giải thích và sửa bằng command bị giới hạn, thay vì operator phải đoán từ log hoặc sửa DB.
+Phase 4 tạo nền tảng read-only để business state xuyên service có thể quan sát, giải thích và phát hiện anomaly mà không phải đoán từ log hoặc sửa DB. Bounded recovery chỉ dừng ở preview/simulation safe-off cho tới khi có approval và evidence riêng; production-grade reconciliation platform không còn là điều kiện để bắt đầu hướng khóa luận.
 
 Kết quả cần đạt:
 
@@ -352,6 +353,8 @@ Rollback:
 
 ## 14. Definition of Done
 
+> **Post-Phase-4 disposition:** checklist này giữ implementation provenance. Phase 5 không bắt buộc hoàn thành mọi production-oriented item; mỗi mục còn mở phải được phân loại `CLOSE NOW`, `RE-SCOPE FOR RESEARCH` hoặc `DEFER POST-THESIS` bằng linked decision evidence.
+
 - [ ] P4-D1…D12 có quyết định và ADR cần thiết.
   - [x] P4-D1 và P4-D8: dedicated `ops/evidence` boundary và refund scope tối thiểu được ghi trong ADR-012.
   - [ ] P4-D2–D7, P4-D9–D12: chưa có decision/ADR/evidence đủ để close.
@@ -392,19 +395,19 @@ Rollback:
   - [x] Chín migration additive của `ops/evidence` đã apply/verify trên PostgreSQL disposable; targeted service tests/build và shared build pass.
   - [x] Local workspace quality gate pass: `pnpm test` (16 Turbo tasks), `pnpm build` (15 packages), Prisma generate toàn bộ services, architecture fitness và disposable gateway smoke (5 pass, 6 service-dependent skip); web lint có 0 error nhưng còn 228 warning cũ ngoài anomaly UI.
   - [ ] Chưa có full migrated-stack, backfill/rollback, fault/browser/load matrix.
-- [x] Finding registry và Phase 5/6 handoff được cập nhật.
-  - [x] Registry ghi checkpoint safe-off cho `PAY-001`, `OBS-001`, `ADMIN-001`, `TEST-001` cùng boundary/read-only handoff Phase 5/6 và entry gate còn mở.
+- [x] Finding registry và Phase 5–7 handoff được cập nhật.
+  - [x] Registry ghi checkpoint safe-off và roadmap handoff cho foundation closure, constrained agent treatments và controlled thesis experiment.
   - [ ] P4-12 closeout vẫn chưa thể hoàn tất trước external/runtime gates.
 
 ## 15. Exit Gate
 
-Phase 4 chỉ chuyển `CLOSED` khi:
+Phase 4 không tự tiếp tục implementation để đạt production-grade gate cũ. Phase 5 quyết định close/re-scope Phase 4 khi đồng thời:
 
-1. mọi case manifest bắt buộc được detect đúng, không có P0/P1 false negative;
-2. operator trace được mọi hero journey và xử lý seeded anomaly không dùng DB/log guesswork;
-3. replay/repair commands pass idempotency, authorization, stale-precondition và audit tests;
-4. SLO/alert baseline chạy đủ observation window đã approve;
-5. rollback rehearsal thành công;
-6. security, reliability, performance, browser/a11y và research artifact review có sign-off.
+1. hai hero journey được trace owner→outbox/Kafka→evidence trên disposable migrated stack;
+2. research-required manifests/faults được detect deterministic và tái tạo cùng checksum;
+3. operator read-only evidence flow pass authorization/redaction/browser proof tối thiểu;
+4. consumer/sweep safe-off và application rollback được diễn tập, không mất audit evidence;
+5. repair/replay execution vẫn disabled hoặc có decision riêng cho đúng một bounded research-needed command;
+6. mọi item production-only còn lại được ghi `DEFER POST-THESIS`, không bị báo sai là completed.
 
-Build/unit test xanh nhưng thiếu migrated-stack, fault-injection, SLO window hoặc operator evidence không đủ để close Phase 4.
+Build/unit test xanh nhưng thiếu migrated-stack, owner E2E hoặc fault ground truth không đủ để close/re-scope Phase 4. Full alert routing, generalized replay/refund và production canary không còn là mandatory Phase 4 Exit Gate.

@@ -4,6 +4,7 @@ import type { CoursePromise, CompletionPolicySnapshot, LessonCompletionRule } fr
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { validateCompletionPolicy, validateCoursePromise } from './course-version.validator.js';
+import { fetchInternalAssessmentVersion } from '../lib/learning-client.js';
 
 type LegacyLesson = {
   id: string;
@@ -68,13 +69,14 @@ function lessonRule(lesson: LegacyLesson): LessonCompletionRule {
 
 export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCourseVersionInput) {
   const promise = validateCoursePromise(input.promise);
+  const allowLegacyIncompleteTranscript = input.definitionQuality === 'LEGACY_PARTIAL';
   const sections = course.chapters.map((chapter) => ({
     stableSectionKey: `section:${chapter.id}`,
     title: chapter.title,
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = lesson.videoUrl ? 'VIDEO' as const : 'ARTICLE' as const;
-      if (type === 'VIDEO' && !(lesson.transcripts?.length)) {
+      if (type === 'VIDEO' && !(lesson.transcripts?.length) && !allowLegacyIncompleteTranscript) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires an approved verbatim transcript before publish`);
       }
       return {
@@ -155,6 +157,27 @@ export class CourseVersionService {
       },
     });
     if (!course) throw new NotFoundException('Course not found');
+
+    if (input.requiredAssessmentKeys && input.requiredAssessmentKeys.length > 0) {
+      for (const assessmentVersionId of input.requiredAssessmentKeys) {
+        const assessment = await fetchInternalAssessmentVersion(assessmentVersionId);
+        if (!assessment) {
+          throw new UnprocessableEntityException(
+            `Required assessment version ${assessmentVersionId} does not exist in learning-service`,
+          );
+        }
+        if (assessment.courseId !== courseId) {
+          throw new UnprocessableEntityException(
+            `Required assessment version ${assessmentVersionId} belongs to course ${assessment.courseId}, not ${courseId}`,
+          );
+        }
+        if (assessment.status !== 'PUBLISHED') {
+          throw new UnprocessableEntityException(
+            `Required assessment version ${assessmentVersionId} must be PUBLISHED before course publish`,
+          );
+        }
+      }
+    }
 
     const snapshot = buildPublishedSnapshot(course as LegacyCourse, input);
 

@@ -11,6 +11,7 @@ import { InstructorModule } from './instructor/instructor.module.js';
 import { InternalModule } from './internal/internal.module.js';
 import { LessonModule } from './lesson/lesson.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { FoundationModule } from './foundation/foundation.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     AdminModule,
     InternalModule,
     DlqModule,
+    FoundationModule,
   ],
   controllers: [HealthController],
 })

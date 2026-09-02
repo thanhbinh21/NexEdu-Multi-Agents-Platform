@@ -3,11 +3,19 @@ import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseVersionById } from '../lib/course-client.js';
+import { getUsersBatch } from '../lib/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 import { CompletionService } from './completion.service.js';
 import { computeEvidenceHash, validateLessonCompletionEvidence } from './lesson-evidence.js';
 import { enqueueQaAnswerCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../lib/outbox.js';
+import {
+  deriveLearnerReportStatus,
+  getLearnerAttention,
+  matchesLearnerReportFilter,
+  normalizeLearnerReportQuery,
+} from './learner-report.js';
+import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 function maskPublicName(name: string | null): string | null {
   if (!name) return null;
@@ -96,6 +104,12 @@ export class LearningController {
         };
         return res.status(403).json(response);
       }
+      if (enrollment?.revokedAt && !canPreviewAsOwnerOrAdmin) {
+        const response: ApiResponse<null> = {
+          success: false, code: 403, message: 'Quyền truy cập khóa học đã bị thu hồi', data: null, trace_id: traceId,
+        };
+        return res.status(403).json(response);
+      }
 
       const versionId = enrollment?.courseVersionId ?? (canPreviewAsOwnerOrAdmin ? course.activeVersionId : null);
       if (!versionId) {
@@ -114,16 +128,25 @@ export class LearningController {
             this.prisma.lessonResumeState.findMany({ where: { enrollmentId: enrollment.id } }),
             this.prisma.lessonCompletionEvidence.findMany({ where: { enrollmentId: enrollment.id } }),
             this.prisma.completionDecision.findFirst({
-              where: { enrollmentId: enrollment.id },
+              where: { enrollmentId: enrollment.id, courseVersionId: version.id },
               orderBy: { evaluatedAt: 'desc' },
             }),
           ])
         : [[], [], null];
 
-      const resumeMap = new Map(resumeStates.map((state) => [state.lessonVersionId, state]));
-      const evidenceMap = new Map(completionEvidence.map((evidence) => [evidence.lessonVersionId, evidence]));
-      const completedCount = completionEvidence.length;
-      const totalLessons = version.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.isRequired).length;
+      const versionLessons = version.sections.flatMap((section) => section.lessons);
+      const versionLessonIds = new Set(versionLessons.map((lesson) => lesson.id));
+      const requiredLessonKeys = new Set(version.completionPolicy.requiredLessonKeys);
+      const currentEvidence = completionEvidence.filter((evidence) => versionLessonIds.has(evidence.lessonVersionId));
+      const completedRequiredEvidence = currentEvidence.filter((evidence) => requiredLessonKeys.has(evidence.stableLessonKey));
+      const resumeMap = new Map(
+        resumeStates
+          .filter((state) => versionLessonIds.has(state.lessonVersionId))
+          .map((state) => [state.lessonVersionId, state]),
+      );
+      const evidenceMap = new Map(currentEvidence.map((evidence) => [evidence.lessonVersionId, evidence]));
+      const completedCount = new Set(completedRequiredEvidence.map((evidence) => evidence.stableLessonKey)).size;
+      const totalLessons = version.completionPolicy.requiredLessonKeys.length;
       const progressPercent = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
 
       const chapters = version.sections.map((chapter) => ({
@@ -229,22 +252,111 @@ export class LearningController {
         return res.status(403).json(response);
       }
 
-      const [resumeStates, evidence] = await Promise.all([
+      if (enrollment.revokedAt) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 403,
+          message: 'Quyền truy cập khóa học đã bị thu hồi',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(403).json(response);
+      }
+
+      const version = enrollment.courseVersionId ? await getCourseVersionById(enrollment.courseVersionId) : null;
+      if (enrollment.courseVersionId && (!version || version.courseId !== courseId)) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Không thể tải phiên bản đã ghi danh',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
+      const versionLessonIds = version
+        ? new Set(version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id))
+        : null;
+
+      const [resumeStates, evidence, legacyProgress] = await Promise.all([
         this.prisma.lessonResumeState.findMany({
           where: { enrollmentId: enrollment.id },
           orderBy: { updatedAt: 'desc' },
         }),
         this.prisma.lessonCompletionEvidence.findMany({ where: { enrollmentId: enrollment.id } }),
+        enrollment.courseVersionId
+          ? Promise.resolve([])
+          : this.prisma.lessonProgress.findMany({
+              where: { userId, courseId },
+              orderBy: { updatedAt: 'desc' },
+            }),
       ]);
-      const evidenceByLesson = new Map(evidence.map((item) => [item.lessonVersionId, item]));
-      const progressList = resumeStates.map((state) => ({
-        lessonVersionId: state.lessonVersionId,
-        stableLessonKey: state.stableLessonKey,
-        isCompleted: evidenceByLesson.has(state.lessonVersionId),
-        lastWatched: state.positionSec,
-        revision: state.revision,
-        updatedAt: state.updatedAt,
-      }));
+      const visibleResumeStates = versionLessonIds
+        ? resumeStates.filter((state) => versionLessonIds.has(state.lessonVersionId))
+        : [];
+      const visibleEvidence = versionLessonIds
+        ? evidence.filter((item) => versionLessonIds.has(item.lessonVersionId))
+        : [];
+      type ProgressRow = {
+        lessonId: string;
+        lessonVersionId?: string;
+        stableLessonKey: string;
+        isCompleted: boolean;
+        lastWatched: number;
+        revision: number;
+        updatedAt: Date;
+        source: 'LEGACY' | 'VERSIONED_RESUME' | 'VERSIONED_EVIDENCE';
+      };
+      const progressByLessonVersion = new Map<string, ProgressRow>();
+
+      for (const state of visibleResumeStates) {
+        progressByLessonVersion.set(state.lessonVersionId, {
+          lessonId: state.stableLessonKey.replace(/^lesson:/, ''),
+          lessonVersionId: state.lessonVersionId,
+          stableLessonKey: state.stableLessonKey,
+          isCompleted: false,
+          lastWatched: state.positionSec,
+          revision: state.revision,
+          updatedAt: state.updatedAt,
+          source: 'VERSIONED_RESUME',
+        });
+      }
+
+      for (const item of visibleEvidence) {
+        const existing = progressByLessonVersion.get(item.lessonVersionId);
+        progressByLessonVersion.set(item.lessonVersionId, {
+          lessonId: item.stableLessonKey.replace(/^lesson:/, ''),
+          lessonVersionId: item.lessonVersionId,
+          stableLessonKey: item.stableLessonKey,
+          isCompleted: true,
+          lastWatched: existing?.lastWatched ?? 0,
+          revision: existing?.revision ?? 0,
+          updatedAt: item.completedAt,
+          source: 'VERSIONED_EVIDENCE',
+        });
+      }
+
+      // Legacy rows are read-only transition data. They are exposed only for
+      // unpinned enrollments and are explicitly labelled so consumers cannot
+      // mistake them for version-bound evidence.
+      if (!enrollment.courseVersionId) {
+        for (const item of legacyProgress) {
+          const key = `legacy:${item.lessonId}`;
+          progressByLessonVersion.set(key, {
+            lessonId: item.lessonId,
+            stableLessonKey: `lesson:${item.lessonId}`,
+            isCompleted: item.isCompleted,
+            lastWatched: item.lastWatched,
+            revision: 0,
+            updatedAt: item.updatedAt,
+            source: 'LEGACY',
+          });
+        }
+      }
+
+      const progressList = [...progressByLessonVersion.values()].sort(
+        (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime(),
+      );
 
       const response: ApiResponse<typeof progressList> = {
         success: true,
@@ -296,6 +408,11 @@ export class LearningController {
         };
         return res.status(403).json(response);
       }
+      if (enrollment.revokedAt) {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Quyền truy cập khóa học đã bị thu hồi', data: null, trace_id: traceId,
+        });
+      }
       if (!enrollment.courseVersionId) {
         return res.status(409).json({
           success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId,
@@ -332,6 +449,21 @@ export class LearningController {
         evidencePayload,
       );
       const progress = await this.prisma.$transaction(async (tx) => {
+        // A completion acknowledgement is itself learner progress. Persist a
+        // resume row even when the learner never emitted a separate heartbeat
+        // (for example, an article lesson completed with one click), so the
+        // progress endpoint and resume state have the same source of truth.
+        await tx.lessonResumeState.upsert({
+          where: { enrollmentId_lessonVersionId: { enrollmentId: enrollment.id, lessonVersionId: versionLesson.id } },
+          create: {
+            enrollmentId: enrollment.id,
+            lessonVersionId: versionLesson.id,
+            stableLessonKey: versionLesson.stableLessonKey,
+            positionSec: resume?.positionSec ?? 0,
+            revision: 1,
+          },
+          update: { positionSec: resume?.positionSec ?? 0, revision: { increment: 1 } },
+        });
         const existingEvidence = await tx.lessonCompletionEvidence.findUnique({
           where: { enrollmentId_lessonVersionId: { enrollmentId: enrollment.id, lessonVersionId: versionLesson.id } },
         });
@@ -347,11 +479,24 @@ export class LearningController {
             },
           });
         }
-        return tx.lessonProgress.upsert({
+        const lessonProgress = await tx.lessonProgress.upsert({
           where: { userId_lessonId: { userId, lessonId } },
           create: { userId, lessonId, courseId, enrollmentId: enrollment.id, isCompleted: true, lastWatched: resume?.positionSec ?? 0 },
           update: { isCompleted: true, lastWatched: resume?.positionSec ?? 0 },
         });
+        if ((tx as any).learningJourneyEvent) {
+          const dayKey = new Date().toISOString().slice(0, 10);
+          await recordLearningJourneyEvent(tx, {
+            userId,
+            eventType: 'LEARNING_DAY_ACTIVE',
+            entityType: 'ENROLLMENT',
+            entityId: enrollment.id,
+            dedupeKey: `${enrollment.id}:LEARNING_DAY_ACTIVE:${dayKey}`,
+            occurredAt: new Date(),
+            metadata: { courseId, lessonId, dayKey },
+          });
+        }
+        return lessonProgress;
       });
 
       const totalLessons = version.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.isRequired).length;
@@ -363,6 +508,17 @@ export class LearningController {
         courseVersionId: enrollment.courseVersionId,
         totalLessons,
       });
+
+      if (certResult.completion.isCompleted && (this.prisma as any).learningJourneyEvent) {
+        await recordLearningJourneyEvent(this.prisma, {
+          userId,
+          eventType: 'COURSE_COMPLETED',
+          entityType: 'ENROLLMENT',
+          entityId: enrollment.id,
+          dedupeKey: `${enrollment.id}:COURSE_COMPLETED`,
+          metadata: { courseId },
+        });
+      }
 
       const response: ApiResponse<{
         progress: typeof progress;
@@ -422,6 +578,11 @@ export class LearningController {
           success: false, code: 403, message: 'Chưa ghi danh khóa học', data: null, trace_id: traceId,
         };
         return res.status(403).json(response);
+      }
+      if (enrollment.revokedAt) {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Quyền truy cập khóa học đã bị thu hồi', data: null, trace_id: traceId,
+        });
       }
       if (!enrollment.courseVersionId) {
         return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
@@ -620,20 +781,21 @@ export class LearningController {
   @UseGuards(InternalGuard)
   async internalCheckEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
     const { userId, courseId } = req.query;
     if (!userId || !courseId) {
-      return res.status(400).json({ success: false, message: 'Missing userId or courseId' });
+      return res.status(400).json({ success: false, code: 400, message: 'Missing userId or courseId', data: null, trace_id: traceId });
     }
 
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { userId_courseId: { userId: userId as string, courseId: courseId as string } },
-        select: { id: true },
+        select: { id: true, revokedAt: true },
       });
 
-      return res.status(200).json({ success: true, data: { enrolled: !!enrollment } });
+      return res.status(200).json({ success: true, code: 200, message: 'Enrollment status fetched', data: { enrolled: Boolean(enrollment && !enrollment.revokedAt) }, trace_id: traceId });
     } catch (err) {
-      return res.status(500).json({ success: false, message: 'Internal error' });
+      return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
   }
 
@@ -641,22 +803,23 @@ export class LearningController {
   @UseGuards(InternalGuard)
   async internalGetCourseCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
     const { courseId } = req.params;
     const { userId } = req.query;
 
     if (!userId || !courseId) {
-      return res.status(400).json({ success: false, message: 'Missing userId or courseId' });
+      return res.status(400).json({ success: false, code: 400, message: 'Missing userId or courseId', data: null, trace_id: traceId });
     }
 
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { userId_courseId: { userId: userId as string, courseId } },
-        select: { id: true, courseVersionId: true },
+        select: { id: true, courseVersionId: true, revokedAt: true },
       });
 
       if (!enrollment) {
         return res.status(200).json({
-          success: true,
+          success: true, code: 200, message: 'Completion status fetched',
           data: {
             enrolled: false,
             totalLessons: 0,
@@ -664,33 +827,46 @@ export class LearningController {
             progressPercent: 0,
             completed: false,
           },
+          trace_id: traceId,
         });
       }
 
       const [latestDecision, completedLessons, version] = await Promise.all([
         this.prisma.completionDecision.findFirst({
-          where: { enrollmentId: enrollment.id },
+          where: { enrollmentId: enrollment.id, courseVersionId: enrollment.courseVersionId ?? undefined },
           orderBy: { evaluatedAt: 'desc' },
         }),
-        this.prisma.lessonCompletionEvidence.count({ where: { enrollmentId: enrollment.id } }),
+        this.prisma.lessonCompletionEvidence.findMany({
+          where: { enrollmentId: enrollment.id },
+          select: { lessonVersionId: true, stableLessonKey: true },
+        }),
         enrollment.courseVersionId ? getCourseVersionById(enrollment.courseVersionId) : null,
       ]);
       const totalLessons = version?.completionPolicy.requiredLessonKeys.length ?? 0;
-      const progressPercent = totalLessons > 0 ? Math.min(100, Math.round((completedLessons / totalLessons) * 100)) : 0;
+      const versionLessonIds = new Set(version?.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id) ?? []);
+      const requiredLessonKeys = new Set(version?.completionPolicy.requiredLessonKeys ?? []);
+      const completedRequiredLessons = new Set(
+        completedLessons
+          .filter((evidence) => versionLessonIds.has(evidence.lessonVersionId) && requiredLessonKeys.has(evidence.stableLessonKey))
+          .map((evidence) => evidence.stableLessonKey),
+      ).size;
+      const progressPercent = totalLessons > 0 ? Math.min(100, Math.round((completedRequiredLessons / totalLessons) * 100)) : 0;
 
       return res.status(200).json({
-        success: true,
+        success: true, code: 200, message: 'Completion status fetched',
         data: {
-          enrolled: true,
+          enrolled: !enrollment.revokedAt,
+          accessStatus: enrollment.revokedAt ? 'REVOKED' : 'ACTIVE',
           totalLessons,
-          completedLessons,
+          completedLessons: completedRequiredLessons,
           progressPercent,
-          completed: latestDecision?.outcome === 'COMPLETED',
+          completed: Boolean(!enrollment.revokedAt && enrollment.courseVersionId && latestDecision?.outcome === 'COMPLETED'),
           decision: latestDecision,
         },
+        trace_id: traceId,
       });
     } catch (err) {
-      return res.status(500).json({ success: false, message: 'Internal error' });
+      return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
   }
 
@@ -698,11 +874,12 @@ export class LearningController {
   @UseGuards(InternalGuard)
   async internalCheckLessonCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
     const { lessonId } = req.params;
     const { userId } = req.query;
 
     if (!userId || !lessonId) {
-      return res.status(400).json({ success: false, message: 'Missing userId or lessonId' });
+      return res.status(400).json({ success: false, code: 400, message: 'Missing userId or lessonId', data: null, trace_id: traceId });
     }
 
     try {
@@ -718,11 +895,12 @@ export class LearningController {
       });
 
       return res.status(200).json({
-        success: true,
+        success: true, code: 200, message: 'Lesson completion status fetched',
         data: { isCompleted: Boolean(evidence) },
+        trace_id: traceId,
       });
     } catch (err) {
-      return res.status(500).json({ success: false, message: 'Internal error' });
+      return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
   }
 
@@ -744,7 +922,10 @@ export class LearningController {
 
     const enrollment = await this.prisma.enrollment.findUnique({
       where: { userId_courseId: { userId, courseId } },
-      select: { id: true, userId: true, courseId: true, courseVersionId: true, orderId: true, enrolledAt: true },
+      select: {
+        id: true, userId: true, courseId: true, courseVersionId: true, orderId: true, enrolledAt: true,
+        revokedAt: true, revocationReason: true,
+      },
     });
     if (!enrollment) {
       return res.status(200).json({
@@ -979,7 +1160,352 @@ export class LearningController {
     }
   }
 
+  // ─── Instructor Learner Report & Gradebook (Phase 6) ─────────────────────────
+
+  @Get('api/instructor/courses/:courseId/learners')
+  @UseGuards(AuthGuard)
+  async getInstructorCourseLearners(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const { courseId } = req.params;
+
+    const reportQuery = normalizeLearnerReportQuery(req.query);
+    const { page, pageSize } = reportQuery;
+    const skip = (page - 1) * pageSize;
+    const hasReportFilters = Boolean(reportQuery.search)
+      || reportQuery.status !== 'all'
+      || reportQuery.attention !== 'all'
+      || reportQuery.inactiveDays !== 14;
+
+    try {
+      const course = await getCourseById(courseId);
+      if (!course) {
+        return res.status(404).json({ success: false, code: 404, message: 'Khóa học không tồn tại', data: null, trace_id: traceId });
+      }
+
+      if (userRole !== 'ADMIN' && course.instructorId !== userId) {
+        return res.status(403).json({ success: false, code: 403, message: 'Chỉ giảng viên sở hữu khóa học mới có thể xem báo cáo học viên', data: null, trace_id: traceId });
+      }
+
+      const [rawTotalLearners, enrollments] = await Promise.all([
+        hasReportFilters ? Promise.resolve(0) : this.prisma.enrollment.count({ where: { courseId } }),
+        this.prisma.enrollment.findMany({
+          where: { courseId },
+          orderBy: { enrolledAt: 'desc' },
+          ...(hasReportFilters ? {} : { skip, take: pageSize }),
+        }),
+      ]);
+
+      const enrollmentIds = enrollments.map((e) => e.id);
+      const userIds = enrollments.map((e) => e.userId);
+
+      const [usersMap, evidences, completionDecisions, attempts, certificates, lastResumeStates] = await Promise.all([
+        getUsersBatch(userIds),
+        this.prisma.lessonCompletionEvidence.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: { enrollmentId: true, lessonVersionId: true, stableLessonKey: true, completedAt: true },
+        }),
+        this.prisma.completionDecision.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          orderBy: { evaluatedAt: 'desc' },
+        }),
+        this.prisma.assessmentAttempt.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: { enrollmentId: true, assessmentVersionId: true, percentage: true, isPassed: true, status: true, attemptNumber: true },
+          orderBy: { attemptNumber: 'desc' },
+        }),
+        this.prisma.certificate.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: { enrollmentId: true, certificateNumber: true, status: true, issuedAt: true },
+        }),
+        this.prisma.lessonResumeState.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: { enrollmentId: true, updatedAt: true },
+          orderBy: { updatedAt: 'desc' },
+        }),
+      ]);
+
+      // Cache version info
+      const versionIds = Array.from(new Set(enrollments.map((e) => e.courseVersionId).filter(Boolean))) as string[];
+      const versionsMap: Record<string, any> = {};
+      await Promise.all(
+        versionIds.map(async (vid) => {
+          const v = await getCourseVersionById(vid);
+          if (v) versionsMap[vid] = v;
+        }),
+      );
+
+      // Group evidences
+      const evidenceMap: Record<string, { keys: Set<string>; lessonVersionIds: Set<string>; lastCompletedAt: Date | null }> = {};
+      for (const ev of evidences) {
+        if (!evidenceMap[ev.enrollmentId]) {
+          evidenceMap[ev.enrollmentId] = { keys: new Set(), lessonVersionIds: new Set(), lastCompletedAt: null };
+        }
+        evidenceMap[ev.enrollmentId].keys.add(ev.stableLessonKey);
+        evidenceMap[ev.enrollmentId].lessonVersionIds.add(ev.lessonVersionId);
+        if (!evidenceMap[ev.enrollmentId].lastCompletedAt || ev.completedAt > evidenceMap[ev.enrollmentId].lastCompletedAt!) {
+          evidenceMap[ev.enrollmentId].lastCompletedAt = ev.completedAt;
+        }
+      }
+
+      // Group decisions
+      const decisionMap: Record<string, any> = {};
+      for (const dec of completionDecisions) {
+        if (!decisionMap[dec.enrollmentId]) {
+          decisionMap[dec.enrollmentId] = dec;
+        }
+      }
+
+      // Group attempts
+      const attemptsMap: Record<string, any[]> = {};
+      for (const att of attempts) {
+        if (!attemptsMap[att.enrollmentId]) attemptsMap[att.enrollmentId] = [];
+        attemptsMap[att.enrollmentId].push(att);
+      }
+
+      // Group certificates
+      const certMap: Record<string, any> = {};
+      for (const cert of certificates) {
+        if (!certMap[cert.enrollmentId]) certMap[cert.enrollmentId] = cert;
+      }
+
+      // Group last activity
+      const activityMap: Record<string, Date> = {};
+      for (const r of lastResumeStates) {
+        if (!activityMap[r.enrollmentId] || r.updatedAt > activityMap[r.enrollmentId]) {
+          activityMap[r.enrollmentId] = r.updatedAt;
+        }
+      }
+
+      const now = new Date();
+      const allLearners = enrollments.map((enrollment) => {
+        const user = usersMap[enrollment.userId] || { name: 'Học viên', email: 'N/A' };
+        const version = enrollment.courseVersionId ? versionsMap[enrollment.courseVersionId] : null;
+
+        const requiredKeys = (version?.completionPolicy?.requiredLessonKeys || []) as string[];
+        const totalRequiredLessons = requiredKeys.length || course.totalLessons || 0;
+
+        const evGroup = evidenceMap[enrollment.id];
+        const currentVersionLessonIds = version
+          ? new Set(version.sections.flatMap((section: { lessons: Array<{ id: string }> }) => section.lessons).map((lesson: { id: string }) => lesson.id))
+          : new Set<string>();
+        const currentVersionEvidence = version
+          ? evidences.filter((ev) => ev.enrollmentId === enrollment.id && currentVersionLessonIds.has(ev.lessonVersionId))
+          : [];
+        const completedLessons = evGroup && version
+          ? requiredKeys.filter((key) => currentVersionEvidence.some((ev) => ev.stableLessonKey === key)).length
+          : 0;
+        const progressPercent = totalRequiredLessons > 0 ? Math.min(100, Math.round((completedLessons / totalRequiredLessons) * 100)) : 0;
+
+        const candidateDecision = decisionMap[enrollment.id];
+        const decision = candidateDecision && (
+          !enrollment.courseVersionId || candidateDecision.courseVersionId === enrollment.courseVersionId
+        ) ? candidateDecision : undefined;
+        const cert = certMap[enrollment.id];
+        const userAttempts = attemptsMap[enrollment.id] || [];
+        const requiredAssessmentKeys = (version?.completionPolicy?.requiredAssessmentKeys || []) as string[];
+        const passedAssessmentCount = userAttempts.filter((a) => a.isPassed && requiredAssessmentKeys.includes(a.assessmentVersionId)).length;
+
+        const lastEvidenceAt = currentVersionEvidence.reduce<Date | null>(
+          (latest, evidence) => (!latest || evidence.completedAt > latest ? evidence.completedAt : latest),
+          null,
+        );
+        const lastActivityAt = activityMap[enrollment.id] || lastEvidenceAt || enrollment.enrolledAt;
+
+        const reportRow = {
+          enrollmentId: enrollment.id,
+          userId: enrollment.userId,
+          name: user.name,
+          email: user.email,
+          revokedAt: enrollment.revokedAt,
+          courseVersionId: enrollment.courseVersionId,
+          versionNumber: version?.versionNumber ?? null,
+          enrolledAt: enrollment.enrolledAt,
+          totalRequiredLessons,
+          completedLessons,
+          progressPercent,
+          // Keep gradebook aligned with the canonical completion decision.
+          // Full lesson progress alone must not imply a verified completion.
+          completionOutcome: enrollment.revokedAt ? 'REVOKED' : decision?.outcome ?? 'IN_PROGRESS',
+          passedAssessmentCount,
+          requiredAssessmentCount: requiredAssessmentKeys.length,
+          certificateNumber: cert?.certificateNumber ?? null,
+          certificateStatus: cert?.status ?? null,
+          lastActivityAt,
+        };
+        return {
+          ...reportRow,
+          status: deriveLearnerReportStatus(reportRow, now, reportQuery.inactiveDays),
+          attention: getLearnerAttention(reportRow, now, reportQuery.inactiveDays),
+        };
+      });
+
+      const filteredLearners = hasReportFilters
+        ? allLearners.filter((learner) => matchesLearnerReportFilter(learner, reportQuery, now))
+        : allLearners;
+      const totalLearners = hasReportFilters ? filteredLearners.length : rawTotalLearners;
+      const learners = hasReportFilters ? filteredLearners.slice(skip, skip + pageSize) : filteredLearners;
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Instructor learner report fetched',
+        data: {
+          courseId,
+          courseTitle: course.title,
+          totalLearners,
+          page,
+          pageSize,
+          totalPages: Math.ceil(totalLearners / pageSize),
+          filters: {
+            search: reportQuery.search,
+            status: reportQuery.status,
+            attention: reportQuery.attention,
+            inactiveDays: reportQuery.inactiveDays,
+          },
+          learners,
+        },
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, courseId, traceId }, 'getInstructorCourseLearners failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
   // ─── Q&A Endpoints (P3-09) ──────────────────────────────────────────────────
+
+  private async enrichQaQuestionRows(questions: any[]) {
+    if (questions.length === 0) return [];
+
+    const userIds = Array.from(new Set(
+      questions.flatMap((question) => [
+        question.userId,
+        ...(question.answers || []).map((answer: { userId: string }) => answer.userId),
+      ]).filter(Boolean),
+    ));
+    const courseIds = Array.from(new Set(questions.map((question) => question.courseId).filter(Boolean)));
+    const versionIds = Array.from(new Set(questions.map((question) => question.courseVersionId).filter(Boolean)));
+
+    const [usersResult, courses, versions] = await Promise.all([
+      userIds.length > 0 ? getUsersBatch(userIds) : {},
+      Promise.all(courseIds.map(async (courseId) => [courseId, await getCourseById(courseId)] as const)),
+      Promise.all(versionIds.map(async (versionId) => [versionId, await getCourseVersionById(versionId)] as const)),
+    ]);
+    const usersMap: Record<string, any> = usersResult as Record<string, any>;
+    const courseMap = Object.fromEntries(courses);
+    const versionMap = Object.fromEntries(versions);
+
+    return questions.map((question) => {
+      const version = question.courseVersionId ? versionMap[question.courseVersionId] : null;
+      const lesson = version?.sections
+        ?.flatMap((section: { lessons?: Array<{ id: string; stableLessonKey?: string; title?: string }> }) => section.lessons || [])
+        .find((item: { id: string; stableLessonKey?: string }) =>
+          item.id === question.lessonId || item.stableLessonKey === `lesson:${question.lessonId}`,
+        );
+      const course = courseMap[question.courseId];
+
+      return {
+        ...question,
+        userName: usersMap[question.userId]?.name || 'Học viên',
+        userRole: usersMap[question.userId]?.role || 'STUDENT',
+        courseTitle: course?.title || null,
+        courseSlug: course?.slug || null,
+        lessonTitle: lesson?.title || null,
+        answers: (question.answers || []).map((answer: any) => ({
+          ...answer,
+          userName: usersMap[answer.userId]?.name || 'Người dùng',
+          userRole: usersMap[answer.userId]?.role || 'STUDENT',
+          isInstructor: usersMap[answer.userId]?.role === 'INSTRUCTOR' || usersMap[answer.userId]?.role === 'ADMIN',
+        })),
+      };
+    });
+  }
+
+  @Get('api/qa/my')
+  @UseGuards(AuthGuard)
+  async listMyQuestions(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const status = String(req.query.status || 'all').toLowerCase();
+    const allowedStatuses = new Set(['all', 'open', 'answered']);
+
+    if (!allowedStatuses.has(status)) {
+      return res.status(400).json({ success: false, code: 400, message: 'Invalid Q&A status', data: null, trace_id: traceId });
+    }
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+    const where: any = { userId, isHidden: false };
+    if (status === 'open') where.answers = { none: {} };
+    if (status === 'answered') where.answers = { some: { isHidden: false } };
+
+    try {
+      const [total, questions] = await Promise.all([
+        this.prisma.question.count({ where }),
+        this.prisma.question.findMany({
+          where,
+          include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+          orderBy: { createdAt: 'desc' },
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+      ]);
+      const items = await this.enrichQaQuestionRows(questions);
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'My Q&A questions fetched',
+        data: {
+          items,
+          status,
+          pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        },
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, userId, traceId }, 'listMyQuestions failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('api/qa/:questionId')
+  @UseGuards(AuthGuard)
+  async getQuestion(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const userId = req.user?.userId || '';
+    const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const questionId = req.params.questionId;
+
+    try {
+      const question = await this.prisma.question.findUnique({
+        where: { id: questionId },
+        include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+      });
+      if (!question || question.isHidden) {
+        return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
+      }
+
+      const course = await getCourseById(question.courseId);
+      const canAccess = userRole === 'ADMIN'
+        || question.userId === userId
+        || (userRole === 'INSTRUCTOR' && course?.instructorId === userId);
+      if (!canAccess) {
+        return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
+      }
+
+      const [item] = await this.enrichQaQuestionRows([question]);
+      return res.status(200).json({ success: true, code: 200, message: 'Q&A question fetched', data: item, trace_id: traceId });
+    } catch (err) {
+      logger.error({ err, questionId, userId, traceId }, 'getQuestion failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
 
   @Get('api/courses/:courseId/qa')
   @UseGuards(AuthGuard)
@@ -997,7 +1523,7 @@ export class LearningController {
 
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
       const course = userRole === 'INSTRUCTOR' ? await getCourseById(courseId) : null;
-      const canAccess = Boolean(enrollment) || userRole === 'ADMIN' || course?.instructorId === userId;
+      const canAccess = Boolean(enrollment && !enrollment.revokedAt) || userRole === 'ADMIN' || course?.instructorId === userId;
 
       if (!canAccess) {
         return res.status(403).json({
@@ -1014,6 +1540,7 @@ export class LearningController {
           courseId,
           ...(lessonId ? { lessonId } : {}),
           isHidden: false,
+          ...(req.query.unanswered === 'true' ? { answers: { none: {} } } : {}),
         },
         include: {
           answers: {
@@ -1024,11 +1551,32 @@ export class LearningController {
         orderBy: { createdAt: 'desc' },
       });
 
+      const questionUserIds = Array.from(
+        new Set([
+          ...questions.map((q) => q.userId),
+          ...questions.flatMap((q) => q.answers.map((a) => a.userId)),
+        ]),
+      );
+
+      const usersMap = await getUsersBatch(questionUserIds);
+
+      const enrichedQuestions = questions.map((q) => ({
+        ...q,
+        userName: usersMap[q.userId]?.name || 'Học viên',
+        userRole: usersMap[q.userId]?.role || 'STUDENT',
+        answers: q.answers.map((a) => ({
+          ...a,
+          userName: usersMap[a.userId]?.name || 'Người dùng',
+          userRole: usersMap[a.userId]?.role || 'STUDENT',
+          isInstructor: usersMap[a.userId]?.role === 'INSTRUCTOR' || usersMap[a.userId]?.role === 'ADMIN',
+        })),
+      }));
+
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'Q&A questions fetched',
-        data: questions,
+        data: enrichedQuestions,
         trace_id: traceId,
       });
     } catch (err) {
@@ -1054,8 +1602,21 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      if (!enrollment) {
+      if (!enrollment || enrollment.revokedAt) {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên ghi danh mới được đặt câu hỏi', data: null, trace_id: traceId });
+      }
+
+      if (lessonId) {
+        if (!enrollment.courseVersionId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+        }
+        const version = await getCourseVersionById(enrollment.courseVersionId);
+        const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
+          lesson.id === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
+        );
+        if (!version || !versionLesson || version.courseId !== courseId) {
+          return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc phiên bản khóa học đã ghi danh', data: null, trace_id: traceId });
+        }
       }
 
       const course = await getCourseById(courseId);
@@ -1130,7 +1691,7 @@ export class LearningController {
       const course = userRole === 'INSTRUCTOR' ? await getCourseById(courseId) : null;
       const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
 
-      if (!enrollment && !isInstructor) {
+      if ((!enrollment || enrollment.revokedAt) && !isInstructor) {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên hoặc giảng viên mới được trả lời', data: null, trace_id: traceId });
       }
 

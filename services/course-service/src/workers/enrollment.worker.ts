@@ -1,7 +1,7 @@
 import '../lib/load-env.js';
 import { logger } from '@lms/logger';
 import { disconnectProducer } from '../lib/kafka-producer.js';
-import { startKafkaConsumers } from '../lib/kafka-consumer.js';
+import { startKafkaConsumers, stopKafkaConsumers } from '../lib/kafka-consumer.js';
 import prisma from '../lib/prisma.js';
 
 /**
@@ -31,6 +31,7 @@ async function bootstrap(): Promise<void> {
     logger.info({ signal }, '[course-enrollment-worker] Shutting down');
     const forceExit = setTimeout(() => process.exit(1), 10_000);
     try {
+      await stopKafkaConsumers();
       await disconnectProducer();
       await prisma.$disconnect();
       clearTimeout(forceExit);

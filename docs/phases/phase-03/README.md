@@ -5,6 +5,7 @@
 > **Predecessor gate:** [Phase 2](../phase-02/README.md) phải `CLOSED` trước Phase 3 closeout/production rollout
 > **Canonical source:** [Master roadmap § Phase 3](../../discovery/06-master-roadmap.md)
 > **Implementation checkpoint:** 2026-08-20 · Core recovery/versioned learning/assessment/certificate/Q&A, canonical Q&A notifications, autosave conflict recovery và operator evidence UI đã hiện diện; migrated browser/a11y/SLO proof vẫn mở. See [WALKTHROUGH.md](./WALKTHROUGH.md).
+> **Post-Phase-4 review — 2026-08-25:** giữ trạng thái `IMPLEMENTED — EXIT GATES OPEN`. Phase 5 chỉ close/re-scope browser, actor/redaction, accessibility và timing evidence cho Product Core demo cùng hai hero incidents; broad product polish được defer.
 
 ## 1. Mục tiêu và nguyên tắc điều khiển
 
@@ -500,7 +501,7 @@ pnpm test
 pnpm test:architecture
 pnpm build
 pnpm lint
-pnpm test:smoke:disposable
+pnpm test:smoke
 <approved browser test command>
 ```
 
@@ -539,6 +540,8 @@ pnpm test:smoke:disposable
 - [ ] No production/shared migration or package install occurred without separate explicit approval; no auto-commit.
 
 ## 17. Exit Gate
+
+> **Post-Phase-4 disposition:** Phase 5 chỉ bắt buộc browser/a11y/actor/SLO evidence cho Product Core demo và hai hero incidents. Tiêu chí broad coverage bên dưới được satisfy hoặc re-scope có decision record; không âm thầm coi compile/unit test là closeout.
 
 Phase 3 chỉ `CLOSED` khi reviewer confirms:
 
@@ -584,11 +587,11 @@ Dừng và quay lại review nếu:
 
 ### 18.3 Phase transition
 
-Không implement Phase 3 từ plan này cho tới khi:
+Historical transition rule trước early implementation yêu cầu:
 
 1. Phase 2 status là `CLOSED` với full Exit Gate evidence;
 2. P3-00 hoàn tất và plan không còn `DEPENDENCY-LOCKED`;
 3. reviewer approve scope/decisions/tests/rollback;
 4. migration/package approvals được ghi riêng nếu cần.
 
-Sau approval, dùng chính plan đã rebase làm execution source. Chỉ chuyển Phase 4 sau khi Phase 3 DoD/Exit Gate pass và canonical findings/docs được closeout.
+Source hiện đã implement Phase 3 và một phần Phase 4 safe-off. Không tiếp tục dùng section này để authorize code; Phase 5 phải reconcile/re-scope residual Phase 2–4 trước khi bắt đầu AI/Agent.

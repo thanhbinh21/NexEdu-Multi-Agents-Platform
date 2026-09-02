@@ -38,10 +38,11 @@ export async function getAdminCourses(params: {
 export async function updateAdminCourseStatus(
   courseId: string,
   status: string,
+  reason: string,
 ): Promise<ApiResponse<unknown>> {
   const result = await callApi<unknown>(
     `/course/api/admin/courses/${courseId}/status`,
-    { method: 'PATCH', body: JSON.stringify({ status }) },
+    { method: 'PATCH', body: JSON.stringify({ status, reason }) },
     true,
   );
 
@@ -52,6 +53,19 @@ export async function updateAdminCourseStatus(
     revalidatePath('/admin/courses');
   }
   return result;
+}
+
+export async function getAdminCourseModerationHistory(courseId: string) {
+  return callApi<Array<{
+    id: string;
+    actorId: string;
+    actorRole: string;
+    fromStatus: string;
+    toStatus: string;
+    reason: string;
+    traceId?: string | null;
+    createdAt: string;
+  }>>(`/course/api/admin/courses/${encodeURIComponent(courseId)}/moderation-history`, { method: 'GET' }, true);
 }
 
 export async function getAdminCourseStats(): Promise<ApiResponse<AdminCourseStatsDto>> {

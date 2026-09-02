@@ -99,13 +99,24 @@ export class AdminController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
       const { id } = req.params;
-      const { status } = req.body as { status?: string };
+      const { status, reason } = req.body as { status?: string; reason?: string };
+      const normalizedReason = String(reason || '').trim();
 
-      if (!status || !['PUBLISHED', 'ARCHIVED'].includes(status)) {
+      if (!status || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: 'Invalid status. Must be PUBLISHED or ARCHIVED',
+          message: 'Invalid status. Must be DRAFT, PUBLISHED or ARCHIVED',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(400).json(bad);
+      }
+      if (normalizedReason.length < 5 || normalizedReason.length > 1000) {
+        const bad: ApiResponse<null> = {
+          success: false,
+          code: 400,
+          message: 'A moderation reason between 5 and 1000 characters is required',
           data: null,
           trace_id: traceId,
         };
@@ -137,11 +148,13 @@ export class AdminController {
       }
 
       const reopenFromArchive = previousStatus === 'ARCHIVED' && status === 'PUBLISHED';
+      const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
+      const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
 
       const course = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         const updated = await tx.course.update({
           where: { id },
-          data: { status: status as 'PUBLISHED' | 'ARCHIVED' },
+          data: { status: status as 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' },
         });
         if (reopenFromArchive) {
           await tx.chapter.updateMany({
@@ -149,6 +162,17 @@ export class AdminController {
             data: { isPublished: true },
           });
         }
+        await tx.courseModerationAction.create({
+          data: {
+            courseId: id,
+            actorId,
+            actorRole,
+            fromStatus: previousStatus,
+            toStatus: status as 'DRAFT' | 'PUBLISHED' | 'ARCHIVED',
+            reason: normalizedReason,
+            traceId,
+          },
+        });
         return updated;
       });
 
@@ -169,6 +193,27 @@ export class AdminController {
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'updateCourseStatus');
+    }
+  }
+
+  /** GET /api/admin/courses/:id/moderation-history */
+  @Get('courses/:id/moderation-history')
+  async getCourseModerationHistory(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const { id } = req.params;
+      const course = await this.prisma.course.findUnique({ where: { id }, select: { id: true } });
+      if (!course) {
+        return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
+      }
+      const actions = await this.prisma.courseModerationAction.findMany({
+        where: { courseId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Course moderation history fetched', data: actions, trace_id: traceId });
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'getCourseModerationHistory');
     }
   }
 

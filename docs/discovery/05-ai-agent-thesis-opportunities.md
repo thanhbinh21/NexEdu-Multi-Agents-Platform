@@ -97,11 +97,11 @@ Không tuyên bố multi-agent tốt hơn nếu chỉ tạo answer dài hơn. Ph
 
 | Rank | Opportunity | User/Problem | MVP artifact | Guardrail | Earliest timing |
 |---:|---|---|---|---|---|
-| 1 | **AI Course Composer / command bar** | Instructor phải biến nhiều video/text thành structure + metadata thủ công | Draft CourseVersion: title, outcomes, sections, lesson mapping, missing-content flags | Structured plan + preview/diff + approval; không publish | Phase 5 |
-| 2 | **Assessment + explanation draft** | Instructor thiếu thời gian tạo practice tốt; learner không có feedback loop | Draft AssessmentVersion items, answers, deterministic rationale và coverage map theo outcome | Instructor approve; score rule deterministic; quality/evidence checks | Phase 5 |
-| 3 | **Transcript/caption/chapter assistant** | Accessible media và maintenance tốn công | Corrected timed transcript/caption + chapter proposal với confidence/provenance | Human review; không gọi `AUTO_CONTEXT` là transcript | Phase 3 bounded / Phase 5 AI polish |
-| 4 | **Grounded practice và wrong-answer explanation** | Learner cần luyện/hiểu sai ở đúng lesson | Ephemeral practice set hoặc explanation trích dẫn CourseVersion/Transcript segment | Entitlement; no answer leakage; label AI; measure learning lift | Phase 5/Later |
-| 5 | **Curriculum alignment/gap checker** | Outcomes, content, assessment dễ lệch nhau | Proposal map outcome→lesson→assessment và explicit gaps | Không tự sửa/publish; show unsupported inference | Phase 5 |
+| 1 | **AI Course Composer / command bar** | Instructor phải biến nhiều video/text thành structure + metadata thủ công | Draft CourseVersion: title, outcomes, sections, lesson mapping, missing-content flags | Structured plan + preview/diff + approval; không publish | Post-thesis product roadmap |
+| 2 | **Assessment + explanation draft** | Instructor thiếu thời gian tạo practice tốt; learner không có feedback loop | Draft AssessmentVersion items, answers, deterministic rationale và coverage map theo outcome | Instructor approve; score rule deterministic; quality/evidence checks | Post-thesis product roadmap |
+| 3 | **Transcript/caption/chapter assistant** | Accessible media và maintenance tốn công | Corrected timed transcript/caption + chapter proposal với confidence/provenance | Human review; không gọi `AUTO_CONTEXT` là transcript | Phase 3 substrate / post-thesis AI polish |
+| 4 | **Grounded practice và wrong-answer explanation** | Learner cần luyện/hiểu sai ở đúng lesson | Ephemeral practice set hoặc explanation trích dẫn CourseVersion/Transcript segment | Entitlement; no answer leakage; label AI; measure learning lift | Post-thesis product roadmap |
+| 5 | **Curriculum alignment/gap checker** | Outcomes, content, assessment dễ lệch nhau | Proposal map outcome→lesson→assessment và explicit gaps | Không tự sửa/publish; show unsupported inference | Post-thesis product roadmap |
 | 6 | **Q&A summarize/draft reply** | Instructor lặp lại câu trả lời | Draft reply + duplicate/theme summary | Consent/moderation; instructor owns final response | Later, after Q&A restore |
 | 7 | **Study progress explanation/suggestion** | Learner không biết nên học gì tiếp | Explanation từ deterministic completion/evidence | Không infer ability from thin data; no high-stakes recommendation | Later |
 
@@ -143,7 +143,7 @@ Reliability Agent là research workstream, không phải assistant trong learner
 
 | Opportunity | Research/operator value | Required deterministic substrate | Risk | Timing | Mode |
 |---|---|---|---|---|---|
-| Incident evidence summarizer | Giảm evidence collection/support handoff; baseline cho A1 | correlation view, typed evidence, SLO/reconciler | hallucinated causality | Phase 5 | READ_ONLY |
+| Incident evidence summarizer | Giảm evidence collection/support handoff; baseline cho A1 | correlation view, typed evidence, SLO/reconciler | hallucinated causality | Phase 6 | READ_ONLY |
 | Single-agent investigation A1 | So sánh với D0 trên same tools/cases | frozen case harness/ground truth | overclaim/evidence omission | Phase 6 | READ_ONLY |
 | Multi-agent investigation A2 | Kiểm tra specialized investigator + verifier có tăng evidence quality không | A1 baseline, fixed budgets, verifier/scorer | cost/latency/coordination illusion | Phase 6 | READ_ONLY |
 | Remediation proposal | Classify approved remediation class, không execute | typed commands, rollback/precondition model | unsafe recommendation | After thesis baseline | PROPOSAL |
@@ -203,7 +203,7 @@ Giữ ADR-005: **MCP LATER**. MCP chỉ đáng dùng khi cần standardized tool
 
 Go criteria:
 
-- Phase 1–4 exit gates pass.
+- Phase 5 foundation closure pass và Phase 2–4 residual đã close/re-scope có decision record.
 - Read-only tool contracts ổn định, scoped authorization và audit đầy đủ.
 - Evidence resources bounded, versioned, redacted.
 - Threat model prompt injection/data exfiltration hoàn tất.

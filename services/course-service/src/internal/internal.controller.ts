@@ -15,6 +15,7 @@ import {
 } from '../lib/transcript-context.js';
 import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
 import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
+import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -643,11 +644,13 @@ export class InternalController {
     if (!privileged && !requestedVersionId) {
       return res.status(400).json({ success: false, code: 400, message: 'lessonVersionId is required', data: null, trace_id: traceId });
     }
-    const enrollment = privileged ? { id: 'privileged' } : await this.prisma.enrollmentSignal.findFirst({
-      where: { userId, courseId: course.id, courseVersionId: requestedVersionId! },
-      select: { id: true },
+    const entitled = privileged || await canDeliverLearnerTranscript(this.prisma, {
+      userId,
+      courseId: course.id,
+      lessonId: req.params.id,
+      lessonVersionId: requestedVersionId!,
     });
-    if (!enrollment) {
+    if (!entitled) {
       return res.status(403).json({ success: false, code: 403, message: 'Enrollment is required', data: null, trace_id: traceId });
     }
     return this.handleGetLessonTranscript(req, res, traceId, !privileged, privileged);

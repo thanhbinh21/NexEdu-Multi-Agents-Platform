@@ -31,6 +31,7 @@ enum EarningStatus {
   PENDING
   AVAILABLE
   WITHDRAWN
+  REFUNDED
 }
 
 enum PayoutStatus {

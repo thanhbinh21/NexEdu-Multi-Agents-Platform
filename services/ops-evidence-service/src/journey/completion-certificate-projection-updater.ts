@@ -17,12 +17,18 @@ function requiredString(data: Record<string, unknown>, key: string): string {
   return value;
 }
 
+function optionalString(data: Record<string, unknown>, key: string, fallback = 'unknown_version'): string {
+  const value = data[key];
+  if (typeof value === 'string' && value.length > 0) return value;
+  return fallback;
+}
+
 function toFact(evidence: { eventId: string; evidenceType: string; occurredAt: Date; payload: unknown }): CompletionCertificateFact {
   const data = asRecord(evidence.payload);
   const common = {
     eventId: evidence.eventId,
     enrollmentId: requiredString(data, 'enrollment_id'),
-    courseVersionId: requiredString(data, 'course_version_id'),
+    courseVersionId: optionalString(data, 'course_version_id'),
     occurredAt: evidence.occurredAt.toISOString(),
   };
   if (evidence.evidenceType === 'learning.completion.decided.v1') {

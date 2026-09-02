@@ -5,6 +5,7 @@
 > **Predecessor:** [Phase 1](../phase-01/README.md) `CLOSED` on 2026-08-19
 > **Verification checkpoint:** 2026-08-20 · Canonical runtime cutover, domain tests and builds are implemented; migration/backfill, migrated-stack smoke and rollback evidence remain open. See [WALKTHROUGH.md](./WALKTHROUGH.md).
 > **Canonical source:** [Master roadmap § Phase 2](../../discovery/06-master-roadmap.md)
+> **Post-Phase-4 review — 2026-08-25:** giữ trạng thái `IMPLEMENTED — EXIT GATE OPEN`; không mở rộng thêm domain breadth. Migration/backfill/checksum/migrated-stack/rollback residual được chuyển vào Phase 5 foundation closure.
 
 ## 1. Mục tiêu và kết quả cần đạt
 
@@ -29,11 +30,15 @@ Phase 2 là data/domain/API foundation. Phase này không cố ship toàn bộ U
 - live Prisma schemas của Course, Learning và Media;
 - Course/Learning/Media controllers, internal clients, Kafka/outbox code, Kong configs và service package scripts;
 - instructor authoring, learner player, certificate, transcript actions và support/admin surfaces trong web client;
-- test inventory, root scripts, `.github/workflows/phase-01.yml` và Git state tại baseline trên.
+- test inventory, root scripts, `.github/workflows/ci.yml` và Git state tại baseline trên.
 
 Source code tại `HEAD 0f40953` là source of truth. Các audit có baseline `e68ec45` chỉ là historical discovery evidence; trạng thái sau Phase 1 được lấy từ source và [Phase 1 closeout](../phase-01/README.md#144-closeout-evidence-và-finding-registry).
 
 ### 2.2 Assumption đã hiệu chỉnh
+
+#### Runtime handoff (2026-08-29)
+
+Khi resume Phase 2, runtime chuẩn là Kafka KRaft single-node, không ZooKeeper và không Kafka UI mặc định. Local `docker compose` chỉ khởi động Kafka và Kong; Kong vẫn bắt buộc cho smoke/browser acceptance. Agent phải start Kafka → verify healthy → start Kong → start từng service thật sự cần → smoke qua Kong → cleanup theo đúng Global Working Rule. Không khôi phục topology Kafka/ZooKeeper, Kafka UI mặc định hoặc workflow mở toàn bộ process cũ. Handoff này không thay đổi status/evidence/metrics của Phase 2.
 
 | Claim cũ | Live-state classification | Hiệu chỉnh dùng cho plan |
 |---|---|---|
@@ -481,15 +486,26 @@ Plan review không đồng nghĩa được chạy migration. Review record phả
 Closeout command candidates, chỉ chạy phù hợp với approved environment:
 
 ```text
+pnpm test:architecture
+pnpm --filter @lms/kafka-client build
+pnpm --filter @lms/payment-service test
+pnpm --filter @lms/course-service test
+pnpm --filter @lms/learning-service test
+pnpm --filter @lms/notification-service test
+pnpm --filter @lms/payment-service build
+pnpm --filter @lms/course-service build
+pnpm --filter @lms/learning-service build
+pnpm --filter @lms/notification-service build
 pnpm prisma:generate:all
 pnpm test
-pnpm test:architecture
 pnpm build
 pnpm lint
-pnpm test:smoke:disposable
+pnpm test:smoke
 ```
 
 Thêm service-local migration integration và backfill verification commands đã được review. `prisma:generate` không authorize migration.
+
+Khi resume runtime verification, chạy tuần tự và narrow-first: `pnpm docker:up` (Kafka + Kong) → `pnpm docker:health` → start đúng service cần thiết → smoke qua Kong → `pnpm docker:down` và cleanup process. Chỉ mở rộng sang các gate ở trên sau khi narrow check PASS; không chạy Phase 2 implementation/metric collection trong handoff này.
 
 ## 15. Acceptance criteria
 
@@ -523,6 +539,8 @@ Thêm service-local migration integration và backfill verification commands đ�
 - [ ] Git diff không có application change ngoài Phase 2 scope; không auto-commit.
 
 ## 17. Exit Gate
+
+> **Post-Phase-4 disposition:** các tiêu chí dưới đây vẫn là correctness bar, nhưng Phase 5 được phép close hoặc re-scope từng runtime/operational item bằng decision record có evidence. Không được đổi immutable/versioned/domain correctness thành optional.
 
 Phase 2 chỉ `CLOSED` khi reviewer xác nhận đồng thời:
 
@@ -567,4 +585,4 @@ Dừng implementation và quay lại review nếu:
 
 ### 18.3 Phase transition
 
-Sau approval, dùng chính plan này làm execution source. Chỉ khi toàn bộ DoD/Exit Gate pass và Phase 2 được ghi `CLOSED` mới được bỏ dependency lock của [Phase 3 plan](../phase-03/README.md). Phase 3 phải re-run source/schema/routes/config/tests/Git reconciliation sau closeout; plan Phase 3 hiện tại không phải authorization để code song song.
+Historical transition rule yêu cầu Phase 2 `CLOSED` trước Phase 3. Source hiện đã implement cả Phase 2/3 theo early execution decisions; vì vậy rule này không còn điều khiển thứ tự code. Phase 5 phải reconcile dependency debt và chỉ được close/re-scope Phase 2 bằng linked evidence/decision record.

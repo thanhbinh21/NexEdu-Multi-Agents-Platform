@@ -13,7 +13,7 @@ export default function LoginPage() {
 
       {/* Left Branding Side (Hidden on Mobile, Visible on LG screens) */}
       <div className="hidden lg:flex w-[55%] relative z-10 flex-col justify-center px-16 xl:px-24">
-        <ScrollReveal className="space-y-8">
+        <div className="space-y-8">
           <Link href="/" className="flex items-center gap-3 mb-10 inline-flex w-fit hover:opacity-80 transition-opacity">
             <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={80} height={80} priority />
             <span className="text-3xl font-bold tracking-tight">NexEdu</span>
@@ -30,16 +30,16 @@ export default function LoginPage() {
 
           <div className="pt-6 flex flex-col gap-3">
             <div className="flex -space-x-3">
-              <span className="inline-flex size-12 items-center justify-center rounded-full border-[3px] border-white bg-green-100 text-sm font-semibold shadow-sm text-green-700">AT</span>
-              <span className="inline-flex size-12 items-center justify-center rounded-full border-[3px] border-white bg-blue-100 text-sm font-semibold shadow-sm text-blue-700">HP</span>
-              <span className="inline-flex size-12 items-center justify-center rounded-full border-[3px] border-white bg-purple-100 text-sm font-semibold shadow-sm text-purple-700">NL</span>
+              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#166534', color: '#ffffff' }}>AT</span>
+              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#1d4ed8', color: '#ffffff' }}>HP</span>
+              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#7e22ce', color: '#ffffff' }}>NL</span>
               <span className="inline-flex size-12 items-center justify-center rounded-full border-[3px] border-white bg-primary/10 text-sm font-bold shadow-sm text-primary">+15k</span>
             </div>
             <p className="text-sm font-medium text-muted-foreground pl-2">
               Chào mừng bạn hòa nhịp cùng hơn 150.000 học viên tại NexEdu Academy.
             </p>
           </div>
-        </ScrollReveal>
+        </div>
       </div>
 
       {/* Right Form Side */}

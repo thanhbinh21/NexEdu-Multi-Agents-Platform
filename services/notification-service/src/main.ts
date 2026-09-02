@@ -1,3 +1,4 @@
+import './lib/load-env.js';
 import 'reflect-metadata';
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';

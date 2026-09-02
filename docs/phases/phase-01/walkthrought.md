@@ -87,14 +87,14 @@ Các bề mặt không có capability backend đã được retire khỏi naviga
 - Kong denial envelope có đủ `success`, `code`, `message`, `data`, `trace_id`.
 - Có catch-all 404 envelope và các 401 denial route-local.
 - Root README, env examples, production Compose và deployment script đã đồng bộ topology sáu service.
-- CI workflow [phase-01.yml](../../../.github/workflows/phase-01.yml) chạy architecture, Kong render, disposable smoke, test/build các service trọng yếu và web build.
+- CI workflow [ci.yml](../../../.github/workflows/ci.yml) chạy architecture, Kong render, canonical smoke, test/build các service trọng yếu và web build.
 
-## 7. Disposable smoke và migration verification
+## 7. Gateway smoke và migration verification
 
 Lệnh sau không cần real secret hay port đã chạy sẵn:
 
 ```powershell
-pnpm test:smoke:disposable
+pnpm test:smoke
 ```
 
 Script tạo Kong container với port động, dùng test secret, kiểm tra Gateway health, protected 401, fallback 401 và unknown-route 404, sau đó tự xoá container/config tạm.
@@ -108,7 +108,7 @@ pnpm test
 pnpm build
 pnpm prisma:generate:all
 pnpm test:architecture
-pnpm test:smoke:disposable
+pnpm test:smoke
 pnpm exec vitest run tests/architecture/return-intent.test.ts
 ```
 

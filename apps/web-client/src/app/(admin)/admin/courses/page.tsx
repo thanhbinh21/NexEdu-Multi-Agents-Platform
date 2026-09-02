@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/admin/StatusBadge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
-import { getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
+import { getAdminCourseModerationHistory, getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
 import type { AdminCourseDto, PaginationDto } from '@/app/actions/admin/types';
 
 export default function AdminCoursesPage() {
@@ -22,6 +22,10 @@ export default function AdminCoursesPage() {
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [moderationReason, setModerationReason] = useState('');
+  const [historyCourse, setHistoryCourse] = useState<{ id: string; title: string } | null>(null);
+  const [moderationHistory, setModerationHistory] = useState<Array<{ id: string; actorId: string; actorRole: string; fromStatus: string; toStatus: string; reason: string; createdAt: string }>>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [error, setError] = useState('');
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -97,9 +101,10 @@ export default function AdminCoursesPage() {
       message: `Bạn có chắc muốn ${meta.verb} khóa học "${courseTitle}"?`,
       variant: meta.variant,
       confirmLabel: meta.confirmLabel,
-      onConfirm: async () => {
+          onConfirm: async () => {
+        if (moderationReason.trim().length < 5) return;
         setActionLoading(true);
-        const result = await updateAdminCourseStatus(courseId, nextStatus);
+        const result = await updateAdminCourseStatus(courseId, nextStatus, moderationReason.trim());
         setActionLoading(false);
         if (result.success) {
           toast('success', 'Đã cập nhật khóa học', 'Thao tác kiểm duyệt đã được áp dụng.');
@@ -109,6 +114,7 @@ export default function AdminCoursesPage() {
         toast('error', 'Cập nhật khóa học thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
+    setModerationReason('');
   }
 
   function handleBulkAction(nextStatus: 'PUBLISHED' | 'ARCHIVED', actionLabel: string) {
@@ -120,9 +126,10 @@ export default function AdminCoursesPage() {
       variant: nextStatus === 'ARCHIVED' ? 'danger' : 'default',
       confirmLabel: nextStatus === 'ARCHIVED' ? 'Lưu trữ' : 'Duyệt',
       onConfirm: async () => {
+        if (moderationReason.trim().length < 5) return;
         setBulkLoading(true);
         try {
-          const results = await Promise.all(selectedCourseIds.map((courseId) => updateAdminCourseStatus(courseId, nextStatus)));
+          const results = await Promise.all(selectedCourseIds.map((courseId) => updateAdminCourseStatus(courseId, nextStatus, moderationReason.trim())));
           const failed = results.filter((result) => !result.success);
           if (failed.length > 0) {
             toast('error', 'Một số khóa học chưa được cập nhật', `${failed.length} thao tác thất bại.`);
@@ -136,11 +143,20 @@ export default function AdminCoursesPage() {
         }
       },
     });
+    setModerationReason('');
   }
 
   function formatPrice(price: number | null | undefined) {
     if (!price || price === 0) return 'Miễn phí';
     return `${price.toLocaleString('vi-VN')} đ`;
+  }
+
+  async function viewModerationHistory(course: AdminCourseDto) {
+    setHistoryCourse({ id: course.id, title: course.title });
+    setHistoryLoading(true);
+    const result = await getAdminCourseModerationHistory(course.id);
+    setModerationHistory(result.success && result.data ? result.data : []);
+    setHistoryLoading(false);
   }
 
   return (
@@ -251,6 +267,9 @@ export default function AdminCoursesPage() {
                               Lưu trữ
                             </Button>
                           )}
+                          <Button size="sm" variant="ghost" className="text-xs" onClick={() => void viewModerationHistory(course)}>
+                            Lịch sử
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -278,6 +297,34 @@ export default function AdminCoursesPage() {
         </CardContent>
       </Card>
 
+      {historyCourse && (
+        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
+          <CardHeader className="flex flex-row items-start justify-between gap-3">
+            <div>
+              <CardTitle className="text-base">Lịch sử kiểm duyệt: {historyCourse.title}</CardTitle>
+              <p className="text-xs text-muted-foreground">Immutable actions từ course-service, có actor và trace để đối soát.</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => setHistoryCourse(null)}>Đóng</Button>
+          </CardHeader>
+          <CardContent>
+            {historyLoading ? <p className="text-sm text-muted-foreground">Đang tải lịch sử…</p> : moderationHistory.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có action kiểm duyệt.</p> : (
+              <div className="space-y-3">
+                {moderationHistory.map((action) => (
+                  <div key={action.id} className="rounded-xl border border-border/60 bg-white/60 p-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">{action.fromStatus} → {action.toStatus}</span>
+                      <span className="text-xs text-muted-foreground">{new Date(action.createdAt).toLocaleString('vi-VN')}</span>
+                    </div>
+                    <p className="mt-1 text-muted-foreground">{action.reason}</p>
+                    <p className="mt-2 text-[11px] text-muted-foreground">Actor: {action.actorId} · {action.actorRole}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
         onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
@@ -289,6 +336,7 @@ export default function AdminCoursesPage() {
         variant={confirmDialog.variant}
         confirmLabel={confirmDialog.confirmLabel}
         loading={actionLoading}
+        confirmationReason={{ value: moderationReason, onChange: setModerationReason, label: 'Lý do kiểm duyệt (bắt buộc)' }}
       />
     </div>
   );

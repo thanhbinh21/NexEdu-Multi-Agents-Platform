@@ -6,7 +6,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 
 const TICKET_SELECT = {
-  id: true, userId: true, subject: true, description: true, category: true,
+  id: true, userId: true, courseId: true, orderId: true, sourceRoute: true, traceId: true,
+  subject: true, description: true, category: true,
   status: true, priority: true, createdAt: true, updatedAt: true, closedAt: true,
   replies: {
     orderBy: { createdAt: 'asc' as const },
@@ -19,6 +20,10 @@ const createTicketSchema = z.object({
   description: z.string().trim().min(10, 'Noi dung can it nhat 10 ky tu').max(5000),
   category: z.enum(['PAYMENT', 'COURSE', 'ACCOUNT', 'SYSTEM', 'OTHER']).default('OTHER'),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
+  courseId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  orderId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  sourceRoute: z.string().trim().max(200).regex(/^\/(dashboard|learn|courses|qa|support|profile|settings)(\/|\?|$)/).optional(),
+  traceId: z.string().trim().max(128).optional(),
 });
 
 const replySchema = z.object({
@@ -57,9 +62,9 @@ export class SupportService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { subject, description, category, priority } = parsed.data;
+    const { subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId } = parsed.data;
     const ticket = await this.prisma.supportTicket.create({
-      data: { userId, subject, description, category, priority },
+      data: { userId, courseId, orderId, sourceRoute, traceId: contextTraceId || traceId, subject, description, category, priority },
       select: TICKET_SELECT,
     });
     const userMap = await this.fetchUsers([ticket.userId]);

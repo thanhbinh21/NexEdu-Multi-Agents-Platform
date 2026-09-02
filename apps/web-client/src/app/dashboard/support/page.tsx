@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,8 @@ const STATUS_CLASS: Record<SupportTicketDto['status'], string> = {
 };
 
 export default function DashboardSupportPage() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -51,6 +54,11 @@ export default function DashboardSupportPage() {
     description: '',
     category: 'OTHER' as SupportTicketCategory,
   });
+  const ticketContext = useMemo(() => ({
+    courseId: searchParams.get('courseId') || undefined,
+    orderId: searchParams.get('orderId') || undefined,
+    sourceRoute: `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`,
+  }), [pathname, searchParams]);
 
   async function loadTickets() {
     setLoading(true);
@@ -86,6 +94,7 @@ export default function DashboardSupportPage() {
       description: form.description.trim(),
       category: form.category,
       priority: form.category === 'PAYMENT' || form.category === 'SYSTEM' ? 'HIGH' : 'NORMAL',
+      ...ticketContext,
     });
     if (result.success && result.data) {
       setStatus({ type: 'success', message: 'Đã gửi yêu cầu hỗ trợ.' });
@@ -160,6 +169,11 @@ export default function DashboardSupportPage() {
               Tạo yêu cầu mới
             </CardTitle>
             <CardDescription className="text-xs">Mô tả rõ vấn đề để admin xử lý nhanh hơn.</CardDescription>
+            {(ticketContext.courseId || ticketContext.orderId) && (
+              <p className="mt-2 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+                Ticket sẽ đính kèm ngữ cảnh {ticketContext.courseId ? `course ${ticketContext.courseId}` : ''}{ticketContext.orderId ? ` · order ${ticketContext.orderId}` : ''} để admin đối soát nhanh hơn.
+              </p>
+            )}
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">

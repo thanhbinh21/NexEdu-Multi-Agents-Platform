@@ -5,7 +5,9 @@
 > Ngày đánh giá lại: 2026-08-14.
 > Nguyên tắc: **NexEdu-first, Reliability-first, Agent-second**.
 >
-> **Current-state correction 2026-08-19:** thesis charter này vẫn ACTIVE, nhưng Section 2 là historical snapshot trước AI/Community retirement. Current source có 6 backend services và Assessment nằm trong Learning. Baseline và research question đã hiệu chỉnh nằm tại [`docs/discovery/05-ai-agent-thesis-opportunities.md`](../docs/discovery/05-ai-agent-thesis-opportunities.md); không dùng các số liệu 8 service/39 model bên dưới để lập kế hoạch mới.
+> **Current-state correction 2026-08-19:** thesis charter này vẫn ACTIVE, nhưng Section 2 là historical snapshot trước AI/Community retirement. Tại checkpoint đó Product Core có 6 backend services và Assessment nằm trong Learning. Baseline và research question đã hiệu chỉnh nằm tại [`docs/discovery/05-ai-agent-thesis-opportunities.md`](../docs/discovery/05-ai-agent-thesis-opportunities.md); không dùng các số liệu 8 service/39 model bên dưới để lập kế hoạch mới.
+>
+> **Post-Phase-4 correction 2026-08-25:** sáu service chỉ còn mô tả Product Core domain plane; `ops/evidence-service` là operations/research deployable boundary thứ bảy. Thesis direction vẫn ACTIVE, nhưng phase order hiện hành nằm tại [master roadmap §0](../docs/discovery/06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): foundation closure trước, constrained Agent sau, held-out experiment cuối; Product AI và MCP không thuộc critical path.
 
 ## 1. Executive decision
 

@@ -35,6 +35,9 @@ Use this skill when work spans more than one service or touches Kong routes, int
 - Do not change event schemas without compatibility assessment.
 - Do not change Kong route behavior without reporting frontend impact.
 - Cache changes must include invalidation or freshness behavior.
+- Prefer the repository's existing services, Kafka, databases, Kong, Docker Compose, package scripts, and test/runtime environment for validation.
+- Create disposable integration resources only when isolation, clean-state, or reproducibility is required and the existing environment cannot provide sufficient evidence; state the limitation and keep cleanup explicit.
+- Do not create new infrastructure merely to run ordinary integration tests.
 - Never print or modify real secrets. Use `.env.example`, docs, or config schemas instead of real `.env`.
 - Report changed files.
 - Report validation commands run and their results.

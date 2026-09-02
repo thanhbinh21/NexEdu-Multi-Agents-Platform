@@ -92,4 +92,56 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
     expect(fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8')).not.toMatch(/(?:AI|COMMUNITY)_ENV_FILE/);
     expect(fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8')).toContain('bảy backend service');
   });
+
+  it('INV-06: Tests are kept outside production src trees', () => {
+    const violations: string[] = [];
+    for (const topLevel of ['apps', 'packages', 'services']) {
+      const base = path.join(rootDir, topLevel);
+      if (!fs.existsSync(base)) continue;
+
+      const visit = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (['node_modules', 'dist', '.next', 'generated'].includes(entry.name)) continue;
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) visit(fullPath);
+          else if (/[\\/]src[\\/].*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(fullPath)) {
+            violations.push(path.relative(rootDir, fullPath));
+          }
+        }
+      };
+
+      visit(base);
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it('INV-07: Default Kafka runtime is ZooKeeper-free KRaft with Kong only', () => {
+    const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+    const productionCompose = fs.readFileSync(path.join(rootDir, 'docker-compose.production.yml'), 'utf8');
+    const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+
+    expect(compose).toContain('apache/kafka-native:4.3.1');
+    expect(compose).toContain('KAFKA_PROCESS_ROLES: broker,controller');
+    expect(compose).toContain('KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093');
+    expect(compose).toContain('kafka-kraft-data:/var/lib/kafka/data');
+    expect(compose).toContain('KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1');
+    expect(compose).toContain('container_name: lms-kong-gateway');
+    expect(compose).not.toMatch(/zookeeper|kafka-ui/i);
+    expect(productionCompose).toContain('apache/kafka:4.3.1');
+    expect(productionCompose).not.toMatch(/zookeeper|kafka-ui/i);
+    expect(packageJson.scripts['docker:up']).toContain('docker compose');
+    expect(packageJson.scripts['docker:up']).not.toContain('docker-compose');
+    expect(fs.readFileSync(path.join(rootDir, 'turbo.json'), 'utf8')).toContain('"concurrency": "2"');
+  });
+
+  it('INV-08: Service dev workflow leaves enough concurrency for all persistent services', () => {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const match = packageJson.scripts['dev:services']?.match(/--concurrency=(\d+)/);
+    expect(Number(match?.[1] || 0)).toBeGreaterThanOrEqual(7);
+  });
 });

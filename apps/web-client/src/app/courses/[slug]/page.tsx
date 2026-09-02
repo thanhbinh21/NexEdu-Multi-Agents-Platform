@@ -53,7 +53,10 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
     isEnrolled && Array.isArray(progressRes.data)
       ? progressRes.data.filter((item) => item?.isCompleted).length
       : 0;
-  const isCourseCompleted = isEnrolled && totalLessons > 0 && completedLessons >= totalLessons;
+  const hasUnmigratedLegacyProgress =
+    isEnrolled && Array.isArray(progressRes.data) && progressRes.data.some((item) => item?.source === 'LEGACY');
+  const isCourseCompleted =
+    isEnrolled && !hasUnmigratedLegacyProgress && totalLessons > 0 && completedLessons >= totalLessons;
 
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-8 py-8">
