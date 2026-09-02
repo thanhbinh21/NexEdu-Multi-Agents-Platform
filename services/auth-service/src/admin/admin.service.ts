@@ -46,6 +46,10 @@ const listSupportQuerySchema = z.object({
 const SUPPORT_TICKET_SELECT = {
   id: true,
   userId: true,
+  courseId: true,
+  orderId: true,
+  sourceRoute: true,
+  traceId: true,
   subject: true,
   description: true,
   category: true,
@@ -338,6 +342,65 @@ export class AdminService {
       data: {
         items: tickets.map((ticket) => enrichTicket(ticket, userMap)),
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
+  async getSupportMetrics(query: any, traceId: string) {
+    const now = new Date();
+    const fallbackFrom = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const fromValue = new Date(String(query?.from || ''));
+    const toValue = new Date(String(query?.to || ''));
+    const from = Number.isNaN(fromValue.getTime()) ? fallbackFrom : fromValue;
+    const to = Number.isNaN(toValue.getTime()) ? now : toValue;
+    const tickets = await this.prisma.supportTicket.findMany({
+      where: { createdAt: { gte: from, lte: to } },
+      select: {
+        category: true,
+        createdAt: true,
+        closedAt: true,
+        replies: { select: { authorRole: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+      },
+    });
+    const incidentsByCategory = { PAYMENT: 0, COURSE: 0, SYSTEM: 0 };
+    const responseTimes: number[] = [];
+    const resolutionTimes: number[] = [];
+    for (const ticket of tickets) {
+      if (ticket.category in incidentsByCategory) incidentsByCategory[ticket.category as keyof typeof incidentsByCategory] += 1;
+      const firstAdminReply = ticket.replies.find((reply: { authorRole: string }) => reply.authorRole === 'ADMIN');
+      if (firstAdminReply) responseTimes.push(Math.round((firstAdminReply.createdAt.getTime() - ticket.createdAt.getTime()) / 60_000));
+      if (ticket.closedAt) resolutionTimes.push(Math.round((ticket.closedAt.getTime() - ticket.createdAt.getTime()) / 60_000));
+    }
+    const average = (values: number[]) => values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+    const incidentCount = Object.values(incidentsByCategory).reduce((sum, value) => sum + value, 0);
+    const enrollmentDenominator = Number(query?.enrollmentDenominator);
+    const hasEnrollmentDenominator = Number.isFinite(enrollmentDenominator) && enrollmentDenominator > 0;
+    return {
+      success: true,
+      code: 200,
+      message: 'Support metrics fetched',
+      data: {
+        capturedAt: now.toISOString(),
+        cohort: { from: from.toISOString(), to: to.toISOString() },
+        incidentsByCategory,
+        responseTimeMinutes: average(responseTimes),
+        resolutionTimeMinutes: average(resolutionTimes),
+        ratePer100Enrollments: hasEnrollmentDenominator
+          ? {
+              status: 'AVAILABLE',
+              value: Math.round((incidentCount / enrollmentDenominator) * 10000) / 100,
+              numerator: incidentCount,
+              denominator: enrollmentDenominator,
+              rule: 'PAYMENT/COURSE/SYSTEM support tickets per 100 enrollments; denominator supplied from learning-service for the same cohort',
+            }
+          : {
+              status: 'NOT_AVAILABLE',
+              value: null,
+              numerator: null,
+              denominator: null,
+              rule: 'PAYMENT/COURSE/SYSTEM support tickets per 100 enrollments; enrollment denominator is owned by learning-service',
+            },
       },
       trace_id: traceId,
     } as ApiResponse<any>;

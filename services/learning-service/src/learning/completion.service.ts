@@ -14,6 +14,7 @@ export class CompletionService {
   async reconcileEnrollment(enrollmentId: string, traceId = '') {
     const enrollment = await this.prisma.enrollment.findUnique({ where: { id: enrollmentId } });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
+    if (enrollment.revokedAt) throw new ConflictException('Enrollment access has been revoked');
     if (!enrollment.courseVersionId) {
       throw new ConflictException('Enrollment has not been pinned to a course version');
     }
@@ -24,11 +25,19 @@ export class CompletionService {
     }
 
     const policy = version.completionPolicy as CompletionPolicySnapshot;
+    const versionLessonIds = version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id);
     const [lessonEvidence, passedAttempts, recipientName] = await Promise.all([
       this.prisma.lessonCompletionEvidence.findMany({
-        where: { enrollmentId },
-        select: { stableLessonKey: true },
-      }),
+        where: {
+          enrollmentId,
+          lessonVersionId: { in: versionLessonIds },
+          stableLessonKey: { in: policy.requiredLessonKeys },
+        },
+        select: { lessonVersionId: true, stableLessonKey: true },
+      }).then((rows) => rows.filter((row) => (
+        versionLessonIds.includes(row.lessonVersionId)
+        && policy.requiredLessonKeys.includes(row.stableLessonKey)
+      ))),
       this.prisma.assessmentAttempt.findMany({
         where: {
           enrollmentId,

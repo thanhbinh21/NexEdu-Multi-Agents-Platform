@@ -77,7 +77,7 @@ ASSUMPTIONS I'M MAKING:
 
 ### Phase 2: Plan
 
-Save the plan to `tasks/plan.md` and the task list to `tasks/todo.md`.
+Apply `planning-and-task-breakdown` in read-only mode. Inspect the current source, research relevant modern approaches, compare trade-offs, and define acceptance criteria and risks. Use an in-session plan by default; save `tasks/plan.md` and `tasks/todo.md` only for a requested or genuinely cross-session handoff.
 
 ### Phase 3: Tasks
 
@@ -85,7 +85,9 @@ Each task has explicit acceptance criteria and verification step. No task should
 
 ### Phase 4: Implement
 
-Execute tasks one at a time following `incremental-implementation` and `test-driven-development`.
+This phase begins only when the user asks to implement or approves proceeding. Execute tasks one at a time following `incremental-implementation` and `test-driven-development`.
+
+Planning/specification does not run deep verification. Record the intended tests, builds, runtime checks, and rollout evidence for the later implementation/verification phase; use only lightweight read-only checks when a decision-critical assumption cannot otherwise be resolved.
 
 ## Keeping the Spec Alive
 

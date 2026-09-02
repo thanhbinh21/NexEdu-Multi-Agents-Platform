@@ -27,6 +27,11 @@ Use this skill for unit tests, integration tests, API contract tests, Kafka cons
 - Keep changes minimal and scoped.
 - Preserve existing contracts unless the user explicitly asks to change them.
 - Do not introduce a new test framework unless explicitly asked.
+- Keep tests in the package's separate `test/` tree, mirroring the production domain where useful. Do not place tests beside `src` controllers, services, models, generated code, or migration artifacts unless the package has an established exception.
+- Exercise the normal production path and repository runtime. Do not create a phase-specific server, database, Docker stack, toolchain, workspace, dependency installation, or command runner merely to make an ordinary test pass.
+- Prefer the current package scripts, running services, Kong, Kafka, PostgreSQL, Docker Compose, migrations, seeds, and API/E2E flow. Create a disposable resource only when the test requires isolation, clean-state, or reproducibility and the existing environment cannot provide sufficient evidence; record that reason and make cleanup explicit. Do not create new infrastructure for ordinary tests. Test doubles may replace unavailable external providers, but they belong in `test/` and must not become production exports.
+- A source-text assertion against SQL or implementation files is not migration or runtime proof. Use schema validation for static checks and the normal migration/runtime flow on a verified existing development/test target for behavioral proof; use a verified disposable target only when clean-state, isolation, or reproducibility is required and the existing target is insufficient.
+- Run the narrowest useful command first. Broaden only when risk or observed failures justify it; do not repeat full gates without new evidence.
 - Prefer tests around business-critical logic: auth, payment, enrollment, Kafka consumers, certificate issuance, role/ownership checks, and API response contracts.
 - Never print or modify real secrets. Use `.env.example`, docs, or config schemas instead of real `.env`.
 - Report changed files.
@@ -48,15 +53,16 @@ Use this skill for unit tests, integration tests, API contract tests, Kafka cons
 3. Produce a short test plan before editing.
 4. Add or update tests using the existing framework and style.
 5. Run the narrowest relevant command first.
-6. Run broader commands when the risk justifies it.
-7. Common commands to consider:
+6. Start the repository's existing service or infrastructure when the claim requires runtime evidence.
+7. Run broader commands when the risk justifies it.
+8. Common commands to consider:
    - `pnpm build`
    - `pnpm lint`
    - `pnpm test`
    - `pnpm prisma generate`
    - service-specific build/test commands when available.
-8. Fix failures caused by the change.
-9. Report tests added/changed, commands run, failures and fixes, and remaining gaps.
+9. Fix failures caused by the change.
+10. Report tests added/changed, commands run, failures and fixes, and remaining gaps.
 
 ## 6. Output Format
 

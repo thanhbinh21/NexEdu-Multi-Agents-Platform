@@ -76,6 +76,7 @@ model Course {
   status          CourseStatus @default(DRAFT)
   categoryId      String?      @map("category_id")
   instructorId    String       @map("instructor_id")
+  moderationActions CourseModerationAction[]
   totalLessons    Int          @default(0) @map("total_lessons")
   totalDuration   Int          @default(0) @map("total_duration")
   averageRating   Float        @default(0) @map("average_rating")
@@ -91,6 +92,9 @@ model Course {
   certificateTemplates CourseCertificateTemplate[]
   enrollmentSignals EnrollmentSignal[]
   versions    CourseVersion[]
+  courseSkills CourseSkill[]
+  pathItems   LearningPathItem[]
+  freshnessRecords ContentFreshnessRecord[]
 
   @@index([instructorId])
 
@@ -104,6 +108,23 @@ model Course {
   @@index([status, level])
   @@index([status, createdAt(sort: Desc)])
   @@map("courses")
+}
+
+model CourseModerationAction {
+  id         String       @id @default(uuid())
+  courseId   String       @map("course_id")
+  actorId    String       @map("actor_id")
+  actorRole  String       @map("actor_role")
+  fromStatus CourseStatus  @map("from_status")
+  toStatus   CourseStatus  @map("to_status")
+  reason     String
+  traceId    String?      @map("trace_id")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  course     Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt(sort: Desc)])
+  @@index([actorId])
+  @@map("course_moderation_actions")
 }
 
 model Chapter {
@@ -142,6 +163,7 @@ model Lesson {
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   transcripts LessonTranscript[]
   transcriptJobs TranscriptJob[]
+  freshnessRecords ContentFreshnessRecord[]
 
   @@index([chapterId])
   @@index([mediaAssetId])
@@ -393,4 +415,108 @@ model InstructorProfile {
 
   @@index([slug])
   @@map("instructor_profiles")
+}
+
+// Phase 2 shared skill language and curated content composition.
+model SkillDomain {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  name        String
+  description String?
+  order       Int      @default(0)
+  skills      Skill[]
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("skill_domains")
+}
+
+model Skill {
+  id              String        @id @default(uuid())
+  domainId        String        @map("domain_id")
+  key             String        @unique
+  name            String
+  description     String?
+  prerequisiteKeys Json         @default("[]") @map("prerequisite_keys")
+  order           Int           @default(0)
+  domain          SkillDomain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  courseMappings  CourseSkill[]
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  @@index([domainId, order])
+  @@map("skills")
+}
+
+model CourseSkill {
+  id             String   @id @default(uuid())
+  courseId       String   @map("course_id")
+  skillId        String   @map("skill_id")
+  relationType   String   @map("relation_type")
+  level          String?
+  evidenceTypes  Json     @default("[]") @map("evidence_types")
+  course         Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  skill          Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([courseId, skillId, relationType])
+  @@index([skillId, relationType])
+  @@map("course_skills")
+}
+
+model LearningPath {
+  id          String             @id @default(uuid())
+  key         String             @unique
+  goalId      String             @map("goal_id")
+  topicKey    String?            @map("topic_key")
+  title       String
+  description String?
+  status      String             @default("DRAFT")
+  version     Int                @default(1)
+  ownerId     String             @map("owner_id")
+  items       LearningPathItem[]
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  @@index([goalId, status])
+  @@index([topicKey, status])
+  @@map("learning_paths")
+}
+
+model LearningPathItem {
+  id              String       @id @default(uuid())
+  pathId          String       @map("path_id")
+  courseId        String       @map("course_id")
+  order           Int          @default(0)
+  purpose         String?
+  skillKeys       Json         @default("[]") @map("skill_keys")
+  prerequisiteKeys Json        @default("[]") @map("prerequisite_keys")
+  outcomes        Json         @default("[]")
+  evidenceMapping Json         @default("[]") @map("evidence_mapping")
+  path            LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  course          Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([pathId, order])
+  @@index([courseId])
+  @@map("learning_path_items")
+}
+
+model ContentFreshnessRecord {
+  id               String    @id @default(uuid())
+  courseId         String?   @map("course_id")
+  lessonId         String?   @map("lesson_id")
+  technologyVersion String?  @map("technology_version")
+  lastReviewedAt   DateTime? @map("last_reviewed_at")
+  ownerId          String    @map("owner_id")
+  status           String    @default("UNKNOWN")
+  changeNote       String?   @db.Text @map("change_note")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  course           Course?   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson           Lesson?   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, lessonId])
+  @@index([status, lastReviewedAt])
+  @@index([ownerId])
+  @@map("content_freshness_records")
 }

@@ -12,7 +12,8 @@
     "research:bundle:phase4": "tsx src/research/phase4-research-bundle-runner.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js"
+    "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
+    "prisma:migrate:status": "prisma migrate status"
   },
   "dependencies": {
     "@lms/kafka-client": "workspace:*",

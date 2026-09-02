@@ -3,10 +3,11 @@ import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCourseById } from '../lib/course-client.js';
+import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { enqueueEnrollmentCreatedOutbox } from '../lib/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
+import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Controller()
 @UseGuards(AuthGuard)
@@ -77,6 +78,18 @@ export class EnrollmentController {
           data: { userId, courseId, courseVersionId, orderId },
         });
 
+        if ((tx as any).learningJourneyEvent) {
+          await recordLearningJourneyEvent(tx, {
+            userId,
+            eventType: 'ENROLLMENT_ACTIVATED',
+            entityType: 'ENROLLMENT',
+            entityId: enrollment.id,
+            dedupeKey: `${enrollment.id}:ENROLLMENT_ACTIVATED`,
+            occurredAt: enrollment.enrolledAt,
+            metadata: { courseId, courseVersionId, orderId },
+          });
+        }
+
         // Enrollment va event phai atomic de downstream khong bi lech counter/notification.
         return enqueueEnrollmentCreatedOutbox(
           tx,
@@ -121,20 +134,46 @@ export class EnrollmentController {
         orderBy: { enrolledAt: 'desc' },
       });
 
-      // Lay progress cho tung khoa hoc
+      const enrollmentIds = enrollments.map((e) => e.id);
       const courseIds = enrollments.map((e) => e.courseId);
-      const progresses = await this.prisma.lessonProgress.findMany({
-        where: { userId, courseId: { in: courseIds } },
-        select: {
-          courseId: true,
-          lessonId: true,
-          isCompleted: true,
-          lastWatched: true,
-          updatedAt: true,
-        },
-      });
 
-      // Tinh toan completedCount / watchedSeconds / lastAccessed per course
+      const [progresses, evidences, completionDecisions, resumeStates] = await Promise.all([
+        this.prisma.lessonProgress.findMany({
+          where: { userId, courseId: { in: courseIds } },
+          select: {
+            courseId: true,
+            lessonId: true,
+            isCompleted: true,
+            lastWatched: true,
+            updatedAt: true,
+          },
+        }),
+        this.prisma.lessonCompletionEvidence.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: {
+            enrollmentId: true,
+            lessonVersionId: true,
+            stableLessonKey: true,
+          },
+        }),
+        this.prisma.completionDecision.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          orderBy: { evaluatedAt: 'desc' },
+        }),
+        this.prisma.lessonResumeState?.findMany({
+          where: { enrollmentId: { in: enrollmentIds } },
+          select: {
+            enrollmentId: true,
+            lessonVersionId: true,
+            stableLessonKey: true,
+            positionSec: true,
+            updatedAt: true,
+          },
+          orderBy: { updatedAt: 'desc' },
+        }) ?? Promise.resolve([]),
+      ]);
+
+      // Tinh toan completedCount / watchedSeconds / lastAccessed per course (legacy fallback)
       const completedMap: Record<string, number> = {};
       const watchedSecondsMap: Record<string, number> = {};
       const lastWatchedMap: Record<string, Date> = {};
@@ -149,20 +188,65 @@ export class EnrollmentController {
         }
       }
 
-      // Lay thong tin course tu course-service (parallel, best-effort)
+      // Lay thong tin course va course-version tu course-service (parallel, best-effort)
       const courseDetails: Record<string, any> = {};
-      await Promise.allSettled(
-        courseIds.map(async (id) => {
+      const versionDetails: Record<string, any> = {};
+      await Promise.allSettled([
+        ...courseIds.map(async (id) => {
           const c = await getCourseById(id);
           if (c) courseDetails[id] = c;
         }),
-      );
+        ...enrollments.filter((e) => e.courseVersionId).map(async (e) => {
+          const v = await getCourseVersionById(e.courseVersionId!);
+          if (v) versionDetails[e.courseVersionId!] = v;
+        }),
+      ]);
 
       const result = enrollments.map((e) => {
         const course = courseDetails[e.courseId] || {};
-        const totalLessons = course.totalLessons || 0;
-        const completedCount = completedMap[e.courseId] || 0;
-        const progressPercent = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
+        const version = e.courseVersionId ? versionDetails[e.courseVersionId] : null;
+
+        let totalLessons = course.totalLessons || 0;
+        let completedLessons = completedMap[e.courseId] || 0;
+        let requiredLessonCount = totalLessons;
+        let completedRequiredLessonCount = completedLessons;
+        const currentVersionLessonIds = version
+          ? new Set<string>(version.sections.flatMap((section: { lessons: Array<{ id: string }> }) => section.lessons).map((lesson: { id: string }) => lesson.id))
+          : new Set<string>();
+
+        if (version && Array.isArray(version.completionPolicy?.requiredLessonKeys)) {
+          const requiredKeys: string[] = version.completionPolicy.requiredLessonKeys;
+          requiredLessonCount = requiredKeys.length;
+          const completedSet = new Set(
+            evidences
+              .filter((ev) => ev.enrollmentId === e.id && currentVersionLessonIds.has(ev.lessonVersionId))
+              .map((ev) => ev.stableLessonKey),
+          );
+          completedRequiredLessonCount = requiredKeys.filter((k) => completedSet.has(k)).length;
+          totalLessons = requiredLessonCount;
+          completedLessons = completedRequiredLessonCount;
+        }
+
+        const progressPercent = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
+        const decision = completionDecisions.find((candidate) => (
+          candidate.enrollmentId === e.id
+          && (!e.courseVersionId || candidate.courseVersionId === e.courseVersionId)
+        ));
+        const isVersionedEnrollment = Boolean(e.courseVersionId);
+        const versionedStates = version
+          ? resumeStates.filter((state) => state.enrollmentId === e.id && currentVersionLessonIds.has(state.lessonVersionId))
+          : [];
+        const totalVersionedWatchedSeconds = versionedStates.reduce((total, state) => total + (state.positionSec || 0), 0);
+        const latestVersionedState = versionedStates.reduce<typeof versionedStates[number] | null>(
+          (latest, state) => (!latest || state.updatedAt > latest.updatedAt ? state : latest),
+          null,
+        );
+        const totalWatchedSeconds = isVersionedEnrollment
+          ? totalVersionedWatchedSeconds
+          : watchedSecondsMap[e.courseId] || 0;
+        const lastAccessedAt = isVersionedEnrollment
+          ? latestVersionedState?.updatedAt || e.enrolledAt
+          : lastWatchedMap[e.courseId] || e.enrolledAt;
 
         return {
           id: course.id || e.courseId,
@@ -176,10 +260,21 @@ export class EnrollmentController {
           enrolledAt: e.enrolledAt,
           enrollmentType: e.orderId.startsWith('FREE-') ? 'FREE' : 'PAID',
           progressPercent: Math.min(progressPercent, 100),
-          completedLessons: completedCount,
-          totalWatchedSeconds: watchedSecondsMap[e.courseId] || 0,
-          lastLessonId: lastLessonMap[e.courseId] || null,
-          lastAccessedAt: lastWatchedMap[e.courseId] || e.enrolledAt,
+          completedLessons,
+          totalWatchedSeconds,
+          lastLessonId: isVersionedEnrollment
+            ? latestVersionedState?.stableLessonKey.replace(/^lesson:/, '') || null
+            : lastLessonMap[e.courseId] || null,
+          lastAccessedAt,
+          courseVersionId: e.courseVersionId ?? null,
+          accessStatus: e.revokedAt ? 'REVOKED' : 'ACTIVE',
+          requiredLessonCount,
+          completedRequiredLessonCount,
+          // Only a persisted CompletionDecision can claim completion eligibility.
+          // Lesson evidence alone is progress, not proof that required assessments
+          // and the version's complete policy have been satisfied.
+          completionOutcome: decision?.outcome ?? 'IN_PROGRESS',
+          missingRequirements: decision ? decision.missingRequirements : [],
         };
       });
 
@@ -212,7 +307,7 @@ export class EnrollmentController {
         success: true,
         code: 200,
         message: 'OK',
-        data: { enrolled: !!enrollment, enrolledAt: enrollment?.enrolledAt ?? null },
+        data: { enrolled: Boolean(enrollment && !enrollment.revokedAt), enrolledAt: enrollment?.enrolledAt ?? null },
         trace_id: traceId,
       };
       return res.status(200).json(response);

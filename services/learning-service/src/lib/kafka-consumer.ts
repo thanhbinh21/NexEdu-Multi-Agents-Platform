@@ -1,14 +1,19 @@
 import {
   createConsumer,
   createProducer,
-  consumeWithRetry,
+  consumeTopicRoutes,
   TOPICS,
   PAYMENT_ORDER_COMPLETED_RETRY,
+  PAYMENT_ORDER_REFUNDED_RETRY,
   type KafkaEventEnvelope,
   type PaymentOrderCompletedEvent,
+  type PaymentOrderRefundedEvent,
   type KafkaTopic,
   validateKafkaEvent,
   PaymentOrderCompletedSchema,
+  PaymentOrderRefundedSchema,
+  type Consumer,
+  type Producer,
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import prisma from './prisma.js';
@@ -27,9 +32,19 @@ import { Prisma } from '../generated/prisma/index.js';
 
 const HANDLER_GROUP = 'learning-service.enrollment-creator';
 
+let consumer: Consumer | null = null;
+let producer: Producer | null = null;
+let startPromise: Promise<void> | null = null;
+
 export type PaymentOrderCompletedHandlingResult =
   | 'ENROLLMENT_CREATED'
+  | 'ENROLLMENT_REACTIVATED'
   | 'ENROLLMENT_ALREADY_EXISTS';
+
+export type PaymentOrderRefundedHandlingResult =
+  | 'ENTITLEMENT_REVOKED'
+  | 'ENTITLEMENT_ALREADY_REVOKED'
+  | 'REFUND_IGNORED_STALE_ORDER';
 
 export class InvalidPaymentOrderCompletedEventError extends Error {
   constructor() {
@@ -42,6 +57,20 @@ export class CourseVersionUnavailableError extends Error {
   constructor(courseId: string) {
     super(`Paid enrollment is missing a pinned course version for course ${courseId}`);
     this.name = 'CourseVersionUnavailableError';
+  }
+}
+
+export class EnrollmentUnavailableForRefundError extends Error {
+  constructor(orderId: string) {
+    super(`Enrollment for refunded order ${orderId} is not available yet`);
+    this.name = 'EnrollmentUnavailableForRefundError';
+  }
+}
+
+export class InvalidPaymentOrderRefundedEventError extends Error {
+  constructor() {
+    super('Invalid payment.order.refunded.v1 payload');
+    this.name = 'InvalidPaymentOrderRefundedEventError';
   }
 }
 
@@ -75,6 +104,38 @@ export async function handlePaymentOrderCompletedEvent(
 
   const existing = await findExistingEnrollment(order_id, user_id, course_id);
   if (existing) {
+    if (existing.orderId !== order_id && existing.revokedAt && existing.userId === user_id && existing.courseId === course_id) {
+      const { enrollment, outbox } = await prisma.$transaction(async (tx) => {
+        const reactivated = await tx.enrollment.update({
+          where: { id: existing.id },
+          data: {
+            orderId: order_id,
+            courseVersionId: course_version_id,
+            enrolledAt: paid_at ? new Date(paid_at) : new Date(),
+            revokedAt: null,
+            revocationReason: null,
+          },
+        });
+        const outbox = await enqueueEnrollmentCreatedOutbox(
+          tx,
+          {
+            user_id,
+            course_id,
+            course_version_id,
+            order_id,
+            enrolled_at: reactivated.enrolledAt.toISOString(),
+          },
+          event.trace_id,
+          event.event_id,
+        );
+        return { enrollment: reactivated, outbox };
+      });
+      logger.info(
+        { enrollmentId: enrollment.id, orderId: order_id, userId: user_id, courseId: course_id, outboxId: outbox.id },
+        'Enrollment reactivated after a new paid order',
+      );
+      return 'ENROLLMENT_REACTIVATED';
+    }
     logger.info(
       { enrollmentId: existing.id, orderId: order_id, userId: user_id, courseId: course_id },
       'Enrollment already exists',
@@ -142,30 +203,129 @@ export async function handlePaymentOrderCompletedEvent(
   }
 }
 
-export async function startKafkaConsumers(): Promise<void> {
-  const producer = await createProducer();
-
-  // Subscribe main + retry topics
-  const topics: KafkaTopic[] = [
-    TOPICS.PAYMENT_ORDER_COMPLETED,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
-    TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
-  ];
-
-  await Promise.all(
-    topics.map(async (topic) => {
-      const consumer = await createConsumer(`${HANDLER_GROUP}.${topic}`);
-      await consumeWithRetry<PaymentOrderCompletedEvent>(consumer, producer, {
-        topic,
-        groupId: `${HANDLER_GROUP}.${topic}`,
-        retry: PAYMENT_ORDER_COMPLETED_RETRY,
-        handler: async (event) => {
-          await handlePaymentOrderCompletedEvent(event);
-        },
-        onError: (err) => logger.error({ err, topic }, '[learning-service] Consumer handler failed'),
-      });
-      logger.info({ topic }, '[learning-service] Kafka consumer running');
-    }),
+export async function handlePaymentOrderRefundedEvent(
+  event: Pick<KafkaEventEnvelope<PaymentOrderRefundedEvent>, 'data' | 'event_id' | 'trace_id'>,
+): Promise<PaymentOrderRefundedHandlingResult> {
+  const validated = validateKafkaEvent(
+    PaymentOrderRefundedSchema,
+    event.data,
+    'payment.order.refunded.v1',
+    logger,
   );
+  if (!validated) throw new InvalidPaymentOrderRefundedEventError();
+
+  const { order_id, user_id, course_id, course_version_id, refund_reason, refunded_at } = validated;
+  const enrollment = await prisma.enrollment.findUnique({ where: { orderId: order_id } });
+  if (!enrollment) {
+    const currentEnrollment = await prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId: user_id, courseId: course_id } },
+    });
+    if (currentEnrollment && currentEnrollment.orderId !== order_id) {
+      logger.warn(
+        { orderId: order_id, currentOrderId: currentEnrollment.orderId, userId: user_id, courseId: course_id },
+        'Ignoring a refund event for a superseded order',
+      );
+      return 'REFUND_IGNORED_STALE_ORDER';
+    }
+    throw new EnrollmentUnavailableForRefundError(order_id);
+  }
+  if (enrollment.userId !== user_id || enrollment.courseId !== course_id) {
+    throw new InvalidPaymentOrderRefundedEventError();
+  }
+  if (enrollment.courseVersionId !== course_version_id) {
+    throw new CourseVersionUnavailableError(course_id);
+  }
+  if (enrollment.revokedAt) return 'ENTITLEMENT_ALREADY_REVOKED';
+
+  await prisma.$transaction(async (tx) => {
+    await tx.enrollment.update({
+      where: { id: enrollment.id },
+      data: {
+        revokedAt: new Date(refunded_at),
+        revocationReason: refund_reason,
+      },
+    });
+    await tx.certificate.updateMany({
+      where: { enrollmentId: enrollment.id, status: 'ISSUED' },
+      data: {
+        status: 'REVOKED',
+        revokedAt: new Date(refunded_at),
+        revokeReason: `Payment refund: ${refund_reason}`,
+      },
+    });
+  });
+
+  logger.info(
+    { enrollmentId: enrollment.id, orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
+    'Enrollment entitlement revoked after payment refund',
+  );
+  return 'ENTITLEMENT_REVOKED';
+}
+
+export function startKafkaConsumers(): Promise<void> {
+  if (startPromise) return startPromise;
+  startPromise = (async () => {
+    let nextProducer: Producer | null = null;
+    let nextConsumer: Consumer | null = null;
+    try {
+      nextProducer = await createProducer();
+      nextConsumer = await createConsumer(HANDLER_GROUP);
+      producer = nextProducer;
+      consumer = nextConsumer;
+
+      const completedTopics: KafkaTopic[] = [
+        TOPICS.PAYMENT_ORDER_COMPLETED,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M,
+      ];
+      const refundedTopics: KafkaTopic[] = [
+        TOPICS.PAYMENT_ORDER_REFUNDED,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S,
+        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M,
+      ];
+
+      await consumeTopicRoutes(nextConsumer, nextProducer, {
+        routes: [
+          ...completedTopics.map((topic) => ({
+            topic,
+            retry: PAYMENT_ORDER_COMPLETED_RETRY,
+            handler: async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => {
+              await handlePaymentOrderCompletedEvent(event);
+            },
+            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Consumer handler failed'),
+          })),
+          ...refundedTopics.map((topic) => ({
+            topic,
+            retry: PAYMENT_ORDER_REFUNDED_RETRY,
+            handler: async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => {
+              await handlePaymentOrderRefundedEvent(event);
+            },
+            onError: (err: unknown) => logger.error({ err, topic }, '[learning-service] Refund consumer failed'),
+          })),
+        ],
+        partitionsConsumedConcurrently: completedTopics.length + refundedTopics.length,
+      });
+      logger.info({ topics: [...completedTopics, ...refundedTopics] }, '[learning-service] Kafka consumers running');
+    } catch (err) {
+      await nextConsumer?.disconnect().catch(() => undefined);
+      await nextProducer?.disconnect().catch(() => undefined);
+      consumer = null;
+      producer = null;
+      startPromise = null;
+      throw err;
+    }
+  })();
+  return startPromise;
+}
+
+export async function stopKafkaConsumers(): Promise<void> {
+  const activeConsumer = consumer;
+  const activeProducer = producer;
+  consumer = null;
+  producer = null;
+  startPromise = null;
+  await activeConsumer?.disconnect().catch(() => undefined);
+  await activeProducer?.disconnect().catch(() => undefined);
 }

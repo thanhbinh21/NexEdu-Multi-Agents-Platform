@@ -2,39 +2,18 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Award, BookOpen, Clock3, Loader2, MessageSquare, Sparkles, TrendingUp } from 'lucide-react';
+import { Award, BookOpen, Clock3, MessageCircle, Sparkles, TrendingUp } from 'lucide-react';
 import { getDashboardData } from '@/app/actions/dashboard';
 import type { MyCourseSummary } from '@/app/actions/learning';
 import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
+import { GoalOnboarding, type LearningGoalId } from '@/components/learning/goal-onboarding';
+import { LearningFoundationPanel } from '@/components/learning/learning-foundation-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { toast } from '@/components/ui/toast';
 import { useAppSelector } from '@/lib/redux/hooks';
 
 type DashboardPayload = Awaited<ReturnType<typeof getDashboardData>>['data'];
-
-function calcStreak(courses: MyCourseSummary[]): number {
-  if (courses.length === 0) return 0;
-  const accessDates = courses
-    .map((course) => {
-      const date = new Date(course.lastAccessedAt || course.enrolledAt);
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    })
-    .filter((value, index, array) => array.indexOf(value) === index)
-    .sort()
-    .reverse();
-
-  let streak = 0;
-  const today = new Date();
-  for (let i = 0; i < 30; i++) {
-    const date = new Date(today);
-    date.setDate(date.getDate() - i);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    if (accessDates.includes(key)) streak++;
-    else if (i > 0) break;
-  }
-  return streak;
-}
 
 function formatLastAccess(course: MyCourseSummary) {
   const value = course.lastAccessedAt || course.enrolledAt;
@@ -47,6 +26,7 @@ export default function DashboardOverviewPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  const [selectedGoalId, setSelectedGoalId] = useState<LearningGoalId | undefined>();
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -69,16 +49,16 @@ export default function DashboardOverviewPage() {
     void fetchData();
   }, [isAuthenticated, router]);
 
-  const myCourses: MyCourseSummary[] = data?.myCourses || [];
-  const streak = useMemo(() => calcStreak(myCourses), [myCourses]);
+  const dashboardCourses = data?.myCourses;
+  const myCourses: MyCourseSummary[] = useMemo(() => dashboardCourses || [], [dashboardCourses]);
 
   if (!user || loading) {
     return <DashboardSkeleton />;
   }
 
   const enrolledCount = myCourses.length;
-  const completedCount = myCourses.filter((course) => course.progressPercent >= 100).length;
-  const inProgressCount = enrolledCount - completedCount;
+  const completedCount = myCourses.filter((course) => course.completionOutcome === 'COMPLETED').length;
+  const inProgressCount = myCourses.filter((course) => course.accessStatus !== 'REVOKED' && course.completionOutcome !== 'COMPLETED').length;
   const nextCourses = [...myCourses]
     .sort((a, b) => new Date(b.lastAccessedAt || b.enrolledAt).getTime() - new Date(a.lastAccessedAt || a.enrolledAt).getTime())
     .slice(0, 3);
@@ -111,12 +91,14 @@ export default function DashboardOverviewPage() {
         </Card>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <GoalOnboarding userId={user.id} onGoalChange={setSelectedGoalId} />
+      <LearningFoundationPanel userId={user.id} goalId={selectedGoalId} />
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[
           { label: 'Đã ghi danh', value: enrolledCount, hint: 'Tổng khóa học của bạn', icon: BookOpen },
           { label: 'Đang học', value: inProgressCount, hint: 'Chưa hoàn thành 100%', icon: Clock3 },
           { label: 'Hoàn thành', value: completedCount, hint: 'Đủ điều kiện nhận chứng chỉ', icon: Award },
-          { label: 'Chuỗi học', value: streak, hint: 'Ngày học liên tiếp gần đây', icon: TrendingUp },
         ].map((stat) => (
           <Card key={stat.label} className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -137,6 +119,7 @@ export default function DashboardOverviewPage() {
         {[
           { title: 'Khóa học của tôi', description: 'Xem tiến độ và tiếp tục học', href: '/dashboard/courses', icon: BookOpen },
           { title: 'Chứng chỉ', description: 'Xem chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
+          { title: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
         ].map((item) => (
           <button
             key={item.href}
@@ -172,13 +155,15 @@ export default function DashboardOverviewPage() {
           ) : (
             <div className="grid gap-4 md:grid-cols-3">
               {nextCourses.map((course) => {
-                const isCompleted = course.progressPercent >= 100;
+                const isCompleted = course.completionOutcome === 'COMPLETED';
+                const isRevoked = course.accessStatus === 'REVOKED' || course.completionOutcome === 'REVOKED';
                 return (
                   <button
                     key={course.id}
                     type="button"
-                    onClick={() => router.push(`/learn/${course.id}`)}
-                    className="rounded-2xl border border-slate-200/60 bg-white/60 p-4 text-left transition-colors hover:border-primary/30 hover:bg-white/80"
+                    disabled={isRevoked}
+                    onClick={() => { if (!isRevoked) router.push(`/learn/${course.id}`); }}
+                    className="rounded-2xl border border-slate-200/60 bg-white/60 p-4 text-left transition-colors hover:border-primary/30 hover:bg-white/80 disabled:cursor-not-allowed disabled:opacity-70"
                   >
                     <div className="mb-3 flex items-start justify-between gap-3">
                       <p className="line-clamp-2 text-sm font-bold">{course.title}</p>
@@ -187,13 +172,16 @@ export default function DashboardOverviewPage() {
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span className="text-muted-foreground">Tiến độ</span>
-                        <span className={isCompleted ? 'text-emerald-600' : 'text-primary'}>{course.progressPercent}%</span>
+                        <span className={isRevoked ? 'text-rose-600' : isCompleted ? 'text-emerald-600' : 'text-primary'}>
+                          {isRevoked ? 'Đã thu hồi' : `${course.progressPercent}%`}
+                        </span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-slate-200">
-                        <div className={`h-full rounded-full ${isCompleted ? 'bg-emerald-500' : 'bg-primary'}`} style={{ width: `${Math.min(100, course.progressPercent)}%` }} />
+                        <div className={`h-full rounded-full ${isRevoked ? 'bg-rose-400' : isCompleted ? 'bg-emerald-500' : 'bg-primary'}`} style={{ width: `${Math.min(100, course.progressPercent)}%` }} />
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {course.completedLessons}/{course.totalLessons} bài · Lần học gần nhất: {formatLastAccess(course)}
+                        {isRevoked ? 'Quyền học đã bị thu hồi' : `${course.completedLessons}/${course.totalLessons} bài · Lần học gần nhất: ${formatLastAccess(course)}`}
+                        {!isCompleted && !isRevoked && course.progressPercent >= 100 ? ' · Đang chờ đánh giá điều kiện' : ''}
                       </p>
                     </div>
                   </button>

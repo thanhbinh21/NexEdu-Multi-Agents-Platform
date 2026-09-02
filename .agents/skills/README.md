@@ -8,6 +8,8 @@ Invoke repository-local skills with `$skill-name` or Markdown-link syntax:
 
 | Skill | Path | Purpose |
 |---|---|---|
+| resource-constrained-execution | `.agents/skills/resource-constrained-execution/SKILL.md` | Mandatory base flow for sequential, scoped, resource-safe execution and cleanup on every task. |
+| using-agent-skills | `.agents/skills/using-agent-skills/SKILL.md` | Mandatory Codex router that selects the smallest applicable repository-local skill stack. |
 | general-task-workflow | `.agents/skills/general-task-workflow/SKILL.md` | General inspect-plan-implement-validate workflow. |
 | frontend-nextjs-workflow | `.agents/skills/frontend-nextjs-workflow/SKILL.md` | Next.js App Router, Server Actions, UI states, forms, accessibility, and role-aware UI workflow. |
 | backend-service-workflow | `.agents/skills/backend-service-workflow/SKILL.md` | Backend API, controller, service, validation, response contract, cleanup, and bug fix workflow. |

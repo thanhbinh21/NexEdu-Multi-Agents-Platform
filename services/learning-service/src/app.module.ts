@@ -6,9 +6,11 @@ import { LearningModule } from './learning/learning.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { AssessmentModule } from './assessment/assessment.module.js';
 import { OperationsMetricsModule } from './observability/operations-metrics.module.js';
+import { FoundationModule } from './foundation/foundation.module.js';
+import { MetricsModule } from './metrics/metrics.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, MetricsModule],
   controllers: [HealthController],
 })
 export class AppModule {}

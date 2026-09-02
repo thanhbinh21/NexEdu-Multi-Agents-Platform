@@ -9,9 +9,13 @@ const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 
 export interface LessonProgressDto {
   lessonId: string;
+  lessonVersionId?: string;
+  stableLessonKey?: string;
   isCompleted: boolean;
   lastWatched: number;
+  revision?: number;
   updatedAt: string;
+  source?: 'LEGACY' | 'VERSIONED_RESUME' | 'VERSIONED_EVIDENCE';
 }
 
 export interface LearnLessonDto {
@@ -89,11 +93,17 @@ export interface MyCourseSummary {
   totalWatchedSeconds: number;
   lastLessonId: string | null;
   lastAccessedAt: string;
+  courseVersionId?: string | null;
+  completionOutcome?: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE' | 'REVOKED';
+  accessStatus?: 'ACTIVE' | 'REVOKED';
+  missingRequirements?: unknown[];
 }
 
 export interface MyCertificateSummary {
   id: string;
   certificateNumber: string;
+  status: 'ISSUED' | 'REVOKED' | 'SUPERSEDED';
+  revokedAt?: string | null;
   issuedAt: string;
   completedAt: string;
   template: {
@@ -107,6 +117,71 @@ export interface MyCertificateSummary {
     slug: string;
     level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   };
+}
+
+export interface GoalPlanDto {
+  id: string;
+  userId: string;
+  goalId: 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
+  timeframe: 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
+  experience: 'BEGINNER' | 'SOME_EXPERIENCE' | 'WORKING_DEVELOPER';
+  status: string;
+  activatedAt: string;
+  updatedAt: string;
+}
+
+export interface LearningPathDto {
+  id: string;
+  key: string;
+  goalId: string;
+  topicKey: string | null;
+  title: string;
+  description: string | null;
+  version: number;
+  items: Array<{
+    id: string;
+    order: number;
+    purpose: string | null;
+    skillKeys: string[];
+    prerequisiteKeys: string[];
+    outcomes: string[];
+    evidenceMapping: string[];
+    course: {
+      id: string;
+      title: string;
+      slug: string;
+      thumbnail: string | null;
+      price: number;
+      level: string;
+      totalLessons: number;
+      totalDuration: number;
+      freshness: { status: string; technologyVersion: string | null; lastReviewedAt: string | null; changeNote: string | null } | null;
+      skills: Array<{ key: string; relationType: string; level: string | null }>;
+    };
+  }>;
+}
+
+export interface PracticalTaskDto {
+  id: string;
+  courseId: string | null;
+  pathItemId: string | null;
+  goalId: string | null;
+  title: string;
+  brief: string;
+  skillKeys: string[];
+  rubric: Array<{ key: string; label: string; weight: number; description: string }>;
+  estimatedMinutes: number;
+  status: string;
+  submissions?: Array<{ id: string; attemptNumber: number; status: string; score: number | null }>;
+}
+
+export interface SpacedReviewItemDto {
+  id: string;
+  skillKey: string;
+  prompt: string;
+  expectedAnswer: string | null;
+  dueAt: string;
+  repetitions: number;
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
@@ -231,6 +306,75 @@ export interface CertificateDetail {
   courseId: string;
   courseVersionId: string;
   courseTitle: string | null;
+}
+
+export async function getCurrentGoalPlanAction() {
+  return callApi<GoalPlanDto | null>(
+    `${LEARNING_API_PREFIX}/goal-plans/current`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'>) {
+  return callApi<GoalPlanDto>(
+    `${LEARNING_API_PREFIX}/goal-plans`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function getNextRecommendationAction() {
+  return callApi<{ action: string; reason: string; courseId?: string; taskId?: string; reviewItemId?: string; goalPlan?: GoalPlanDto | null }>(
+    `${LEARNING_API_PREFIX}/recommendations/next`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getLearningPathsAction(goalId?: string, topicKey?: string) {
+  const params = new URLSearchParams();
+  if (goalId) params.set('goalId', goalId);
+  if (topicKey) params.set('topicKey', topicKey);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return callApi<LearningPathDto[]>(
+    `/course/api/learning-paths${query}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getPracticalTasksAction(goalId?: string) {
+  const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
+  return callApi<PracticalTaskDto[]>(
+    `${LEARNING_API_PREFIX}/practical-tasks${query}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function submitPracticalTaskAction(taskId: string, input: { textContent?: string; linkUrl?: string }) {
+  return callApi<unknown>(
+    `${LEARNING_API_PREFIX}/practical-tasks/${encodeURIComponent(taskId)}/submissions`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function getSpacedReviewQueueAction() {
+  return callApi<SpacedReviewItemDto[]>(
+    `${LEARNING_API_PREFIX}/spaced-review/queue?limit=5`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function answerSpacedReviewAction(itemId: string, isCorrect: boolean) {
+  return callApi<SpacedReviewItemDto>(
+    `${LEARNING_API_PREFIX}/spaced-review/${encodeURIComponent(itemId)}/review`,
+    { method: 'POST', body: JSON.stringify({ isCorrect }) },
+    true,
+  );
 }
 
 export async function getMediaDeliveryAction(mediaAssetId: string) {

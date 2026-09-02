@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
 import type { CreateAssessmentDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
+import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Injectable()
 export class AssessmentAttemptService {
@@ -73,6 +74,26 @@ export class AssessmentAttemptService {
     });
   }
 
+  async getAssessmentVersionInternal(assessmentVersionId: string) {
+    const version = await this.prisma.assessmentVersion.findUnique({
+      where: { id: assessmentVersionId },
+      include: { assessment: true },
+    });
+    if (!version) {
+      throw new NotFoundException('Assessment version not found');
+    }
+    return {
+      id: version.id,
+      assessmentId: version.assessmentId,
+      courseId: version.assessment.courseId,
+      status: version.status,
+      passScore: version.passScore,
+      attemptLimit: version.attemptLimit,
+      timeLimitSec: version.timeLimitSec,
+      versionNumber: version.versionNumber,
+    };
+  }
+
   async startAttempt(userId: string, assessmentVersionId: string) {
     const version = await this.prisma.assessmentVersion.findUnique({
       where: { id: assessmentVersionId },
@@ -84,6 +105,7 @@ export class AssessmentAttemptService {
       where: { userId_courseId: { userId, courseId: version.assessment.courseId } },
     });
     if (!enrollment) throw new ForbiddenException('Enrollment is required');
+    if (enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (!enrollment.courseVersionId) throw new ConflictException('Enrollment has not been pinned to a course version');
     const courseVersion = await getCourseVersionById(enrollment.courseVersionId);
     if (!courseVersion || courseVersion.courseId !== enrollment.courseId) {
@@ -120,6 +142,17 @@ export class AssessmentAttemptService {
         expiresAt: version.timeLimitSec ? new Date(startedAt.getTime() + version.timeLimitSec * 1000) : null,
       },
     });
+    if ((this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'PRACTICE_STARTED',
+        entityType: 'ASSESSMENT_ATTEMPT',
+        entityId: attempt.id,
+        dedupeKey: `${attempt.id}:PRACTICE_STARTED`,
+        occurredAt: startedAt,
+        metadata: { enrollmentId: enrollment.id, courseId: enrollment.courseId, requiresAssessment: true },
+      });
+    }
     return {
       attempt,
       assessment: { id: version.id, title: version.title, description: version.description, feedbackPolicy: version.feedbackPolicy },
@@ -134,6 +167,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt is no longer editable');
     if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
       await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
@@ -163,6 +197,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     if (attempt.status === 'GRADED' && attempt.gradingDecisions[0]) return this.getAttempt(userId, attemptId);
     if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt cannot be submitted');
     if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
@@ -178,7 +213,28 @@ export class AssessmentAttemptService {
     });
     if (transition.count !== 1) throw new ConflictException('Attempt was submitted concurrently');
     await this.grader.gradeAttempt(attemptId, attempt.answers.map((answer) => ({ itemKey: answer.itemKey, selectedKey: answer.selectedKey })));
-    await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    if ((this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'PRACTICE_SUBMITTED',
+        entityType: 'ASSESSMENT_ATTEMPT',
+        entityId: attempt.id,
+        dedupeKey: `${attempt.id}:PRACTICE_SUBMITTED`,
+        occurredAt: attempt.submittedAt || new Date(),
+        metadata: { enrollmentId: attempt.enrollmentId, courseId: attempt.enrollment.courseId },
+      });
+    }
+    const completion = await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    if (completion?.decision?.outcome === 'COMPLETED' && (this.prisma as any).learningJourneyEvent) {
+      await recordLearningJourneyEvent(this.prisma, {
+        userId,
+        eventType: 'COURSE_COMPLETED',
+        entityType: 'ENROLLMENT',
+        entityId: attempt.enrollmentId,
+        dedupeKey: `${attempt.enrollmentId}:COURSE_COMPLETED`,
+        metadata: { courseId: attempt.enrollment.courseId },
+      });
+    }
     return this.getAttempt(userId, attemptId);
   }
 
@@ -194,6 +250,7 @@ export class AssessmentAttemptService {
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
     if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
     const mayReview = attempt.status === 'GRADED' && (
       attempt.assessmentVersion.feedbackPolicy !== 'AFTER_PASS' || attempt.isPassed === true
     );

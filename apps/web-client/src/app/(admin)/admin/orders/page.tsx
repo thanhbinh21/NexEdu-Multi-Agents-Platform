@@ -5,6 +5,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import { ChevronRight, Loader2, Receipt, RotateCcw, Search } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { RefundOrderButton } from '@/components/admin/RefundOrderButton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -174,38 +175,41 @@ export default function AdminOrdersPage() {
           <ul className="divide-y divide-white/30">
             {orders.map((order) => (
               <li key={order.id}>
-                <Link
-                  href={`/admin/orders/${order.id}`}
-                  className="group flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-white/40"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-mono text-xs font-semibold text-foreground">
-                      {order.id.slice(0, 8)}…
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                      {order.paymentCode}
-                    </p>
-                  </div>
-                  <div className="hidden min-w-0 flex-[1.5] sm:block">
-                    <p className="truncate text-sm font-medium text-foreground">
-                      {order.courseTitle ?? order.courseId.slice(0, 12) + '…'}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                      user: {order.userId.slice(0, 8)}…
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-sm font-semibold text-foreground">{formatVnd(order.amount)}</p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">{order.currency}</p>
-                  </div>
-                  <div className="shrink-0">
-                    <StatusBadge status={order.status} />
-                  </div>
-                  <div className="hidden shrink-0 text-right sm:block">
-                    <p className="text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
-                  </div>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5" />
-                </Link>
+                <div className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/40">
+                  <Link
+                    href={`/admin/orders/${order.id}`}
+                    className="group flex min-w-0 flex-1 items-center gap-4"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-xs font-semibold text-foreground">
+                        {order.id.slice(0, 8)}…
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        {order.paymentCode}
+                      </p>
+                    </div>
+                    <div className="hidden min-w-0 flex-[1.5] sm:block">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {order.courseTitle ?? order.courseId.slice(0, 12) + '…'}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        user: {order.userId.slice(0, 8)}…
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-semibold text-foreground">{formatVnd(order.amount)}</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">{order.currency}</p>
+                    </div>
+                    <div className="shrink-0">
+                      <StatusBadge status={order.status} />
+                    </div>
+                    <div className="hidden shrink-0 text-right sm:block">
+                      <p className="text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
+                    </div>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5" />
+                  </Link>
+                  {order.status === 'COMPLETED' && <RefundOrderButton orderId={order.id} onDone={() => void fetchOrders()} />}
+                </div>
               </li>
             ))}
           </ul>
@@ -240,6 +244,7 @@ export default function AdminOrdersPage() {
                 size="sm"
                 variant="ghost"
                 className="h-7 text-xs"
+                aria-label="Làm mới danh sách đơn hàng"
                 onClick={fetchOrders}
               >
                 <RotateCcw className="size-3" />

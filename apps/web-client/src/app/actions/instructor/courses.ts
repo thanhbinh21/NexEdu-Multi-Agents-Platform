@@ -24,6 +24,7 @@ import type {
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,
   InstructorPayoutDto,
+  InstructorCourseLearnersResponseDto,
   TranscriptDto,
 } from './types';
 
@@ -201,4 +202,22 @@ export async function updateCourseCertificateTemplatesAction(courseId: string, t
 
 export async function getCoursePublishGuardAction(courseId: string) {
   return callApi<PublishGuardDto>(`/course/api/instructor/courses/${courseId}/publish-guard`, { method: 'GET' }, true);
+}
+
+export async function getInstructorCourseLearnersAction(
+  courseId: string,
+  page = 1,
+  pageSize = 20,
+  filters?: { search?: string; status?: string; attention?: string; inactiveDays?: number },
+) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
+  if (filters?.attention && filters.attention !== 'all') params.set('attention', filters.attention);
+  if (filters?.inactiveDays) params.set('inactiveDays', String(filters.inactiveDays));
+  return callApi<InstructorCourseLearnersResponseDto>(
+    `/learning/api/instructor/courses/${encodeURIComponent(courseId)}/learners?${params.toString()}`,
+    { method: 'GET' },
+    true,
+  );
 }

@@ -52,17 +52,18 @@ export default function MyCoursesPage() {
     const list = items ?? [];
     return {
       total: list.length,
-      completed: list.filter((item) => (item.progressPercent ?? 0) >= 100).length,
-      inProgress: list.filter((item) => (item.progressPercent ?? 0) < 100).length,
+      completed: list.filter((item) => item.completionOutcome === 'COMPLETED').length,
+      inProgress: list.filter((item) => item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'COMPLETED').length,
     };
   }, [items]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (items ?? []).filter((item) => {
-      const progress = item.progressPercent ?? 0;
       const matchesFilter =
-        filter === 'all' || (filter === 'in-progress' && progress < 100) || (filter === 'completed' && progress >= 100);
+        filter === 'all'
+        || (filter === 'in-progress' && item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'COMPLETED')
+        || (filter === 'completed' && item.completionOutcome === 'COMPLETED');
       const matchesSearch = !query || item.title.toLowerCase().includes(query);
       return matchesFilter && matchesSearch;
     });
@@ -159,7 +160,8 @@ export default function MyCoursesPage() {
             <div className="grid gap-4 md:grid-cols-2">
               {filtered.map((item) => {
                 const progress = item.progressPercent ?? 0;
-                const isDone = progress >= 100;
+                const isDone = item.completionOutcome === 'COMPLETED';
+                const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
                 const href = `/learn/${item.id}`;
                 return (
                   <Card key={item.id} className="overflow-hidden rounded-2xl border-white/60 bg-white/60 shadow-sm backdrop-blur-md transition-colors hover:bg-white/80">
@@ -179,10 +181,10 @@ export default function MyCoursesPage() {
                           </p>
                         </div>
                         <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                          isDone ? 'bg-emerald-100 text-emerald-700' : 'bg-primary/10 text-primary'
+                          isRevoked ? 'bg-rose-100 text-rose-700' : isDone ? 'bg-emerald-100 text-emerald-700' : 'bg-primary/10 text-primary'
                         }`}>
-                          {isDone ? <CheckCircle2 className="size-3.5" /> : <PlayCircle className="size-3.5" />}
-                          {isDone ? 'Đã hoàn thành' : 'Đang học'}
+                          {isRevoked ? <Clock className="size-3.5" /> : isDone ? <CheckCircle2 className="size-3.5" /> : <PlayCircle className="size-3.5" />}
+                          {isRevoked ? 'Quyền đã thu hồi' : isDone ? 'Đã hoàn thành' : 'Đang học'}
                         </span>
                       </div>
                       <div className="space-y-1.5">
@@ -194,12 +196,16 @@ export default function MyCoursesPage() {
                           <div className={`h-full rounded-full transition-all duration-700 ${isDone ? 'bg-emerald-500' : 'bg-primary'}`} style={{ width: `${Math.min(100, progress)}%` }} />
                         </div>
                       </div>
-                      <Button asChild className="w-full gap-2 rounded-xl font-bold shadow-md">
-                        <Link href={href}>
-                          <PlayCircle className="size-4" />
-                          {isDone ? 'Xem lại khóa học' : 'Tiếp tục học'}
-                        </Link>
-                      </Button>
+                      {isRevoked ? (
+                        <Button disabled variant="outline" className="w-full rounded-xl font-bold">Không khả dụng</Button>
+                      ) : (
+                        <Button asChild className="w-full gap-2 rounded-xl font-bold shadow-md">
+                          <Link href={href}>
+                            <PlayCircle className="size-4" />
+                            {isDone ? 'Xem lại khóa học' : 'Tiếp tục học'}
+                          </Link>
+                        </Button>
+                      )}
                     </CardContent>
                   </Card>
                 );

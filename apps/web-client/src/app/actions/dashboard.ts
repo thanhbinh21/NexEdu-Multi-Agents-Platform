@@ -11,7 +11,6 @@ interface DashboardData {
     totalHours: number;
     coursesCompleted: number;
     certificates: number;
-    activeDiscussions: number;
   };
   activeCourses: {
     id: string;
@@ -29,7 +28,6 @@ interface DashboardData {
     category: string;
     price: string;
     lessons: number;
-    rating: string;
   }[];
   myCourses: MyCourseSummary[];
 }
@@ -48,12 +46,11 @@ export async function getDashboardData(): Promise<{ success: boolean; data?: Das
   const dashboardData: DashboardData = {
     stats: {
       totalHours: myCourses.reduce((acc: number, item: MyCourseSummary) => acc + Math.floor((item.totalWatchedSeconds || 0) / 3600), 0),
-      coursesCompleted: myCourses.filter((item: MyCourseSummary) => item.progressPercent === 100).length,
-      certificates: certificates.length,
-      activeDiscussions: 1,
+      coursesCompleted: myCourses.filter((item: MyCourseSummary) => item.completionOutcome === 'COMPLETED').length,
+      certificates: certificates.filter((certificate) => certificate.status === 'ISSUED').length,
     },
     activeCourses: myCourses
-      .filter((c: MyCourseSummary) => c.progressPercent < 100)
+      .filter((c: MyCourseSummary) => c.completionOutcome !== 'COMPLETED' && c.accessStatus !== 'REVOKED')
       .sort((a: MyCourseSummary, b: MyCourseSummary) => new Date(b.lastAccessedAt).getTime() - new Date(a.lastAccessedAt).getTime())
       .slice(0, 3)
       .map((item: MyCourseSummary) => ({
@@ -72,7 +69,6 @@ export async function getDashboardData(): Promise<{ success: boolean; data?: Das
       category: item.level,
       price: `${Number(item.price).toLocaleString('vi-VN')}đ`,
       lessons: item.totalLessons,
-      rating: '4.8',
     })),
     myCourses,
   };

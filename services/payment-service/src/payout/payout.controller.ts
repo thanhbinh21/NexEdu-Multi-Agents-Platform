@@ -103,6 +103,20 @@ export class PayoutController {
     }
   }
 
+  @Get('api/instructor/payout-capability')
+  @UseGuards(AuthGuard, InstructorGuard)
+  async getPayoutCapability(@Req() req: Request, @Res() res: Response) {
+    const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const response: ApiResponse<{ enabled: boolean }> = {
+      success: true,
+      code: 200,
+      message: 'Payout capability fetched',
+      data: { enabled: process.env.PAYOUT_CREATION_ENABLED === 'true' },
+      trace_id: traceId,
+    };
+    return res.status(200).json(response);
+  }
+
   @Post('api/instructor/payouts')
   @UseGuards(AuthGuard, InstructorGuard)
   async createPayout(@Req() req: Request, @Res() res: Response) {
