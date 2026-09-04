@@ -35,12 +35,20 @@ export default function LessonPage() {
   const [deliveryUrl, setDeliveryUrl] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
+  const normalizedLessonId = useMemo(() => {
+    try {
+      return decodeURIComponent(lessonId);
+    } catch {
+      return lessonId;
+    }
+  }, [lessonId]);
+
   const fetchData = useCallback(async () => {
     const res = await getLearnDataAction(courseId);
     if (res.success && res.data) {
       setData(res.data);
       const allLessons = res.data.chapters.flatMap((ch) => ch.lessons);
-      const found = allLessons.find((l) => l.id === lessonId);
+      const found = allLessons.find((l) => l.id === lessonId || l.id === normalizedLessonId);
       if (!found && allLessons.length > 0) {
         router.replace(`/learn/${courseId}/lesson/${allLessons[0].id}`);
         return;
@@ -48,7 +56,7 @@ export default function LessonPage() {
       setLesson(found || null);
     }
     setLoading(false);
-  }, [courseId, lessonId, router]);
+  }, [courseId, lessonId, normalizedLessonId, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

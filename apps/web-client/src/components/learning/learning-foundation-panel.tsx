@@ -5,12 +5,15 @@ import Link from 'next/link';
 import { ArrowRight, BrainCircuit, CheckCircle2, Clock3, Route, Send, Sparkles } from 'lucide-react';
 import {
   answerSpacedReviewAction,
+  createLearnerPathAction,
   getLearningPathsAction,
+  getLearningPathVersionsAction,
   getNextRecommendationAction,
   getPracticalTasksAction,
   getSpacedReviewQueueAction,
   submitPracticalTaskAction,
   type LearningPathDto,
+  type LearningPathVersionDto,
   type PracticalTaskDto,
   type SpacedReviewItemDto,
 } from '@/app/actions/learning';
@@ -18,7 +21,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { LearningGoalId } from './goal-onboarding';
 
+const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
+
 const labels: Record<string, string> = {
+  NEEDS_REVISION: 'Cần hoàn thiện evidence',
+  RETRIEVAL_DUE: 'Ôn tập đến hạn',
+  RESUME_UNIT: 'Tiếp tục học',
+  PRACTICAL_TASK: 'Thực hành',
+  BLOCKING_GAP: 'Skill gap ưu tiên',
+  NEXT_CURATED_UNIT: 'Unit tiếp theo',
+  SELECT_PATH: 'Chọn curated path',
   SET_GOAL: 'Chọn goal',
   CHOOSE_PATH: 'Chọn curated path',
   CONTINUE_LEARNING: 'Tiếp tục học',
@@ -29,28 +41,42 @@ const labels: Record<string, string> = {
 export function LearningFoundationPanel({ userId, goalId }: { userId: string; goalId?: LearningGoalId }) {
   const [recommendation, setRecommendation] = useState<{ action: string; reason: string } | null>(null);
   const [paths, setPaths] = useState<LearningPathDto[]>([]);
+  const [versionedPaths, setVersionedPaths] = useState<LearningPathVersionDto[]>([]);
+  const [selectedVersionedPathId, setSelectedVersionedPathId] = useState('');
   const [tasks, setTasks] = useState<PracticalTaskDto[]>([]);
   const [reviews, setReviews] = useState<SpacedReviewItemDto[]>([]);
+  const [reviewAttemptKey, setReviewAttemptKey] = useState('');
   const [selectedTask, setSelectedTask] = useState<PracticalTaskDto | null>(null);
   const [submission, setSubmission] = useState('');
+  const [reviewResponse, setReviewResponse] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [topicKey, setTopicKey] = useState('');
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getNextRecommendationAction(), getLearningPathsAction(goalId), getPracticalTasksAction(goalId), getSpacedReviewQueueAction()]).then(([next, pathResult, taskResult, reviewResult]) => {
+    if (!LEARNING_FOUNDATION_ENABLED) return () => { active = false; };
+    void Promise.all([getNextRecommendationAction(), getLearningPathsAction(goalId), getLearningPathVersionsAction(goalId), getPracticalTasksAction(goalId), getSpacedReviewQueueAction()]).then(([next, pathResult, versionedPathResult, taskResult, reviewResult]) => {
       if (!active) return;
       if (next.success && next.data) setRecommendation(next.data);
       if (pathResult.success && pathResult.data) setPaths(pathResult.data);
+      if (versionedPathResult.success && versionedPathResult.data) {
+        setVersionedPaths(versionedPathResult.data);
+        setSelectedVersionedPathId(versionedPathResult.data[0]?.id ?? '');
+      }
       if (taskResult.success && taskResult.data) {
         setTasks(taskResult.data);
         setSelectedTask(taskResult.data[0] ?? null);
       }
-      if (reviewResult.success && reviewResult.data) setReviews(reviewResult.data);
+      if (reviewResult.success && reviewResult.data) {
+        setReviews(reviewResult.data);
+        setReviewAttemptKey(reviewResult.data[0] ? `review:${reviewResult.data[0].id}:${crypto.randomUUID()}` : '');
+      }
     });
     return () => { active = false; };
   }, [goalId, userId]);
+
+  if (!LEARNING_FOUNDATION_ENABLED) return null;
 
   const topics = [...new Map(paths.filter((path) => path.topicKey).map((path) => [path.topicKey!, path.title])).entries()];
   const selectedTopicKey = topics.some(([key]) => key === topicKey) ? topicKey : '';
@@ -68,12 +94,24 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
     setBusy(false);
   };
 
-  const answerReview = async (isCorrect: boolean) => {
-    if (!firstReview || busy) return;
+  const answerReview = async () => {
+    if (!firstReview || !reviewResponse.trim() || !reviewAttemptKey || busy) return;
     setBusy(true);
-    const result = await answerSpacedReviewAction(firstReview.id, isCorrect);
-    if (result.success) setReviews((current) => current.slice(1));
+    const result = await answerSpacedReviewAction(firstReview.id, reviewResponse.trim(), reviewAttemptKey);
+    if (result.success) {
+      setReviews((current) => current.slice(1));
+      setReviewAttemptKey(reviews[1] ? `review:${reviews[1].id}:${crypto.randomUUID()}` : '');
+      setReviewResponse('');
+    }
     setMessage(result.success ? 'Đã cập nhật lịch ôn tập.' : result.message);
+    setBusy(false);
+  };
+
+  const activateVersionedPath = async () => {
+    if (!selectedVersionedPathId || busy) return;
+    setBusy(true);
+    const result = await createLearnerPathAction(selectedVersionedPathId);
+    setMessage(result.success ? 'Đã kích hoạt learner path theo version và entitlement hiện tại.' : result.message);
     setBusy(false);
   };
 
@@ -101,11 +139,12 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
               {firstPath.items.slice(0, 4).map((item) => <div key={item.id} className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">Bước {item.order}</p><p className="mt-1 text-sm font-semibold text-slate-800">{item.course.title}</p><p className="mt-1 text-[11px] text-muted-foreground">{item.skillKeys.join(' · ')}</p><span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700"><Clock3 className="size-3" />{item.course.freshness?.status ?? 'UNKNOWN'}</span><Link href={`/courses/${item.course.slug}${firstPath.topicKey ? `?topicKey=${encodeURIComponent(firstPath.topicKey)}` : ''}`} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">Mở topic <ArrowRight className="size-3" /></Link></div>)}
             </div>
           </div> : <p className="mt-3 text-sm text-muted-foreground">Chưa có path phù hợp; hãy lưu goal để bắt đầu.</p>}
+          {versionedPaths.length > 0 && <div className="mt-4 rounded-xl border border-primary/15 bg-primary/5 p-3"><p className="text-xs font-bold uppercase tracking-wide text-primary">Versioned learner path</p><div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center"><select aria-label="Chọn versioned learner path" value={selectedVersionedPathId} onChange={(event) => setSelectedVersionedPathId(event.target.value)} className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs">{versionedPaths.map((path) => <option key={path.id} value={path.id}>{path.title} · v{path.version}</option>)}</select><Button size="sm" variant="outline" disabled={busy || !selectedVersionedPathId} onClick={() => void activateVersionedPath()}>Activate path</Button></div><p className="mt-2 text-[11px] text-muted-foreground">Framework v{versionedPaths.find((path) => path.id === selectedVersionedPathId)?.frameworkVersion ?? '—'} · server sẽ kiểm tra prerequisite, entitlement và lifecycle.</p></div>}
         </div>
 
         <div className="rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2"><BrainCircuit className="size-4 text-primary" /><p className="text-sm font-bold">Spaced retrieval</p></div>
-          {firstReview ? <div className="mt-3"><p className="text-sm font-semibold text-slate-800">{firstReview.prompt}</p><p className="mt-1 text-xs text-muted-foreground">Skill: {firstReview.skillKey}</p><div className="mt-4 flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void answerReview(false)}>Chưa nhớ</Button><Button size="sm" disabled={busy} onClick={() => void answerReview(true)}><CheckCircle2 className="size-4" /> Nhớ</Button></div></div> : <p className="mt-3 text-sm text-muted-foreground">Review queue đang trống.</p>}
+          {firstReview ? <div className="mt-3"><p className="text-sm font-semibold text-slate-800">{firstReview.prompt}</p><p className="mt-1 text-xs text-muted-foreground">Skill: {firstReview.skillKey}</p><label className="mt-3 block text-xs font-semibold text-slate-600" htmlFor="retrieval-response">Câu trả lời của bạn</label><textarea id="retrieval-response" value={reviewResponse} onChange={(event) => setReviewResponse(event.target.value)} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /><Button size="sm" className="mt-3" disabled={busy || !reviewResponse.trim()} onClick={() => void answerReview()}><CheckCircle2 className="size-4" /> Gửi câu trả lời</Button></div> : <p className="mt-3 text-sm text-muted-foreground">Review queue đang trống.</p>}
         </div>
 
         <div className="rounded-xl border border-slate-200 p-4 lg:col-span-3">

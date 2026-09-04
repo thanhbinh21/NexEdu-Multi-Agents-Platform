@@ -1,20 +1,48 @@
-import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
+import { of, type Observable } from 'rxjs';
 import { z } from 'zod';
-import type { ApiResponse } from '@lms/types';
+import {
+  buildCuratedPathProjection,
+  projectMastery,
+  projectSkillGap,
+  recommendNextAction,
+  type ApiResponse,
+  type ProficiencyLevel,
+  type RecommendationCandidate,
+  type SkillEvidenceInput,
+  type SkillGapProjection,
+} from '@lms/types';
 import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { getCurrentSkillFrameworkSnapshot, getLearningPathVersionSnapshot } from '../lib/course-client.js';
 
 const goalSchema = z.object({
   goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
   timeframe: z.enum(['FLEXIBLE', 'ONE_MONTH', 'THREE_MONTHS']),
   experience: z.enum(['BEGINNER', 'SOME_EXPERIENCE', 'WORKING_DEVELOPER']),
+  topicKey: z.string().trim().min(1).max(100).optional(),
+  targetOutcome: z.string().trim().min(3).max(2000).optional(),
+  weeklyBudgetMinutes: z.number().int().min(15).max(10080).optional(),
+  implementationIntention: z.object({
+    obstacle: z.string().trim().min(3).max(500),
+    action: z.string().trim().min(3).max(500),
+  }).optional(),
+  pathVersionId: z.string().trim().min(1).max(160).optional(),
 });
-const journeyEventSchema = z.object({
-  eventType: z.string().trim().min(2).max(80),
-  entityType: z.string().trim().max(80).optional(),
-  entityId: z.string().trim().max(120).optional(),
-  metadata: z.record(z.unknown()).default({}),
+const skillGapSchema = z.object({
+  goalPlanId: z.string().trim().min(1).max(160).optional(),
+  targets: z.array(z.object({
+    skillKey: z.string().trim().min(1).max(120),
+    requiredLevel: z.number().int().min(0).max(4),
+  })).min(1).max(100),
+  selfReports: z.array(z.object({
+    skillKey: z.string().trim().min(1).max(120),
+    observedLevel: z.number().int().min(0).max(4),
+  })).max(100).default([]),
+});
+const learnerPathSchema = z.object({
+  pathVersionId: z.string().trim().min(1).max(160),
 });
 const taskSchema = z.object({
   courseId: z.string().uuid().optional(),
@@ -26,6 +54,7 @@ const taskSchema = z.object({
   rubric: z.array(z.object({
     key: z.string().trim().min(1).max(80),
     label: z.string().trim().min(1).max(200),
+    skillKey: z.string().trim().min(1).max(120).optional(),
     weight: z.number().int().min(1).max(100),
     description: z.string().trim().max(1000),
   })).min(1),
@@ -48,16 +77,17 @@ const reviewSchema = z.object({
 const reviewItemSchema = z.object({
   skillKey: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(5).max(5000),
-  expectedAnswer: z.string().trim().max(5000).optional(),
+  expectedAnswer: z.string().trim().min(1).max(5000),
   sourceType: z.enum(['LESSON', 'ASSESSMENT', 'PRACTICAL_TASK']),
   sourceId: z.string().trim().min(1).max(160),
 });
 const reviewAnswerSchema = z.object({
-  isCorrect: z.boolean(),
-  response: z.string().trim().max(5000).optional(),
+  response: z.string().trim().min(1).max(5000),
 });
 
 const DELAYED_RECALL_TERMINATION_DAYS = 3650;
+const GAP_POLICY_VERSION = 'evidence-weighted-v1';
+const RECOMMENDATION_POLICY_VERSION = 'lexicographic-v1';
 
 function traceId(req: Request): string {
   return (req.headers['x-trace-id'] as string) || '';
@@ -90,20 +120,110 @@ function jsonStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+@Injectable()
+export class FoundationFeatureInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (process.env.LEARNING_FOUNDATION_ENABLED === 'false') {
+      const request = context.switchToHttp().getRequest<Request>();
+      const response = context.switchToHttp().getResponse<Response>();
+      return of(response.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Learning foundation is temporarily disabled',
+        data: null,
+        trace_id: traceId(request),
+      }));
+    }
+    return next.handle();
+  }
+}
+
+function publicReviewItem<T extends { expectedAnswer?: unknown }>(item: T): Omit<T, 'expectedAnswer'> {
+  const { expectedAnswer: _expectedAnswer, ...publicItem } = item;
+  return publicItem;
+}
+
+function serverGradeReview(expectedAnswer: string | null | undefined, response: string): { isCorrect: boolean; serverGraded: boolean } {
+  if (expectedAnswer?.trim()) {
+    const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+    return { isCorrect: normalize(response ?? '') === normalize(expectedAnswer), serverGraded: true };
+  }
+  // Legacy items created before deterministic grading have no answer key. They
+  // remain visible, but a browser cannot turn an ungraded response into evidence.
+  return { isCorrect: false, serverGraded: false };
+}
+
 function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
-function nextReviewState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean) {
+function nextReviewState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean, now = new Date()) {
   if (!isCorrect) {
-    return { intervalDays: 1, repetitions: 0, easeFactor: Math.max(1.3, current.easeFactor - 0.2), dueAt: addDays(new Date(), 1) };
+    return { intervalDays: 1, repetitions: 0, easeFactor: Math.max(1.3, current.easeFactor - 0.2), dueAt: addDays(now, 1) };
   }
   const repetitions = current.repetitions + 1;
   const intervalDays = repetitions === 1 ? 1 : repetitions === 2 ? 3 : Math.max(1, Math.round(current.intervalDays * current.easeFactor));
-  return { intervalDays, repetitions, easeFactor: Math.min(3.0, current.easeFactor + 0.05), dueAt: addDays(new Date(), intervalDays) };
+  return { intervalDays, repetitions, easeFactor: Math.min(3.0, current.easeFactor + 0.05), dueAt: addDays(now, intervalDays) };
+}
+
+function toProficiencyLevel(value: number): ProficiencyLevel {
+  return Math.max(0, Math.min(4, Math.round(value / 25))) as ProficiencyLevel;
+}
+
+function evidenceFromMasteryRows(rows: Array<{ sourceType: string; sourceId: string; score: number | null; claimLevel?: number | null; verifiedAt?: Date | null }>): SkillEvidenceInput[] {
+  return rows.flatMap((row) => {
+    if (row.claimLevel === null && row.score === null) return [];
+    const sourceType: SkillEvidenceInput['sourceType'] = row.sourceType === 'PRACTICAL_TASK' ? 'PRACTICAL_REVIEW' : row.sourceType === 'ASSESSMENT' ? 'ASSESSMENT' : 'FORMATIVE_DIAGNOSTIC';
+    return [{
+      sourceType,
+      sourceId: row.sourceId,
+      observedLevel: row.claimLevel === null || row.claimLevel === undefined ? toProficiencyLevel(row.score ?? 0) : toProficiencyLevel(row.claimLevel * 25),
+      reviewed: sourceType === 'PRACTICAL_REVIEW' ? Boolean(row.verifiedAt) : undefined,
+      graded: true,
+    }];
+  });
+}
+
+function persistedGap(row: { skillKey: string; requiredLevel: number; observedLevel: number | null; confidence: string; gapStatus: string; evidenceRefs: unknown; policyVersion: string; computedAt: Date }): SkillGapProjection {
+  return {
+    skillKey: row.skillKey,
+    requiredLevel: row.requiredLevel as ProficiencyLevel,
+    observedLevel: row.observedLevel === null ? null : row.observedLevel as ProficiencyLevel,
+    confidence: row.confidence as SkillGapProjection['confidence'],
+    gapStatus: row.gapStatus as SkillGapProjection['gapStatus'],
+    evidenceRefs: jsonStrings(row.evidenceRefs),
+    policyVersion: row.policyVersion,
+    computedAt: row.computedAt.toISOString(),
+  };
+}
+
+function reasonForAction(action: string): string {
+  const messages: Record<string, string> = {
+    NEEDS_REVISION: 'Có submission cần được hoàn thiện lại.',
+    RETRIEVAL_DUE: 'Có review đã đến hạn để củng cố ghi nhớ.',
+    RESUME_UNIT: 'Tiếp tục unit đang học để tạo evidence.',
+    PRACTICAL_TASK: 'Một practical task đã đủ điều kiện để thực hành.',
+    BLOCKING_GAP: 'Ưu tiên skill gap đang chặn path hiện tại.',
+    NEXT_CURATED_UNIT: 'Bắt đầu unit tiếp theo trong curated path.',
+    SELECT_PATH: 'Chọn một curated path phù hợp với goal.',
+    SET_GOAL: 'Chọn goal để tạo learning plan.',
+    NO_ACTION: 'Hiện chưa có learning action đủ điều kiện.',
+  };
+  return messages[action] ?? 'Tiếp tục learning plan.';
+}
+
+function skillRubricScore(taskRubric: unknown, rubricResult: Record<string, { score: number }>, skillKey: string): number | null {
+  const criteria = Array.isArray(taskRubric) ? taskRubric.filter((criterion): criterion is { key: string; skillKey?: string; weight?: number } => typeof criterion === 'object' && criterion !== null && typeof (criterion as { key?: unknown }).key === 'string') : [];
+  const mapped = criteria.filter((criterion) => criterion.skillKey === skillKey);
+  if (mapped.length === 0) return null;
+  if (mapped.some((criterion) => typeof rubricResult[criterion.key]?.score !== 'number')) return null;
+  const totalWeight = mapped.reduce((sum, criterion) => sum + (criterion.weight ?? 1), 0);
+  const weighted = mapped.reduce((sum, criterion) => sum + rubricResult[criterion.key].score * (criterion.weight ?? 1), 0);
+  return totalWeight > 0 ? Math.round(weighted / totalWeight) : null;
 }
 
 @Controller()
+@UseInterceptors(FoundationFeatureInterceptor)
 export class FoundationController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -127,9 +247,25 @@ export class FoundationController {
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Goal plan không hợp lệ');
     const id = userId(req);
     try {
+      if (parsed.data.pathVersionId) {
+        const path = await getLearningPathVersionSnapshot(parsed.data.pathVersionId);
+        if (!path || path.status !== 'PUBLISHED' || path.goalId !== parsed.data.goalId) return fail(res, trace, 400, 'Goal plan phải pin published path cùng goal');
+      }
       const plan = await this.prisma.$transaction(async (tx) => {
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
-        const next = await tx.goalPlan.create({ data: { userId: id, ...parsed.data } });
+        const next = await tx.goalPlan.create({ data: {
+          userId: id,
+          goalId: parsed.data.goalId,
+          timeframe: parsed.data.timeframe,
+          experience: parsed.data.experience,
+          topicKey: parsed.data.topicKey,
+          targetOutcome: parsed.data.targetOutcome,
+          weeklyBudgetMinutes: parsed.data.weeklyBudgetMinutes,
+          implementationObstacle: parsed.data.implementationIntention?.obstacle,
+          implementationAction: parsed.data.implementationIntention?.action,
+          pathVersionId: parsed.data.pathVersionId,
+          policyVersion: GAP_POLICY_VERSION,
+        } });
         await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: `${next.id}:GOAL_SELECTED`, metadata: parsed.data } });
         return next;
       });
@@ -142,19 +278,126 @@ export class FoundationController {
   @Post('api/journey-events')
   @UseGuards(AuthGuard)
   async recordJourneyEvent(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return fail(res, traceId(req), 410, 'Browser journey events are deprecated; events are recorded by server-owned boundaries');
+  }
+
+  @Post('api/skill-gaps/project')
+  @UseGuards(AuthGuard)
+  async projectGaps(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
-    const parsed = journeyEventSchema.safeParse(req.body);
-    if (!parsed.success) return fail(res, trace, 400, 'Journey event không hợp lệ');
+    const parsed = skillGapSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid skill gap request');
+    const id = userId(req);
+    try {
+      const plan = await this.prisma.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE', ...(parsed.data.goalPlanId ? { id: parsed.data.goalPlanId } : {}) }, orderBy: { updatedAt: 'desc' } });
+      if (!plan) return fail(res, trace, 400, 'An active goal plan is required');
+      const canonicalSkills = plan.pathVersionId
+        ? (await getLearningPathVersionSnapshot(plan.pathVersionId))?.items.flatMap((item) => [...jsonStrings(item.skillKeys), ...jsonStrings(item.prerequisiteKeys)])
+        : (await getCurrentSkillFrameworkSnapshot())?.skills.map((skill) => skill.key);
+      const allowedSkills = new Set(canonicalSkills ?? []);
+      if (allowedSkills.size === 0) return fail(res, trace, 409, 'No published skill framework is available');
+      const unknownSkills = parsed.data.targets.filter((target) => !allowedSkills.has(target.skillKey));
+      if (unknownSkills.length > 0) return fail(res, trace, 400, 'Skill gap target is outside the published framework');
+      const masteryRows = await this.prisma.masteryEvidence.findMany({ where: { userId: id, skillKey: { in: parsed.data.targets.map((target) => target.skillKey) } }, select: { skillKey: true, sourceType: true, sourceId: true, score: true, claimLevel: true, verifiedAt: true } });
+      const selfReports = new Map(parsed.data.selfReports.map((item) => [item.skillKey, item.observedLevel as ProficiencyLevel]));
+      const computedAt = new Date();
+      const projections = parsed.data.targets.map((target) => projectSkillGap({
+        skillKey: target.skillKey,
+        requiredLevel: target.requiredLevel as ProficiencyLevel,
+        evidence: [
+          ...(selfReports.has(target.skillKey) ? [{ sourceType: 'SELF_REPORT' as const, sourceId: `${plan.id}:self-report:${target.skillKey}`, observedLevel: selfReports.get(target.skillKey)! }] : []),
+          ...evidenceFromMasteryRows(masteryRows.filter((row) => row.skillKey === target.skillKey)),
+        ],
+      }, GAP_POLICY_VERSION, computedAt.toISOString()));
+      await this.prisma.$transaction(async (tx) => {
+        for (const projection of projections) {
+          await tx.skillGapProjection.upsert({
+            where: { goalPlanId_skillKey_policyVersion: { goalPlanId: plan.id, skillKey: projection.skillKey, policyVersion: projection.policyVersion } },
+            update: { requiredLevel: projection.requiredLevel, observedLevel: projection.observedLevel, confidence: projection.confidence, gapStatus: projection.gapStatus, evidenceRefs: projection.evidenceRefs, computedAt },
+            create: { goalPlanId: plan.id, userId: id, skillKey: projection.skillKey, requiredLevel: projection.requiredLevel, observedLevel: projection.observedLevel, confidence: projection.confidence, gapStatus: projection.gapStatus, evidenceRefs: projection.evidenceRefs, policyVersion: projection.policyVersion, computedAt },
+          });
+        }
+      });
+      return ok(res, trace, { goalPlanId: plan.id, policyVersion: GAP_POLICY_VERSION, projections });
+    } catch {
+      return fail(res, trace, 500, 'Unable to project skill gaps');
+    }
+  }
+
+  @Get('api/skill-gaps/current')
+  @UseGuards(AuthGuard)
+  async currentGaps(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
     try {
       const plan = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' }, select: { id: true } });
-      const eventData: Record<string, unknown> = { userId: userId(req), eventType: parsed.data.eventType, metadata: parsed.data.metadata };
-      if (plan?.id) eventData.goalPlanId = plan.id;
-      if (parsed.data.entityType) eventData.entityType = parsed.data.entityType;
-      if (parsed.data.entityId) eventData.entityId = parsed.data.entityId;
-      const event = await this.prisma.learningJourneyEvent.create({ data: eventData as any });
-      return created(res, trace, event, 'Journey event đã được ghi nhận');
+      if (!plan) return ok(res, trace, { goalPlanId: null, projections: [] });
+      const rows = await this.prisma.skillGapProjection.findMany({ where: { goalPlanId: plan.id }, orderBy: { skillKey: 'asc' } });
+      return ok(res, trace, { goalPlanId: plan.id, projections: rows.map(persistedGap) });
     } catch {
-      return fail(res, trace, 500, 'Không thể ghi journey event');
+      return fail(res, trace, 500, 'Unable to load current skill gaps');
+    }
+  }
+
+  @Post('api/learner-paths')
+  @UseGuards(AuthGuard)
+  async createLearnerPath(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = learnerPathSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid learner path request');
+    const id = userId(req);
+    try {
+      const plan = await this.prisma.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
+      if (!plan) return fail(res, trace, 400, 'An active goal plan is required');
+      const [path, gapRows, enrollments] = await Promise.all([
+        getLearningPathVersionSnapshot(parsed.data.pathVersionId),
+        this.prisma.skillGapProjection.findMany({ where: { goalPlanId: plan.id }, orderBy: { skillKey: 'asc' } }),
+        this.prisma.enrollment.findMany({ where: { userId: id, revokedAt: null }, select: { courseId: true, courseVersionId: true } }),
+      ]);
+      if (!path || path.status !== 'PUBLISHED') return fail(res, trace, 404, 'Published path version not found');
+      if (path.goalId !== plan.goalId) return fail(res, trace, 400, 'Path version does not match the active goal');
+      if (path.items.some((item) => !item.courseVersionId || item.courseVersion?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Path version contains an unpublished course version');
+      const entitledCourses = new Set(enrollments.map((enrollment) => `${enrollment.courseId}:${enrollment.courseVersionId ?? ''}`));
+      const projection = buildCuratedPathProjection({
+        items: path.items.map((item) => ({
+          id: item.id,
+          version: item.courseVersionId ?? `course:${item.courseId}`,
+          skillKeys: jsonStrings(item.skillKeys),
+          prerequisiteKeys: jsonStrings(item.prerequisiteKeys),
+          estimatedMinutes: item.estimatedMinutes,
+          curatorOrder: item.order,
+          entitled: entitledCourses.has(`${item.courseId}:${item.courseVersionId ?? ''}`) || entitledCourses.has(`${item.courseId}:`),
+          definitionPublished: path.status === 'PUBLISHED',
+          lifecycleAllowed: Boolean(item.courseVersionId ? item.courseVersion?.status !== 'RETIRED' : true),
+        })),
+        gaps: gapRows.map(persistedGap),
+      });
+      const computedAt = new Date();
+      const snapshotData = { pathVersionId: path.id, pathVersion: path.version, frameworkVersionId: path.frameworkVersionId, items: projection.items, blockedItemIds: projection.blockedItemIds };
+      const saved = await this.prisma.$transaction(async (tx) => {
+        await tx.learnerPathSnapshot.updateMany({ where: { goalPlanId: plan.id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
+        const snapshot = await tx.learnerPathSnapshot.upsert({
+          where: { goalPlanId_pathVersionId: { goalPlanId: plan.id, pathVersionId: path.id } },
+          update: { userId: id, pathVersion: path.version, frameworkVersionId: path.frameworkVersionId, snapshot: snapshotData as any, status: 'ACTIVE', computedAt },
+          create: { goalPlanId: plan.id, userId: id, pathVersionId: path.id, pathVersion: path.version, frameworkVersionId: path.frameworkVersionId, snapshot: snapshotData as any, status: 'ACTIVE', computedAt },
+        });
+        await tx.goalPlan.update({ where: { id: plan.id }, data: { pathVersionId: path.id } });
+        return snapshot;
+      });
+      return created(res, trace, { ...saved, projection }, 'Learner path projection created');
+    } catch {
+      return fail(res, trace, 500, 'Unable to create learner path projection');
+    }
+  }
+
+  @Get('api/learning-plan/current')
+  @UseGuards(AuthGuard)
+  async currentLearningPlan(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    try {
+      const snapshot = await this.prisma.learnerPathSnapshot.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, orderBy: { computedAt: 'desc' } });
+      return ok(res, trace, snapshot);
+    } catch {
+      return fail(res, trace, 500, 'Unable to load current learning plan');
     }
   }
 
@@ -165,26 +408,28 @@ export class FoundationController {
     const id = userId(req);
     const now = new Date();
     try {
-      const [plan, dueReviews, activeTask, activeEnrollment] = await Promise.all([
+      const [plan, dueReviews, activeTask, activeEnrollment, gapRows, pathSnapshot] = await Promise.all([
         this.prisma.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } }),
-        this.prisma.spacedReviewItem.findFirst({
-          where: {
-            userId: id,
-            OR: [
-              { dueAt: { lte: now } },
-              { cohort: { delayedRecallAt: { lte: now } } },
-            ],
-          },
-          orderBy: { dueAt: 'asc' },
-        }),
-        this.prisma.practicalSubmission.findFirst({ where: { userId: id, status: 'SUBMITTED' }, orderBy: { submittedAt: 'asc' }, include: { task: true } }),
+        this.prisma.spacedReviewItem.findFirst({ where: { userId: id, outcomeItem: false, OR: [{ dueAt: { lte: now } }, { cohort: { delayedRecallAt: { lte: now } } }] }, orderBy: { dueAt: 'asc' } }),
+        this.prisma.practicalSubmission.findFirst({ where: { userId: id, status: 'NEEDS_REVISION' }, orderBy: { submittedAt: 'asc' }, include: { task: true } }),
         this.prisma.enrollment.findFirst({ where: { userId: id, revokedAt: null }, orderBy: { enrolledAt: 'desc' }, select: { courseId: true, id: true } }),
+        this.prisma.skillGapProjection?.findMany?.({ where: { userId: id }, orderBy: [{ gapStatus: 'asc' }, { skillKey: 'asc' }] }) ?? [],
+        this.prisma.learnerPathSnapshot?.findFirst?.({ where: { userId: id, status: 'ACTIVE' }, orderBy: { computedAt: 'desc' } }) ?? null,
       ]);
-      if (!plan) return ok(res, trace, { action: 'SET_GOAL', reason: 'Chọn goal để tạo path phù hợp', goalPlan: null });
-      if (activeTask) return ok(res, trace, { action: 'REVIEW_PRACTICE', reason: 'Submission đang chờ Instructor review', taskId: activeTask.taskId, title: activeTask.task.title, goalPlan: plan });
-      if (dueReviews) return ok(res, trace, { action: 'SPACED_REVIEW', reason: 'Có câu hỏi đến hạn ôn tập', reviewItemId: dueReviews.id, skillKey: dueReviews.skillKey, goalPlan: plan });
-      if (activeEnrollment) return ok(res, trace, { action: 'CONTINUE_LEARNING', reason: 'Tiếp tục course đang học để tạo evidence', courseId: activeEnrollment.courseId, goalPlan: plan });
-      return ok(res, trace, { action: 'CHOOSE_PATH', reason: 'Chọn curated path theo goal', goalPlan: plan });
+      const candidates: RecommendationCandidate[] = plan ? [] : [{ action: 'SET_GOAL', targetType: 'GOAL', targetId: 'goal', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true }];
+      if (plan && activeTask) candidates.push({ action: 'NEEDS_REVISION', targetType: 'PRACTICAL_SUBMISSION', targetId: activeTask.id, estimatedMinutes: 15, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && dueReviews && !dueReviews.outcomeItem) candidates.push({ action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: dueReviews.id, estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: [dueReviews.itemVersion || 'v1', dueReviews.schedulerVersion || 'fixed-v1'] });
+      if (plan && activeEnrollment) candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      const persistedGaps = (gapRows as Array<{ skillKey: string; gapStatus: string }>).filter((gap) => gap.gapStatus === 'GAP' || gap.gapStatus === 'UNKNOWN');
+      if (plan && persistedGaps[0]) candidates.push({ action: 'BLOCKING_GAP', targetType: 'SKILL', targetId: persistedGaps[0].skillKey, blockingSkillIds: [persistedGaps[0].skillKey], authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      const pathItems = (pathSnapshot?.snapshot as { items?: Array<{ id: string; eligibility?: string; estimatedMinutes?: number; definitionVersions?: string[] }> } | null)?.items ?? [];
+      const nextPathItem = pathItems.find((item) => item.eligibility === 'ELIGIBLE');
+      if (plan && nextPathItem) candidates.push({ action: 'NEXT_CURATED_UNIT', targetType: 'LEARNING_PATH_ITEM', targetId: nextPathItem.id, estimatedMinutes: nextPathItem.estimatedMinutes ?? 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: nextPathItem.definitionVersions });
+      if (plan && !pathSnapshot) candidates.push({ action: 'SELECT_PATH', targetType: 'LEARNING_PATH', targetId: 'path', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      const recommendation = recommendNextAction({ candidates, policyVersion: RECOMMENDATION_POLICY_VERSION });
+      if (this.prisma.recommendationSnapshot?.create) await this.prisma.recommendationSnapshot.create({ data: { userId: id, goalPlanId: plan?.id ?? null, action: recommendation.action, targetType: recommendation.targetType, targetId: recommendation.targetId, reasonCode: recommendation.reasonCode, blockingSkillIds: recommendation.blockingSkillIds, alternatives: recommendation.alternatives, policyVersion: recommendation.policyVersion, definitionVersions: recommendation.definitionVersions, generatedAt: new Date(recommendation.generatedAt) } });
+      return ok(res, trace, { ...recommendation, reason: reasonForAction(recommendation.action), goalPlan: plan });
+
     } catch {
       return fail(res, trace, 500, 'Không thể tạo recommendation');
     }
@@ -198,7 +443,28 @@ export class FoundationController {
       const evidence = await this.prisma.masteryEvidence.findMany({ where: { userId: userId(req) }, orderBy: { createdAt: 'desc' } });
       const bySkill = new Map<string, typeof evidence>();
       for (const item of evidence) bySkill.set(item.skillKey, [...(bySkill.get(item.skillKey) || []), item]);
-      return ok(res, trace, { evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })) });
+      const projections = [...bySkill.entries()].map(([skillKey, items]) => projectMastery({
+        skillKey,
+        requiredLevel: 3,
+        evidence: items.map((item) => ({
+          sourceType: item.sourceType === 'PRACTICAL_TASK' ? 'PRACTICAL_REVIEW' as const : item.sourceType === 'ASSESSMENT' ? 'ASSESSMENT' as const : item.sourceType === 'DELAYED_RECALL' ? 'DELAYED_RECALL' as const : 'LESSON' as const,
+          evidenceRef: item.id,
+          evidenceLevel: item.claimLevel === null || item.claimLevel === undefined ? toProficiencyLevel(item.score ?? 0) : toProficiencyLevel(item.claimLevel * 25),
+          verified: Boolean(item.verifiedAt),
+        })),
+        delayedRecallPassed: items.some((item) => item.sourceType === 'DELAYED_RECALL' && Boolean(item.verifiedAt)),
+      }, 'mastery-v1'));
+      const computedAt = new Date();
+      if (this.prisma.masteryProjection?.upsert) {
+        for (const projection of projections) {
+          await this.prisma.masteryProjection.upsert({
+            where: { userId_skillKey_policyVersion: { userId: userId(req), skillKey: projection.skillKey, policyVersion: projection.policyVersion } },
+            update: { state: projection.state, observedLevel: projection.observedLevel, confidence: projection.confidence, evidenceRefs: projection.evidenceRefs, computedAt },
+            create: { userId: userId(req), skillKey: projection.skillKey, state: projection.state, observedLevel: projection.observedLevel, confidence: projection.confidence, evidenceRefs: projection.evidenceRefs, policyVersion: projection.policyVersion, computedAt },
+          });
+        }
+      }
+      return ok(res, trace, { evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })), projections });
     } catch {
       return fail(res, trace, 500, 'Không thể tải mastery evidence');
     }
@@ -298,29 +564,52 @@ export class FoundationController {
         });
         const reviews = await tx.practicalReview.findMany({
           where: { submissionId: submission.id },
-          select: { reviewerId: true, score: true },
+          select: { reviewerId: true, score: true, rubricResult: true },
           orderBy: { reviewedAt: 'asc' },
         });
         const scores = reviews.length > 0 ? reviews.map((review) => review.score) : [parsed.data.score];
         const aggregateScore = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
         const status = aggregateScore >= 70 ? 'APPROVED' : 'NEEDS_REVISION';
+        const reviewerCount = new Set(reviews.map((review) => review.reviewerId)).size;
+        const independentlyVerified = status === 'APPROVED' && reviewerCount >= 2;
         const item = await tx.practicalSubmission.update({ where: { id: submission.id }, data: { ...parsed.data, score: aggregateScore, status, reviewerId: userId(req), reviewedAt: new Date() } });
         if (status === 'APPROVED') {
           const skills = jsonStrings(submission.task.skillKeys);
           for (const skillKey of skills) {
+            const skillScore = skillRubricScore(submission.task.rubric, parsed.data.rubricResult, skillKey);
+            if (skillScore === null) continue;
             await tx.masteryEvidence.upsert({
-              where: { userId_sourceType_sourceId_skillKey: { userId: submission.userId, sourceType: 'PRACTICAL_TASK', sourceId: submission.taskId, skillKey } },
-              update: { score: aggregateScore, evidence: { submissionId: submission.id, rubricResult: parsed.data.rubricResult, reviewerCount: reviews.length }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
-              create: { userId: submission.userId, skillKey, sourceType: 'PRACTICAL_TASK', sourceId: submission.taskId, score: aggregateScore, evidence: { submissionId: submission.id, rubricResult: parsed.data.rubricResult, reviewerCount: reviews.length }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
+              where: { userId_sourceType_sourceId_skillKey: { userId: submission.userId, sourceType: 'PRACTICAL_TASK', sourceId: `${submission.id}:review:${userId(req)}`, skillKey } },
+              update: { score: skillScore, claimLevel: toProficiencyLevel(skillScore), evidenceLevel: toProficiencyLevel(skillScore), confidence: independentlyVerified ? 'HIGH' : 'MEDIUM', policyVersion: 'ecd-mastery-v1', evidenceHash: `${submission.id}:${skillKey}:${skillScore}:${reviewerCount}`, evidence: { claim: skillKey, submissionId: submission.id, taskId: submission.taskId, rubricResult: parsed.data.rubricResult, reviewerCount, independentlyVerified }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
+              create: { userId: submission.userId, skillKey, sourceType: 'PRACTICAL_TASK', sourceId: `${submission.id}:review:${userId(req)}`, score: skillScore, claimLevel: toProficiencyLevel(skillScore), evidenceLevel: toProficiencyLevel(skillScore), confidence: independentlyVerified ? 'HIGH' : 'MEDIUM', policyVersion: 'ecd-mastery-v1', evidenceHash: `${submission.id}:${skillKey}:${skillScore}:${reviewerCount}`, evidence: { claim: skillKey, submissionId: submission.id, taskId: submission.taskId, rubricResult: parsed.data.rubricResult, reviewerCount, independentlyVerified }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
             });
           }
         }
-        const reviewerCount = new Set(reviews.map((review) => review.reviewerId)).size;
         return { ...item, reviewCount: reviewerCount, agreementReady: reviewerCount >= 2 };
       });
       return ok(res, trace, reviewed, 'Submission đã được review');
     } catch {
       return fail(res, trace, 500, 'Không thể review submission');
+    }
+  }
+
+  @Get('api/instructor/practical-reviews/queue')
+  @UseGuards(AuthGuard, InstructorGuard)
+  async practicalReviewQueue(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const limitRaw = Number(req.query.limit || 25);
+    const take = Number.isInteger(limitRaw) ? Math.min(50, Math.max(1, limitRaw)) : 25;
+    try {
+      const isAdmin = role(req) === 'ADMIN';
+      const submissions = await this.prisma.practicalSubmission.findMany({
+        where: { status: { in: ['SUBMITTED', 'NEEDS_REVISION'] }, ...(isAdmin ? {} : { task: { createdBy: userId(req) } }) },
+        orderBy: { submittedAt: 'asc' },
+        take,
+        include: { task: true, reviews: { orderBy: { reviewedAt: 'asc' } } },
+      });
+      return ok(res, trace, submissions);
+    } catch {
+      return fail(res, trace, 500, 'Unable to load practical review queue');
     }
   }
 
@@ -335,6 +624,7 @@ export class FoundationController {
       const items = await this.prisma.spacedReviewItem.findMany({
         where: {
           userId: userId(req),
+          outcomeItem: false,
           OR: [
             { dueAt: { lte: now } },
             { cohort: { delayedRecallAt: { lte: now } } },
@@ -343,7 +633,7 @@ export class FoundationController {
         orderBy: { dueAt: 'asc' },
         take: limit,
       });
-      return ok(res, trace, items);
+      return ok(res, trace, items.map((item) => publicReviewItem(item)));
     } catch {
       return fail(res, trace, 500, 'Không thể tải review queue');
     }
@@ -361,7 +651,7 @@ export class FoundationController {
         update: { skillKey: parsed.data.skillKey, prompt: parsed.data.prompt, expectedAnswer: parsed.data.expectedAnswer },
         create: { userId: userId(req), ...parsed.data },
       });
-      return created(res, trace, item, 'Review item đã được thêm');
+      return created(res, trace, publicReviewItem(item), 'Review item created');
     } catch {
       return fail(res, trace, 500, 'Không thể tạo review item');
     }
@@ -376,17 +666,25 @@ export class FoundationController {
     try {
       const item = await this.prisma.spacedReviewItem.findFirst({ where: { id: req.params.itemId, userId: userId(req) }, include: { cohort: true } });
       if (!item) return fail(res, trace, 404, 'Không tìm thấy review item');
-      const next = nextReviewState(item, parsed.data.isCorrect);
+      const graded = serverGradeReview(item.expectedAnswer, parsed.data.response);
+      const requestKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'] : undefined;
+      if (requestKey && this.prisma.spacedReviewAttempt.findUnique) {
+        const prior = await this.prisma.spacedReviewAttempt.findUnique({ where: { idempotencyKey: requestKey } });
+        if (prior) return ok(res, trace, publicReviewItem(item), 'Review already recorded');
+      }
       const now = new Date();
-      const attemptType = item.cohort && now >= item.cohort.delayedRecallAt ? 'DELAYED_RECALL' : 'TRAINING';
+      const next = nextReviewState(item, graded.isCorrect, now);
+      const attemptType = item.outcomeItem ? 'OUTCOME' : item.cohort && now >= item.cohort.delayedRecallAt ? 'DELAYED_RECALL' : 'TRAINING';
       const updated = await this.prisma.$transaction(async (tx) => {
-        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), attemptType, ...parsed.data } });
-        const itemUpdate = attemptType === 'DELAYED_RECALL'
-          ? { dueAt: addDays(now, DELAYED_RECALL_TERMINATION_DAYS), lastCorrect: parsed.data.isCorrect, lastReviewedAt: now }
-          : { ...next, lastCorrect: parsed.data.isCorrect, lastReviewedAt: now };
+        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), attemptType, response: parsed.data.response, isCorrect: graded.isCorrect, serverGraded: graded.serverGraded, graderVersion: item.gradingPolicyVersion || 'deterministic-v1', idempotencyKey: requestKey } });
+        const itemUpdate = attemptType === 'OUTCOME'
+          ? { lastCorrect: graded.isCorrect, lastReviewedAt: now }
+          : attemptType === 'DELAYED_RECALL'
+          ? { dueAt: addDays(now, DELAYED_RECALL_TERMINATION_DAYS), lastCorrect: graded.isCorrect, lastReviewedAt: now }
+          : { ...next, lastCorrect: graded.isCorrect, lastReviewedAt: now };
         return tx.spacedReviewItem.update({ where: { id: item.id }, data: itemUpdate });
       });
-      return ok(res, trace, updated, 'Đã ghi nhận spaced review');
+      return ok(res, trace, publicReviewItem(updated), 'Spaced review recorded');
     } catch {
       return fail(res, trace, 500, 'Không thể ghi spaced review');
     }

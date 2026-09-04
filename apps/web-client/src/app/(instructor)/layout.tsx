@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  ClipboardCheck,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -42,6 +43,7 @@ const navGroups: NavGroup[] = [
     title: 'Nội dung khóa học',
     links: [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
+      { label: 'Practical review', description: 'Chấm evidence theo rubric', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
     ],
   },
