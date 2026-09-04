@@ -1,12 +1,9 @@
 import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
+import { auditRetrievalExperiment, calculateDoubleScoreMetrics, compareDay28Recall, compareSupportGuardrail } from '../metrics/pilot-study.js';
 
 const prisma = new PrismaClient();
 const SPACED_RETRIEVAL_EXPERIMENT_KEY = 'SPACED_RETRIEVAL_V1';
-const DELAYED_RECALL_WINDOW_HOURS = 24;
-const MIN_DELAYED_RECALL_PER_ARM = 5;
-const RUBRIC_MAX_SCORE_GAP = 15;
-const RUBRIC_AGREEMENT_TARGET_PERCENT = 80;
 
 function option(name: string): string | undefined {
   const prefix = `--${name}=`;
@@ -26,6 +23,12 @@ function percent(numerator: number, denominator: number): number | null {
   return denominator > 0 ? Math.round((numerator / denominator) * 10_000) / 100 : null;
 }
 
+function eventEnrollmentId(event: { eventType: string; entityId?: string | null; metadata?: unknown }): string | null {
+  if (event.eventType === 'ENROLLMENT_ACTIVATED') return event.entityId || null;
+  const metadata = event.metadata && typeof event.metadata === 'object' ? event.metadata as Record<string, unknown> : {};
+  return typeof metadata.enrollmentId === 'string' ? metadata.enrollmentId : null;
+}
+
 async function main(): Promise<void> {
   const capturedAt = new Date();
   const baselineBefore = new Date(option('baseline-before') || '2026-08-29T14:00:00.000Z');
@@ -36,8 +39,8 @@ async function main(): Promise<void> {
     prisma.lessonResumeState.findMany({ select: { enrollmentId: true, updatedAt: true } }),
     prisma.lessonCompletionEvidence.findMany({ select: { enrollmentId: true, completedAt: true } }),
     prisma.completionDecision.findMany({ select: { enrollmentId: true, outcome: true, evaluatedAt: true } }),
-    prisma.learningJourneyEvent.findMany({ orderBy: { occurredAt: 'asc' }, select: { userId: true, goalPlanId: true, eventType: true, occurredAt: true, metadata: true } }),
-    prisma.practicalSubmission.findMany({ select: { id: true, userId: true, submittedAt: true, status: true, score: true, reviewerId: true, reviewedAt: true, reviews: { select: { reviewerId: true, score: true, rubricResult: true } } } }),
+    prisma.learningJourneyEvent.findMany({ orderBy: { occurredAt: 'asc' }, select: { userId: true, goalPlanId: true, eventType: true, entityId: true, occurredAt: true, metadata: true } }),
+    prisma.practicalSubmission.findMany({ select: { id: true, userId: true, submittedAt: true, status: true, score: true, reviewerId: true, reviewedAt: true, reviews: { orderBy: { reviewedAt: 'asc' }, select: { reviewerId: true, score: true, rubricResult: true } } } }),
     prisma.spacedReviewAttempt.findMany({ select: { userId: true, itemId: true, isCorrect: true, reviewedAt: true } }),
     prisma.supportActionAudit.findMany({ select: { createdAt: true, action: true } }),
     prisma.spacedReviewCohort.findMany({
@@ -48,7 +51,7 @@ async function main(): Promise<void> {
         arm: true,
         assignedAt: true,
         delayedRecallAt: true,
-        item: { select: { attempts: { select: { isCorrect: true, attemptType: true, reviewedAt: true }, orderBy: { reviewedAt: 'asc' } } } },
+        item: { select: { userId: true, cohortId: true, attempts: { select: { userId: true, isCorrect: true, attemptType: true, reviewedAt: true, serverGraded: true, graderVersion: true }, orderBy: { reviewedAt: 'asc' } } } },
       },
     }),
   ]);
@@ -58,7 +61,11 @@ async function main(): Promise<void> {
   const baselineEvidence = lessonEvidence.filter((item) => baselineIds.has(item.enrollmentId));
   const baselineResume = resumeStates.filter((item) => baselineIds.has(item.enrollmentId));
   const baselineDecision = decisions.filter((item) => baselineIds.has(item.enrollmentId));
-  const activatedIds = new Set([...baselineEvidence.map((item) => item.enrollmentId), ...baselineResume.map((item) => item.enrollmentId)]);
+  const activatedIds = new Set([
+    ...baselineEvidence.map((item) => item.enrollmentId),
+    ...baselineResume.map((item) => item.enrollmentId),
+    ...journeyEvents.filter((item) => item.eventType === 'ENROLLMENT_ACTIVATED' && baselineIds.has(eventEnrollmentId(item) || '')).map((item) => eventEnrollmentId(item)!),
+  ]);
   const firstPracticeMinutes = baselineEnrollments.flatMap((enrollment) => {
     const first = baselineEvidence
       .filter((item) => item.enrollmentId === enrollment.id)
@@ -97,60 +104,36 @@ async function main(): Promise<void> {
     .map((reviewers) => [...new Map(reviewers.map((review) => [review.reviewerId, review])).values()])
     .filter((reviewers) => reviewers.length >= 2);
   const multiReviewerSubmissions = independentReviewSets.length;
-  const agreementSubmissions = independentReviewSets.filter((reviewers) => {
-    for (let left = 0; left < reviewers.length; left += 1) {
-      const leftRubric = typeof reviewers[left].rubricResult === 'object' && reviewers[left].rubricResult !== null ? reviewers[left].rubricResult as Record<string, unknown> : {};
-      for (let right = left + 1; right < reviewers.length; right += 1) {
-        const rightRubric = typeof reviewers[right].rubricResult === 'object' && reviewers[right].rubricResult !== null ? reviewers[right].rubricResult as Record<string, unknown> : {};
-        const keys = [...new Set([...Object.keys(leftRubric), ...Object.keys(rightRubric)])];
-        if (keys.length === 0 || keys.some((key) => typeof leftRubric[key] !== 'object' || leftRubric[key] === null || typeof rightRubric[key] !== 'object' || rightRubric[key] === null || Math.abs(Number((leftRubric[key] as { score?: unknown }).score) - Number((rightRubric[key] as { score?: unknown }).score)) > RUBRIC_MAX_SCORE_GAP)) return false;
-      }
-    }
-    return true;
-  }).length;
-  const rubricAgreementPercent = percent(agreementSubmissions, multiReviewerSubmissions);
-
-  const eligibleDelayedRecall = spacedReviewCohorts.filter((assignment) => assignment.delayedRecallAt <= capturedAt);
-  const delayedRecallOutcomes = eligibleDelayedRecall.flatMap((assignment) => {
-    const attempt = assignment.item?.attempts.find((item) => item.attemptType === 'DELAYED_RECALL' && item.reviewedAt >= assignment.delayedRecallAt);
-    return attempt ? [{ arm: assignment.arm, isCorrect: attempt.isCorrect }] : [];
-  });
-  const treatmentOutcomes = delayedRecallOutcomes.filter((item) => item.arm === 'TREATMENT');
-  const controlOutcomes = delayedRecallOutcomes.filter((item) => item.arm === 'CONTROL');
-  const delayedRecallReady = treatmentOutcomes.length >= MIN_DELAYED_RECALL_PER_ARM && controlOutcomes.length >= MIN_DELAYED_RECALL_PER_ARM;
-  const treatmentRecallRatePercent = percent(treatmentOutcomes.filter((item) => item.isCorrect).length, treatmentOutcomes.length);
-  const controlRecallRatePercent = percent(controlOutcomes.filter((item) => item.isCorrect).length, controlOutcomes.length);
-  const delayedRecallLiftPercentagePoints = treatmentRecallRatePercent !== null && controlRecallRatePercent !== null
-    ? Math.round((treatmentRecallRatePercent - controlRecallRatePercent) * 100) / 100
-    : null;
-  const delayedRecallComparison = delayedRecallReady && delayedRecallLiftPercentagePoints !== null
-    ? {
-      status: delayedRecallLiftPercentagePoints > 0 ? 'PASS' : 'FAIL',
-      experimentKey: SPACED_RETRIEVAL_EXPERIMENT_KEY,
-      delayedRecallWindowHours: DELAYED_RECALL_WINDOW_HOURS,
-      treatment: { sampleSize: treatmentOutcomes.length, correctRatePercent: treatmentRecallRatePercent },
-      control: { sampleSize: controlOutcomes.length, correctRatePercent: controlRecallRatePercent },
-      liftPercentagePoints: delayedRecallLiftPercentagePoints,
-    }
-    : {
-      status: 'NOT_AVAILABLE',
-      experimentKey: SPACED_RETRIEVAL_EXPERIMENT_KEY,
-      delayedRecallWindowHours: DELAYED_RECALL_WINDOW_HOURS,
-      minimumPerArm: MIN_DELAYED_RECALL_PER_ARM,
-      assignedCount: spacedReviewCohorts.length,
-      eligibleCount: eligibleDelayedRecall.length,
-      completedOutcomeCount: delayedRecallOutcomes.length,
-      treatmentOutcomeCount: treatmentOutcomes.length,
-      controlOutcomeCount: controlOutcomes.length,
-      reason: eligibleDelayedRecall.length === 0
-        ? 'delayed recall window has not elapsed'
-        : 'requires at least the pre-registered sample size and one delayed-recall attempt per assignment',
-    };
-  const delayedRecallComparable = delayedRecallComparison.status === 'PASS';
+  const rubricCalibration = calculateDoubleScoreMetrics(independentReviewSets.map((reviewers) => ({ scores: reviewers.map((review) => review.score) })));
+  const experimentAssignments = spacedReviewCohorts.map((assignment) => ({
+    userId: assignment.userId,
+    arm: assignment.arm,
+    cohortId: assignment.id,
+    itemUserId: assignment.item?.userId,
+    itemCohortId: assignment.item?.cohortId,
+    attempts: assignment.item?.attempts ?? [],
+  }));
+  const experimentIntegrity = auditRetrievalExperiment(experimentAssignments);
+  const day28RetentionComparison = {
+    experimentKey: SPACED_RETRIEVAL_EXPERIMENT_KEY,
+    ...compareDay28Recall(spacedReviewCohorts.map((assignment) => ({ arm: assignment.arm, assignedAt: assignment.assignedAt, attempts: assignment.item?.attempts ?? [] })), capturedAt),
+  };
+  const delayedRecallComparable = day28RetentionComparison.status === 'PASS';
   const timeToFirstPracticeComparable = false;
 
-  const phase2SupportActions = supportActions.filter((item) => item.createdAt >= baselineBefore);
   const goalUsers = new Set(goalSelected.map((item) => item.userId));
+  const phase2SupportActions = supportActions.filter((item) => item.createdAt >= baselineBefore);
+  const supportActionGuardrail = compareSupportGuardrail({
+    baselineIncidents: supportActions.filter((item) => item.createdAt < baselineBefore).length,
+    baselineActivated: activatedIds.size,
+    pilotIncidents: phase2SupportActions.length,
+    pilotActivated: goalUsers.size,
+  });
+  const supportGuardrail = {
+    status: 'NOT_AVAILABLE' as const,
+    source: 'AUTH_SUPPORT_TICKETS',
+    reason: 'canonical support incident rate is owned by auth-service; collect both cohorts through its support metrics boundary',
+  };
   const masteryUsers = new Set(
     (await prisma.masteryEvidence.findMany({ select: { userId: true } })).map((item) => item.userId),
   );
@@ -177,17 +160,25 @@ async function main(): Promise<void> {
       practicalApprovalRatePercent: percent(approvedSubmissions.length, reviewedSubmissions.length),
       spacedReviewAttemptCount: phase2ReviewAttempts.length,
       spacedReviewCorrectRatePercent: percent(phase2ReviewAttempts.filter((item) => item.isCorrect).length, phase2ReviewAttempts.length),
-      rubricAgreement: multiReviewerSubmissions > 0 ? `${rubricAgreementPercent}% (target >= ${RUBRIC_AGREEMENT_TARGET_PERCENT}%, max rubric gap ${RUBRIC_MAX_SCORE_GAP})` : 'NOT_AVAILABLE: requires two independent reviewers with rubric results per submission',
-      delayedRecallComparison,
+      doubleScoredSubmissionCount: multiReviewerSubmissions,
+      rubricAgreement: rubricCalibration,
+      experimentIntegrity,
+      day28RetentionComparison,
       supportActionCount: phase2SupportActions.length,
+      supportActionGuardrail,
+      supportGuardrail,
       goalAlignedMasteryLearnerCount: [...masteryUsers].filter((userId) => goalUsers.has(userId)).length,
     },
     gateReadiness: {
       timeToFirstPracticeComparable,
       timeToFirstPracticeReason: 'NOT_AVAILABLE: Phase 1 uses lesson evidence from enrollment; Phase 2 uses practical submission from goal selection',
+      day28RetentionComparable: delayedRecallComparable,
+      day28RetentionReason: day28RetentionComparison.status === 'PASS' ? null : day28RetentionComparison.reason,
       delayedRecallComparable,
-      rubricAgreementAvailable: rubricAgreementPercent !== null && rubricAgreementPercent >= RUBRIC_AGREEMENT_TARGET_PERCENT,
-      supportGuardrailComparable: true,
+      rubricAgreementAvailable: rubricCalibration.status === 'PASS',
+      experimentIntegrityPass: experimentIntegrity.status === 'PASS',
+      supportGuardrailComparable: false,
+      supportGuardrailReason: supportGuardrail.reason,
     },
   }, null, 2));
 }

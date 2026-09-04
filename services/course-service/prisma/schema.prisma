@@ -95,6 +95,8 @@ model Course {
   courseSkills CourseSkill[]
   pathItems   LearningPathItem[]
   freshnessRecords ContentFreshnessRecord[]
+  versionedSkillMappings CourseSkillVersionMapping[]
+  learningPathVersionItems LearningPathVersionItem[]
 
   @@index([instructorId])
 
@@ -201,6 +203,7 @@ model CourseVersion {
 
   course        Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
   sections      SectionVersion[]
+  learningPathVersionItems LearningPathVersionItem[]
 
   @@unique([courseId, versionNumber])
   @@unique([courseId, sourceFingerprint])
@@ -519,4 +522,155 @@ model ContentFreshnessRecord {
   @@index([status, lastReviewedAt])
   @@index([ownerId])
   @@map("content_freshness_records")
+}
+
+// Phase 7.2: immutable, publishable competency language. Legacy Skill/SkillDomain
+// remain readable for compatibility; new path projections pin these versions.
+model SkillFramework {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  name        String
+  description String?
+  ownerId     String   @map("owner_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  versions SkillFrameworkVersion[]
+
+  @@index([ownerId])
+  @@map("skill_frameworks")
+}
+
+model SkillFrameworkVersion {
+  id          String   @id @default(uuid())
+  frameworkId String   @map("framework_id")
+  version     Int
+  status      String   @default("DRAFT")
+  ownerId     String   @map("owner_id")
+  publishedAt DateTime? @map("published_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  framework       SkillFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
+  skills          SkillDefinition[]
+  associations    SkillAssociation[]
+  pathVersions    LearningPathVersion[]
+
+  @@unique([frameworkId, version])
+  @@index([status, publishedAt])
+  @@map("skill_framework_versions")
+}
+
+model SkillDefinition {
+  id                  String   @id @default(uuid())
+  frameworkVersionId  String   @map("framework_version_id")
+  key                 String
+  name                String
+  description         String?
+  externalUri         String?  @map("external_uri")
+  order               Int      @default(0)
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Cascade)
+  descriptors      SkillLevelDescriptor[]
+  outgoing         SkillAssociation[] @relation("SkillAssociationFrom")
+  incoming         SkillAssociation[] @relation("SkillAssociationTo")
+  courseMappings   CourseSkillVersionMapping[]
+
+  @@unique([frameworkVersionId, key])
+  @@index([key])
+  @@map("skill_definitions")
+}
+
+model SkillLevelDescriptor {
+  id          String   @id @default(uuid())
+  skillId     String   @map("skill_id")
+  level       Int
+  label       String
+  behavior    String   @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  skill SkillDefinition @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([skillId, level])
+  @@map("skill_level_descriptors")
+}
+
+model SkillAssociation {
+  id                 String   @id @default(uuid())
+  frameworkVersionId String   @map("framework_version_id")
+  fromSkillId        String   @map("from_skill_id")
+  toSkillId          String   @map("to_skill_id")
+  relationType       String   @map("relation_type")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Cascade)
+  fromSkill        SkillDefinition @relation("SkillAssociationFrom", fields: [fromSkillId], references: [id], onDelete: Cascade)
+  toSkill          SkillDefinition @relation("SkillAssociationTo", fields: [toSkillId], references: [id], onDelete: Cascade)
+
+  @@unique([frameworkVersionId, fromSkillId, toSkillId, relationType])
+  @@index([frameworkVersionId, relationType])
+  @@map("skill_associations")
+}
+
+model CourseSkillVersionMapping {
+  id                  String   @id @default(uuid())
+  courseId            String   @map("course_id")
+  skillDefinitionId   String   @map("skill_definition_id")
+  relationType        String   @map("relation_type")
+  level               Int?
+  evidenceTypes       Json     @default("[]") @map("evidence_types")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  skill  SkillDefinition @relation(fields: [skillDefinitionId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, skillDefinitionId, relationType])
+  @@index([skillDefinitionId, relationType])
+  @@map("course_skill_version_mappings")
+}
+
+model LearningPathVersion {
+  id                  String   @id @default(uuid())
+  pathKey             String   @map("path_key")
+  frameworkVersionId  String   @map("framework_version_id")
+  version             Int
+  goalId              String   @map("goal_id")
+  topicKey            String?  @map("topic_key")
+  title               String
+  description         String?
+  status              String   @default("DRAFT")
+  ownerId             String   @map("owner_id")
+  publishedAt         DateTime? @map("published_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  frameworkVersion SkillFrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Restrict)
+  items LearningPathVersionItem[]
+
+  @@unique([pathKey, version])
+  @@index([goalId, status])
+  @@index([topicKey, status])
+  @@map("learning_path_versions")
+}
+
+model LearningPathVersionItem {
+  id                String   @id @default(uuid())
+  pathVersionId     String   @map("path_version_id")
+  courseId          String   @map("course_id")
+  courseVersionId   String?  @map("course_version_id")
+  order             Int      @default(0)
+  purpose           String?
+  skillKeys         Json     @default("[]") @map("skill_keys")
+  prerequisiteKeys  Json     @default("[]") @map("prerequisite_keys")
+  outcomes          Json     @default("[]")
+  evidenceMapping   Json     @default("[]") @map("evidence_mapping")
+  estimatedMinutes  Int      @default(30) @map("estimated_minutes")
+
+  pathVersion  LearningPathVersion @relation(fields: [pathVersionId], references: [id], onDelete: Cascade)
+  course       Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseVersion CourseVersion? @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([pathVersionId, order])
+  @@index([courseId])
+  @@index([courseVersionId])
+  @@map("learning_path_version_items")
 }

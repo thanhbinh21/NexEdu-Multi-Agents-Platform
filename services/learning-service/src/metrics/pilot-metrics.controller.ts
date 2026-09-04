@@ -36,10 +36,15 @@ export class PilotMetricsController {
     const from = parseDate(req.query.from, new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000));
     const to = parseDate(req.query.to, now);
     const traceId = String(req.headers['x-trace-id'] || '');
+    const effectiveTo = to.getTime() < now.getTime() ? to : now;
+
+    if (from.getTime() > effectiveTo.getTime()) {
+      return res.status(400).json({ success: false, code: 400, message: 'from must be before or equal to to', data: null, trace_id: traceId });
+    }
 
     try {
       const enrollments = await this.prisma.enrollment.findMany({
-        where: { enrolledAt: { gte: from, lte: to }, revokedAt: null },
+        where: { enrolledAt: { gte: from, lte: effectiveTo }, revokedAt: null },
         select: { id: true, userId: true, courseId: true, courseVersionId: true, enrolledAt: true },
       });
       const capturedAt = new Date();
@@ -50,12 +55,12 @@ export class PilotMetricsController {
           buildMetricSnapshot({ key: 'completion', rule: 'latest canonical COMPLETED decision / eligible enrollments', numerator: 0, denominator: 0, capturedAt }),
           buildMetricSnapshot({ key: 'retention_day_7_13', rule: 'active day 7–13 / activated cohort with a 13-day observation window', numerator: 0, denominator: 0, capturedAt }),
         ];
-        const response: ApiResponse<unknown> = { success: true, code: 200, message: 'Pilot learning metrics fetched', data: { capturedAt: capturedAt.toISOString(), cohort: { from: from.toISOString(), to: to.toISOString(), eligibleEnrollments: 0 }, metrics: emptyMetrics }, trace_id: traceId };
+        const response: ApiResponse<unknown> = { success: true, code: 200, message: 'Pilot learning metrics fetched', data: { capturedAt: capturedAt.toISOString(), cohort: { from: from.toISOString(), to: effectiveTo.toISOString(), eligibleEnrollments: 0 }, metrics: emptyMetrics }, trace_id: traceId };
         return res.status(200).json(response);
       }
 
       const events = await this.prisma.learningJourneyEvent.findMany({
-        where: { occurredAt: { gte: from, lte: now }, eventType: { in: ['ENROLLMENT_ACTIVATED', 'PRACTICE_STARTED', 'LEARNING_DAY_ACTIVE'] } },
+        where: { occurredAt: { gte: from, lte: effectiveTo }, eventType: { in: ['ENROLLMENT_ACTIVATED', 'PRACTICE_STARTED', 'LEARNING_DAY_ACTIVE'] } },
         select: { eventType: true, entityId: true, occurredAt: true, metadata: true },
       });
       const enrollmentIds = new Set(enrollments.map((enrollment) => enrollment.id));
@@ -91,7 +96,7 @@ export class PilotMetricsController {
       }).filter((value): value is number => value !== null && value >= 0);
 
       const completionDecisions = await this.prisma.completionDecision.findMany({
-        where: { enrollmentId: { in: enrollments.map((enrollment) => enrollment.id) } },
+        where: { enrollmentId: { in: enrollments.map((enrollment) => enrollment.id) }, evaluatedAt: { lte: effectiveTo } },
         orderBy: { evaluatedAt: 'desc' },
         select: { enrollmentId: true, outcome: true, evaluatedAt: true },
       });
@@ -101,7 +106,7 @@ export class PilotMetricsController {
       const retentionEligibleIds = new Set(enrollments
         .filter((enrollment) => {
           const activatedAt = activationByEnrollment.get(enrollment.id);
-          return activatedAt && now.getTime() - activatedAt.getTime() >= 13 * 24 * 60 * 60 * 1000;
+          return activatedAt && effectiveTo.getTime() - activatedAt.getTime() >= 13 * 24 * 60 * 60 * 1000;
         })
         .map((enrollment) => enrollment.id));
       const retainedIds = new Set(events.filter((event) => event.eventType === 'LEARNING_DAY_ACTIVE').flatMap((event) => {
@@ -119,7 +124,7 @@ export class PilotMetricsController {
         buildMetricSnapshot({ key: 'completion', rule: 'latest canonical COMPLETED decision / eligible enrollments', numerator: enrollments.filter((enrollment) => latestDecisions.get(enrollment.id)?.outcome === 'COMPLETED').length, denominator: enrollments.length, capturedAt }),
         buildMetricSnapshot({ key: 'retention_day_7_13', rule: 'active day 7–13 / activated cohort with a 13-day observation window', numerator: [...retainedIds].length, denominator: retentionEligibleIds.size, capturedAt }),
       ];
-      const response: ApiResponse<unknown> = { success: true, code: 200, message: 'Pilot learning metrics fetched', data: { capturedAt: capturedAt.toISOString(), cohort: { from: from.toISOString(), to: to.toISOString(), eligibleEnrollments: enrollments.length }, metrics }, trace_id: traceId };
+      const response: ApiResponse<unknown> = { success: true, code: 200, message: 'Pilot learning metrics fetched', data: { capturedAt: capturedAt.toISOString(), cohort: { from: from.toISOString(), to: effectiveTo.toISOString(), eligibleEnrollments: enrollments.length }, metrics }, trace_id: traceId };
       return res.status(200).json(response);
     } catch {
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });

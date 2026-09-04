@@ -421,7 +421,7 @@ export class LearningController {
 
       const version = await getCourseVersionById(enrollment.courseVersionId);
       const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
-        lesson.id === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
+        lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
       );
       if (!version || !versionLesson || version.courseId !== courseId) {
         return res.status(409).json({
@@ -589,7 +589,7 @@ export class LearningController {
       }
       const version = await getCourseVersionById(enrollment.courseVersionId);
       const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
-        lesson.id === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
+        lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
       );
       if (!version || !versionLesson || version.courseId !== courseId) {
         return res.status(409).json({ success: false, code: 409, message: 'Bài học không thuộc phiên bản đã ghi danh', data: null, trace_id: traceId });
@@ -1403,7 +1403,7 @@ export class LearningController {
       const lesson = version?.sections
         ?.flatMap((section: { lessons?: Array<{ id: string; stableLessonKey?: string; title?: string }> }) => section.lessons || [])
         .find((item: { id: string; stableLessonKey?: string }) =>
-          item.id === question.lessonId || item.stableLessonKey === `lesson:${question.lessonId}`,
+          item.id === question.lessonId || item.stableLessonKey === question.lessonId || item.stableLessonKey === `lesson:${question.lessonId}`,
         );
       const course = courseMap[question.courseId];
 
@@ -1612,7 +1612,7 @@ export class LearningController {
         }
         const version = await getCourseVersionById(enrollment.courseVersionId);
         const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
-          lesson.id === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
+          lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
         );
         if (!version || !versionLesson || version.courseId !== courseId) {
           return res.status(400).json({ success: false, code: 400, message: 'Bài học không thuộc phiên bản khóa học đã ghi danh', data: null, trace_id: traceId });

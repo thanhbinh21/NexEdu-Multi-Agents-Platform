@@ -1,6 +1,11 @@
-CREATE TYPE "OutboxStatus" AS ENUM ('PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'OutboxStatus') THEN
+    CREATE TYPE "OutboxStatus" AS ENUM ('PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED');
+  END IF;
+END $$;
 
-CREATE TABLE "outbox_events" (
+CREATE TABLE IF NOT EXISTS "outbox_events" (
     "id" TEXT NOT NULL,
     "topic" TEXT NOT NULL,
     "event_key" TEXT,
@@ -18,10 +23,10 @@ CREATE TABLE "outbox_events" (
     CONSTRAINT "outbox_events_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "outbox_events_dedupe_key_key" ON "outbox_events"("dedupe_key");
-CREATE INDEX "outbox_events_status_next_attempt_at_idx" ON "outbox_events"("status", "next_attempt_at");
-CREATE INDEX "outbox_events_topic_idx" ON "outbox_events"("topic");
+CREATE UNIQUE INDEX IF NOT EXISTS "outbox_events_dedupe_key_key" ON "outbox_events"("dedupe_key");
+CREATE INDEX IF NOT EXISTS "outbox_events_status_next_attempt_at_idx" ON "outbox_events"("status", "next_attempt_at");
+CREATE INDEX IF NOT EXISTS "outbox_events_topic_idx" ON "outbox_events"("topic");
 
-ALTER TABLE "failed_events" ADD COLUMN "event_id" TEXT;
-ALTER TABLE "failed_events" ADD COLUMN "trace_id" TEXT;
-CREATE UNIQUE INDEX "failed_events_topic_event_id_key" ON "failed_events"("topic", "event_id");
+ALTER TABLE "failed_events" ADD COLUMN IF NOT EXISTS "event_id" TEXT;
+ALTER TABLE "failed_events" ADD COLUMN IF NOT EXISTS "trace_id" TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS "failed_events_topic_event_id_key" ON "failed_events"("topic", "event_id");

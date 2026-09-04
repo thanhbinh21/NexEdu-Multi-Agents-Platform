@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FoundationController } from '../../src/foundation/foundation.controller.js';
+import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -83,17 +83,61 @@ describe('FoundationController', () => {
     }));
   });
 
+  it('returns a 503 envelope when the Phase 7.2 safe-off flag is enabled', async () => {
+    const previous = process.env.LEARNING_FOUNDATION_ENABLED;
+    process.env.LEARNING_FOUNDATION_ENABLED = 'false';
+    try {
+      const res = response();
+      const interceptor = new FoundationFeatureInterceptor();
+      const context = {
+        switchToHttp: () => ({
+          getRequest: () => ({ headers: { 'x-trace-id': 'trace-safe-off' } }),
+          getResponse: () => res,
+        }),
+      } as any;
+
+      await (await import('rxjs')).firstValueFrom(interceptor.intercept(context, { handle: vi.fn() } as any));
+
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-safe-off' });
+    } finally {
+      if (previous === undefined) delete process.env.LEARNING_FOUNDATION_ENABLED;
+      else process.env.LEARNING_FOUNDATION_ENABLED = previous;
+    }
+  });
+
+  it('does not persist arbitrary browser journey events', async () => {
+    const res = response();
+
+    await controller.recordJourneyEvent(request({
+      eventType: 'FAKE_METRIC',
+      entityType: 'ENROLLMENT',
+      entityId: 'enrollment-1',
+    }), res);
+
+    expect(res.statusCode).toBe(410);
+    expect(res.body).toMatchObject({ success: false, code: 410 });
+    expect(prisma.learningJourneyEvent.create).not.toHaveBeenCalled();
+  });
+
   it('turns an approved practical submission into mastery evidence for every mapped skill', async () => {
     prisma.practicalSubmission.findUnique.mockResolvedValue({
       id: 'submission-1',
       taskId: 'task-1',
       submissionUserId: 'student-1',
-      task: { createdBy: 'instructor-1', skillKeys: ['web.html', 'web.css'] },
+      task: {
+        createdBy: 'instructor-1',
+        skillKeys: ['web.html', 'web.css'],
+        rubric: [
+          { key: 'html', skillKey: 'web.html', weight: 1 },
+          { key: 'css', skillKey: 'web.css', weight: 1 },
+        ],
+      },
       userId: 'student-1',
     });
     const res = response();
 
-    await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Pass', rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), res);
+    await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Pass', rubricResult: { html: { score: 85 }, css: { score: 85 } } }, 'INSTRUCTOR', 'instructor-1'), res);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
@@ -160,6 +204,7 @@ describe('FoundationController', () => {
     prisma.spacedReviewItem.findFirst.mockResolvedValue({
       id: 'review-1',
       userId: 'student-1',
+      expectedAnswer: 'remembered',
       intervalDays: 1,
       repetitions: 1,
       easeFactor: 2.5,
@@ -167,7 +212,7 @@ describe('FoundationController', () => {
     });
 
     const res = response();
-    await controller.answerReview(request({ isCorrect: true, response: 'Đã nhớ' }), res);
+    await controller.answerReview(request({ isCorrect: false, response: 'remembered' }), res);
 
     expect(res.statusCode).toBe(200);
     expect(prisma.spacedReviewAttempt.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -178,5 +223,23 @@ describe('FoundationController', () => {
       data: expect.objectContaining({ lastCorrect: true }),
     }));
     expect(prisma.spacedReviewItem.update.mock.calls[0][0].data).not.toHaveProperty('repetitions');
+  });
+
+  it('derives retrieval correctness from the server-side answer rather than a browser flag', async () => {
+    prisma.spacedReviewItem.findFirst.mockResolvedValue({
+      id: 'review-1',
+      userId: 'student-1',
+      expectedAnswer: 'idempotency key',
+      intervalDays: 1,
+      repetitions: 0,
+      easeFactor: 2.5,
+      cohort: null,
+    });
+
+    await controller.answerReview(request({ isCorrect: true, response: 'longer timeout' }), response());
+
+    expect(prisma.spacedReviewAttempt.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ isCorrect: false, serverGraded: true }),
+    }));
   });
 });

@@ -1,11 +1,12 @@
 # Phase 7.1 Plan — Role-complete Pilot LMS
 
-**Trạng thái:** PROPOSED — chờ review trước implementation
+**Trạng thái:** `IMPLEMENTED — EXIT GATE BLOCKED` (2026-09-04)
 **Ngày audit:** 2026-08-30
+**Verification note:** Core code, contract tests, full test/build/lint/architecture/smoke gates đã pass. Exit gate chưa đóng vì môi trường local hiện thiếu Playwright binary, Web/service stack và database target được phê duyệt; do đó E2E, a11y và migration status chưa thể chạy. Không đánh dấu `PASS/CLOSED`; Phase 7.2 vẫn dependency-locked.
 **Planning baseline:** Phase 0 — Product Truth & Acceptance Recovery đã `CLOSED/PASS`
 **Strategic authority:** [`../../../discovery/00-strategic-master-plan.md`](../../../discovery/00-strategic-master-plan.md)
 **Phase authority:** [`../PLAN.md`](../PLAN.md)
-**Phạm vi tài liệu:** một kế hoạch Phase 7.1 duy nhất; chưa cho phép sửa application code, schema, migration, package hoặc infrastructure.
+**Phạm vi tài liệu:** một kế hoạch Phase 7.1 duy nhất; mọi thay đổi implementation phải bám scope và exit gate tại tài liệu này.
 
 ## 1. Quyền tài liệu và source of truth
 

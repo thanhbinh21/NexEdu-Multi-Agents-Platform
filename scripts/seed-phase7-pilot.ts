@@ -74,8 +74,8 @@ async function upsertCourseFixture(input: { id: string; slug: string; title: str
     update: { title: input.title, price: input.price, instructorId: input.instructorId, categoryId: input.categoryId, status: 'PUBLISHED', description: 'Fixture deterministic cho pilot Phase 7.1.' },
     create: { ...input, status: 'PUBLISHED', description: 'Fixture deterministic cho pilot Phase 7.1.', level: 'BEGINNER' },
   });
-  const chapterId = `${input.id}-chapter-1`;
-  const lessonId = `${input.id}-lesson-1`;
+  const chapterId = `${item.id}-chapter-1`;
+  const lessonId = `${item.id}-lesson-1`;
   await course.chapter.upsert({
     where: { id: chapterId },
     update: { title: 'Pilot chapter', order: 1, isPublished: true, courseId: item.id },
@@ -92,7 +92,10 @@ async function upsertCourseFixture(input: { id: string; slug: string; title: str
 
 async function upsertVersion(courseId: string, courseTitle: string, coursePrice: number, versionId: string, lessonId: string) {
   const stableLessonKey = `${PREFIX}:lesson-1`;
-  const completionPolicy = { requiredAssessment: true, requiredLessonKeys: [stableLessonKey] };
+  const completionPolicy = {
+    requiredAssessmentKeys: coursePrice > 0 ? [`${PREFIX}-assessment-version-1`] : [],
+    requiredLessonKeys: [stableLessonKey],
+  };
   const version = await course.courseVersion.upsert({
     where: { courseId_versionNumber: { courseId, versionNumber: 1 } },
     update: { title: courseTitle, price: coursePrice, status: 'PUBLISHED', sourceFingerprint: `${PREFIX}:${courseId}:v1`, publishedAt: day(21), completionPolicy },
@@ -106,10 +109,99 @@ async function upsertVersion(courseId: string, courseTitle: string, coursePrice:
   });
   await course.lessonVersion.upsert({
     where: { id: `${version.id}-lesson-1` },
-    update: { title: 'Pilot lesson: first meaningful action', order: 1, stableLessonKey, type: 'ARTICLE', content: 'Version-bound pilot lesson.', isRequired: true, isFree: true, sectionVersionId: sectionId },
-    create: { id: `${version.id}-lesson-1`, title: 'Pilot lesson: first meaningful action', order: 1, stableLessonKey, type: 'ARTICLE', content: 'Version-bound pilot lesson.', isRequired: true, isFree: true, sectionVersionId: sectionId },
+    update: { title: 'Pilot lesson: first meaningful action', order: 1, stableLessonKey, type: 'ARTICLE', content: 'Version-bound pilot lesson.', completionRule: { type: 'ACKNOWLEDGE' }, isRequired: true, isFree: true, sectionVersionId: sectionId },
+    create: { id: `${version.id}-lesson-1`, title: 'Pilot lesson: first meaningful action', order: 1, stableLessonKey, type: 'ARTICLE', content: 'Version-bound pilot lesson.', completionRule: { type: 'ACKNOWLEDGE' }, isRequired: true, isFree: true, sectionVersionId: sectionId },
   });
   return version;
+}
+
+async function upsertPhase72Foundation(input: {
+  adminId: string;
+  instructorId: string;
+  freeCourseId: string;
+  freeCourseVersionId: string;
+  paidCourseId: string;
+  paidCourseVersionId: string;
+  freeStudentId: string;
+}) {
+  const framework = await course.skillFramework.upsert({
+    where: { key: `${PREFIX}-competency-framework` },
+    update: { name: 'Phase 7.2 Pilot Competency Framework', description: 'Versioned competency language for the Phase 7.2 pilot.', ownerId: input.adminId },
+    create: { id: `${PREFIX}-skill-framework`, key: `${PREFIX}-competency-framework`, name: 'Phase 7.2 Pilot Competency Framework', description: 'Versioned competency language for the Phase 7.2 pilot.', ownerId: input.adminId },
+  });
+  const frameworkVersion = await course.skillFrameworkVersion.upsert({
+    where: { frameworkId_version: { frameworkId: framework.id, version: 1 } },
+    update: { status: 'PUBLISHED', ownerId: input.adminId, publishedAt: day(3) },
+    create: { id: `${PREFIX}-skill-framework-v1`, frameworkId: framework.id, version: 1, status: 'PUBLISHED', ownerId: input.adminId, publishedAt: day(3) },
+  });
+
+  const skillDefinitions = await Promise.all([
+    course.skillDefinition.upsert({
+      where: { frameworkVersionId_key: { frameworkVersionId: frameworkVersion.id, key: `${PREFIX}.command-safety` } },
+      update: { name: 'Command safety', description: 'Design a retry-safe command with explicit evidence.', order: 1 },
+      create: { id: `${PREFIX}-skill-command-safety`, frameworkVersionId: frameworkVersion.id, key: `${PREFIX}.command-safety`, name: 'Command safety', description: 'Design a retry-safe command with explicit evidence.', order: 1 },
+    }),
+    course.skillDefinition.upsert({
+      where: { frameworkVersionId_key: { frameworkVersionId: frameworkVersion.id, key: `${PREFIX}.distributed-workflow` } },
+      update: { name: 'Distributed workflow reasoning', description: 'Explain failure boundaries and recovery in a distributed workflow.', order: 2 },
+      create: { id: `${PREFIX}-skill-distributed-workflow`, frameworkVersionId: frameworkVersion.id, key: `${PREFIX}.distributed-workflow`, name: 'Distributed workflow reasoning', description: 'Explain failure boundaries and recovery in a distributed workflow.', order: 2 },
+    }),
+  ]);
+  const skillByKey = new Map(skillDefinitions.map((skill: { key: string }) => [skill.key, skill]));
+  for (const skill of skillDefinitions) {
+    for (const level of [0, 1, 2, 3, 4]) {
+      await course.skillLevelDescriptor.upsert({
+        where: { skillId_level: { skillId: skill.id, level } },
+        update: { label: ['Not observed', 'Recognize and explain', 'Apply with guidance', 'Apply independently', 'Adapt, justify, review'][level], behavior: `Pilot behavior for level ${level}.` },
+        create: { id: `${skill.id}-level-${level}`, skillId: skill.id, level, label: ['Not observed', 'Recognize and explain', 'Apply with guidance', 'Apply independently', 'Adapt, justify, review'][level], behavior: `Pilot behavior for level ${level}.` },
+      });
+    }
+  }
+  await course.skillAssociation.upsert({
+    where: { frameworkVersionId_fromSkillId_toSkillId_relationType: { frameworkVersionId: frameworkVersion.id, fromSkillId: skillByKey.get(`${PREFIX}.distributed-workflow`)!.id, toSkillId: skillByKey.get(`${PREFIX}.command-safety`)!.id, relationType: 'REQUIRES' } },
+    update: {},
+    create: { id: `${PREFIX}-association-requires`, frameworkVersionId: frameworkVersion.id, fromSkillId: skillByKey.get(`${PREFIX}.distributed-workflow`)!.id, toSkillId: skillByKey.get(`${PREFIX}.command-safety`)!.id, relationType: 'REQUIRES' },
+  });
+  await Promise.all([
+    course.courseSkillVersionMapping.upsert({
+      where: { courseId_skillDefinitionId_relationType: { courseId: input.freeCourseId, skillDefinitionId: skillByKey.get(`${PREFIX}.command-safety`)!.id, relationType: 'TEACHES' } },
+      update: { level: 2, evidenceTypes: ['LESSON', 'PRACTICAL_REVIEW'] },
+      create: { id: `${PREFIX}-mapping-free-command-safety`, courseId: input.freeCourseId, skillDefinitionId: skillByKey.get(`${PREFIX}.command-safety`)!.id, relationType: 'TEACHES', level: 2, evidenceTypes: ['LESSON', 'PRACTICAL_REVIEW'] },
+    }),
+    course.courseSkillVersionMapping.upsert({
+      where: { courseId_skillDefinitionId_relationType: { courseId: input.paidCourseId, skillDefinitionId: skillByKey.get(`${PREFIX}.distributed-workflow`)!.id, relationType: 'TEACHES' } },
+      update: { level: 3, evidenceTypes: ['LESSON', 'ASSESSMENT', 'PRACTICAL_REVIEW'] },
+      create: { id: `${PREFIX}-mapping-paid-distributed-workflow`, courseId: input.paidCourseId, skillDefinitionId: skillByKey.get(`${PREFIX}.distributed-workflow`)!.id, relationType: 'TEACHES', level: 3, evidenceTypes: ['LESSON', 'ASSESSMENT', 'PRACTICAL_REVIEW'] },
+    }),
+  ]);
+
+  const path = await course.learningPathVersion.upsert({
+    where: { pathKey_version: { pathKey: `${PREFIX}-foundation-path`, version: 1 } },
+    update: { frameworkVersionId: frameworkVersion.id, goalId: 'FOUNDATION', topicKey: 'web-foundations', title: 'Phase 7.2 Foundation Path', description: 'A deterministic pilot path pinned to framework and course versions.', status: 'PUBLISHED', ownerId: input.adminId, publishedAt: day(3) },
+    create: { id: `${PREFIX}-foundation-path-v1`, pathKey: `${PREFIX}-foundation-path`, frameworkVersionId: frameworkVersion.id, version: 1, goalId: 'FOUNDATION', topicKey: 'web-foundations', title: 'Phase 7.2 Foundation Path', description: 'A deterministic pilot path pinned to framework and course versions.', status: 'PUBLISHED', ownerId: input.adminId, publishedAt: day(3) },
+  });
+  const freePathItem = await course.learningPathVersionItem.upsert({
+    where: { pathVersionId_order: { pathVersionId: path.id, order: 1 } },
+    update: { courseId: input.freeCourseId, courseVersionId: input.freeCourseVersionId, purpose: 'Build the first observable command-safety behavior.', skillKeys: [`${PREFIX}.command-safety`], prerequisiteKeys: [], outcomes: ['Produce a retry-safe command explanation.'], evidenceMapping: ['PRACTICAL_REVIEW'], estimatedMinutes: 25 },
+    create: { id: `${PREFIX}-foundation-path-item-1`, pathVersionId: path.id, courseId: input.freeCourseId, courseVersionId: input.freeCourseVersionId, order: 1, purpose: 'Build the first observable command-safety behavior.', skillKeys: [`${PREFIX}.command-safety`], prerequisiteKeys: [], outcomes: ['Produce a retry-safe command explanation.'], evidenceMapping: ['PRACTICAL_REVIEW'], estimatedMinutes: 25 },
+  });
+  await course.learningPathVersionItem.upsert({
+    where: { pathVersionId_order: { pathVersionId: path.id, order: 2 } },
+    update: { courseId: input.paidCourseId, courseVersionId: input.paidCourseVersionId, purpose: 'Transfer command safety into a distributed workflow.', skillKeys: [`${PREFIX}.distributed-workflow`], prerequisiteKeys: [`${PREFIX}.command-safety`], outcomes: ['Explain a recoverable distributed workflow.'], evidenceMapping: ['ASSESSMENT', 'PRACTICAL_REVIEW'], estimatedMinutes: 35 },
+    create: { id: `${PREFIX}-foundation-path-item-2`, pathVersionId: path.id, courseId: input.paidCourseId, courseVersionId: input.paidCourseVersionId, order: 2, purpose: 'Transfer command safety into a distributed workflow.', skillKeys: [`${PREFIX}.distributed-workflow`], prerequisiteKeys: [`${PREFIX}.command-safety`], outcomes: ['Explain a recoverable distributed workflow.'], evidenceMapping: ['ASSESSMENT', 'PRACTICAL_REVIEW'], estimatedMinutes: 35 },
+  });
+
+  const task = await learning.practicalTask.upsert({
+    where: { id: `${PREFIX}-practical-task` },
+    update: { courseId: input.freeCourseId, pathItemId: freePathItem.id, goalId: 'FOUNDATION', title: 'Design a retry-safe command', brief: 'Describe the command boundary, its idempotency key, and the evidence you would capture after a retry.', skillKeys: [`${PREFIX}.command-safety`], rubric: [{ key: 'idempotency', label: 'Idempotency reasoning', skillKey: `${PREFIX}.command-safety`, weight: 100, description: 'Explains a concrete retry-safe command boundary.' }], evidenceMapping: ['claim:command-safety', 'evidence:reviewed-rubric'], estimatedMinutes: 20, status: 'PUBLISHED', createdBy: input.instructorId },
+    create: { id: `${PREFIX}-practical-task`, courseId: input.freeCourseId, pathItemId: freePathItem.id, goalId: 'FOUNDATION', title: 'Design a retry-safe command', brief: 'Describe the command boundary, its idempotency key, and the evidence you would capture after a retry.', skillKeys: [`${PREFIX}.command-safety`], rubric: [{ key: 'idempotency', label: 'Idempotency reasoning', skillKey: `${PREFIX}.command-safety`, weight: 100, description: 'Explains a concrete retry-safe command boundary.' }], evidenceMapping: ['claim:command-safety', 'evidence:reviewed-rubric'], estimatedMinutes: 20, status: 'PUBLISHED', createdBy: input.instructorId },
+  });
+  await learning.spacedReviewItem.upsert({
+    where: { userId_sourceType_sourceId: { userId: input.freeStudentId, sourceType: 'PRACTICAL_TASK', sourceId: task.id } },
+    update: { skillKey: `${PREFIX}.command-safety`, prompt: 'What makes a command safe to retry?', expectedAnswer: 'An idempotency key', itemVersion: 'phase7.2-training-v1', schedulerVersion: 'fixed-v1', gradingPolicyVersion: 'deterministic-v1', outcomeItem: false, dueAt: new Date(Date.now() - 60_000), intervalDays: 1, repetitions: 0, lastCorrect: null, lastReviewedAt: null },
+    create: { id: `${PREFIX}-retrieval-item`, userId: input.freeStudentId, skillKey: `${PREFIX}.command-safety`, prompt: 'What makes a command safe to retry?', expectedAnswer: 'An idempotency key', sourceType: 'PRACTICAL_TASK', sourceId: task.id, itemVersion: 'phase7.2-training-v1', schedulerVersion: 'fixed-v1', gradingPolicyVersion: 'deterministic-v1', outcomeItem: false, dueAt: new Date(Date.now() - 60_000), intervalDays: 1, repetitions: 0 },
+  });
+  return { framework, frameworkVersion, path, task };
 }
 
 async function upsertOrder(input: { id: string; userId: string; courseId: string; courseVersionId: string; instructorId: string; courseTitle: string; amount: number; status: 'PENDING' | 'COMPLETED' | 'REFUNDED'; createdAt: Date; paidAt?: Date | null }) {
@@ -168,8 +260,10 @@ async function main(): Promise<void> {
   const paidCourse = await upsertCourseFixture({ id: `${PREFIX}-paid-course`, slug: `${PREFIX}-paid-course`, title: 'Phase 7 Pilot Paid Course', price: 490000, instructorId: instructor.id, categoryId: category.id });
   const freeVersion = await upsertVersion(freeCourse.id, freeCourse.title, 0, `${PREFIX}-free-version-1`, freeCourse.lessonId);
   const paidVersion = await upsertVersion(paidCourse.id, paidCourse.title, 490000, `${PREFIX}-paid-version-1`, paidCourse.lessonId);
+  const phase72 = await upsertPhase72Foundation({ adminId: admin.id, instructorId: instructor.id, freeCourseId: freeCourse.id, freeCourseVersionId: freeVersion.id, paidCourseId: paidCourse.id, paidCourseVersionId: paidVersion.id, freeStudentId: freeStudent.id });
 
   const pendingOrder = await upsertOrder({ id: `${PREFIX}-order-pending`, userId: freeStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'PENDING', createdAt: day(1) });
+  const paidPendingOrder = await upsertOrder({ id: `${PREFIX}-order-paid-pending`, userId: paidStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'PENDING', createdAt: day(3) });
   const completedOrder = await upsertOrder({ id: `${PREFIX}-order-completed`, userId: paidStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'COMPLETED', createdAt: day(20), paidAt: day(19) });
   const refundedOrder = await upsertOrder({ id: `${PREFIX}-order-refunded`, userId: refundedStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'REFUNDED', createdAt: day(18), paidAt: day(17) });
 
@@ -182,26 +276,27 @@ async function main(): Promise<void> {
   const assessment = await learning.assessment.upsert({ where: { id: `${PREFIX}-assessment` }, update: { courseId: paidCourse.id, scope: 'FINAL_COURSE', lessonId: null }, create: { id: `${PREFIX}-assessment`, courseId: paidCourse.id, scope: 'FINAL_COURSE' } });
   const assessmentVersion = await learning.assessmentVersion.upsert({ where: { id: `${PREFIX}-assessment-version-1` }, update: { assessmentId: assessment.id, versionNumber: 1, status: 'PUBLISHED', title: 'Phase 7 Pilot Assessment', passScore: 80, attemptLimit: 3 }, create: { id: `${PREFIX}-assessment-version-1`, assessmentId: assessment.id, versionNumber: 1, status: 'PUBLISHED', title: 'Phase 7 Pilot Assessment', passScore: 80, attemptLimit: 3 } });
   await learning.assessmentItemVersion.upsert({ where: { assessmentVersionId_itemKey: { assessmentVersionId: assessmentVersion.id, itemKey: 'Q1' } }, update: { order: 1, prompt: 'What makes a command retry-safe?', choices: [{ key: 'A', text: 'An idempotency key' }, { key: 'B', text: 'A longer timeout' }], correctKey: 'A', points: 100 }, create: { assessmentVersionId: assessmentVersion.id, itemKey: 'Q1', order: 1, prompt: 'What makes a command retry-safe?', choices: [{ key: 'A', text: 'An idempotency key' }, { key: 'B', text: 'A longer timeout' }], correctKey: 'A', points: 100 } });
+  await learning.assessmentAttempt.deleteMany({ where: { enrollmentId: paidEnrollment.id, assessmentVersionId: assessmentVersion.id, attemptNumber: { gt: 1 } } });
   await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: paidEnrollment.id, assessmentVersionId: assessmentVersion.id, attemptNumber: 1 } }, update: { status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(19, 2), submittedAt: day(19) }, create: { id: `${PREFIX}-assessment-attempt-1`, enrollmentId: paidEnrollment.id, assessmentVersionId: assessmentVersion.id, attemptNumber: 1, status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(19, 2), submittedAt: day(19) } });
   const decision = await learning.completionDecision.upsert({ where: { decisionFingerprint: `${PREFIX}:completion` }, update: { enrollmentId: paidEnrollment.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, outcome: 'COMPLETED', policySnapshot: { source: PREFIX }, evidenceSummary: { assessment: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) }, create: { id: `${PREFIX}-completion-decision`, enrollmentId: paidEnrollment.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, outcome: 'COMPLETED', decisionFingerprint: `${PREFIX}:completion`, policySnapshot: { source: PREFIX }, evidenceSummary: { assessment: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) } });
   await learning.certificate.upsert({ where: { completionDecisionId: decision.id }, update: { userId: paidStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, enrollmentId: paidEnrollment.id, status: 'ISSUED', recipientName: paidStudent.name, courseTitle: paidCourse.title }, create: { id: `${PREFIX}-certificate`, certificateNumber: 'NEXEDU-PHASE7-PILOT', userId: paidStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, enrollmentId: paidEnrollment.id, completionDecisionId: decision.id, status: 'ISSUED', recipientName: paidStudent.name, courseTitle: paidCourse.title, issuedAt: day(18), completedAt: day(18) } });
 
-  await upsertJourneyEvent({ userId: freeStudent.id, eventType: 'ENROLLMENT_ACTIVATED', entityType: 'ENROLLMENT', entityId: freeEnrollment.id, dedupeKey: `${freeEnrollment.id}:ENROLLMENT_ACTIVATED`, occurredAt: day(2, 1), metadata: { courseId: freeCourse.id } });
-  await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'ENROLLMENT_ACTIVATED', entityType: 'ENROLLMENT', entityId: paidEnrollment.id, dedupeKey: `${paidEnrollment.id}:ENROLLMENT_ACTIVATED`, occurredAt: day(20, 1), metadata: { courseId: paidCourse.id } });
+  await upsertJourneyEvent({ userId: freeStudent.id, eventType: 'ENROLLMENT_ACTIVATED', entityType: 'ENROLLMENT', entityId: freeEnrollment.id, dedupeKey: `${freeEnrollment.id}:ENROLLMENT_ACTIVATED`, occurredAt: day(2, -1), metadata: { courseId: freeCourse.id } });
+  await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'ENROLLMENT_ACTIVATED', entityType: 'ENROLLMENT', entityId: paidEnrollment.id, dedupeKey: `${paidEnrollment.id}:ENROLLMENT_ACTIVATED`, occurredAt: day(20, -1), metadata: { courseId: paidCourse.id } });
   await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'PRACTICE_STARTED', entityType: 'ASSESSMENT_ATTEMPT', entityId: `${PREFIX}-assessment-attempt-1`, dedupeKey: `${PREFIX}:PRACTICE_STARTED`, occurredAt: day(19, 2), metadata: { enrollmentId: paidEnrollment.id, courseId: paidCourse.id, requiresAssessment: true } });
   await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'PRACTICE_SUBMITTED', entityType: 'ASSESSMENT_ATTEMPT', entityId: `${PREFIX}-assessment-attempt-1`, dedupeKey: `${PREFIX}:PRACTICE_SUBMITTED`, occurredAt: day(19), metadata: { enrollmentId: paidEnrollment.id } });
   await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'COURSE_COMPLETED', entityType: 'COMPLETION_DECISION', entityId: decision.id, dedupeKey: `${decision.id}:COURSE_COMPLETED`, occurredAt: day(18), metadata: { enrollmentId: paidEnrollment.id, courseId: paidCourse.id } });
   await upsertJourneyEvent({ userId: paidStudent.id, eventType: 'LEARNING_DAY_ACTIVE', entityType: 'ENROLLMENT', entityId: paidEnrollment.id, dedupeKey: `${paidEnrollment.id}:LEARNING_DAY_ACTIVE:13`, occurredAt: day(7, 1), metadata: { enrollmentId: paidEnrollment.id, activity: 'assessment' } });
 
-  await learning.question.upsert({ where: { id: `${PREFIX}-question` }, update: { courseId: freeCourse.id, courseVersionId: freeVersion.id, lessonId: freeCourse.lessonId, enrollmentId: freeEnrollment.id, userId: freeStudent.id, title: 'How should I resume this lesson?', content: 'Pilot Q&A question with lesson context.', isAnswered: true, isHidden: false }, create: { id: `${PREFIX}-question`, courseId: freeCourse.id, courseVersionId: freeVersion.id, lessonId: freeCourse.lessonId, enrollmentId: freeEnrollment.id, userId: freeStudent.id, title: 'How should I resume this lesson?', content: 'Pilot Q&A question with lesson context.', isAnswered: true } });
-  await learning.answer.upsert({ where: { id: `${PREFIX}-answer` }, update: { questionId: `${PREFIX}-question`, enrollmentId: freeEnrollment.id, userId: instructor.id, userRole: 'INSTRUCTOR', content: 'Start from the saved resume position and complete the lesson evidence.', isInstructor: true, isHidden: false }, create: { id: `${PREFIX}-answer`, questionId: `${PREFIX}-question`, enrollmentId: freeEnrollment.id, userId: instructor.id, userRole: 'INSTRUCTOR', content: 'Start from the saved resume position and complete the lesson evidence.', isInstructor: true } });
+  await learning.answer.deleteMany({ where: { id: `${PREFIX}-answer` } });
+  await learning.question.upsert({ where: { id: `${PREFIX}-question` }, update: { courseId: freeCourse.id, courseVersionId: freeVersion.id, lessonId: freeCourse.lessonId, enrollmentId: freeEnrollment.id, userId: freeStudent.id, title: 'How should I resume this lesson?', content: 'Pilot Q&A question with lesson context.', isAnswered: false, isHidden: false }, create: { id: `${PREFIX}-question`, courseId: freeCourse.id, courseVersionId: freeVersion.id, lessonId: freeCourse.lessonId, enrollmentId: freeEnrollment.id, userId: freeStudent.id, title: 'How should I resume this lesson?', content: 'Pilot Q&A question with lesson context.', isAnswered: false } });
 
   await auth.supportTicket.upsert({ where: { id: `${PREFIX}-support-payment` }, update: { userId: freeStudent.id, courseId: paidCourse.id, orderId: pendingOrder.id, sourceRoute: `/dashboard/orders?orderId=${pendingOrder.id}`, traceId: `${PREFIX}:support:payment`, subject: 'Pilot pending payment needs context', description: 'Fixture support case linked to a pending order.', category: 'PAYMENT', priority: 'HIGH', status: 'OPEN', closedAt: null }, create: { id: `${PREFIX}-support-payment`, userId: freeStudent.id, courseId: paidCourse.id, orderId: pendingOrder.id, sourceRoute: `/dashboard/orders?orderId=${pendingOrder.id}`, traceId: `${PREFIX}:support:payment`, subject: 'Pilot pending payment needs context', description: 'Fixture support case linked to a pending order.', category: 'PAYMENT', priority: 'HIGH', status: 'OPEN' } });
   await auth.supportTicketReply.upsert({ where: { id: `${PREFIX}-support-reply` }, update: { ticketId: `${PREFIX}-support-payment`, authorId: admin.id, authorRole: 'ADMIN', message: 'Admin can resolve this case from the stored order context.' }, create: { id: `${PREFIX}-support-reply`, ticketId: `${PREFIX}-support-payment`, authorId: admin.id, authorRole: 'ADMIN', message: 'Admin can resolve this case from the stored order context.' } });
 
   await course.courseModerationAction.upsert({ where: { id: `${PREFIX}-moderation-publish` }, update: { courseId: paidCourse.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Pilot course passed the canonical publish checklist.', traceId: `${PREFIX}:moderation:publish` }, create: { id: `${PREFIX}-moderation-publish`, courseId: paidCourse.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Pilot course passed the canonical publish checklist.', traceId: `${PREFIX}:moderation:publish` } });
 
-  console.log(JSON.stringify({ prefix: PREFIX, users: 5, courses: 2, versionedAssessments: 1, orders: { pending: pendingOrder.id, completed: completedOrder.id, refunded: refundedOrder.id }, enrollments: { free: freeEnrollment.id, completed: paidEnrollment.id, revoked: refundedEnrollment.id }, qnaQuestion: `${PREFIX}-question`, supportTicket: `${PREFIX}-support-payment` }));
+  console.log(JSON.stringify({ prefix: PREFIX, users: 5, courses: 2, versionedAssessments: 1, phase72: { frameworkVersion: phase72.frameworkVersion.id, pathVersion: phase72.path.id, practicalTask: phase72.task.id, retrievalItem: `${PREFIX}-retrieval-item` }, orders: { pending: pendingOrder.id, paidPending: paidPendingOrder.id, completed: completedOrder.id, refunded: refundedOrder.id }, enrollments: { free: freeEnrollment.id, completed: paidEnrollment.id, revoked: refundedEnrollment.id }, qnaQuestion: `${PREFIX}-question`, supportTicket: `${PREFIX}-support-payment` }));
 }
 
 main().catch((error) => {
