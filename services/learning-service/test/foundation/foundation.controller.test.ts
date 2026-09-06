@@ -16,7 +16,7 @@ function response() {
 
 function request(body: unknown, role = 'STUDENT', actorId = 'student-1') {
   return {
-    headers: { 'x-trace-id': 'trace-foundation' },
+    headers: { 'x-trace-id': 'trace-foundation', 'x-idempotency-key': 'review-test-001' },
     params: {},
     query: {},
     body,
@@ -45,19 +45,27 @@ describe('FoundationController', () => {
       practicalSubmission: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn(),
         create: vi.fn(),
         update: vi.fn().mockResolvedValue({ id: 'submission-1', status: 'APPROVED', score: 85 }),
       },
       practicalReview: {
-        upsert: vi.fn().mockResolvedValue({ id: 'review-1', reviewerId: 'instructor-1', score: 85 }),
+        create: vi.fn().mockResolvedValue({ id: 'review-1', reviewerId: 'instructor-1', score: 85, reviewVersion: 1, status: 'ACTIVE' }),
+        update: vi.fn().mockResolvedValue({ id: 'review-0', status: 'SUPERSEDED' }),
         findMany: vi.fn().mockResolvedValue([]),
       },
-      masteryEvidence: { upsert: vi.fn().mockResolvedValue({ id: 'evidence-1' }) },
+      masteryEvidence: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        create: vi.fn().mockResolvedValue({ id: 'evidence-1' }),
+      },
       spacedReviewItem: {
         findFirst: vi.fn(),
+        findMany: vi.fn(),
+        upsert: vi.fn(),
         update: vi.fn().mockResolvedValue({ id: 'review-1', lastCorrect: true }),
       },
-      spacedReviewAttempt: { create: vi.fn().mockResolvedValue({ id: 'attempt-1' }) },
+      spacedReviewAttempt: { create: vi.fn().mockResolvedValue({ id: 'attempt-1' }), findUnique: vi.fn() },
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(prisma)),
     };
     controller = new FoundationController(prisma);
@@ -135,15 +143,20 @@ describe('FoundationController', () => {
       },
       userId: 'student-1',
     });
+    prisma.practicalReview.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: 'review-1', reviewerId: 'instructor-1', score: 85, reviewVersion: 1, status: 'ACTIVE', rubricResult: { html: { score: 85 }, css: { score: 85 } } },
+      ]);
     const res = response();
 
     await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Pass', rubricResult: { html: { score: 85 }, css: { score: 85 } } }, 'INSTRUCTOR', 'instructor-1'), res);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(prisma.masteryEvidence.upsert).toHaveBeenCalledTimes(2);
-    expect(prisma.masteryEvidence.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ skillKey: 'web.html', score: 85, sourceType: 'PRACTICAL_TASK' }),
+    expect(prisma.masteryEvidence.create).toHaveBeenCalledTimes(2);
+    expect(prisma.masteryEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ skillKey: 'web.html', score: 85, sourceType: 'PRACTICAL_TASK', verifiedAt: null }),
     }));
   });
 
@@ -170,6 +183,34 @@ describe('FoundationController', () => {
     expect(prisma.learningJourneyEvent.create).toHaveBeenCalledTimes(1);
   });
 
+  it('pins task and rubric snapshots when a learner submits practical work', async () => {
+    prisma.practicalTask.findUnique.mockResolvedValue({
+      id: 'task-1',
+      status: 'PUBLISHED',
+      goalId: 'FOUNDATION',
+      definitionVersion: 'task-v3',
+      rubricVersion: 'rubric-v2',
+      skillKeys: ['backend.retry'],
+      rubric: [{ key: 'reasoning', skillKey: 'backend.retry', weight: 1, description: 'Explain the retry boundary' }],
+    });
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    prisma.practicalSubmission.create.mockResolvedValue({ id: 'submission-1', attemptNumber: 1 });
+    prisma.goalPlan.findFirst.mockResolvedValue(null);
+    prisma.learningJourneyEvent.findFirst.mockResolvedValue(null);
+
+    const res = response();
+    await controller.submitTask(request({ textContent: 'The retry key prevents duplicate side effects.' }), res);
+
+    expect(prisma.practicalSubmission.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        taskDefinitionVersion: 'task-v3',
+        rubricVersion: 'rubric-v2',
+        skillKeysSnapshot: ['backend.retry'],
+        rubricSnapshot: [{ key: 'reasoning', skillKey: 'backend.retry', weight: 1, description: 'Explain the retry boundary' }],
+      }),
+    }));
+  });
+
   it('keeps independent reviewer decisions and exposes agreement-ready review state', async () => {
     prisma.practicalSubmission.findUnique.mockResolvedValue({
       id: 'submission-1',
@@ -180,24 +221,84 @@ describe('FoundationController', () => {
       reviews: [],
     });
     prisma.practicalReview.findMany
-      .mockResolvedValueOnce([{ reviewerId: 'instructor-1', score: 80 }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ reviewerId: 'instructor-1', score: 80, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
-        { reviewerId: 'instructor-1', score: 80 },
-        { reviewerId: 'admin-1', score: 85 },
+        { reviewerId: 'instructor-1', score: 80, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} },
+        { reviewerId: 'admin-1', score: 85, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} },
       ]);
 
     await controller.reviewSubmission(request({ score: 80, reviewNotes: 'Instructor review', rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), response());
     const second = response();
     await controller.reviewSubmission(request({ score: 85, reviewNotes: 'Independent moderation review', rubricResult: {} }, 'ADMIN', 'admin-1'), second);
 
-    expect(prisma.practicalReview.upsert).toHaveBeenCalledTimes(2);
-    expect(prisma.practicalReview.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { submissionId_reviewerId: { submissionId: 'submission-1', reviewerId: 'admin-1' } },
+    expect(prisma.practicalReview.create).toHaveBeenCalledTimes(2);
+    expect(prisma.practicalReview.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ submissionId: 'submission-1', reviewerId: 'admin-1', reviewVersion: 1 }),
     }));
     expect(prisma.practicalSubmission.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'APPROVED', score: 83 }),
     }));
     expect(second.body).toMatchObject({ success: true });
+  });
+
+  it('appends a reviewer correction and supersedes the previous decision', async () => {
+    const submission = {
+      id: 'submission-1', taskId: 'task-1', userId: 'student-1', status: 'SUBMITTED',
+      task: { createdBy: 'instructor-1', skillKeys: [], rubric: [] }, reviews: [],
+    };
+    prisma.practicalSubmission.findUnique.mockResolvedValue(submission);
+    prisma.practicalReview.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'review-1', reviewerId: 'instructor-1', score: 60, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} }])
+      .mockResolvedValueOnce([{ id: 'review-1', reviewerId: 'instructor-1', score: 60, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} }])
+      .mockResolvedValueOnce([{ id: 'review-2', reviewerId: 'instructor-1', score: 80, reviewVersion: 2, status: 'ACTIVE', rubricResult: {} }]);
+    prisma.practicalReview.create.mockImplementation(async ({ data }: any) => ({ id: `review-${data.reviewVersion}`, ...data, status: 'ACTIVE' }));
+
+    await controller.reviewSubmission(request({ score: 60, rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), response());
+    const corrected = response();
+    await controller.reviewSubmission(request({ score: 80, rubricResult: {} }, 'INSTRUCTOR', 'instructor-1'), corrected);
+
+    expect(prisma.practicalReview.create).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ reviewVersion: 2, supersedesReviewId: 'review-1' }) }));
+    expect(prisma.practicalReview.update).toHaveBeenCalledWith({ where: { id: 'review-1' }, data: { status: 'SUPERSEDED' } });
+    expect(corrected.body).toMatchObject({ success: true, data: { status: 'APPROVED' } });
+  });
+
+  it('marks large reviewer disagreement as REVIEW_CONFLICT without creating mastery evidence', async () => {
+    prisma.practicalSubmission.findUnique.mockResolvedValue({
+      id: 'submission-conflict', taskId: 'task-1', userId: 'student-1', status: 'SUBMITTED',
+      task: { createdBy: 'instructor-1', skillKeys: ['web.html'], rubric: [{ key: 'html', skillKey: 'web.html', weight: 1 }] }, reviews: [],
+    });
+    prisma.practicalReview.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: 'review-a', reviewerId: 'instructor-1', score: 95, reviewVersion: 1, status: 'ACTIVE', rubricResult: { html: { score: 95 } } },
+        { id: 'review-b', reviewerId: 'admin-1', score: 40, reviewVersion: 1, status: 'ACTIVE', rubricResult: { html: { score: 40 } } },
+      ]);
+
+    const res = response();
+    await controller.reviewSubmission(request({ score: 40, rubricResult: { html: { score: 40 } } }, 'ADMIN', 'admin-1'), res);
+
+    expect(res.body).toMatchObject({ success: true, data: { status: 'REVIEW_CONFLICT', agreementReady: false } });
+    expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+  });
+
+  it('returns reviewer disagreement metadata in the practical queue', async () => {
+    prisma.practicalSubmission.findMany.mockResolvedValue([{
+      id: 'submission-conflict',
+      status: 'REVIEW_CONFLICT',
+      task: { createdBy: 'instructor-1' },
+      reviews: [
+        { reviewerId: 'instructor-1', score: 95, reviewVersion: 1, status: 'ACTIVE', rubricResult: { html: { score: 95 } } },
+        { reviewerId: 'admin-1', score: 40, reviewVersion: 1, status: 'ACTIVE', rubricResult: { html: { score: 40 } } },
+      ],
+    }]);
+
+    const res = response();
+    await controller.practicalReviewQueue(request({}, 'INSTRUCTOR', 'instructor-1'), res);
+
+    expect(res.body).toMatchObject({ success: true, data: [{ reviewCount: 2, scoreSpread: 55, criterionSpread: 55 }] });
   });
 
   it('records a delayed-recall attempt without rescheduling it as training', async () => {
@@ -223,6 +324,99 @@ describe('FoundationController', () => {
       data: expect.objectContaining({ lastCorrect: true }),
     }));
     expect(prisma.spacedReviewItem.update.mock.calls[0][0].data).not.toHaveProperty('repetitions');
+    expect(res.body.data.grading).toMatchObject({ attemptType: 'DELAYED_RECALL', nextDueAt: null });
+  });
+
+  it('keeps completed delayed-recall items out of the retrieval queue', async () => {
+    prisma.spacedReviewItem.findMany.mockResolvedValue([]);
+
+    await controller.reviewQueue(request({}, 'STUDENT', 'student-1'), response());
+
+    expect(prisma.spacedReviewItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: expect.arrayContaining([
+          expect.objectContaining({
+            purpose: 'DELAYED_RECALL',
+            attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+          }),
+        ]),
+      }),
+    }));
+  });
+
+  it('returns server feedback and stores retrieval policy snapshots', async () => {
+    const dueAt = new Date('2026-09-08T00:00:00.000Z');
+    prisma.spacedReviewItem.findFirst.mockResolvedValue({
+      id: 'review-1',
+      userId: 'student-1',
+      expectedAnswer: 'idempotency key',
+      purpose: 'TRAINING',
+      itemVersion: 'item-v2',
+      schedulerVersion: 'fixed-v2',
+      gradingPolicyVersion: 'deterministic-v1',
+      intervalDays: 1,
+      repetitions: 0,
+      easeFactor: 2.5,
+      dueAt,
+      cohort: null,
+    });
+    prisma.spacedReviewItem.update.mockResolvedValue({
+      id: 'review-1',
+      purpose: 'TRAINING',
+      dueAt: new Date('2026-09-08T00:00:00.000Z'),
+      lastCorrect: true,
+    });
+
+    const res = response();
+    await controller.answerReview(request({ response: ' Idempotency   Key ' }), res);
+
+    expect(res.body).toMatchObject({
+      success: true,
+      data: { grading: { isCorrect: true, serverGraded: true, attemptType: 'TRAINING', schedulerVersion: 'fixed-v2', replayed: false } },
+    });
+    expect(res.body.data.item).not.toHaveProperty('expectedAnswer');
+    expect(prisma.spacedReviewAttempt.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ purpose: 'TRAINING', itemVersion: 'item-v2', schedulerVersion: 'fixed-v2', graderVersion: 'deterministic-v1', idempotencyKey: 'review-test-001' }),
+    }));
+  });
+
+  it('replays an idempotent retrieval response without creating another attempt', async () => {
+    prisma.spacedReviewItem.findFirst.mockResolvedValue({
+      id: 'review-1',
+      userId: 'student-1',
+      expectedAnswer: 'idempotency key',
+      purpose: 'TRAINING',
+      schedulerVersion: 'fixed-v2',
+      dueAt: new Date('2026-09-08T00:00:00.000Z'),
+      cohort: null,
+    });
+    prisma.spacedReviewAttempt.findUnique.mockResolvedValue({
+      id: 'attempt-1',
+      itemId: 'review-1',
+      userId: 'student-1',
+      isCorrect: true,
+      serverGraded: true,
+      attemptType: 'TRAINING',
+      graderVersion: 'deterministic-v1',
+      schedulerVersion: 'fixed-v2',
+    });
+
+    const res = response();
+    await controller.answerReview(request({ response: 'idempotency key' }), res);
+
+    expect(res.body).toMatchObject({ success: true, data: { grading: { replayed: true, isCorrect: true } } });
+    expect(prisma.spacedReviewAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a new retrieval response without an idempotency key', async () => {
+    const req = request({ response: 'idempotency key' });
+    delete req.headers['x-idempotency-key'];
+    const res = response();
+
+    await controller.answerReview(req, res);
+
+    expect(res.body).toMatchObject({ success: false, code: 400 });
+    expect(prisma.spacedReviewAttempt.create).not.toHaveBeenCalled();
   });
 
   it('derives retrieval correctness from the server-side answer rather than a browser flag', async () => {

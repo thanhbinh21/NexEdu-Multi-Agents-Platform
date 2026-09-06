@@ -1,6 +1,6 @@
 # NexEdu roadmap — Phase 8–19
 
-**Status:** `CANONICAL EXECUTION ROADMAP — Phase 8 documentation baseline closed; Phases 9–19 planned`
+**Status:** `CANONICAL EXECUTION ROADMAP — Phase 13 technical baseline implemented; runtime gate pending published pack`
 **Effective date:** 2026-09-06
 **Predecessor:** Phase 7.1/7.2 implementation with blocked or partial exit evidence.
 
@@ -23,8 +23,7 @@ Course remains a content/commercial container. Product foundation comes before e
 | 11 | Practical review can overwrite/blur evidence | 9, 10 | Versioned human-reviewed practical evidence |
 | 12 | Retrieval is separate from learning evidence | 10 | Purpose-aware retrieval with server grading |
 | 13 | Knowledge state is inconsistent | 9–12 | Explainable gap/mastery projections |
-| 14 | Path still follows courses | 9, 13 | Minimal unit path by gap and prerequisites |
-| 15 | Learner must assemble next steps manually | 12–14 | Goal-bound next action and goal closure |
+| 14–15 | Goal journey still needs unit path, next action and closure | 13 (+ producer actions from 9–12) | Minimal unit path, executable next action and claim-level goal closure |
 | 16 | Full loop lacks runtime/UI proof | 9–15 | Stable Web → Kong → service learning loop |
 | 17 | Metrics mix instrumentation and outcome claims | 16 | Reproducible learning-outcome data |
 | 18 | Study protocol/recruitment not ready | 16, 17 | Frozen feasible research protocol |
@@ -37,12 +36,15 @@ Course remains a content/commercial container. Product foundation comes before e
           ├→ 11
           └→ 12
 9 + 10 + 11 + 12 → 13
-9 + 13 → 14
-12 + 13 + 14 → 15
-9–15 → 16 → 17 → 18 → 19
+13 → 14–15
+14–15 → 16 → 17 → 18 → 19
 ```
 
 The roadmap is executed one phase at a time. The graph expresses required evidence, not permission to run parallel implementation.
+
+## Execution grouping after Phase 12
+
+Phase 13 remains a separate contract gate because knowledge interpretation must be stable before content pruning or recommendation. Phases 14 and 15 share one implementation/verification cycle: checkpoint 14 closes unit path selection, then checkpoint 15 closes next action and goal closure using the same active-goal context, path revision and invalidation rules. Phases 16–19 stay separate because runtime acceptance, measurement, protocol feasibility and thesis evaluation have independent evidence gates.
 
 ## Phase contracts
 

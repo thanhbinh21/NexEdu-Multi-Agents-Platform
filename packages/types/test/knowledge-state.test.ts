@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { projectKnowledgeState, type KnowledgeRequirement, type NormalizedKnowledgeEvidence } from '../src/knowledge-state.js';
+
+const requirement: KnowledgeRequirement = {
+  claimKey: 'retry-classification',
+  description: 'Phân loại failure có thể retry',
+  conceptKeys: ['RETRY_REASONING'],
+  skillKeys: ['backend.retry'],
+  unitKeys: ['RETRY_MENTAL_MODEL'],
+  criteria: [
+    { key: 'objective-pass', source: 'OBJECTIVE' },
+    { key: 'practical-review', source: 'PRACTICAL' },
+  ],
+  verification: { requiresDelayedRecall: true },
+};
+
+function evidence(overrides: Partial<NormalizedKnowledgeEvidence> = {}): NormalizedKnowledgeEvidence {
+  return {
+    id: 'e-1',
+    source: 'OBJECTIVE',
+    claimKeys: ['retry-classification'],
+    criterionKeys: ['objective-pass'],
+    passed: true,
+    verified: true,
+    observedAt: '2026-09-01T00:00:00.000Z',
+    definitionVersion: 'v1',
+    ...overrides,
+  };
+}
+
+describe('projectKnowledgeState', () => {
+  it('keeps a claim unknown when only self-report exists', () => {
+    const result = projectKnowledgeState([requirement], [{ ...evidence(), source: 'SELF_REPORT', passed: true, verified: false }], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED', evidenceSufficiency: 'MISSING' });
+  });
+
+  it('requires all criteria for demonstrated and delayed recall for verified', () => {
+    const demonstrated = projectKnowledgeState([requirement], [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(demonstrated[0]).toMatchObject({ state: 'DEMONSTRATED', achievement: 'ATTAINED', evidenceSufficiency: 'SUFFICIENT' });
+
+    const verified = projectKnowledgeState([requirement], [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
+      evidence({ id: 'e-3', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'] }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(verified[0].state).toBe('VERIFIED');
+  });
+
+  it('does not use training, personal or outcome retrieval as mastery proof', () => {
+    const result = projectKnowledgeState([requirement], [
+      evidence({ source: 'RETRIEVAL', purpose: 'TRAINING', criterionKeys: [], claimKeys: ['retry-classification'] }),
+      evidence({ id: 'e-2', source: 'RETRIEVAL', purpose: 'PERSONAL', criterionKeys: [], claimKeys: ['retry-classification'] }),
+      evidence({ id: 'e-3', source: 'RETRIEVAL', purpose: 'OUTCOME', criterionKeys: [], claimKeys: ['retry-classification'] }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0].state).toBe('UNKNOWN');
+  });
+
+  it('surfaces conflict instead of hiding a newer failure behind an older pass', () => {
+    const result = projectKnowledgeState([requirement], [
+      evidence({ observedAt: '2026-09-01T00:00:00.000Z' }),
+      evidence({ id: 'e-2', passed: false, observedAt: '2026-09-06T00:00:00.000Z' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ state: 'CONFLICT', evidenceSufficiency: 'CONFLICT', achievement: 'BELOW' });
+  });
+
+  it('marks evidence stale only when the published requirement has a freshness window', () => {
+    const staleRequirement = { ...requirement, freshnessWindowDays: 7 };
+    const result = projectKnowledgeState([staleRequirement], [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'], observedAt: '2026-08-01T00:00:00.000Z' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0].freshness).toBe('STALE');
+    expect(result[0].state).toBe('STALE');
+  });
+
+  it('honors criterion-level minimum scores instead of a global total', () => {
+    const scoredRequirement = { ...requirement, criteria: requirement.criteria.map((criterion) => ({ ...criterion, minScore: 80 })) };
+    const result = projectKnowledgeState([scoredRequirement], [
+      evidence({ score: 75 }),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'], score: 90 }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ achievement: 'BELOW', state: 'INSUFFICIENT' });
+  });
+
+  it('marks a definition-version mismatch stale instead of reusing incompatible evidence', () => {
+    const versionedRequirement = { ...requirement, definitionVersion: 'v2' };
+    const result = projectKnowledgeState([versionedRequirement], [evidence({ definitionVersion: 'v1' })], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ freshness: 'STALE', state: 'STALE' });
+  });
+});

@@ -16,6 +16,12 @@
 
 Finding status is `OPEN` until its owner phase produces the close evidence. A phase may close its own scope while handing a residual portion to another phase; it may not mark the entire finding fixed prematurely.
 
+Phase 13 has produced the deterministic claim-level policy, published-requirement pinning, producer adapters and append-only projection implementation. The published backend reliability pack and empty-state goal journey are now verified through Web → Kong → Learning → Neon. F4/F5 remain `OPEN`: objective, practical and delayed-recall producer evidence for the new pack has not yet been exercised, so this runtime evidence must not be promoted to a full evidence-chain or mastery-validity claim. See [`Phase 13 runtime evidence`](../evidence/phase-13-runtime-2026-09-07.md).
+
+Phase 11 has produced implementation and controller-test evidence for the F3 append-only review/evidence slice. F3 remains `OPEN` until the submission → review → correction path is exercised through the normal Web → Kong → Learning boundary with the migration applied; Phase 13 still owns the projection handoff.
+
+Phase 12 has produced implementation, policy/controller-test and Neon runtime evidence for the F6 retrieval slice. F6 is `CLOSED` for its technical scope: purpose filtering, server grading, idempotency, fixed scheduler behavior and attempt provenance were exercised through Kong → Learning → Neon. Phase 13 still owns interpretation of retrieval attempts into knowledge state; the temporary runtime fixture has a separate cleanup residual.
+
 ## Legacy finding disposition
 
 The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](../discovery/04-finding-registry.md). This table is a dated disposition, not a rewrite of their historical state. A legacy finding is not equivalent to F1–F9 unless the relation is explicit.

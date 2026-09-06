@@ -58,14 +58,30 @@ export function InstructorPracticalReviewQueue() {
     setBusy(true);
     const result = await reviewPracticalSubmissionAction(selected.id, { score: aggregateScore, reviewNotes: reviewNotes.trim() || undefined, rubricResult });
     if (result.success) {
-      const remaining = items.filter((item) => item.id !== selected.id);
-      setItems(remaining);
-      const next = remaining[0];
-      setSelectedId(next?.id ?? null);
-      setRubricResult(next ? initialRubric(next) : {});
-      setReviewNotes('');
+      const reviewed = result.data;
+      if (reviewed && reviewed.status !== 'APPROVED') {
+        setItems((current) => current.map((item) => item.id === selected.id ? {
+          ...item,
+          status: reviewed.status,
+          score: reviewed.score,
+          reviewCount: reviewed.reviewCount,
+          scoreSpread: reviewed.scoreSpread,
+          criterionSpread: reviewed.criterionSpread,
+        } : item));
+        setMessage(reviewed.status === 'REVIEW_CONFLICT'
+          ? 'Review đã lưu; disagreement vẫn ở queue để reviewer xử lý tiếp.'
+          : 'Review đã lưu; submission cần learner revision và vẫn ở queue.');
+      } else {
+        const remaining = items.filter((item) => item.id !== selected.id);
+        setItems(remaining);
+        const next = remaining[0];
+        setSelectedId(next?.id ?? null);
+        setRubricResult(next ? initialRubric(next) : {});
+        setReviewNotes('');
+        setMessage('Review đã được lưu và evidence được trace theo rubric.');
+      }
     }
-    setMessage(result.success ? 'Review đã được lưu và evidence được trace theo rubric.' : result.message);
+    if (!result.success) setMessage(result.message);
     setBusy(false);
   };
 
@@ -78,10 +94,10 @@ export function InstructorPracticalReviewQueue() {
       <CardContent className="grid gap-4 lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,1.8fr)]">
         <div className="space-y-2" aria-label="Submissions chờ review">
           {items.length === 0 && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Queue hiện đang trống.</p>}
-          {items.map((item) => <button key={item.id} type="button" onClick={() => selectItem(item)} className={`w-full rounded-xl border p-3 text-left transition ${selected?.id === item.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}><p className="truncate text-sm font-bold">{item.task.title}</p><p className="mt-1 text-xs text-muted-foreground">Attempt {item.attemptNumber} · {item.status}</p></button>)}
+          {items.map((item) => <button key={item.id} type="button" onClick={() => selectItem(item)} className={`w-full rounded-xl border p-3 text-left transition ${selected?.id === item.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}><p className="truncate text-sm font-bold">{item.task.title}</p><p className="mt-1 text-xs text-muted-foreground">Attempt {item.attemptNumber} · {item.status}{item.status === 'REVIEW_CONFLICT' ? ' · cần xử lý disagreement' : ''}</p></button>)}
         </div>
         {selected && <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
-          <div><p className="text-sm font-bold">{selected.task.title}</p><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{selected.textContent || 'Submission không có text.'}</p>{selected.linkUrl && <a className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline" href={selected.linkUrl} target="_blank" rel="noreferrer">Mở link submission <ExternalLink className="size-3" /></a>}</div>
+          <div><p className="text-sm font-bold">{selected.task.title}</p><p className="mt-1 text-xs text-muted-foreground">Definition {selected.taskDefinitionVersion ?? 'v1'} · rubric {selected.rubricVersion ?? 'v1'}</p>{selected.status === 'REVIEW_CONFLICT' && <p className="mt-1 text-xs font-semibold text-amber-700">Reviewer disagreement: score spread {selected.scoreSpread ?? 0}, criterion spread {selected.criterionSpread ?? 0}.</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{selected.textContent || 'Submission không có text.'}</p>{selected.linkUrl && <a className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline" href={selected.linkUrl} target="_blank" rel="noreferrer">Mở link submission <ExternalLink className="size-3" /></a>}</div>
           <div className="space-y-3">
             {selected.task.rubric.map((criterion) => <label key={criterion.key} className="block text-xs font-semibold text-slate-700">{criterion.label}{criterion.skillKey && <span className="ml-2 font-normal text-muted-foreground">({criterion.skillKey})</span>}<input type="number" min={0} max={100} value={rubricResult[criterion.key]?.score ?? 0} onChange={(event) => setRubricResult((current) => ({ ...current, [criterion.key]: { ...current[criterion.key], score: Math.min(100, Math.max(0, Number(event.target.value) || 0)) } }))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2" /></label>)}
           </div>

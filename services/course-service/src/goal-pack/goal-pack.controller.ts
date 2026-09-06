@@ -46,6 +46,22 @@ const unitSchema = z.object({
   lessonVersionId: z.string().trim().min(1).max(160).nullable().optional(),
 });
 
+const requirementSchema = z.object({
+  claimKey: z.string().trim().regex(/^[a-z0-9][a-z0-9._:-]{1,119}$/),
+  description: z.string().trim().min(3).max(4000),
+  conceptKeys: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
+  skillKeys: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
+  unitKeys: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
+  criteria: z.array(z.object({
+    key: z.string().trim().regex(/^[a-z0-9][a-z0-9._:-]{1,119}$/),
+    source: z.enum(['OBJECTIVE', 'PRACTICAL', 'RETRIEVAL']),
+    minScore: z.number().int().min(0).max(100).optional(),
+  })).min(1).max(20),
+  verification: z.object({ requiresDelayedRecall: z.boolean().optional() }).optional(),
+  freshnessWindowDays: z.number().int().positive().max(3650).nullable().optional(),
+  definitionVersion: z.string().trim().min(1).max(120).optional(),
+});
+
 const createPackSchema = z.object({
   key: z.string().trim().regex(/^[A-Z0-9_:-]{3,100}$/),
   title: z.string().trim().min(3).max(200),
@@ -53,6 +69,7 @@ const createPackSchema = z.object({
   goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
   version: z.number().int().min(1).optional(),
   targetClaims: z.array(z.string().trim().min(2).max(4000)).min(1).max(100),
+  requirements: z.array(requirementSchema).max(100).default([]),
   prerequisites: z.array(z.string().trim().min(2).max(4000)).max(50).default([]),
   sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
   units: z.array(unitSchema).min(1).max(100),
@@ -166,6 +183,7 @@ export class GoalPackController {
             title: input.title,
             description: input.description,
             targetClaims: input.targetClaims,
+            requirements: input.requirements,
             prerequisites: input.prerequisites,
             sourceReferences: input.sourceReferences,
             ownerId,
@@ -251,6 +269,16 @@ export class GoalPackController {
       if (hasPrerequisiteCycle(version.units)) return fail(res, trace, 400, 'Learning unit prerequisite chứa cycle');
       const claims = new Set(version.units.flatMap((unit) => strings((unit.assessmentBlueprint as { claims?: unknown[] })?.claims)));
       if (strings(version.targetClaims).some((claim) => !claims.has(claim))) return fail(res, trace, 400, 'Mỗi target claim phải có assessment/rubric blueprint');
+      const requirements = Array.isArray(version.requirements) ? version.requirements : [];
+      if (requirements.length > 0) {
+        const requirementKeys = requirements.map((item) => typeof item === 'object' && item !== null && typeof (item as { claimKey?: unknown }).claimKey === 'string' ? (item as { claimKey: string }).claimKey : '');
+        if (new Set(requirementKeys).size !== requirementKeys.length || requirementKeys.some((key) => !key)) return fail(res, trace, 400, 'Structured requirement claimKey phải unique và hợp lệ');
+        if (requirements.some((item) => {
+          if (!item || typeof item !== 'object') return true;
+          const value = item as { unitKeys?: unknown; criteria?: unknown };
+          return !Array.isArray(value.unitKeys) || value.unitKeys.some((key) => !unitKeys.has(key)) || !Array.isArray(value.criteria) || value.criteria.length === 0;
+        })) return fail(res, trace, 400, 'Structured requirement phải pin unit và criterion tồn tại');
+      }
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');
       if (version.units.some((unit) => !Array.isArray(unit.sourceReferences) || unit.sourceReferences.length === 0 || (unit.sourceReferences as Array<{ version?: unknown }>).some((ref) => typeof ref.version !== 'string' || !ref.version.trim()))) return fail(res, trace, 400, 'Mỗi learning unit phải có source reference có version');
       const published = await this.prisma.$transaction(async (tx) => {
@@ -277,6 +305,7 @@ export class GoalPackController {
         include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
       return ok(res, trace, versions.map((version) => ({
+        versionId: version.id,
         key: version.pack.key,
         title: version.title,
         description: version.description,
@@ -284,6 +313,7 @@ export class GoalPackController {
         version: version.version,
         publishedAt: version.publishedAt,
         targetClaims: strings(version.targetClaims),
+        requirements: version.requirements,
         prerequisites: strings(version.prerequisites),
         units: version.units,
       })));
@@ -303,7 +333,7 @@ export class GoalPackController {
         include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
       if (!version) return fail(res, trace, 404, 'Published goal pack not found');
-      return ok(res, trace, { key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units });
+      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), requirements: version.requirements, prerequisites: strings(version.prerequisites), units: version.units });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublishedGoalPack');
     }

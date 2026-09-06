@@ -1,0 +1,146 @@
+export type KnowledgeEvidenceSource = 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL' | 'SELF_REPORT';
+export type RetrievalEvidencePurpose = 'PERSONAL' | 'TRAINING' | 'DELAYED_RECALL' | 'OUTCOME';
+
+export interface KnowledgeCriterionRequirement {
+  key: string;
+  source: Exclude<KnowledgeEvidenceSource, 'SELF_REPORT'>;
+  minScore?: number;
+}
+
+export interface KnowledgeRequirement {
+  claimKey: string;
+  description: string;
+  conceptKeys: string[];
+  skillKeys: string[];
+  unitKeys: string[];
+  criteria: KnowledgeCriterionRequirement[];
+  verification?: { requiresDelayedRecall?: boolean };
+  freshnessWindowDays?: number | null;
+  definitionVersion?: string;
+}
+
+export interface NormalizedKnowledgeEvidence {
+  id: string;
+  source: KnowledgeEvidenceSource;
+  claimKeys: string[];
+  criterionKeys: string[];
+  passed: boolean;
+  verified: boolean;
+  observedAt: string;
+  definitionVersion?: string | null;
+  purpose?: RetrievalEvidencePurpose;
+  score?: number | null;
+  excludedReason?: string;
+}
+
+export type KnowledgeAchievement = 'UNOBSERVED' | 'BELOW' | 'ATTAINED';
+export type KnowledgeEvidenceSufficiency = 'MISSING' | 'SUFFICIENT' | 'CONFLICT';
+export type KnowledgeFreshness = 'CURRENT' | 'STALE' | 'UNKNOWN';
+export type KnowledgeClaimState = 'UNKNOWN' | 'INSUFFICIENT' | 'DEMONSTRATED' | 'VERIFIED' | 'STALE' | 'CONFLICT';
+
+export interface KnowledgeStateProjection {
+  claimKey: string;
+  description: string;
+  achievement: KnowledgeAchievement;
+  evidenceSufficiency: KnowledgeEvidenceSufficiency;
+  freshness: KnowledgeFreshness;
+  state: KnowledgeClaimState;
+  confidence: 'LOW' | 'MEDIUM' | 'HIGH';
+  evidenceRefs: string[];
+  excludedEvidence: Array<{ id: string; reason: string }>;
+  reasonCodes: string[];
+  missingCriteria: string[];
+  verified: boolean;
+}
+
+const formalSources = new Set<KnowledgeEvidenceSource>(['OBJECTIVE', 'PRACTICAL', 'RETRIEVAL']);
+
+function isUsableEvidence(evidence: NormalizedKnowledgeEvidence): boolean {
+  if (!formalSources.has(evidence.source)) return false;
+  if (evidence.source === 'RETRIEVAL' && evidence.purpose !== 'DELAYED_RECALL') return false;
+  return !evidence.excludedReason;
+}
+
+function isCriterionEvidence(evidence: NormalizedKnowledgeEvidence, requirement: KnowledgeRequirement, criterion: KnowledgeCriterionRequirement): boolean {
+  if (!isUsableEvidence(evidence) || evidence.source !== criterion.source) return false;
+  if (!evidence.claimKeys.includes(requirement.claimKey)) return false;
+  return evidence.criterionKeys.includes(criterion.key);
+}
+
+function isStale(evidence: NormalizedKnowledgeEvidence, requirement: KnowledgeRequirement, evaluatedAt: number): boolean {
+  if (requirement.definitionVersion && evidence.definitionVersion && requirement.definitionVersion !== evidence.definitionVersion) return true;
+  if (!requirement.freshnessWindowDays || requirement.freshnessWindowDays <= 0) return false;
+  const observedAt = Date.parse(evidence.observedAt);
+  if (!Number.isFinite(observedAt)) return true;
+  return evaluatedAt - observedAt > requirement.freshnessWindowDays * 86_400_000;
+}
+
+/**
+ * Deterministic claim-level policy used by gap and mastery consumers.
+ * It deliberately ignores learner self-report and training retrieval as proof.
+ */
+export function projectKnowledgeState(
+  requirements: KnowledgeRequirement[],
+  evidence: NormalizedKnowledgeEvidence[],
+  evaluatedAtIso: string,
+): KnowledgeStateProjection[] {
+  const evaluatedAt = Date.parse(evaluatedAtIso);
+  const at = Number.isFinite(evaluatedAt) ? evaluatedAt : Date.now();
+
+  return requirements.map((requirement) => {
+    const excludedEvidence = evidence
+      .filter((item) => item.claimKeys.includes(requirement.claimKey) && !isUsableEvidence(item))
+      .map((item) => ({ id: item.id, reason: item.excludedReason ?? (item.source === 'SELF_REPORT' ? 'SELF_REPORT_PLACEMENT_ONLY' : item.purpose === 'OUTCOME' ? 'OUTCOME_HELD_OUT' : 'TRAINING_PRACTICE_ONLY') }));
+    const criterionResults = requirement.criteria.map((criterion) => {
+      const matching = evidence.filter((item) => isCriterionEvidence(item, requirement, criterion));
+      const current = matching.filter((item) => !isStale(item, requirement, at));
+      const passed = current.filter((item) => item.passed && (criterion.minScore === undefined || (typeof item.score === 'number' && item.score >= criterion.minScore)));
+      const failed = current.filter((item) => !item.passed || (criterion.minScore !== undefined && (typeof item.score !== 'number' || item.score < criterion.minScore)));
+      return { criterion, matching: current, allMatching: matching, passed, failed };
+    });
+
+    const allMatchingEvidence = criterionResults.flatMap((item) => item.allMatching);
+    const evidenceRefs = [...new Set(allMatchingEvidence.map((item) => item.id))];
+    const missingCriteria = criterionResults.filter((item) => item.matching.length === 0).map((item) => item.criterion.key);
+    const hasConflict = criterionResults.some((item) => item.passed.length > 0 && item.failed.length > 0);
+    const hasFailure = criterionResults.some((item) => item.failed.length > 0);
+    const allPassed = requirement.criteria.length > 0 && criterionResults.every((item) => item.passed.length > 0 && item.failed.length === 0);
+    const achievement: KnowledgeAchievement = allPassed ? 'ATTAINED' : hasFailure ? 'BELOW' : 'UNOBSERVED';
+    const evidenceSufficiency: KnowledgeEvidenceSufficiency = hasConflict ? 'CONFLICT' : missingCriteria.length > 0 ? 'MISSING' : 'SUFFICIENT';
+    const stale = allMatchingEvidence.length > 0 && allMatchingEvidence.some((item) => isStale(item, requirement, at));
+    const freshness: KnowledgeFreshness = stale ? 'STALE' : allMatchingEvidence.length === 0 ? 'UNKNOWN' : 'CURRENT';
+    const delayedRecallPassed = evidence.some((item) => item.claimKeys.includes(requirement.claimKey) && item.source === 'RETRIEVAL' && item.purpose === 'DELAYED_RECALL' && item.passed && !isStale(item, requirement, at));
+    const verified = allPassed && !hasConflict && !stale && (!requirement.verification?.requiresDelayedRecall || delayedRecallPassed);
+
+    const reasonCodes: string[] = [];
+    if (missingCriteria.length > 0) reasonCodes.push('MISSING_CRITERIA');
+    if (hasFailure) reasonCodes.push('FAILED_CRITERION');
+    if (hasConflict) reasonCodes.push('CONFLICTING_DECISIONS');
+    if (stale) reasonCodes.push('STALE_EVIDENCE');
+    if (requirement.verification?.requiresDelayedRecall && !delayedRecallPassed) reasonCodes.push('DELAYED_VERIFICATION_REQUIRED');
+    if (excludedEvidence.length > 0) reasonCodes.push('EXCLUDED_NON_PROOF_EVIDENCE');
+
+    let state: KnowledgeClaimState = 'UNKNOWN';
+    if (freshness === 'STALE') state = 'STALE';
+    else if (hasConflict) state = 'CONFLICT';
+    else if (verified) state = 'VERIFIED';
+    else if (allPassed) state = 'DEMONSTRATED';
+    else if (allMatchingEvidence.length === 0) state = 'UNKNOWN';
+    else if (hasFailure || missingCriteria.length > 0) state = 'INSUFFICIENT';
+
+    return {
+      claimKey: requirement.claimKey,
+      description: requirement.description,
+      achievement,
+      evidenceSufficiency,
+      freshness,
+      state,
+      confidence: state === 'VERIFIED' ? 'HIGH' : state === 'DEMONSTRATED' ? 'MEDIUM' : 'LOW',
+      evidenceRefs,
+      excludedEvidence,
+      reasonCodes,
+      missingCriteria,
+      verified,
+    };
+  });
+}

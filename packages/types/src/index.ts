@@ -127,4 +127,5 @@ export interface PaymentInfo {
 export * from './reconciliation.js';
 export * from './phase2.js';
 export * from './learning-foundation.js';
+export * from './knowledge-state.js';
 

@@ -8,6 +8,7 @@ import {
   createLearnerPathAction,
   getLearningPathsAction,
   getLearningPathVersionsAction,
+  getCurrentKnowledgeStateAction,
   getNextRecommendationAction,
   getPracticalTasksAction,
   getSpacedReviewQueueAction,
@@ -16,6 +17,7 @@ import {
   type LearningPathVersionDto,
   type PracticalTaskDto,
   type SpacedReviewItemDto,
+  type KnowledgeStateDto,
 } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,11 +54,12 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [topicKey, setTopicKey] = useState('');
+  const [knowledgeState, setKnowledgeState] = useState<KnowledgeStateDto | null>(null);
 
   useEffect(() => {
     let active = true;
     if (!LEARNING_FOUNDATION_ENABLED) return () => { active = false; };
-    void Promise.all([getNextRecommendationAction(), getLearningPathsAction(goalId), getLearningPathVersionsAction(goalId), getPracticalTasksAction(goalId), getSpacedReviewQueueAction()]).then(([next, pathResult, versionedPathResult, taskResult, reviewResult]) => {
+    void Promise.all([getNextRecommendationAction(), getLearningPathsAction(goalId), getLearningPathVersionsAction(goalId), getPracticalTasksAction(goalId), getSpacedReviewQueueAction(), getCurrentKnowledgeStateAction()]).then(([next, pathResult, versionedPathResult, taskResult, reviewResult, knowledgeResult]) => {
       if (!active) return;
       if (next.success && next.data) setRecommendation(next.data);
       if (pathResult.success && pathResult.data) setPaths(pathResult.data);
@@ -72,6 +75,7 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
         setReviews(reviewResult.data);
         setReviewAttemptKey(reviewResult.data[0] ? `review:${reviewResult.data[0].id}:${crypto.randomUUID()}` : '');
       }
+      if (knowledgeResult.success && knowledgeResult.data) setKnowledgeState(knowledgeResult.data);
     });
     return () => { active = false; };
   }, [goalId, userId]);
@@ -83,6 +87,7 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
   const visiblePaths = selectedTopicKey ? paths.filter((path) => path.topicKey === selectedTopicKey) : paths;
   const firstPath = visiblePaths[0];
   const firstReview = reviews[0];
+  const latestSubmission = selectedTask?.submissions?.[0] ?? null;
   const canSubmit = Boolean(selectedTask && submission.trim().length >= 10 && !busy);
 
   const submit = async () => {
@@ -90,7 +95,13 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
     setBusy(true);
     const result = await submitPracticalTaskAction(selectedTask.id, { textContent: submission.trim() });
     setMessage(result.success ? 'Đã gửi bài thực hành; chờ Instructor review.' : result.message);
-    if (result.success) setSubmission('');
+    if (result.success) {
+      setSubmission('');
+      if (result.data) {
+        setTasks((current) => current.map((task) => task.id === selectedTask.id ? { ...task, submissions: [result.data!, ...(task.submissions ?? []).slice(0, 4)] } : task));
+        setSelectedTask((current) => current ? { ...current, submissions: [result.data!, ...(current.submissions ?? []).slice(0, 4)] } : current);
+      }
+    }
     setBusy(false);
   };
 
@@ -102,8 +113,14 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
       setReviews((current) => current.slice(1));
       setReviewAttemptKey(reviews[1] ? `review:${reviews[1].id}:${crypto.randomUUID()}` : '');
       setReviewResponse('');
+      const grading = result.data?.grading;
+      setMessage(grading
+        ? grading.serverGraded
+          ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.attemptType} · lịch tiếp theo: ${grading.nextDueAt ? new Date(grading.nextDueAt).toLocaleString() : 'không reschedule'}`
+          : 'Response đã được ghi nhưng item này không có answer key để server verify.'
+        : 'Đã cập nhật lịch ôn tập.');
     }
-    setMessage(result.success ? 'Đã cập nhật lịch ôn tập.' : result.message);
+    if (!result.success) setMessage(result.message);
     setBusy(false);
   };
 
@@ -128,6 +145,12 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
         {recommendation && <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700"><strong>Next best action:</strong> {recommendation.reason}</p>}
       </CardHeader>
       <CardContent className="grid gap-4 lg:grid-cols-3">
+        <div className="rounded-xl border border-primary/15 bg-primary/5 p-4 lg:col-span-3">
+          <div className="flex items-center justify-between gap-2"><p className="text-sm font-bold text-slate-800">Knowledge state theo goal</p>{knowledgeState?.revision && <span className="text-[11px] font-medium text-slate-500">revision {knowledgeState.revision.slice(0, 10)}</span>}</div>
+          {knowledgeState?.status === 'NEEDS_PUBLISHED_PACK' && <p className="mt-2 text-sm text-amber-800">Goal hiện chưa pin published pack có structured requirements.</p>}
+          {knowledgeState?.status === 'NO_ACTIVE_GOAL' && <p className="mt-2 text-sm text-muted-foreground">Chọn goal để bắt đầu tính knowledge state.</p>}
+          {knowledgeState?.status === 'READY' && <div className="mt-3 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{knowledgeState.projections.map((claim) => <div key={claim.claimKey} className="rounded-lg border border-white/80 bg-white/80 p-3"><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{claim.claimKey}</p><span className="text-[11px] font-bold text-primary">{claim.state}</span></div><p className="mt-1 text-xs text-slate-600">{claim.description}</p><p className="mt-2 text-[11px] text-slate-500">{claim.reasonCodes.length > 0 ? claim.reasonCodes.join(' · ') : 'Đã có evidence phù hợp'}</p></div>)}</div>}
+        </div>
         <div className="rounded-xl border border-slate-200 p-4 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2"><Route className="size-4 text-primary" /><p className="text-sm font-bold">Curated paths</p></div>
@@ -144,12 +167,12 @@ export function LearningFoundationPanel({ userId, goalId }: { userId: string; go
 
         <div className="rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2"><BrainCircuit className="size-4 text-primary" /><p className="text-sm font-bold">Spaced retrieval</p></div>
-          {firstReview ? <div className="mt-3"><p className="text-sm font-semibold text-slate-800">{firstReview.prompt}</p><p className="mt-1 text-xs text-muted-foreground">Skill: {firstReview.skillKey}</p><label className="mt-3 block text-xs font-semibold text-slate-600" htmlFor="retrieval-response">Câu trả lời của bạn</label><textarea id="retrieval-response" value={reviewResponse} onChange={(event) => setReviewResponse(event.target.value)} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /><Button size="sm" className="mt-3" disabled={busy || !reviewResponse.trim()} onClick={() => void answerReview()}><CheckCircle2 className="size-4" /> Gửi câu trả lời</Button></div> : <p className="mt-3 text-sm text-muted-foreground">Review queue đang trống.</p>}
+          {firstReview ? <div className="mt-3"><p className="text-sm font-semibold text-slate-800">{firstReview.prompt}</p><p className="mt-1 text-xs text-muted-foreground">Skill: {firstReview.skillKey} · Purpose: {firstReview.purpose ?? 'TRAINING'} · policy {firstReview.schedulerVersion ?? 'fixed-v2'}</p><label className="mt-3 block text-xs font-semibold text-slate-600" htmlFor="retrieval-response">Câu trả lời của bạn</label><textarea id="retrieval-response" value={reviewResponse} onChange={(event) => setReviewResponse(event.target.value)} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /><Button size="sm" className="mt-3" disabled={busy || !reviewResponse.trim()} onClick={() => void answerReview()}><CheckCircle2 className="size-4" /> Gửi câu trả lời</Button></div> : <p className="mt-3 text-sm text-muted-foreground">Review queue đang trống.</p>}
         </div>
 
         <div className="rounded-xl border border-slate-200 p-4 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><Send className="size-4 text-primary" /><p className="text-sm font-bold">Practical task</p></div>{tasks.length > 1 && <select className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs" value={selectedTask?.id ?? ''} onChange={(event) => setSelectedTask(tasks.find((task) => task.id === event.target.value) ?? null)}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select>}</div>
-          {selectedTask ? <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto] md:items-end"><div><p className="font-semibold text-slate-800">{selectedTask.title}</p><p className="mt-1 text-sm text-muted-foreground">{selectedTask.brief}</p><p className="mt-2 text-xs font-medium text-slate-500">Rubric: {selectedTask.rubric.map((item) => item.label).join(' · ')}</p><textarea aria-label="Nội dung bài thực hành" value={submission} onChange={(event) => setSubmission(event.target.value)} placeholder="Mô tả cách bạn giải quyết task (ít nhất 10 ký tự)…" className="mt-3 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /></div><Button type="button" className="rounded-xl" disabled={!canSubmit} onClick={() => void submit()}>Gửi evidence <ArrowRight className="size-4" /></Button></div> : <p className="mt-3 text-sm text-muted-foreground">Chưa có task được publish cho goal này.</p>}
+          {selectedTask ? <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto] md:items-end"><div><p className="font-semibold text-slate-800">{selectedTask.title}</p><p className="mt-1 text-sm text-muted-foreground">{selectedTask.brief}</p><p className="mt-2 text-xs font-medium text-slate-500">Definition {selectedTask.definitionVersion ?? 'v1'} · rubric {selectedTask.rubricVersion ?? 'v1'} · {latestSubmission ? `Attempt ${latestSubmission.attemptNumber} · ${latestSubmission.status}${latestSubmission.score !== null ? ` · ${latestSubmission.score}/100` : ''}` : 'Chưa submit'}</p>{latestSubmission?.reviewNotes && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Feedback: {latestSubmission.reviewNotes}</p>}<p className="mt-2 text-xs font-medium text-slate-500">Rubric: {selectedTask.rubric.map((item) => item.label).join(' · ')}</p><textarea aria-label="Nội dung bài thực hành" value={submission} onChange={(event) => setSubmission(event.target.value)} placeholder="Mô tả cách bạn giải quyết task (ít nhất 10 ký tự)…" className="mt-3 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /></div><Button type="button" className="rounded-xl" disabled={!canSubmit} onClick={() => void submit()}>Gửi evidence <ArrowRight className="size-4" /></Button></div> : <p className="mt-3 text-sm text-muted-foreground">Chưa có task được publish cho goal này.</p>}
           {message && <p className="mt-3 text-xs font-medium text-muted-foreground" role="status">{message}</p>}
         </div>
       </CardContent>

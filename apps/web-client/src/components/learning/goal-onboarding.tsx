@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { BriefcaseBusiness, Check, Compass, LibraryBig, RotateCcw, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { getCurrentGoalPlanAction, saveGoalPlanAction } from '@/app/actions/learning';
+import { getCurrentGoalPlanAction, getGoalLearningPacksAction, saveGoalPlanAction, type GoalLearningPackDto } from '@/app/actions/learning';
 
 export type LearningGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
 type LearningTimeframe = 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
@@ -19,6 +19,7 @@ type GoalSelection = {
   weeklyBudgetMinutes?: number;
   implementationObstacle?: string;
   implementationAction?: string;
+  packVersionId?: string;
 };
 
 export const LEARNING_GOALS: Array<{
@@ -92,6 +93,8 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   const [weeklyBudgetMinutes, setWeeklyBudgetMinutes] = useState('120');
   const [implementationObstacle, setImplementationObstacle] = useState('');
   const [implementationAction, setImplementationAction] = useState('');
+  const [packs, setPacks] = useState<GoalLearningPackDto[]>([]);
+  const [packVersionId, setPackVersionId] = useState('');
   const [serverSelection, setServerSelection] = useState<GoalSelection | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -110,10 +113,21 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
         setWeeklyBudgetMinutes(String(next.weeklyBudgetMinutes ?? 120));
         setImplementationObstacle(next.implementationObstacle ?? '');
         setImplementationAction(next.implementationAction ?? '');
+        setPackVersionId(result.data.packVersionId ?? '');
         onGoalChange?.(next.goalId);
       }
     });
   }, [mounted, onGoalChange, userId]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    void getGoalLearningPacksAction(goalId).then((result) => {
+      if (result.success && result.data) {
+        setPacks(result.data);
+        setPackVersionId((current) => result.data?.some((pack) => pack.versionId === current) ? current : result.data?.[0]?.versionId ?? '');
+      }
+    });
+  }, [goalId, mounted]);
 
   const persistedSelection = useMemo(
     () => (mounted ? readSelection(userId) : null),
@@ -133,7 +147,7 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   if (!mounted) return null;
 
   const saveSelection = async () => {
-    const nextSelection = { goalId, timeframe, experience, topicKey: topicKey.trim() || undefined, targetOutcome: targetOutcome.trim() || undefined, weeklyBudgetMinutes: Math.max(15, Number(weeklyBudgetMinutes) || 120), implementationObstacle: implementationObstacle.trim() || undefined, implementationAction: implementationAction.trim() || undefined };
+    const nextSelection = { goalId, timeframe, experience, topicKey: topicKey.trim() || undefined, targetOutcome: targetOutcome.trim() || undefined, weeklyBudgetMinutes: Math.max(15, Number(weeklyBudgetMinutes) || 120), implementationObstacle: implementationObstacle.trim() || undefined, implementationAction: implementationAction.trim() || undefined, packVersionId: packVersionId || undefined };
     setSaving(true);
     setSyncMessage(null);
     try {
@@ -226,6 +240,14 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
             </select>
           </label>
         </div>
+
+        <label className="block space-y-2 text-sm font-semibold text-slate-700">Learning pack cho goal
+          <select aria-label="Chọn learning pack" value={packVersionId} onChange={(event) => setPackVersionId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <option value="">Chưa pin pack (chỉ lưu goal)</option>
+            {packs.map((pack) => <option key={pack.versionId} value={pack.versionId}>{pack.title} · v{pack.version}</option>)}
+          </select>
+          <span className="block text-xs font-normal text-muted-foreground">Pack published quyết định requirement; learner không tự đặt chuẩn đạt.</span>
+        </label>
 
         <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-2 text-sm font-semibold text-slate-700">Topic hoặc target outcome
