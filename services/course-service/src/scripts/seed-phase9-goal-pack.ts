@@ -1,4 +1,4 @@
-import './load-env.js';
+import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
 
 const prisma = new PrismaClient();
@@ -70,6 +70,48 @@ const units = [
   },
 ];
 
+const requirements = [
+  {
+    claimKey: 'retry-classification',
+    description: 'Learner phân loại được failure có thể retry và failure không nên retry.',
+    conceptKeys: ['RETRY_REASONING'],
+    skillKeys: ['backend.retry'],
+    unitKeys: ['RETRY_MENTAL_MODEL'],
+    criteria: [
+      { key: 'retry-classification-objective', source: 'OBJECTIVE' as const, minScore: 70 },
+      { key: 'retry-classification-practical', source: 'PRACTICAL' as const, minScore: 70 },
+    ],
+    verification: { requiresDelayedRecall: true },
+    definitionVersion: 'v1',
+  },
+  {
+    claimKey: 'idempotency-boundary',
+    description: 'Learner giải thích được idempotency boundary và conflict behavior.',
+    conceptKeys: ['IDEMPOTENCY'],
+    skillKeys: ['backend.idempotency'],
+    unitKeys: ['IDEMPOTENCY_BOUNDARY'],
+    criteria: [
+      { key: 'idempotency-boundary-objective', source: 'OBJECTIVE' as const, minScore: 70 },
+      { key: 'idempotency-boundary-practical', source: 'PRACTICAL' as const, minScore: 70 },
+    ],
+    verification: { requiresDelayedRecall: true },
+    definitionVersion: 'v1',
+  },
+  {
+    claimKey: 'error-verification-plan',
+    description: 'Learner lập được verification plan cho retry và terminal failure.',
+    conceptKeys: ['ERROR_REASONING'],
+    skillKeys: ['backend.error-reasoning'],
+    unitKeys: ['ERROR_REASONING'],
+    criteria: [
+      { key: 'error-verification-objective', source: 'OBJECTIVE' as const, minScore: 70 },
+      { key: 'error-verification-practical', source: 'PRACTICAL' as const, minScore: 70 },
+    ],
+    verification: { requiresDelayedRecall: true },
+    definitionVersion: 'v1',
+  },
+];
+
 async function main(): Promise<void> {
   const courseVersion = await prisma.courseVersion.findFirst({
     where: {
@@ -77,7 +119,8 @@ async function main(): Promise<void> {
       OR: [
         { title: { contains: 'retry', mode: 'insensitive' } },
         { title: { contains: 'idempot', mode: 'insensitive' } },
-        { description: { contains: 'error', mode: 'insensitive' } },
+        { description: { contains: 'retry', mode: 'insensitive' } },
+        { description: { contains: 'idempot', mode: 'insensitive' } },
       ],
     },
     orderBy: { publishedAt: 'desc' },
@@ -106,6 +149,7 @@ async function main(): Promise<void> {
           title: 'Backend retry, idempotency và error reasoning',
           description: 'Key knowledge pack cho backend reliability reasoning.',
           targetClaims: units.flatMap((unit) => unit.assessmentBlueprint.claims),
+          requirements,
           prerequisites: ['Đã biết HTTP request/response và đọc code backend cơ bản.'],
           sourceReferences,
           ownerId: OWNER_ID,

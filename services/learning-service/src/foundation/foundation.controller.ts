@@ -1,4 +1,5 @@
-import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
+import crypto from 'node:crypto';
+import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Optional, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
 import { of, type Observable } from 'rxjs';
 import { z } from 'zod';
 import {
@@ -15,7 +16,15 @@ import {
 import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCurrentSkillFrameworkSnapshot, getLearningPathVersionSnapshot } from '../lib/course-client.js';
+import { getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getLearningPathVersionSnapshot } from '../lib/course-client.js';
+import {
+  classifyRetrievalPurpose,
+  deterministicRetrievalGrader,
+  FIXED_RETRIEVAL_SCHEDULER_VERSION,
+  nextFixedRetrievalState,
+  type RetrievalPurpose,
+} from './retrieval-policy.js';
+import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
 
 const goalSchema = z.object({
   goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
@@ -29,6 +38,7 @@ const goalSchema = z.object({
     action: z.string().trim().min(3).max(500),
   }).optional(),
   pathVersionId: z.string().trim().min(1).max(160).optional(),
+  packVersionId: z.string().trim().min(1).max(160).optional(),
 });
 const skillGapSchema = z.object({
   goalPlanId: z.string().trim().min(1).max(160).optional(),
@@ -59,6 +69,8 @@ const taskSchema = z.object({
     description: z.string().trim().max(1000),
   })).min(1),
   evidenceMapping: z.array(z.string().trim().min(1)).default([]),
+  definitionVersion: z.string().trim().min(1).max(100).default('v1'),
+  rubricVersion: z.string().trim().min(1).max(100).default('v1'),
   estimatedMinutes: z.number().int().min(5).max(1440).default(30),
   status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT'),
 });
@@ -78,14 +90,19 @@ const reviewItemSchema = z.object({
   skillKey: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(5).max(5000),
   expectedAnswer: z.string().trim().min(1).max(5000),
-  sourceType: z.enum(['LESSON', 'ASSESSMENT', 'PRACTICAL_TASK']),
+  sourceType: z.enum(['PERSONAL', 'LESSON', 'ASSESSMENT', 'PRACTICAL_TASK']),
   sourceId: z.string().trim().min(1).max(160),
+  purpose: z.enum(['PERSONAL', 'TRAINING', 'DELAYED_RECALL', 'OUTCOME']).default('TRAINING'),
+}).superRefine((value, context) => {
+  if (value.sourceType === 'PERSONAL' && value.purpose !== 'PERSONAL') context.addIssue({ code: z.ZodIssueCode.custom, path: ['purpose'], message: 'Personal item must use PERSONAL purpose' });
+  if (value.purpose === 'PERSONAL' && value.sourceType !== 'PERSONAL') context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceType'], message: 'PERSONAL purpose requires PERSONAL sourceType' });
 });
 const reviewAnswerSchema = z.object({
   response: z.string().trim().min(1).max(5000),
 });
 
 const DELAYED_RECALL_TERMINATION_DAYS = 3650;
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const GAP_POLICY_VERSION = 'evidence-weighted-v1';
 const RECOMMENDATION_POLICY_VERSION = 'lexicographic-v1';
 
@@ -138,32 +155,22 @@ export class FoundationFeatureInterceptor implements NestInterceptor {
   }
 }
 
-function publicReviewItem<T extends { expectedAnswer?: unknown }>(item: T): Omit<T, 'expectedAnswer'> {
-  const { expectedAnswer: _expectedAnswer, ...publicItem } = item;
-  return publicItem;
-}
-
-function serverGradeReview(expectedAnswer: string | null | undefined, response: string): { isCorrect: boolean; serverGraded: boolean } {
-  if (expectedAnswer?.trim()) {
-    const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-    return { isCorrect: normalize(response ?? '') === normalize(expectedAnswer), serverGraded: true };
-  }
-  // Legacy items created before deterministic grading have no answer key. They
-  // remain visible, but a browser cannot turn an ungraded response into evidence.
-  return { isCorrect: false, serverGraded: false };
+function publicReviewItem<T extends { expectedAnswer?: unknown; purpose?: unknown; outcomeItem?: boolean; cohort?: unknown }>(item: T): Omit<T, 'expectedAnswer' | 'cohort'> & { purpose: RetrievalPurpose } {
+  const { expectedAnswer: _expectedAnswer, cohort: _cohort, ...publicItem } = item;
+  return { ...publicItem, purpose: classifyRetrievalPurpose({ purpose: item.purpose, outcomeItem: item.outcomeItem, hasCohort: Boolean(item.cohort) }) };
 }
 
 function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
-function nextReviewState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean, now = new Date()) {
+function nextLegacyReviewState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean, now = new Date()) {
   if (!isCorrect) {
-    return { intervalDays: 1, repetitions: 0, easeFactor: Math.max(1.3, current.easeFactor - 0.2), dueAt: addDays(now, 1) };
+    return { intervalDays: 1, repetitions: 0, easeFactor: Math.max(1.3, current.easeFactor - 0.2), dueAt: addDays(now, 1), schedulerVersion: 'fixed-v1' };
   }
   const repetitions = current.repetitions + 1;
   const intervalDays = repetitions === 1 ? 1 : repetitions === 2 ? 3 : Math.max(1, Math.round(current.intervalDays * current.easeFactor));
-  return { intervalDays, repetitions, easeFactor: Math.min(3.0, current.easeFactor + 0.05), dueAt: addDays(now, intervalDays) };
+  return { intervalDays, repetitions, easeFactor: Math.min(3.0, current.easeFactor + 0.05), dueAt: addDays(now, intervalDays), schedulerVersion: 'fixed-v1' };
 }
 
 function toProficiencyLevel(value: number): ProficiencyLevel {
@@ -222,10 +229,51 @@ function skillRubricScore(taskRubric: unknown, rubricResult: Record<string, { sc
   return totalWeight > 0 ? Math.round(weighted / totalWeight) : null;
 }
 
+type ReviewSnapshot = { reviewerId: string; score: number; rubricResult: unknown; id?: string; reviewVersion?: number; status?: string };
+
+function latestActiveReviews(reviews: ReviewSnapshot[]): ReviewSnapshot[] {
+  const latest = new Map<string, ReviewSnapshot>();
+  for (const review of reviews) {
+    const current = latest.get(review.reviewerId);
+    if (!current || (review.reviewVersion ?? 1) > (current.reviewVersion ?? 1)) latest.set(review.reviewerId, review);
+  }
+  return [...latest.values()];
+}
+
+function rubricCriterionSpread(reviews: ReviewSnapshot[]): number {
+  const scoresByCriterion = new Map<string, number[]>();
+  for (const review of reviews) {
+    if (!review.rubricResult || typeof review.rubricResult !== 'object') continue;
+    for (const [key, value] of Object.entries(review.rubricResult as Record<string, unknown>)) {
+      if (typeof value === 'object' && value !== null && typeof (value as { score?: unknown }).score === 'number') {
+        const scores = scoresByCriterion.get(key) ?? [];
+        scores.push((value as { score: number }).score);
+        scoresByCriterion.set(key, scores);
+      }
+    }
+  }
+  return [...scoresByCriterion.values()].reduce((max, scores) => Math.max(max, Math.max(...scores) - Math.min(...scores)), 0);
+}
+
+function aggregateRubricResult(reviews: ReviewSnapshot[]): Record<string, { score: number; note?: string }> {
+  const buckets = new Map<string, number[]>();
+  for (const review of reviews) {
+    if (!review.rubricResult || typeof review.rubricResult !== 'object') continue;
+    for (const [key, value] of Object.entries(review.rubricResult as Record<string, unknown>)) {
+      if (typeof value === 'object' && value !== null && typeof (value as { score?: unknown }).score === 'number') {
+        const scores = buckets.get(key) ?? [];
+        scores.push((value as { score: number }).score);
+        buckets.set(key, scores);
+      }
+    }
+  }
+  return Object.fromEntries([...buckets.entries()].map(([key, scores]) => [key, { score: Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) }]));
+}
+
 @Controller()
 @UseInterceptors(FoundationFeatureInterceptor)
 export class FoundationController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly knowledgeState?: KnowledgeStateService) {}
 
   @Get('api/goal-plans/current')
   @UseGuards(AuthGuard)
@@ -247,11 +295,22 @@ export class FoundationController {
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Goal plan không hợp lệ');
     const id = userId(req);
     try {
+      let packSnapshot: Awaited<ReturnType<typeof getGoalLearningPackVersionSnapshot>> = null;
+      let requirementHash: string | null = null;
+      if (parsed.data.packVersionId) {
+        packSnapshot = await getGoalLearningPackVersionSnapshot(parsed.data.packVersionId);
+        if (!packSnapshot || packSnapshot.status !== 'PUBLISHED' || packSnapshot.goalId !== parsed.data.goalId) return fail(res, trace, 400, 'Goal plan phải pin published pack cùng goal');
+        if (packSnapshot.requirements.length === 0) return fail(res, trace, 409, 'Published pack chưa có structured requirements');
+        requirementHash = crypto.createHash('sha256').update(JSON.stringify(packSnapshot.requirements)).digest('hex');
+      }
       if (parsed.data.pathVersionId) {
         const path = await getLearningPathVersionSnapshot(parsed.data.pathVersionId);
         if (!path || path.status !== 'PUBLISHED' || path.goalId !== parsed.data.goalId) return fail(res, trace, 400, 'Goal plan phải pin published path cùng goal');
       }
       const plan = await this.prisma.$transaction(async (tx) => {
+        if (typeof (tx as any).$executeRawUnsafe === 'function') {
+          await (tx as any).$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        }
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
         const next = await tx.goalPlan.create({ data: {
           userId: id,
@@ -264,6 +323,11 @@ export class FoundationController {
           implementationObstacle: parsed.data.implementationIntention?.obstacle,
           implementationAction: parsed.data.implementationIntention?.action,
           pathVersionId: parsed.data.pathVersionId,
+          packVersionId: parsed.data.packVersionId,
+          requirementVersion: packSnapshot ? `pack:${packSnapshot.id}:v${packSnapshot.version}` : undefined,
+          requirementHash: requirementHash ?? undefined,
+          requirementSnapshot: (packSnapshot?.requirements ?? []) as any,
+          knowledgeStatePolicyVersion: packSnapshot ? KNOWLEDGE_STATE_POLICY_VERSION : undefined,
           policyVersion: GAP_POLICY_VERSION,
         } });
         await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: `${next.id}:GOAL_SELECTED`, metadata: parsed.data } });
@@ -329,6 +393,25 @@ export class FoundationController {
   async currentGaps(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
+      if (this.knowledgeState) {
+        const state = await this.knowledgeState.getCurrent(userId(req));
+        if (state.status === 'READY') {
+          return ok(res, trace, {
+            goalPlanId: state.goalPlanId,
+            projections: state.projections.map((projection) => ({
+              skillKey: projection.claimKey,
+              requiredLevel: 4,
+              observedLevel: projection.achievement === 'ATTAINED' ? 4 : projection.achievement === 'BELOW' ? 1 : null,
+              confidence: projection.confidence,
+              gapStatus: projection.state === 'DEMONSTRATED' || projection.state === 'VERIFIED' ? 'READY' : projection.state === 'UNKNOWN' ? 'UNKNOWN' : 'GAP',
+              evidenceRefs: projection.evidenceRefs,
+              policyVersion: KNOWLEDGE_STATE_POLICY_VERSION,
+              computedAt: new Date().toISOString(),
+            })),
+            knowledgeState: state,
+          });
+        }
+      }
       const plan = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' }, select: { id: true } });
       if (!plan) return ok(res, trace, { goalPlanId: null, projections: [] });
       const rows = await this.prisma.skillGapProjection.findMany({ where: { goalPlanId: plan.id }, orderBy: { skillKey: 'asc' } });
@@ -440,6 +523,25 @@ export class FoundationController {
   async getMastery(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
+      if (this.knowledgeState) {
+        const state = await this.knowledgeState.getCurrent(userId(req));
+        if (state.status === 'READY') {
+          return ok(res, trace, {
+            evidence: [],
+            bySkill: [],
+            projections: state.projections.map((projection) => ({
+              skillKey: projection.claimKey,
+              state: projection.state,
+              observedLevel: projection.achievement === 'ATTAINED' ? 4 : null,
+              confidence: projection.confidence,
+              evidenceRefs: projection.evidenceRefs,
+              policyVersion: KNOWLEDGE_STATE_POLICY_VERSION,
+              computedAt: new Date().toISOString(),
+            })),
+            knowledgeState: state,
+          });
+        }
+      }
       const evidence = await this.prisma.masteryEvidence.findMany({ where: { userId: userId(req) }, orderBy: { createdAt: 'desc' } });
       const bySkill = new Map<string, typeof evidence>();
       for (const item of evidence) bySkill.set(item.skillKey, [...(bySkill.get(item.skillKey) || []), item]);
@@ -467,6 +569,19 @@ export class FoundationController {
       return ok(res, trace, { evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })), projections });
     } catch {
       return fail(res, trace, 500, 'Không thể tải mastery evidence');
+    }
+  }
+
+  @Get('api/knowledge-state/current')
+  @UseGuards(AuthGuard)
+  async currentKnowledgeState(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    if (!this.knowledgeState) return fail(res, trace, 503, 'Knowledge state capability is unavailable');
+    try {
+      const goalPlanId = typeof req.query.goalPlanId === 'string' ? req.query.goalPlanId : undefined;
+      return ok(res, trace, await this.knowledgeState.getCurrent(userId(req), goalPlanId));
+    } catch {
+      return fail(res, trace, 500, 'Không thể tính knowledge state');
     }
   }
 
@@ -521,11 +636,20 @@ export class FoundationController {
     const parsed = submissionSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Submission không hợp lệ');
     try {
-      const task = await this.prisma.practicalTask.findUnique({ where: { id: req.params.taskId }, select: { id: true, status: true, goalId: true } });
+      const task = await this.prisma.practicalTask.findUnique({ where: { id: req.params.taskId }, select: { id: true, status: true, goalId: true, definitionVersion: true, rubricVersion: true, skillKeys: true, rubric: true } });
       if (!task || task.status !== 'PUBLISHED') return fail(res, trace, 404, 'Practical task chưa published');
       const latest = await this.prisma.practicalSubmission.findFirst({ where: { taskId: task.id, userId: userId(req) }, orderBy: { attemptNumber: 'desc' }, select: { attemptNumber: true } });
       const submission = await this.prisma.$transaction(async (tx) => {
-        const item = await tx.practicalSubmission.create({ data: { taskId: task.id, userId: userId(req), attemptNumber: (latest?.attemptNumber || 0) + 1, ...parsed.data } });
+        const item = await tx.practicalSubmission.create({ data: {
+          taskId: task.id,
+          userId: userId(req),
+          attemptNumber: (latest?.attemptNumber || 0) + 1,
+          taskDefinitionVersion: task.definitionVersion,
+          rubricVersion: task.rubricVersion,
+          skillKeysSnapshot: (task.skillKeys ?? []) as any,
+          rubricSnapshot: (task.rubric ?? []) as any,
+          ...parsed.data,
+        } });
         const plan = await tx.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, select: { id: true } });
         const previousPractice = await tx.learningJourneyEvent.findFirst({
           where: {
@@ -557,35 +681,65 @@ export class FoundationController {
       if (!submission) return fail(res, trace, 404, 'Không tìm thấy submission');
       if (role(req) !== 'ADMIN' && submission.task.createdBy !== userId(req)) return fail(res, trace, 403, 'Không có quyền review submission');
       const reviewed = await this.prisma.$transaction(async (tx) => {
-        await tx.practicalReview.upsert({
-          where: { submissionId_reviewerId: { submissionId: submission.id, reviewerId: userId(req) } },
-          update: { score: parsed.data.score, reviewNotes: parsed.data.reviewNotes, rubricResult: parsed.data.rubricResult, reviewedAt: new Date() },
-          create: { submissionId: submission.id, reviewerId: userId(req), score: parsed.data.score, reviewNotes: parsed.data.reviewNotes, rubricResult: parsed.data.rubricResult },
+        const priorReviews = await tx.practicalReview.findMany({
+          where: { submissionId: submission.id, reviewerId: userId(req) },
+          orderBy: { reviewVersion: 'desc' },
         });
+        const priorActive = priorReviews.find((review) => review.status === 'ACTIVE');
+        const review = await tx.practicalReview.create({
+          data: {
+            submissionId: submission.id,
+            reviewerId: userId(req),
+            reviewVersion: (priorReviews[0]?.reviewVersion ?? 0) + 1,
+            supersedesReviewId: priorActive?.id ?? null,
+            score: parsed.data.score,
+            reviewNotes: parsed.data.reviewNotes,
+            rubricResult: parsed.data.rubricResult,
+          },
+        });
+        if (priorActive) {
+          await tx.practicalReview.update({ where: { id: priorActive.id }, data: { status: 'SUPERSEDED' } });
+        }
         const reviews = await tx.practicalReview.findMany({
-          where: { submissionId: submission.id },
-          select: { reviewerId: true, score: true, rubricResult: true },
-          orderBy: { reviewedAt: 'asc' },
+          where: { submissionId: submission.id, status: 'ACTIVE' },
+          select: { id: true, reviewerId: true, score: true, rubricResult: true, reviewVersion: true },
+          orderBy: { reviewVersion: 'asc' },
         });
-        const scores = reviews.length > 0 ? reviews.map((review) => review.score) : [parsed.data.score];
+        const activeReviews = latestActiveReviews(reviews);
+        const scores = activeReviews.length > 0 ? activeReviews.map((review) => review.score) : [parsed.data.score];
         const aggregateScore = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
-        const status = aggregateScore >= 70 ? 'APPROVED' : 'NEEDS_REVISION';
-        const reviewerCount = new Set(reviews.map((review) => review.reviewerId)).size;
+        const scoreSpread = scores.length > 1 ? Math.max(...scores) - Math.min(...scores) : 0;
+        const criterionSpread = rubricCriterionSpread(activeReviews);
+        const status = activeReviews.length >= 2 && (scoreSpread > 20 || criterionSpread > 30)
+          ? 'REVIEW_CONFLICT'
+          : aggregateScore >= 70 ? 'APPROVED' : 'NEEDS_REVISION';
+        const reviewerCount = activeReviews.length;
         const independentlyVerified = status === 'APPROVED' && reviewerCount >= 2;
-        const item = await tx.practicalSubmission.update({ where: { id: submission.id }, data: { ...parsed.data, score: aggregateScore, status, reviewerId: userId(req), reviewedAt: new Date() } });
+        const aggregateRubric = aggregateRubricResult(activeReviews);
+        const item = await tx.practicalSubmission.update({ where: { id: submission.id }, data: { reviewNotes: parsed.data.reviewNotes, rubricResult: aggregateRubric, score: aggregateScore, status, reviewerId: userId(req), reviewedAt: new Date() } });
+        const priorEvidence = await tx.masteryEvidence.findMany({
+          where: { sourceSubmissionId: submission.id, sourceType: 'PRACTICAL_TASK', status: 'ACTIVE' },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (priorEvidence.length > 0) {
+          await tx.masteryEvidence.updateMany({
+            where: { id: { in: priorEvidence.map((evidence) => evidence.id) } },
+            data: { status: 'SUPERSEDED' },
+          });
+        }
         if (status === 'APPROVED') {
-          const skills = jsonStrings(submission.task.skillKeys);
+          const skills = jsonStrings(submission.skillKeysSnapshot ?? submission.task.skillKeys);
+          const rubricSnapshot = submission.rubricSnapshot ?? submission.task.rubric;
           for (const skillKey of skills) {
-            const skillScore = skillRubricScore(submission.task.rubric, parsed.data.rubricResult, skillKey);
+            const skillScore = skillRubricScore(rubricSnapshot, aggregateRubric, skillKey);
             if (skillScore === null) continue;
-            await tx.masteryEvidence.upsert({
-              where: { userId_sourceType_sourceId_skillKey: { userId: submission.userId, sourceType: 'PRACTICAL_TASK', sourceId: `${submission.id}:review:${userId(req)}`, skillKey } },
-              update: { score: skillScore, claimLevel: toProficiencyLevel(skillScore), evidenceLevel: toProficiencyLevel(skillScore), confidence: independentlyVerified ? 'HIGH' : 'MEDIUM', policyVersion: 'ecd-mastery-v1', evidenceHash: `${submission.id}:${skillKey}:${skillScore}:${reviewerCount}`, evidence: { claim: skillKey, submissionId: submission.id, taskId: submission.taskId, rubricResult: parsed.data.rubricResult, reviewerCount, independentlyVerified }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
-              create: { userId: submission.userId, skillKey, sourceType: 'PRACTICAL_TASK', sourceId: `${submission.id}:review:${userId(req)}`, score: skillScore, claimLevel: toProficiencyLevel(skillScore), evidenceLevel: toProficiencyLevel(skillScore), confidence: independentlyVerified ? 'HIGH' : 'MEDIUM', policyVersion: 'ecd-mastery-v1', evidenceHash: `${submission.id}:${skillKey}:${skillScore}:${reviewerCount}`, evidence: { claim: skillKey, submissionId: submission.id, taskId: submission.taskId, rubricResult: parsed.data.rubricResult, reviewerCount, independentlyVerified }, verifiedAt: new Date(), sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
+            const previousSkillEvidence = priorEvidence.find((evidence) => evidence.skillKey === skillKey);
+            await tx.masteryEvidence.create({
+              data: { userId: submission.userId, skillKey, sourceType: 'PRACTICAL_TASK', sourceId: `${submission.id}:review:${review.id}:${skillKey}`, score: skillScore, claimLevel: toProficiencyLevel(skillScore), evidenceLevel: toProficiencyLevel(skillScore), confidence: independentlyVerified ? 'HIGH' : 'MEDIUM', policyVersion: 'ecd-mastery-v1', evidenceHash: `${submission.id}:${review.id}:${skillKey}:${skillScore}:${reviewerCount}`, evidence: { claim: skillKey, submissionId: submission.id, taskId: submission.taskId, reviewId: review.id, reviewVersion: review.reviewVersion, rubricVersion: submission.rubricVersion, taskDefinitionVersion: submission.taskDefinitionVersion, rubricResult: aggregateRubric, reviewerCount, scoreSpread, criterionSpread, independentlyVerified, supersedesEvidenceId: previousSkillEvidence?.id ?? null }, status: 'ACTIVE', supersedesEvidenceId: previousSkillEvidence?.id ?? null, verifiedAt: independentlyVerified ? new Date() : null, sourceTaskId: submission.taskId, sourceSubmissionId: submission.id },
             });
           }
         }
-        return { ...item, reviewCount: reviewerCount, agreementReady: reviewerCount >= 2 };
+        return { ...item, reviewCount: reviewerCount, agreementReady: independentlyVerified, scoreSpread, criterionSpread, reviewVersion: review.reviewVersion, status };
       });
       return ok(res, trace, reviewed, 'Submission đã được review');
     } catch {
@@ -602,12 +756,22 @@ export class FoundationController {
     try {
       const isAdmin = role(req) === 'ADMIN';
       const submissions = await this.prisma.practicalSubmission.findMany({
-        where: { status: { in: ['SUBMITTED', 'NEEDS_REVISION'] }, ...(isAdmin ? {} : { task: { createdBy: userId(req) } }) },
+        where: { status: { in: ['SUBMITTED', 'NEEDS_REVISION', 'REVIEW_CONFLICT'] }, ...(isAdmin ? {} : { task: { createdBy: userId(req) } }) },
         orderBy: { submittedAt: 'asc' },
         take,
         include: { task: true, reviews: { orderBy: { reviewedAt: 'asc' } } },
       });
-      return ok(res, trace, submissions);
+      const queue = submissions.map((submission) => {
+        const activeReviews = latestActiveReviews((submission.reviews as ReviewSnapshot[]).filter((review) => review.status !== 'SUPERSEDED'));
+        const scores = activeReviews.map((review) => review.score);
+        return {
+          ...submission,
+          reviewCount: activeReviews.length,
+          scoreSpread: scores.length > 1 ? Math.max(...scores) - Math.min(...scores) : 0,
+          criterionSpread: rubricCriterionSpread(activeReviews),
+        };
+      });
+      return ok(res, trace, queue);
     } catch {
       return fail(res, trace, 500, 'Unable to load practical review queue');
     }
@@ -625,13 +789,19 @@ export class FoundationController {
         where: {
           userId: userId(req),
           outcomeItem: false,
+          purpose: { not: 'OUTCOME' },
           OR: [
-            { dueAt: { lte: now } },
-            { cohort: { delayedRecallAt: { lte: now } } },
+            { purpose: { in: ['PERSONAL', 'TRAINING'] }, dueAt: { lte: now } },
+            {
+              purpose: 'DELAYED_RECALL',
+              cohort: { delayedRecallAt: { lte: now } },
+              attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+            },
           ],
         },
         orderBy: { dueAt: 'asc' },
         take: limit,
+        include: { cohort: true },
       });
       return ok(res, trace, items.map((item) => publicReviewItem(item)));
     } catch {
@@ -648,8 +818,8 @@ export class FoundationController {
     try {
       const item = await this.prisma.spacedReviewItem.upsert({
         where: { userId_sourceType_sourceId: { userId: userId(req), sourceType: parsed.data.sourceType, sourceId: parsed.data.sourceId } },
-        update: { skillKey: parsed.data.skillKey, prompt: parsed.data.prompt, expectedAnswer: parsed.data.expectedAnswer },
-        create: { userId: userId(req), ...parsed.data },
+        update: { skillKey: parsed.data.skillKey, prompt: parsed.data.prompt, expectedAnswer: parsed.data.expectedAnswer, purpose: parsed.data.purpose, schedulerVersion: FIXED_RETRIEVAL_SCHEDULER_VERSION },
+        create: { userId: userId(req), schedulerVersion: FIXED_RETRIEVAL_SCHEDULER_VERSION, ...parsed.data },
       });
       return created(res, trace, publicReviewItem(item), 'Review item created');
     } catch {
@@ -663,20 +833,37 @@ export class FoundationController {
     const trace = traceId(req);
     const parsed = reviewAnswerSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, 'Review answer không hợp lệ');
+    const requestKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'] : undefined;
+    if (!requestKey || !IDEMPOTENCY_KEY_PATTERN.test(requestKey)) return fail(res, trace, 400, 'x-idempotency-key không hợp lệ hoặc bị thiếu');
     try {
       const item = await this.prisma.spacedReviewItem.findFirst({ where: { id: req.params.itemId, userId: userId(req) }, include: { cohort: true } });
       if (!item) return fail(res, trace, 404, 'Không tìm thấy review item');
-      const graded = serverGradeReview(item.expectedAnswer, parsed.data.response);
-      const requestKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'] : undefined;
       if (requestKey && this.prisma.spacedReviewAttempt.findUnique) {
         const prior = await this.prisma.spacedReviewAttempt.findUnique({ where: { idempotencyKey: requestKey } });
-        if (prior) return ok(res, trace, publicReviewItem(item), 'Review already recorded');
+        if (prior) {
+          if (prior.itemId !== item.id || prior.userId !== userId(req)) return fail(res, trace, 409, 'Idempotency key đã được dùng cho review khác');
+          return ok(res, trace, {
+            item: publicReviewItem(item),
+            grading: {
+              isCorrect: prior.isCorrect,
+              serverGraded: prior.serverGraded,
+              attemptType: prior.attemptType,
+              graderVersion: prior.graderVersion,
+              schedulerVersion: prior.schedulerVersion || item.schedulerVersion || FIXED_RETRIEVAL_SCHEDULER_VERSION,
+              nextDueAt: prior.attemptType === 'TRAINING' ? item.dueAt?.toISOString?.() ?? null : null,
+              replayed: true,
+            },
+          }, 'Review already recorded');
+        }
       }
       const now = new Date();
-      const next = nextReviewState(item, graded.isCorrect, now);
-      const attemptType = item.outcomeItem ? 'OUTCOME' : item.cohort && now >= item.cohort.delayedRecallAt ? 'DELAYED_RECALL' : 'TRAINING';
+      const purpose = classifyRetrievalPurpose({ purpose: item.purpose, outcomeItem: item.outcomeItem, hasCohort: Boolean(item.cohort) });
+      const graded = deterministicRetrievalGrader(item.expectedAnswer, parsed.data.response);
+      const attemptType = purpose === 'OUTCOME' ? 'OUTCOME' : purpose === 'DELAYED_RECALL' ? 'DELAYED_RECALL' : 'TRAINING';
+      const schedulerVersion = item.schedulerVersion || FIXED_RETRIEVAL_SCHEDULER_VERSION;
+      const next = schedulerVersion === 'fixed-v1' ? nextLegacyReviewState(item, graded.isCorrect, now) : nextFixedRetrievalState(item, graded.isCorrect, now);
       const updated = await this.prisma.$transaction(async (tx) => {
-        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), attemptType, response: parsed.data.response, isCorrect: graded.isCorrect, serverGraded: graded.serverGraded, graderVersion: item.gradingPolicyVersion || 'deterministic-v1', idempotencyKey: requestKey } });
+        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), purpose, itemVersion: item.itemVersion || 'v1', schedulerVersion, attemptType, response: parsed.data.response, isCorrect: graded.isCorrect, serverGraded: graded.serverGraded, graderVersion: graded.graderVersion, idempotencyKey: requestKey } });
         const itemUpdate = attemptType === 'OUTCOME'
           ? { lastCorrect: graded.isCorrect, lastReviewedAt: now }
           : attemptType === 'DELAYED_RECALL'
@@ -684,7 +871,18 @@ export class FoundationController {
           : { ...next, lastCorrect: graded.isCorrect, lastReviewedAt: now };
         return tx.spacedReviewItem.update({ where: { id: item.id }, data: itemUpdate });
       });
-      return ok(res, trace, publicReviewItem(updated), 'Spaced review recorded');
+      return ok(res, trace, {
+        item: publicReviewItem(updated),
+        grading: {
+          isCorrect: graded.isCorrect,
+          serverGraded: graded.serverGraded,
+          attemptType,
+          graderVersion: graded.graderVersion,
+          schedulerVersion,
+          nextDueAt: attemptType === 'TRAINING' ? updated.dueAt?.toISOString?.() ?? null : null,
+          replayed: false,
+        },
+      }, 'Spaced review recorded');
     } catch {
       return fail(res, trace, 500, 'Không thể ghi spaced review');
     }

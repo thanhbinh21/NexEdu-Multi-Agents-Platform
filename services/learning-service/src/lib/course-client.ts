@@ -114,6 +114,34 @@ export interface SkillFrameworkSnapshot {
   skills: Array<{ key: string }>;
 }
 
+export interface GoalPackRequirementSnapshot {
+  claimKey: string;
+  description: string;
+  conceptKeys: string[];
+  skillKeys: string[];
+  unitKeys: string[];
+  criteria: Array<{ key: string; source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; minScore?: number }>;
+  verification?: { requiresDelayedRecall?: boolean };
+  freshnessWindowDays?: number | null;
+  definitionVersion?: string;
+}
+
+export interface GoalLearningPackVersionSnapshot {
+  id: string;
+  packKey: string;
+  title: string;
+  description: string | null;
+  goalId: string;
+  version: number;
+  status: string;
+  publishedAt: string | null;
+  targetClaims: unknown;
+  requirements: GoalPackRequirementSnapshot[];
+  prerequisites: unknown;
+  sourceReferences: unknown;
+  units: Array<Record<string, unknown>>;
+}
+
 // ─── Functions ────────────────────────────────────────────────────────────────
 
 /**
@@ -222,6 +250,27 @@ export async function getCurrentSkillFrameworkSnapshot(): Promise<SkillFramework
     return json.data ?? null;
   } catch (err) {
     logger.warn({ err }, '[learning-service] getCurrentSkillFrameworkSnapshot failed');
+    return null;
+  }
+}
+
+export async function getGoalLearningPackVersionSnapshot(versionId: string): Promise<GoalLearningPackVersionSnapshot | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/goal-pack-versions/${encodeURIComponent(versionId)}/snapshot`, {
+      signal: controller.signal,
+      headers: {
+        'x-internal-call': 'learning-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: GoalLearningPackVersionSnapshot };
+    return json.data ?? null;
+  } catch (err) {
+    logger.warn({ err, versionId }, '[learning-service] getGoalLearningPackVersionSnapshot failed');
     return null;
   }
 }

@@ -706,6 +706,7 @@ model GoalLearningPackVersion {
   description      String?
   status           String   @default("DRAFT")
   targetClaims     Json     @default("[]") @map("target_claims")
+  requirements     Json     @default("[]")
   prerequisites    Json     @default("[]")
   sourceReferences Json     @default("[]") @map("source_references")
   ownerId          String   @map("owner_id")
