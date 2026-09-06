@@ -1,0 +1,34 @@
+# NexEdu finding registry — F1–F9
+
+**Status:** `CANONICAL ACTIVE REGISTER`
+
+| ID | Finding | Primary phase | Close evidence |
+|---|---|---|---|
+| F1 | Path chưa tối thiểu, còn course-oriented | 14 | Unit-based path, prerequisite closure, pruning reasons và UI evidence |
+| F2 | UI chưa thể hiện learning journey mới | 15 | One canonical learner flow from goal to next action |
+| F3 | Evidence/mastery record có thể bị ghi đè | 11 | Append-only correction/supersession và review history |
+| F4 | Confidence/mastery semantics không nhất quán | 13 | Shared policy, active-goal target và projection tests |
+| F5 | Assessment/practice/retrieval chưa tạo evidence chain kín | 10–13 | Each producer writes versioned evidence; one consistent projection |
+| F6 | Retrieval grading/scheduler lệch learning contract | 12 | Purpose-aware assessment/retrieval, fixed policy and lineage |
+| F7 | Outcome collector và research claim chưa đủ tin cậy | 17 | Purpose separation ở 17; validity disposition ở 18; study readout ở 19 |
+| F8 | Recommendation có thể dùng context sai | 15 | Active-goal/path-bound action and end-to-end UI proof |
+| F9 | Browser E2E chưa chứng minh toàn bộ UI journey | 16 | Real Web → Kong → services journey, accessibility and failure evidence |
+
+Finding status is `OPEN` until its owner phase produces the close evidence. A phase may close its own scope while handing a residual portion to another phase; it may not mark the entire finding fixed prematurely.
+
+## Legacy finding disposition
+
+The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](../discovery/04-finding-registry.md). This table is a dated disposition, not a rewrite of their historical state. A legacy finding is not equivalent to F1–F9 unless the relation is explicit.
+
+| Legacy IDs | Disposition after Phase 8 | Current owner / handoff |
+|---|---|---|
+| SEC-001, SEC-002, SEC-003, FIN-001, AUTH-001, PROD-002, MEDIA-001, OPS-001, OPS-002, API-001, DOC-001, UX-001, UX-003, AI-002 | Historical closed/contained or safe-off state retained; keep regression or rollout conditions. No automatic F1–F9 mapping. | Original owner; re-open only with fresh regression or rollout evidence |
+| EDU-001, EDU-002, EDU-003, EDU-004, COURSE-001, COURSE-002, LEARN-001, MEDIA-002, MEDIA-003, CERT-001, PROD-001, PROD-003, AUTHOR-001, AUTH-002, API-002 | Historical implementation residual or restored surface; current product/runtime claim requires re-audit. | Phase 9, 10, 11, 13 or 16 according to the affected capability |
+| PAY-001, NOTIF-001, OBS-001, ADMIN-001 | Operational/evidence residual outside the core learning-loop critical path unless a later phase demonstrates a direct dependency. | Existing owner boundary; Phase 16 only for required handoff/acceptance |
+| TEST-001 | Historical protective-test coverage residual; use targeted capability verification in the owning phase. | Owning service and Phase 16 integration acceptance |
+| PERF-001, PERF-002, UX-002 | Historical performance/UX breadth residual; defer until a measured product need exists. | Performance/UX owner; not a Phase 8 blocker |
+| AI-001 | Historical Agent/MCP risk finding retained as a long-term constraint. It does not authorize Agent implementation. | Post-16 Agent entry gate |
+
+## F1–F9 handoff rule
+
+F1–F9 are the current learning-foundation findings. Their owner phase must produce the close evidence in the roadmap. Legacy findings may provide context or regression constraints, but they cannot be used to claim an F1–F9 close without the current close evidence.

@@ -1,8 +1,10 @@
 # Phase 7.2 — Walkthrough triển khai và exit evaluation
 
-**Ngày ghi nhận:** 2026-09-05  
-**Tài liệu canonical:** PLAN.md vẫn giữ vai trò canonical plan; walkthrough này hợp nhất technical evidence, handoff brief và accessibility review của Phase 7.2.  
-**Trạng thái:** **IMPLEMENTED — EXIT GATE BLOCKED**  
+> **HISTORICAL — 2026-09-06:** This walkthrough records the Phase 7.2 evidence snapshot. It is not current roadmap or thesis authority; see [`../../../roadmap/ROADMAP.md`](../../../roadmap/ROADMAP.md) and [`../../../research/CHARTER.md`](../../../research/CHARTER.md).
+
+**Ngày ghi nhận:** 2026-09-05
+**Historical document relationship:** PLAN.md was the canonical Phase 7.2 plan at that time; this walkthrough records its technical evidence, handoff brief and accessibility review.
+**Trạng thái:** **IMPLEMENTED — EXIT GATE BLOCKED**
 **Kết luận:** technical implementation và các technical gates đã có bằng chứng pass trong scope hiện tại; Phase 7.2 chưa được đánh dấu **PASS/CLOSED** vì pilot outcome thật, calibration đủ mẫu, human screen-reader sign-off và predecessor gate của Phase 7.1 chưa hoàn tất.
 
 ## 0. Đọc nhanh

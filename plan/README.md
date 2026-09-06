@@ -1,21 +1,13 @@
-# Repository Plans
+# Repository Plans (historical)
 
-## Canonical plan
+> **HISTORICAL PLAN INDEX — 2026-09-06:** Files in `plan/` preserve earlier planning context. Current product, thesis and execution authority is [`../docs/README.md`](../docs/README.md), with the roadmap at [`../docs/roadmap/ROADMAP.md`](../docs/roadmap/ROADMAP.md).
 
-Từ 2026-08-19, master roadmap và next-phase plan canonical là:
+## Historical plan pointers
 
-- [../docs/discovery/06-master-roadmap.md](../docs/discovery/06-master-roadmap.md)
-- [../docs/discovery/04-finding-registry.md](../docs/discovery/04-finding-registry.md)
-- [../docs/discovery/README.md](../docs/discovery/README.md) — canonicality và evidence baseline
+- [`01-repository-cleanup-plan.md`](./01-repository-cleanup-plan.md): superseded repository cleanup plan.
+- [`02-architecture-simplification-plan.md`](./02-architecture-simplification-plan.md): superseded architecture simplification plan.
+- [`03-live-code-readiness-and-improvement-plan.md`](./03-live-code-readiness-and-improvement-plan.md): superseded readiness backlog.
+- [`ke_hoach_phan_tich_va_roadmap_de_tai.md`](./ke_hoach_phan_tich_va_roadmap_de_tai.md): historical thesis roadmap.
+- `audit/`: dated audit snapshots referenced by older plans; the directory is not present in the current tree, so use the original Git history for those records.
 
-Roadmap mới dừng ở planning baseline; không tự động cho phép implementation hoặc migration.
-
-## Historical/superseded plans
-
-- `01-repository-cleanup-plan.md`: SUPERSEDED; giữ requirements và original exit gate làm provenance.
-- `02-architecture-simplification-plan.md`: SUPERSEDED; AI retirement đã triển khai một phần, topology hiện tại khác snapshot.
-- `03-live-code-readiness-and-improvement-plan.md`: SUPERSEDED; một số item đã hoàn tất dù task list cũ chưa cập nhật, CI lại bị xóa ở current HEAD.
-- `audit/00-baseline.md` đến `audit/07-final-state.md`: HISTORICAL snapshot 2026-08-13, không phải evidence của current tree.
-- `ke_hoach_phan_tich_va_roadmap_de_tai.md`: HISTORICAL thesis roadmap.
-
-Khi có mâu thuẫn, thứ tự ưu tiên là source/schema/runtime evidence → ADR còn hiệu lực → `docs/discovery` → tài liệu lịch sử.
+These files do not authorize implementation or migration. When they conflict with source, accepted ADRs or the canonical documents, retain them only as provenance.

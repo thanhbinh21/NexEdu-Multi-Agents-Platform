@@ -1,4 +1,6 @@
-# Phase 6 — Controlled Evidence-Grounded AI/Agent Research Experiment
+# Phase 6 — Controlled Evidence-Grounded AI/Agent Research Experiment (historical)
+
+> **HISTORICAL — 2026-09-06:** This Phase 6 record is retained for provenance. Current Agent direction and phase authority are [`../../product/STRATEGY.md`](../../product/STRATEGY.md) and [`../../roadmap/ROADMAP.md`](../../roadmap/ROADMAP.md).
 
 > **Status:** `TREATMENT-ONLY PLAN — DEPENDENCY-LOCKED; PLANNING ONLY`
 >
@@ -22,7 +24,7 @@ The most important research-validity finding is that the current pool and D0 are
 
 ### 1.2 Phase 6 verdict
 
-Phase 6 remains planning-only: implementation and evaluation are dependency-locked and no treatment runner is active. This document records the treatment build, pilot and freeze only; it does not authorize model/API access or held-out evaluation. The master roadmap remains the canonical `NOT STARTED` status.
+At the historical checkpoint, Phase 6 was planning-only: implementation and evaluation were dependency-locked and no treatment runner was active. This document records the treatment build, pilot and freeze only; it does not authorize model/API access or held-out evaluation. Its historical `NOT STARTED` status is superseded by the current Phase 8–19 roadmap.
 
 The research direction remains:
 
