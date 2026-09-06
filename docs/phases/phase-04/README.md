@@ -1,9 +1,11 @@
-# Phase 4 — Business reconciliation, observability và evidence platform
+# Phase 4 — Business reconciliation, observability và evidence platform (historical)
+
+> **HISTORICAL — 2026-09-06:** This Phase 4 record is retained for provenance. Current phase authority is [`../../roadmap/ROADMAP.md`](../../roadmap/ROADMAP.md).
 
 > **Status:** `PARTIALLY IMPLEMENTED — SAFE-OFF; EXIT GATE OPEN; IMPLEMENTATION STOPPED FOR ROADMAP REVIEW`
 > **Planning baseline:** 2026-08-20 · `HEAD 2328cdd` + Phase 2/3 working tree chưa close
 > **Predecessor gate:** [Phase 3](../phase-03/README.md) phải `CLOSED`
-> **Canonical source:** [Master roadmap § Phase 4](../../discovery/06-master-roadmap.md)
+> **Historical canonical source:** [Master roadmap § Phase 4](../../discovery/06-master-roadmap.md)
 > **Execution checklist:** [WALKTHROUGH.md](./WALKTHROUGH.md)
 > **Post-Phase-4 review — 2026-08-25:** Phase 4 được re-scope thành research-sufficient read-only evidence/anomaly substrate. Full refund/replay execution, full dashboard/alert/canary và broad production reconciliation không còn nằm trên thesis critical path. Residual bắt buộc được chuyển vào Phase 5 foundation closure; write commands vẫn safe-off.
 

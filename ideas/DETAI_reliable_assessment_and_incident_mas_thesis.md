@@ -1,13 +1,15 @@
 # Reliability-First NexEdu — Thesis Direction
 
+> **SUPERSEDED — 2026-09-06:** Historical thesis direction retained for provenance. Use [`../docs/research/CHARTER.md`](../docs/research/CHARTER.md) for current thesis scope and [`../docs/roadmap/ROADMAP.md`](../docs/roadmap/ROADMAP.md) for current phases.
+
 > Trạng thái: thesis direction đã chốt để làm kim chỉ nam.
 >
 > Ngày đánh giá lại: 2026-08-14.
 > Nguyên tắc: **NexEdu-first, Reliability-first, Agent-second**.
 >
-> **Current-state correction 2026-08-19:** thesis charter này vẫn ACTIVE, nhưng Section 2 là historical snapshot trước AI/Community retirement. Tại checkpoint đó Product Core có 6 backend services và Assessment nằm trong Learning. Baseline và research question đã hiệu chỉnh nằm tại [`docs/discovery/05-ai-agent-thesis-opportunities.md`](../docs/discovery/05-ai-agent-thesis-opportunities.md); không dùng các số liệu 8 service/39 model bên dưới để lập kế hoạch mới.
+> **Historical correction — 2026-09-06:** The earlier statement that this thesis charter was ACTIVE is retained as a dated snapshot. Current thesis authority is [`../docs/research/CHARTER.md`](../docs/research/CHARTER.md); do not use the historical service counts or phase references below for new planning.
 >
-> **Post-Phase-4 correction 2026-08-25:** sáu service chỉ còn mô tả Product Core domain plane; `ops/evidence-service` là operations/research deployable boundary thứ bảy. Thesis direction vẫn ACTIVE, nhưng phase order hiện hành nằm tại [master roadmap §0](../docs/discovery/06-master-roadmap.md#0-canonical-roadmap-sau-review-phase-4--2026-08-25): foundation closure trước, constrained Agent sau, held-out experiment cuối; Product AI và MCP không thuộc critical path.
+> **Historical correction — 2026-09-06:** The prior Phase 4 roadmap and ACTIVE thesis statement are historical. Current phase order is [`../docs/roadmap/ROADMAP.md`](../docs/roadmap/ROADMAP.md); current Agent direction is conditional and outside the thesis core.
 
 ## 1. Executive decision
 

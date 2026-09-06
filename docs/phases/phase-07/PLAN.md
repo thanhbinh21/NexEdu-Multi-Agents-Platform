@@ -1,10 +1,12 @@
-# Phase 7 Master Plan — Evidence-gated Product Evolution
+# Phase 7 Master Plan — Evidence-gated Product Evolution (historical predecessor)
+
+> **Current authority — 2026-09-06:** Phase 7 remains historical implementation/provenance. The current execution roadmap is [`../../roadmap/ROADMAP.md`](../../roadmap/ROADMAP.md), with product direction in [`../../product/STRATEGY.md`](../../product/STRATEGY.md). Do not open Phase 7.3 automatically; career expansion is conditional after foundation evidence.
 
 **Trạng thái Phase 7:** `7.1 IMPLEMENTED — EXIT GATE BLOCKED; 7.2 IMPLEMENTED — EXIT GATE BLOCKED`
 **Ngày rà soát:** 2026-09-05
-**Strategic authority:** [`../../discovery/00-strategic-master-plan.md`](../../discovery/00-strategic-master-plan.md)
-**Phase authority:** tài liệu này là source of truth cho cấu trúc, thứ tự, dependency, status và opening gate của Phase 7.
-**Implementation authority:** Phase 7.1 và Phase 7.2 canonical plans là authority cho implementation tương ứng. Phase 7.2 đã được user ủy quyền mở implementation trước khi 7.1 đóng; exit gate và predecessor dependency vẫn giữ nguyên.
+**Historical strategic authority at the time:** [`../../discovery/00-strategic-master-plan.md`](../../discovery/00-strategic-master-plan.md)
+**Historical phase authority:** tài liệu này từng là source of truth cho cấu trúc, thứ tự, dependency, status và opening gate của Phase 7.
+**Historical implementation authority:** Phase 7.1 và Phase 7.2 plans từng là authority cho implementation tương ứng. Các claim này không mở lại Phase 7; residual hiện thuộc roadmap Phase 8–19.
 
 ## 1. Vai trò của Phase 7
 

@@ -87,7 +87,7 @@ Các bề mặt không có capability backend đã được retire khỏi naviga
 - Kong denial envelope có đủ `success`, `code`, `message`, `data`, `trace_id`.
 - Có catch-all 404 envelope và các 401 denial route-local.
 - Root README, env examples, production Compose và deployment script đã đồng bộ topology sáu service.
-- CI workflow [ci.yml](../../../.github/workflows/ci.yml) chạy architecture, Kong render, canonical smoke, test/build các service trọng yếu và web build.
+- The historical CI workflow reference is not present in the current tree; this walkthrough records the intended checks only. Use current package scripts and CI configuration when re-auditing.
 
 ## 7. Gateway smoke và migration verification
 
