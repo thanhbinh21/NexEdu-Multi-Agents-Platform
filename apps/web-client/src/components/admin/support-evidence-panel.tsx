@@ -32,8 +32,8 @@ export function SupportEvidencePanel({
   selectedCourseId,
   selectedOrderId,
 }: { selectedUserId?: string; selectedCourseId?: string | null; selectedOrderId?: string | null }) {
-  const [userId, setUserId] = useState(selectedUserId || '');
-  const [courseId, setCourseId] = useState(selectedCourseId || '');
+  const userId = selectedUserId || '';
+  const courseId = selectedCourseId || '';
   const [orderId, setOrderId] = useState(selectedOrderId || '');
   const [courseVersionId, setCourseVersionId] = useState('');
   const [attemptId, setAttemptId] = useState('');
@@ -55,6 +55,7 @@ export function SupportEvidencePanel({
     setEvidence(result.data);
     setOrderId((current) => current || result.data?.enrollment?.orderId || '');
     setCourseVersionId((current) => current || result.data?.enrollment?.courseVersionId || '');
+    setAttemptId((current) => current || result.data?.attempts[0]?.id || '');
     setMessage({ type: 'success', text: `Đã tải evidence canonical. Correlation: ${result.trace_id || 'n/a'}` });
   }
 
@@ -113,12 +114,23 @@ export function SupportEvidencePanel({
       </CardHeader>
       <CardContent className="space-y-5">
         {message && <StatusMessage type={message.type} message={message.text} />}
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Input value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="userId" aria-label="User ID" />
-          <Input value={courseId} onChange={(event) => setCourseId(event.target.value)} placeholder="courseId" aria-label="Course ID" />
-          <Input value={orderId} onChange={(event) => setOrderId(event.target.value)} placeholder="orderId (case 1)" aria-label="Order ID" />
-          <Input value={courseVersionId} onChange={(event) => setCourseVersionId(event.target.value)} placeholder="courseVersionId (case 1)" aria-label="Course version ID" />
-          <Input value={attemptId} onChange={(event) => setAttemptId(event.target.value)} placeholder="attemptId (case 3)" aria-label="Assessment attempt ID" />
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" aria-label="Support case context" aria-busy={loading}>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <p className="text-xs text-muted-foreground">Người dùng</p>
+            <p className="break-all font-mono text-xs">{userId || 'Chưa có context'}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <p className="text-xs text-muted-foreground">Khóa học</p>
+            <p className="break-all font-mono text-xs">{courseId || 'Chưa có context'}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <p className="text-xs text-muted-foreground">Order / version</p>
+            <p className="break-all font-mono text-xs">{orderId || 'MISSING'} / {courseVersionId || 'MISSING'}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <p className="text-xs text-muted-foreground">Assessment attempt</p>
+            <p className="break-all font-mono text-xs">{attemptId || 'MISSING'}</p>
+          </div>
           <Input className="md:col-span-2" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Lý do có thể audit (tối thiểu 5 ký tự)" aria-label="Command reason" />
           <Button variant="outline" disabled={loading || !userId.trim() || !courseId.trim()} onClick={() => void loadEvidence()}>
             {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Search className="mr-2 size-4" />} Tải evidence

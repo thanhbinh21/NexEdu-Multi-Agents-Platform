@@ -2,7 +2,9 @@
 
 ## 1. Kết luận review
 
-**Trạng thái:** `PROPOSED — RESEARCHED; DEPENDENCY-LOCKED; IMPLEMENTATION NOT OPENED`.
+**Trạng thái:** `IMPLEMENTED — EXIT GATE BLOCKED`.
+
+Implementation đã được người dùng ủy quyền trong phiên này dù exit gate của Phase 7.1 chưa đóng. Technical evidence và giới hạn kết luận được ghi tại [WALKTHROUGH.md](./WALKTHROUGH.md); việc ủy quyền implementation không tự động waive predecessor dependency hoặc pilot outcome gate.
 
 Chuỗi sản phẩm được khóa lại thành:
 
@@ -364,6 +366,19 @@ Shared types chuyển vào `learning-foundation.ts`; historical `phase2.ts` khô
    - Cohort assignment, metric snapshots, rollback flag và compatibility retirement decision.
    - Acceptance: chỉ close khi learning outcomes và guardrails đạt; không dùng seeded evidence để pass.
 
+### Implementation status at the current checkpoint
+
+| Slice | Status | Remaining work that is intentionally deferred |
+|---|---|---|
+| P7.2-00 Entry evidence và contract freeze | `PARTIAL` | Phase 7.1 predecessor closure, approved pilot cohort và human review capacity. |
+| P7.2-01 Versioned skill language | `COMPLETE — TECHNICAL` | None trong current implementation scope. |
+| P7.2-02 Goal và Skill Gap | `COMPLETE — TECHNICAL` | Independent pilot outcome validation. |
+| P7.2-03 Curated path projection | `COMPLETE — TECHNICAL` | Version pinning, prerequisite closure và deterministic eligibility đã implemented/tested. |
+| P7.2-04 Practice và mastery evidence | `COMPLETE — TECHNICAL` | Real 30-pair reviewer calibration. |
+| P7.2-05 Retrieval | `COMPLETE — TECHNICAL` | Approved treatment/control assignments và held-out day-28 outcomes. |
+| P7.2-06 Recommendation và role-complete UX | `PARTIAL — TECHNICAL` | Một full goal journey và role-complete surfaces đã có; ba independent goal journeys còn lại. |
+| P7.2-07 Controlled pilot và exit evaluation | `PARTIAL` | Real outcome snapshot, canonical support-ticket comparison, human screen-reader sign-off và Node 24 CI gate. |
+
 ## 5. Metrics và acceptance
 
 ### Primary gates
@@ -375,6 +390,14 @@ Shared types chuyển vào `learning-foundation.ts`; historical `phase2.ts` khô
 - Rubric đạt ICC ≥0,75 và pass/fail agreement ≥80% với tối thiểu 30 double-scored submissions.
 - Support incident không tăng quá 5 incidents/100 activated learners.
 - Không có mastery claim dựa duy nhất vào self-report, click, completion time hoặc LLM output.
+
+Implementation checkpoint for the registered evaluator:
+
+- Retrieval assignments phải có một linked item owned by the assigned user, server-graded attempts và balanced arms với absolute size difference không quá `1`.
+- User xuất hiện ở nhiều arm, item/user mismatch, missing item linkage hoặc non-server grading là integrity failure; missing assignments là `NOT_AVAILABLE`, không phải pass.
+- Day-28 outcome là first `DELAYED_RECALL` attempt tại hoặc sau `assignedAt + 28 days`, với tối thiểu `5` completed outcomes mỗi arm.
+- Double-score calibration dùng independent reviewer IDs, 30 valid submission pairs đầu tiên, ICC `(2,1)` absolute agreement và registered `80%` cut-score agreement target.
+- Canonical support-ticket comparison thuộc Auth; Learning support-action telemetry được báo cáo riêng và không thay thế cross-service incident gate.
 
 ### Model-quality metrics
 

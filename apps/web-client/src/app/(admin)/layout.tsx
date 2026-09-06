@@ -12,6 +12,7 @@ import {
   BookOpen,
   ClipboardList,
   GraduationCap,
+  GitBranch,
   Headphones,
   LayoutDashboard,
   Menu,
@@ -20,7 +21,6 @@ import {
   Shapes,
   Star,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
 
@@ -72,12 +72,12 @@ const navGroups: NavGroup[] = [
       { label: 'Khóa học', description: 'Duyệt, lưu trữ, mở lại khóa học', href: '/admin/courses', icon: BookOpen },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
+      { label: 'Learning foundation', description: 'Taxonomy, path version và freshness', href: '/admin/learning-foundation', icon: GitBranch },
     ],
   },
   {
     label: 'Thanh toán & doanh thu',
     links: [
-      { label: 'Rút tiền', description: 'Duyệt hoặc từ chối payout', href: '/admin/payouts', icon: Wallet },
       { label: 'Doanh thu', description: 'GMV, phí nền tảng, top khóa học', href: '/admin/revenue', icon: BarChart3 },
       {
         label: 'Đơn hàng',

@@ -125,6 +125,13 @@ export interface GoalPlanDto {
   goalId: 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
   timeframe: 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
   experience: 'BEGINNER' | 'SOME_EXPERIENCE' | 'WORKING_DEVELOPER';
+  topicKey?: string | null;
+  targetOutcome?: string | null;
+  weeklyBudgetMinutes?: number | null;
+  implementationObstacle?: string | null;
+  implementationAction?: string | null;
+  pathVersionId?: string | null;
+  policyVersion?: string | null;
   status: string;
   activatedAt: string;
   updatedAt: string;
@@ -169,7 +176,7 @@ export interface PracticalTaskDto {
   title: string;
   brief: string;
   skillKeys: string[];
-  rubric: Array<{ key: string; label: string; weight: number; description: string }>;
+  rubric: Array<{ key: string; label: string; skillKey?: string; weight: number; description: string }>;
   estimatedMinutes: number;
   status: string;
   submissions?: Array<{ id: string; attemptNumber: number; status: string; score: number | null }>;
@@ -179,9 +186,89 @@ export interface SpacedReviewItemDto {
   id: string;
   skillKey: string;
   prompt: string;
-  expectedAnswer: string | null;
   dueAt: string;
   repetitions: number;
+  itemVersion?: string;
+  schedulerVersion?: string;
+}
+
+export interface LearningPathVersionDto {
+  id: string;
+  pathKey: string;
+  version: number;
+  goalId: string;
+  topicKey: string | null;
+  title: string;
+  description: string | null;
+  frameworkVersionId: string;
+  frameworkVersion: number;
+  items: Array<{
+    id: string;
+    courseId: string;
+    courseVersionId: string | null;
+    order: number;
+    purpose: string | null;
+    skillKeys: unknown;
+    prerequisiteKeys: unknown;
+    outcomes: unknown;
+    evidenceMapping: unknown;
+    estimatedMinutes: number;
+    courseVersion: { id: string; courseId: string; versionNumber: number; status: string; title: string } | null;
+  }>;
+}
+
+export interface PracticalReviewQueueItemDto {
+  id: string;
+  taskId: string;
+  userId: string;
+  attemptNumber: number;
+  status: string;
+  textContent: string | null;
+  linkUrl: string | null;
+  fileUrl: string | null;
+  score: number | null;
+  submittedAt: string;
+  task: {
+    title: string;
+    skillKeys: string[];
+    rubric: Array<{ key: string; label: string; skillKey?: string; weight: number; description: string }>;
+  };
+  reviews: Array<{ reviewerId: string; score: number; rubricResult: Record<string, { score: number; note?: string }> }>;
+}
+
+export interface SkillGapProjectionDto {
+  skillKey: string;
+  requiredLevel: number;
+  observedLevel: number | null;
+  confidence: 'LOW' | 'MEDIUM' | 'HIGH';
+  gapStatus: 'UNKNOWN' | 'GAP' | 'READY' | 'EXCEEDS';
+  evidenceRefs: string[];
+  policyVersion: string;
+  computedAt: string;
+}
+
+export interface LearnerPathSnapshotDto {
+  id: string;
+  pathVersionId: string;
+  pathVersion: number;
+  frameworkVersionId: string | null;
+  snapshot: { items: Array<{ id: string; eligibility: 'ELIGIBLE' | 'BLOCKED'; blockedReason?: string; estimatedMinutes?: number }>; blockedItemIds: string[] };
+  computedAt: string;
+}
+
+export interface NextLearningActionDto {
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  reasonCode: string;
+  blockingSkillIds: string[];
+  estimatedMinutes: number;
+  alternatives: Array<{ action: string; targetType: string; targetId: string | null; reasonCode: string }>;
+  policyVersion: string;
+  definitionVersions: string[];
+  generatedAt: string;
+  reason: string;
+  goalPlan: GoalPlanDto | null;
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
@@ -316,7 +403,7 @@ export async function getCurrentGoalPlanAction() {
   );
 }
 
-export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'>) {
+export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'> & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId'>>) {
   return callApi<GoalPlanDto>(
     `${LEARNING_API_PREFIX}/goal-plans`,
     { method: 'POST', body: JSON.stringify(input) },
@@ -325,8 +412,40 @@ export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'ti
 }
 
 export async function getNextRecommendationAction() {
-  return callApi<{ action: string; reason: string; courseId?: string; taskId?: string; reviewItemId?: string; goalPlan?: GoalPlanDto | null }>(
+  return callApi<NextLearningActionDto>(
     `${LEARNING_API_PREFIX}/recommendations/next`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getCurrentSkillGapsAction() {
+  return callApi<{ goalPlanId: string | null; projections: SkillGapProjectionDto[] }>(
+    `${LEARNING_API_PREFIX}/skill-gaps/current`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function projectSkillGapsAction(input: { goalPlanId?: string; targets: Array<{ skillKey: string; requiredLevel: number }>; selfReports?: Array<{ skillKey: string; observedLevel: number }> }) {
+  return callApi<{ goalPlanId: string; policyVersion: string; projections: SkillGapProjectionDto[] }>(
+    `${LEARNING_API_PREFIX}/skill-gaps/project`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function createLearnerPathAction(pathVersionId: string) {
+  return callApi<{ id: string; projection: LearnerPathSnapshotDto['snapshot'] }>(
+    `${LEARNING_API_PREFIX}/learner-paths`,
+    { method: 'POST', body: JSON.stringify({ pathVersionId }) },
+    true,
+  );
+}
+
+export async function getCurrentLearningPlanAction() {
+  return callApi<LearnerPathSnapshotDto | null>(
+    `${LEARNING_API_PREFIX}/learning-plan/current`,
     { method: 'GET' },
     true,
   );
@@ -369,10 +488,38 @@ export async function getSpacedReviewQueueAction() {
   );
 }
 
-export async function answerSpacedReviewAction(itemId: string, isCorrect: boolean) {
+export async function answerSpacedReviewAction(itemId: string, response: string, idempotencyKey = `review:${itemId}:${Date.now()}`) {
   return callApi<SpacedReviewItemDto>(
     `${LEARNING_API_PREFIX}/spaced-review/${encodeURIComponent(itemId)}/review`,
-    { method: 'POST', body: JSON.stringify({ isCorrect }) },
+    { method: 'POST', headers: { 'x-idempotency-key': idempotencyKey }, body: JSON.stringify({ response }) },
+    true,
+  );
+}
+
+export async function getLearningPathVersionsAction(goalId?: string, topicKey?: string) {
+  const params = new URLSearchParams();
+  if (goalId) params.set('goalId', goalId);
+  if (topicKey) params.set('topicKey', topicKey);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return callApi<LearningPathVersionDto[]>(
+    `/course/api/learning-path-versions${query}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getPracticalReviewQueueAction(limit = 25) {
+  return callApi<PracticalReviewQueueItemDto[]>(
+    `${LEARNING_API_PREFIX}/instructor/practical-reviews/queue?limit=${Math.min(50, Math.max(1, Math.trunc(limit)))}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function reviewPracticalSubmissionAction(submissionId: string, input: { score: number; reviewNotes?: string; rubricResult: Record<string, { score: number; note?: string }> }) {
+  return callApi<unknown>(
+    `${LEARNING_API_PREFIX}/practical-submissions/${encodeURIComponent(submissionId)}/review`,
+    { method: 'POST', body: JSON.stringify(input) },
     true,
   );
 }

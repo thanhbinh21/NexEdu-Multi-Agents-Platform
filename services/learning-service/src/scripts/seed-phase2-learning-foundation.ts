@@ -3,7 +3,7 @@ import { PrismaClient } from '../generated/prisma/index.js';
 
 const prisma = new PrismaClient();
 const SPACED_RETRIEVAL_EXPERIMENT_KEY = 'SPACED_RETRIEVAL_V1';
-const DELAYED_RECALL_WINDOW_HOURS = 24;
+const DELAYED_RECALL_WINDOW_DAYS = 28;
 
 const taskSeeds = [
   {
@@ -57,6 +57,8 @@ async function main(): Promise<void> {
   const users = await prisma.enrollment.findMany({ select: { userId: true }, distinct: ['userId'], orderBy: { userId: 'asc' } });
   for (const [userIndex, user] of users.entries()) {
     const arm = userIndex % 2 === 0 ? 'TREATMENT' : 'CONTROL';
+    const assignedAt = new Date();
+    const delayedRecallAt = new Date(assignedAt.getTime() + DELAYED_RECALL_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const assignment = await prisma.spacedReviewCohort.upsert({
       where: { experimentKey_userId: { experimentKey: SPACED_RETRIEVAL_EXPERIMENT_KEY, userId: user.userId } },
       update: {},
@@ -64,7 +66,8 @@ async function main(): Promise<void> {
         experimentKey: SPACED_RETRIEVAL_EXPERIMENT_KEY,
         userId: user.userId,
         arm,
-        delayedRecallAt: new Date(Date.now() + DELAYED_RECALL_WINDOW_HOURS * 60 * 60 * 1000),
+        assignedAt,
+        delayedRecallAt,
       },
     });
     await prisma.spacedReviewItem.upsert({
@@ -88,7 +91,7 @@ async function main(): Promise<void> {
       },
     });
   }
-  console.log(JSON.stringify({ practicalTasks: taskSeeds.length, usersWithReviewItem: users.length, spacedReviewExperiment: SPACED_RETRIEVAL_EXPERIMENT_KEY, treatmentUsers: Math.ceil(users.length / 2), controlUsers: Math.floor(users.length / 2), delayedRecallWindowHours: DELAYED_RECALL_WINDOW_HOURS }));
+  console.log(JSON.stringify({ practicalTasks: taskSeeds.length, usersWithReviewItem: users.length, spacedReviewExperiment: SPACED_RETRIEVAL_EXPERIMENT_KEY, treatmentUsers: Math.ceil(users.length / 2), controlUsers: Math.floor(users.length / 2), delayedRecallWindowDays: DELAYED_RECALL_WINDOW_DAYS }));
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

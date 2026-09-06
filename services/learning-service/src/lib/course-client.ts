@@ -83,6 +83,37 @@ export interface CourseVersionInfo {
   }>;
 }
 
+export interface LearningPathVersionSnapshot {
+  id: string;
+  pathKey: string;
+  version: number;
+  goalId: string;
+  topicKey: string | null;
+  status: string;
+  frameworkVersionId: string;
+  frameworkVersion: number;
+  items: Array<{
+    id: string;
+    courseId: string;
+    courseVersionId: string | null;
+    order: number;
+    purpose: string | null;
+    skillKeys: unknown;
+    prerequisiteKeys: unknown;
+    outcomes: unknown;
+    evidenceMapping: unknown;
+    estimatedMinutes: number;
+    courseVersion: { id: string; versionNumber: number; status: string; title: string } | null;
+  }>;
+}
+
+export interface SkillFrameworkSnapshot {
+  id: string;
+  version: number;
+  status: string;
+  skills: Array<{ key: string }>;
+}
+
 // ─── Functions ────────────────────────────────────────────────────────────────
 
 /**
@@ -149,6 +180,48 @@ export async function getCourseVersionById(versionId: string): Promise<CourseVer
     return json.data ?? null;
   } catch (err) {
     logger.warn({ err, versionId }, '[learning-service] getCourseVersionById failed');
+    return null;
+  }
+}
+
+export async function getLearningPathVersionSnapshot(pathVersionId: string): Promise<LearningPathVersionSnapshot | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/learning-path-versions/${encodeURIComponent(pathVersionId)}/snapshot`, {
+      signal: controller.signal,
+      headers: {
+        'x-internal-call': 'learning-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: LearningPathVersionSnapshot };
+    return json.data ?? null;
+  } catch (err) {
+    logger.warn({ err, pathVersionId }, '[learning-service] getLearningPathVersionSnapshot failed');
+    return null;
+  }
+}
+
+export async function getCurrentSkillFrameworkSnapshot(): Promise<SkillFrameworkSnapshot | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/skill-frameworks/current`, {
+      signal: controller.signal,
+      headers: {
+        'x-internal-call': 'learning-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: SkillFrameworkSnapshot | null };
+    return json.data ?? null;
+  } catch (err) {
+    logger.warn({ err }, '[learning-service] getCurrentSkillFrameworkSnapshot failed');
     return null;
   }
 }

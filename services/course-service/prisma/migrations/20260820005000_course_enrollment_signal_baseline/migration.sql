@@ -16,5 +16,15 @@ CREATE INDEX IF NOT EXISTS "enrollment_signals_course_id_idx"
   ON "enrollment_signals"("course_id");
 CREATE INDEX IF NOT EXISTS "enrollment_signals_user_id_idx"
   ON "enrollment_signals"("user_id");
-ALTER TABLE "enrollment_signals" ADD CONSTRAINT "enrollment_signals_course_id_fkey"
-  FOREIGN KEY ("course_id") REFERENCES "courses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'enrollment_signals_course_id_fkey'
+      AND conrelid = 'enrollment_signals'::regclass
+  ) THEN
+    ALTER TABLE "enrollment_signals" ADD CONSTRAINT "enrollment_signals_course_id_fkey"
+      FOREIGN KEY ("course_id") REFERENCES "courses"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+  END IF;
+END $$;
