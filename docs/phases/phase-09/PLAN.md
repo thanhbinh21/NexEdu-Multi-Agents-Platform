@@ -72,9 +72,9 @@ Các mảng có cấu trúc giữ ở JSON vì Phase 9 chỉ cần contract cont
 
 ## Ordered work slices
 
-### P9-01 — Schema và migration
+### P9-01 — Schema và migration (verified baseline)
 
-- Additive models, indexes và foreign keys trong Course Service.
+- Additive models, indexes và foreign keys trong Course Service were already present in the Phase 8 repository baseline; this slice verifies that the generated client and migration contract match the Phase 9 content boundary.
 - Generate Prisma client; không chạy migration against shared database trong lượt này.
 - Migration SQL phải pin status strings và cascade/restrict giống ownership.
 

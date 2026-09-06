@@ -24,6 +24,7 @@ export class DeterministicGradingService {
     const attempt = await this.prisma.assessmentAttempt.findUnique({
       where: { id: attemptId },
       include: {
+        enrollment: { select: { userId: true } },
         assessmentVersion: {
           include: {
             items: true,
@@ -102,6 +103,47 @@ export class DeterministicGradingService {
           submittedAt: attempt.submittedAt ?? new Date(),
         },
       });
+
+      if (attempt.assessmentVersion.purpose === 'KNOWLEDGE_CHECK') {
+        const priorEvidence = await tx.objectiveAssessmentEvidence.findFirst({
+          where: { attemptId, status: 'ACTIVE' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        });
+        if (priorEvidence) {
+          await tx.objectiveAssessmentEvidence.update({
+            where: { id: priorEvidence.id },
+            data: { status: 'SUPERSEDED' },
+          });
+        }
+        await tx.objectiveAssessmentEvidence.create({
+          data: {
+            userId: attempt.enrollment.userId,
+            attemptId,
+            assessmentVersionId: attempt.assessmentVersion.id,
+            gradingDecisionId: decision.id,
+            purpose: attempt.assessmentVersion.purpose,
+            status: 'ACTIVE',
+            conceptKeys: (attempt.assessmentVersion.conceptKeys ?? []) as any,
+            skillKeys: (attempt.assessmentVersion.skillKeys ?? []) as any,
+            definitionVersion: attempt.assessmentVersion.definitionVersion,
+            scoreEarned,
+            totalPoints,
+            percentage,
+            isPassed,
+            provenance: {
+              assessmentId: attempt.assessmentVersion.assessmentId,
+              assessmentVersionId: attempt.assessmentVersion.id,
+              assessmentVersionNumber: attempt.assessmentVersion.versionNumber,
+              gradingDecisionId: decision.id,
+              itemResults,
+              sourceReferences: attempt.assessmentVersion.sourceReferences,
+              supersedesEvidenceId: priorEvidence?.id ?? null,
+            } as any,
+            supersedesEvidenceId: priorEvidence?.id ?? null,
+          },
+        });
+      }
 
       return decision;
     });

@@ -1,23 +1,27 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { GitBranch, ShieldCheck } from 'lucide-react';
-import { getAdminPathVersionsAction, getAdminSkillFrameworkAction, type AdminPathVersionDto, type AdminSkillFrameworkDto } from '@/app/actions/admin';
+import { BookOpenCheck, GitBranch, Send, ShieldCheck } from 'lucide-react';
+import { getAdminGoalPacksAction, getAdminPathVersionsAction, getAdminSkillFrameworkAction, publishGoalPackVersionAction, type AdminGoalPackDto, type AdminPathVersionDto, type AdminSkillFrameworkDto } from '@/app/actions/admin';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 
 export default function AdminLearningFoundationPage() {
   const [framework, setFramework] = useState<AdminSkillFrameworkDto | null>(null);
   const [paths, setPaths] = useState<AdminPathVersionDto[]>([]);
+  const [packs, setPacks] = useState<AdminGoalPackDto[]>([]);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getAdminSkillFrameworkAction(), getAdminPathVersionsAction()]).then(([frameworkResult, pathResult]) => {
+    void Promise.all([getAdminSkillFrameworkAction(), getAdminPathVersionsAction(), getAdminGoalPacksAction()]).then(([frameworkResult, pathResult, packResult]) => {
       if (!active) return;
       if (frameworkResult.success) setFramework(frameworkResult.data);
       else setMessage(frameworkResult.message);
       if (pathResult.success && pathResult.data) setPaths(pathResult.data);
       else if (!pathResult.success) setMessage(pathResult.message);
+      if (packResult.success && packResult.data) setPacks(packResult.data);
+      else if (!packResult.success) setMessage(packResult.message);
     });
     return () => { active = false; };
   }, []);
@@ -43,6 +47,35 @@ export default function AdminLearningFoundationPage() {
           <CardContent className="space-y-2">{paths.length === 0 && <p className="text-sm text-muted-foreground">Chưa có published path version.</p>}{paths.map((path) => <div key={path.id} className="rounded-xl border border-slate-200 bg-white p-3"><div className="flex items-start justify-between gap-3"><p className="text-sm font-bold">{path.title}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">v{path.version}</span></div><p className="mt-1 text-xs text-muted-foreground">{path.goalId} · framework v{path.frameworkVersion} · {path.items.length} units</p><p className="mt-2 text-[11px] text-muted-foreground">{path.items.map((item) => item.courseVersion ? `${item.courseVersion.title} (${item.courseVersion.status})` : 'Missing course version').join(' · ')}</p></div>)}</CardContent>
         </Card>
       </div>
+      <Card className="mt-4 rounded-2xl border-white/60 bg-white/70">
+        <CardHeader>
+          <div className="flex items-center gap-2 text-primary"><BookOpenCheck className="size-5" /><CardTitle>Goal learning packs</CardTitle></div>
+          <CardDescription>Pack version là content container cho goal; publish không thay đổi path, mastery hoặc course completion.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {packs.length === 0 && <p className="text-sm text-muted-foreground">Chưa có goal pack nào.</p>}
+          {packs.map((pack) => (
+            <div key={pack.id} className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><p className="text-sm font-bold">{pack.title}</p><p className="mt-1 text-xs text-muted-foreground">{pack.key} · {pack.description || 'Chưa có mô tả'}</p></div>
+                <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">{pack.versions.length} version</span>
+              </div>
+              <div className="mt-3 space-y-2">
+                {pack.versions.map((version) => (
+                  <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-xs font-semibold">v{version.version} · {version.goalId} · {version.unitCount} units · {version.status}</p>
+                    {version.status === 'DRAFT' && (
+                      <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void publishGoalPackVersionAction(version.id).then((result) => setMessage(result.success ? `Đã publish ${pack.key} v${version.version}.` : result.message))}>
+                        <Send className="size-3.5" /> Publish
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
     </div>
   );
 }
