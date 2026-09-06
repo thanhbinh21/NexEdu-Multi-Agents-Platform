@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { ItemGradingResult } from '@lms/types';
 
 describe('Deterministic Grading Engine Logic (P2-06)', () => {
@@ -46,5 +46,50 @@ describe('Deterministic Grading Engine Logic (P2-06)', () => {
     expect(percentage).toBe(75);
     expect(isPassed).toBe(true);
     expect(itemResults[2].isCorrect).toBe(false);
+  });
+});
+
+describe('Phase 10 objective evidence producer', () => {
+  it('creates a new evidence row and supersedes the previous row on regrade', async () => {
+    const { DeterministicGradingService } = await import('../../src/assessment/deterministic-grading.service.js');
+    const decision = {
+      id: 'decision-2', attemptId: 'attempt-1', totalPoints: 10, scoreEarned: 10, percentage: 100,
+      isPassed: true, gradedBy: 'INSTRUCTOR_REGRADE', supersedesDecisionId: 'decision-1',
+      itemResults: [], gradedAt: new Date('2026-09-06T00:00:00.000Z'),
+    };
+    const tx = {
+      gradingDecision: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'decision-1' }),
+        create: vi.fn().mockResolvedValue(decision),
+      },
+      assessmentAttempt: { update: vi.fn() },
+      objectiveAssessmentEvidence: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'evidence-1' }),
+        update: vi.fn(),
+        create: vi.fn().mockResolvedValue({ id: 'evidence-2' }),
+      },
+    };
+    const prisma: any = {
+      assessmentAttempt: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'attempt-1', status: 'GRADED', submittedAt: new Date(), enrollment: { userId: 'user-1' },
+          assessmentVersion: {
+            id: 'version-1', assessmentId: 'assessment-1', versionNumber: 2, purpose: 'KNOWLEDGE_CHECK',
+            conceptKeys: ['retry-semantics'], skillKeys: ['backend-reasoning'], definitionVersion: 'pack-v1',
+            sourceReferences: [{ title: 'RFC', uri: 'https://example.com/rfc', version: '1' }], passScore: 80,
+            items: [{ itemKey: 'Q1', points: 10, correctKey: 'A', rationale: 'Correct' }],
+          },
+        }),
+      },
+      $transaction: vi.fn(async (callback: (value: any) => unknown) => callback(tx)),
+    };
+    const service = new DeterministicGradingService(prisma);
+
+    await service.gradeAttempt('attempt-1', [{ itemKey: 'Q1', selectedKey: 'A' }], 'INSTRUCTOR_REGRADE');
+
+    expect(tx.objectiveAssessmentEvidence.update).toHaveBeenCalledWith({ where: { id: 'evidence-1' }, data: { status: 'SUPERSEDED' } });
+    expect(tx.objectiveAssessmentEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ gradingDecisionId: 'decision-2', supersedesEvidenceId: 'evidence-1', purpose: 'KNOWLEDGE_CHECK' }),
+    }));
   });
 });

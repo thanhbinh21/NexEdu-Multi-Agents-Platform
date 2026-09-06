@@ -158,26 +158,34 @@ model Assessment {
 }
 
 model AssessmentVersion {
-  id             String           @id @default(uuid())
-  assessmentId   String           @map("assessment_id")
-  versionNumber  Int              @map("version_number")
-  status         AssessmentStatus @default(DRAFT)
-  title          String
-  description    String?
-  passScore      Int              @default(80) @map("pass_score")
-  attemptLimit   Int              @default(3) @map("attempt_limit")
-  retryDelaySec  Int              @default(0) @map("retry_delay_sec")
-  timeLimitSec   Int?             @map("time_limit_sec")
-  feedbackPolicy String           @default("ON_SUBMIT") @map("feedback_policy") // IMMEDIATE | ON_SUBMIT | AFTER_PASS
-  createdAt      DateTime         @default(now()) @map("created_at")
-  updatedAt      DateTime         @updatedAt @map("updated_at")
+  id                String           @id @default(uuid())
+  assessmentId      String           @map("assessment_id")
+  versionNumber     Int              @map("version_number")
+  status            AssessmentStatus @default(DRAFT)
+  purpose           String           @default("COURSE_COMPLETION") // COURSE_COMPLETION | KNOWLEDGE_CHECK
+  contentUnitKey    String?          @map("content_unit_key")
+  conceptKeys       Json             @default("[]") @map("concept_keys")
+  skillKeys         Json             @default("[]") @map("skill_keys")
+  definitionVersion String           @default("v1") @map("definition_version")
+  sourceReferences  Json             @default("[]") @map("source_references")
+  title             String
+  description       String?
+  passScore         Int              @default(80) @map("pass_score")
+  attemptLimit      Int              @default(3) @map("attempt_limit")
+  retryDelaySec     Int              @default(0) @map("retry_delay_sec")
+  timeLimitSec      Int?             @map("time_limit_sec")
+  feedbackPolicy    String           @default("ON_SUBMIT") @map("feedback_policy") // IMMEDIATE | ON_SUBMIT | AFTER_PASS
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  assessment Assessment              @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
-  items      AssessmentItemVersion[]
-  attempts   AssessmentAttempt[]
+  assessment        Assessment                    @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  items             AssessmentItemVersion[]
+  attempts          AssessmentAttempt[]
+  objectiveEvidence ObjectiveAssessmentEvidence[]
 
   @@unique([assessmentId, versionNumber])
   @@index([assessmentId, status])
+  @@index([purpose, contentUnitKey, status])
   @@map("assessment_versions")
 }
 
@@ -216,10 +224,11 @@ model AssessmentAttempt {
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
 
-  enrollment        Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id], onDelete: Restrict)
+  enrollment        Enrollment                    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  assessmentVersion AssessmentVersion             @relation(fields: [assessmentVersionId], references: [id], onDelete: Restrict)
   answers           AttemptAnswer[]
   gradingDecisions  GradingDecision[]
+  objectiveEvidence ObjectiveAssessmentEvidence[]
 
   @@unique([enrollmentId, assessmentVersionId, attemptNumber])
   @@index([enrollmentId])
@@ -254,10 +263,43 @@ model GradingDecision {
   itemResults          Json     @map("item_results") // [{ itemKey, selectedKey, isCorrect, pointsEarned, rationale }]
   gradedAt             DateTime @default(now()) @map("graded_at")
 
-  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attempt           AssessmentAttempt            @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  objectiveEvidence ObjectiveAssessmentEvidence?
 
   @@index([attemptId])
   @@map("grading_decisions")
+}
+
+// Objective evidence is an immutable projection of a deterministic grading decision.
+// It is intentionally separate from MasteryEvidence: later phases decide how evidence
+// contributes to mastery, gap and freshness semantics.
+model ObjectiveAssessmentEvidence {
+  id                   String   @id @default(uuid())
+  userId               String   @map("user_id")
+  attemptId            String   @map("attempt_id")
+  assessmentVersionId  String   @map("assessment_version_id")
+  gradingDecisionId    String   @unique @map("grading_decision_id")
+  purpose              String
+  status               String   @default("ACTIVE") // ACTIVE | SUPERSEDED
+  conceptKeys          Json     @default("[]") @map("concept_keys")
+  skillKeys            Json     @default("[]") @map("skill_keys")
+  definitionVersion    String   @map("definition_version")
+  scoreEarned          Int      @map("score_earned")
+  totalPoints          Int      @map("total_points")
+  percentage           Int
+  isPassed             Boolean  @map("is_passed")
+  provenance           Json     @default("{}")
+  supersedesEvidenceId String?  @map("supersedes_evidence_id")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  attempt           AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id], onDelete: Restrict)
+  gradingDecision   GradingDecision   @relation(fields: [gradingDecisionId], references: [id], onDelete: Restrict)
+
+  @@index([userId, purpose, status])
+  @@index([attemptId, createdAt])
+  @@index([supersedesEvidenceId])
+  @@map("objective_assessment_evidence")
 }
 
 // ─── Completion Decisions & Certificate Lifecycle (Phase 2) ───────────────────
@@ -450,27 +492,27 @@ model Answer {
 
 // Phase 2 learning foundation: learner goal, practice evidence and retention.
 model GoalPlan {
-  id          String    @id @default(uuid())
-  userId      String    @map("user_id")
-  goalId      String    @map("goal_id")
-  timeframe   String
-  experience  String
-  topicKey    String?   @map("topic_key")
-  targetOutcome String? @map("target_outcome") @db.Text
-  weeklyBudgetMinutes Int? @map("weekly_budget_minutes")
-  implementationObstacle String? @map("implementation_obstacle") @db.Text
-  implementationAction String? @map("implementation_action") @db.Text
-  pathVersionId String? @map("path_version_id")
-  policyVersion String? @map("policy_version")
-  status      String    @default("ACTIVE")
-  activatedAt DateTime  @default(now()) @map("activated_at")
-  completedAt DateTime? @map("completed_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid())
+  userId                 String    @map("user_id")
+  goalId                 String    @map("goal_id")
+  timeframe              String
+  experience             String
+  topicKey               String?   @map("topic_key")
+  targetOutcome          String?   @map("target_outcome") @db.Text
+  weeklyBudgetMinutes    Int?      @map("weekly_budget_minutes")
+  implementationObstacle String?   @map("implementation_obstacle") @db.Text
+  implementationAction   String?   @map("implementation_action") @db.Text
+  pathVersionId          String?   @map("path_version_id")
+  policyVersion          String?   @map("policy_version")
+  status                 String    @default("ACTIVE")
+  activatedAt            DateTime  @default(now()) @map("activated_at")
+  completedAt            DateTime? @map("completed_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
-  events LearningJourneyEvent[]
-  skillGapProjections SkillGapProjection[]
-  pathSnapshots LearnerPathSnapshot[]
+  events                  LearningJourneyEvent[]
+  skillGapProjections     SkillGapProjection[]
+  pathSnapshots           LearnerPathSnapshot[]
   recommendationSnapshots RecommendationSnapshot[]
 
   @@index([userId, status])
@@ -570,20 +612,20 @@ model PracticalReview {
 }
 
 model MasteryEvidence {
-  id         String    @id @default(uuid())
-  userId     String    @map("user_id")
-  skillKey   String    @map("skill_key")
-  sourceType String    @map("source_type")
-  sourceId   String    @map("source_id")
-  score      Int?
-  claimLevel Int?       @map("claim_level")
-  evidenceLevel Int?    @map("evidence_level")
-  confidence String?
-  policyVersion String?  @map("policy_version")
-  evidenceHash String?   @map("evidence_hash")
-  evidence   Json      @default("{}")
-  verifiedAt DateTime? @map("verified_at")
-  createdAt  DateTime  @default(now()) @map("created_at")
+  id            String    @id @default(uuid())
+  userId        String    @map("user_id")
+  skillKey      String    @map("skill_key")
+  sourceType    String    @map("source_type")
+  sourceId      String    @map("source_id")
+  score         Int?
+  claimLevel    Int?      @map("claim_level")
+  evidenceLevel Int?      @map("evidence_level")
+  confidence    String?
+  policyVersion String?   @map("policy_version")
+  evidenceHash  String?   @map("evidence_hash")
+  evidence      Json      @default("{}")
+  verifiedAt    DateTime? @map("verified_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
 
   task               PracticalTask?       @relation(fields: [sourceTaskId], references: [id], onDelete: SetNull)
   submission         PracticalSubmission? @relation(fields: [sourceSubmissionId], references: [id], onDelete: SetNull)
@@ -597,26 +639,26 @@ model MasteryEvidence {
 }
 
 model SpacedReviewItem {
-  id             String    @id @default(uuid())
-  userId         String    @map("user_id")
-  cohortId       String?   @map("cohort_id")
-  skillKey       String    @map("skill_key")
-  prompt         String    @db.Text
-  expectedAnswer String?   @map("expected_answer") @db.Text
-  sourceType     String    @map("source_type")
-  sourceId       String    @map("source_id")
-  itemVersion    String    @default("v1") @map("item_version")
-  schedulerVersion String  @default("fixed-v1") @map("scheduler_version")
-  gradingPolicyVersion String @default("deterministic-v1") @map("grading_policy_version")
-  outcomeItem    Boolean   @default(false) @map("outcome_item")
-  intervalDays   Int       @default(1) @map("interval_days")
-  repetitions    Int       @default(0)
-  easeFactor     Float     @default(2.5) @map("ease_factor")
-  dueAt          DateTime  @default(now()) @map("due_at")
-  lastCorrect    Boolean?  @map("last_correct")
-  lastReviewedAt DateTime? @map("last_reviewed_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  id                   String    @id @default(uuid())
+  userId               String    @map("user_id")
+  cohortId             String?   @map("cohort_id")
+  skillKey             String    @map("skill_key")
+  prompt               String    @db.Text
+  expectedAnswer       String?   @map("expected_answer") @db.Text
+  sourceType           String    @map("source_type")
+  sourceId             String    @map("source_id")
+  itemVersion          String    @default("v1") @map("item_version")
+  schedulerVersion     String    @default("fixed-v1") @map("scheduler_version")
+  gradingPolicyVersion String    @default("deterministic-v1") @map("grading_policy_version")
+  outcomeItem          Boolean   @default(false) @map("outcome_item")
+  intervalDays         Int       @default(1) @map("interval_days")
+  repetitions          Int       @default(0)
+  easeFactor           Float     @default(2.5) @map("ease_factor")
+  dueAt                DateTime  @default(now()) @map("due_at")
+  lastCorrect          Boolean?  @map("last_correct")
+  lastReviewedAt       DateTime? @map("last_reviewed_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
 
   cohort   SpacedReviewCohort?   @relation(fields: [cohortId], references: [id], onDelete: SetNull)
   attempts SpacedReviewAttempt[]
@@ -645,16 +687,16 @@ model SpacedReviewCohort {
 }
 
 model SpacedReviewAttempt {
-  id          String   @id @default(uuid())
-  itemId      String   @map("item_id")
-  userId      String   @map("user_id")
-  isCorrect   Boolean  @map("is_correct")
-  response    String?  @db.Text
-  attemptType String   @default("TRAINING") @map("attempt_type")
-  idempotencyKey String? @unique @map("idempotency_key")
-  graderVersion String   @default("deterministic-v1") @map("grader_version")
-  serverGraded Boolean   @default(true) @map("server_graded")
-  reviewedAt  DateTime @default(now()) @map("reviewed_at")
+  id             String   @id @default(uuid())
+  itemId         String   @map("item_id")
+  userId         String   @map("user_id")
+  isCorrect      Boolean  @map("is_correct")
+  response       String?  @db.Text
+  attemptType    String   @default("TRAINING") @map("attempt_type")
+  idempotencyKey String?  @unique @map("idempotency_key")
+  graderVersion  String   @default("deterministic-v1") @map("grader_version")
+  serverGraded   Boolean  @default(true) @map("server_graded")
+  reviewedAt     DateTime @default(now()) @map("reviewed_at")
 
   item SpacedReviewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
@@ -664,18 +706,18 @@ model SpacedReviewAttempt {
 }
 
 model SkillGapProjection {
-  id                  String   @id @default(uuid())
-  goalPlanId          String   @map("goal_plan_id")
-  userId              String   @map("user_id")
-  skillKey            String   @map("skill_key")
-  requiredLevel       Int      @map("required_level")
-  observedLevel       Int?     @map("observed_level")
-  confidence          String
-  gapStatus           String   @map("gap_status")
-  evidenceRefs        Json     @default("[]") @map("evidence_refs")
-  policyVersion       String   @map("policy_version")
-  computedAt          DateTime @map("computed_at")
-  createdAt           DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid())
+  goalPlanId    String   @map("goal_plan_id")
+  userId        String   @map("user_id")
+  skillKey      String   @map("skill_key")
+  requiredLevel Int      @map("required_level")
+  observedLevel Int?     @map("observed_level")
+  confidence    String
+  gapStatus     String   @map("gap_status")
+  evidenceRefs  Json     @default("[]") @map("evidence_refs")
+  policyVersion String   @map("policy_version")
+  computedAt    DateTime @map("computed_at")
+  createdAt     DateTime @default(now()) @map("created_at")
 
   goalPlan GoalPlan @relation(fields: [goalPlanId], references: [id], onDelete: Cascade)
 
@@ -686,16 +728,16 @@ model SkillGapProjection {
 }
 
 model LearnerPathSnapshot {
-  id                    String   @id @default(uuid())
-  goalPlanId            String   @map("goal_plan_id")
-  userId                String   @map("user_id")
-  pathVersionId         String   @map("path_version_id")
-  pathVersion           Int      @map("path_version")
-  frameworkVersionId    String?  @map("framework_version_id")
-  snapshot              Json
-  status                String   @default("ACTIVE")
-  computedAt            DateTime @map("computed_at")
-  createdAt             DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(uuid())
+  goalPlanId         String   @map("goal_plan_id")
+  userId             String   @map("user_id")
+  pathVersionId      String   @map("path_version_id")
+  pathVersion        Int      @map("path_version")
+  frameworkVersionId String?  @map("framework_version_id")
+  snapshot           Json
+  status             String   @default("ACTIVE")
+  computedAt         DateTime @map("computed_at")
+  createdAt          DateTime @default(now()) @map("created_at")
 
   goalPlan GoalPlan @relation(fields: [goalPlanId], references: [id], onDelete: Cascade)
 
@@ -706,16 +748,16 @@ model LearnerPathSnapshot {
 }
 
 model MasteryProjection {
-  id             String   @id @default(uuid())
-  userId         String   @map("user_id")
-  skillKey       String   @map("skill_key")
-  state          String
-  observedLevel  Int?     @map("observed_level")
-  confidence     String
-  evidenceRefs   Json     @default("[]") @map("evidence_refs")
-  policyVersion  String   @map("policy_version")
-  computedAt     DateTime @map("computed_at")
-  createdAt      DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  skillKey      String   @map("skill_key")
+  state         String
+  observedLevel Int?     @map("observed_level")
+  confidence    String
+  evidenceRefs  Json     @default("[]") @map("evidence_refs")
+  policyVersion String   @map("policy_version")
+  computedAt    DateTime @map("computed_at")
+  createdAt     DateTime @default(now()) @map("created_at")
 
   @@unique([userId, skillKey, policyVersion])
   @@index([userId, state])
@@ -723,19 +765,19 @@ model MasteryProjection {
 }
 
 model RecommendationSnapshot {
-  id                  String   @id @default(uuid())
-  userId              String   @map("user_id")
-  goalPlanId          String?  @map("goal_plan_id")
-  action              String
-  targetType          String   @map("target_type")
-  targetId            String?  @map("target_id")
-  reasonCode          String   @map("reason_code")
-  blockingSkillIds    Json     @default("[]") @map("blocking_skill_ids")
-  alternatives        Json     @default("[]")
-  policyVersion       String   @map("policy_version")
-  definitionVersions  Json     @default("[]") @map("definition_versions")
-  generatedAt         DateTime @map("generated_at")
-  createdAt           DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(uuid())
+  userId             String   @map("user_id")
+  goalPlanId         String?  @map("goal_plan_id")
+  action             String
+  targetType         String   @map("target_type")
+  targetId           String?  @map("target_id")
+  reasonCode         String   @map("reason_code")
+  blockingSkillIds   Json     @default("[]") @map("blocking_skill_ids")
+  alternatives       Json     @default("[]")
+  policyVersion      String   @map("policy_version")
+  definitionVersions Json     @default("[]") @map("definition_versions")
+  generatedAt        DateTime @map("generated_at")
+  createdAt          DateTime @default(now()) @map("created_at")
 
   goalPlan GoalPlan? @relation(fields: [goalPlanId], references: [id], onDelete: SetNull)
 

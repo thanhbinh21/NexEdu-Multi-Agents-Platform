@@ -36,6 +36,12 @@ export class AssessmentAttemptService {
           create: {
             versionNumber: 1,
             status: 'DRAFT',
+            purpose: input.purpose,
+            contentUnitKey: input.contentUnitKey ?? null,
+            conceptKeys: input.conceptKeys,
+            skillKeys: input.skillKeys,
+            definitionVersion: input.definitionVersion,
+            sourceReferences: input.sourceReferences,
             title: input.title,
             description: input.description,
             passScore: input.passScore,
@@ -67,6 +73,14 @@ export class AssessmentAttemptService {
     const version = assessment.versions[0];
     if (!version) throw new ConflictException('No draft assessment version is available');
     if (version.items.length === 0) throw new ConflictException('Assessment must contain at least one item');
+    if (version.purpose === 'KNOWLEDGE_CHECK') {
+      const conceptKeys = Array.isArray(version.conceptKeys) ? version.conceptKeys : [];
+      const skillKeys = Array.isArray(version.skillKeys) ? version.skillKeys : [];
+      const references = Array.isArray(version.sourceReferences) ? version.sourceReferences : [];
+      if (!version.contentUnitKey || (conceptKeys.length === 0 && skillKeys.length === 0) || !version.definitionVersion || references.length === 0) {
+        throw new ConflictException('Knowledge check must have content mapping, definition version and source references');
+      }
+    }
     return this.prisma.assessmentVersion.update({
       where: { id: version.id },
       data: { status: 'PUBLISHED' },
@@ -91,7 +105,45 @@ export class AssessmentAttemptService {
       attemptLimit: version.attemptLimit,
       timeLimitSec: version.timeLimitSec,
       versionNumber: version.versionNumber,
+      purpose: version.purpose,
+      contentUnitKey: version.contentUnitKey,
+      conceptKeys: version.conceptKeys,
+      skillKeys: version.skillKeys,
+      definitionVersion: version.definitionVersion,
+      sourceReferences: version.sourceReferences,
     };
+  }
+
+  async listKnowledgeChecks(userId: string, courseId: string, contentUnitKey: string) {
+    const enrollment = await this.prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId, courseId } },
+      select: { id: true, revokedAt: true },
+    });
+    if (!enrollment) throw new ForbiddenException('Enrollment is required');
+    if (enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
+
+    const versions = await this.prisma.assessmentVersion.findMany({
+      where: {
+        status: 'PUBLISHED',
+        purpose: 'KNOWLEDGE_CHECK',
+        contentUnitKey,
+        assessment: { courseId },
+      },
+      orderBy: [{ contentUnitKey: 'asc' }, { versionNumber: 'desc' }],
+      include: { assessment: true },
+    });
+    return versions.map((version) => ({
+      id: version.id,
+      assessmentId: version.assessmentId,
+      title: version.title,
+      description: version.description,
+      contentUnitKey: version.contentUnitKey,
+      conceptKeys: version.conceptKeys,
+      skillKeys: version.skillKeys,
+      definitionVersion: version.definitionVersion,
+      sourceReferences: version.sourceReferences,
+      feedbackPolicy: version.feedbackPolicy,
+    }));
   }
 
   async startAttempt(userId: string, assessmentVersionId: string) {
@@ -106,13 +158,15 @@ export class AssessmentAttemptService {
     });
     if (!enrollment) throw new ForbiddenException('Enrollment is required');
     if (enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
-    if (!enrollment.courseVersionId) throw new ConflictException('Enrollment has not been pinned to a course version');
-    const courseVersion = await getCourseVersionById(enrollment.courseVersionId);
-    if (!courseVersion || courseVersion.courseId !== enrollment.courseId) {
-      throw new ConflictException('Pinned course version is unavailable');
-    }
-    if (!courseVersion.completionPolicy.requiredAssessmentKeys.includes(version.id)) {
-      throw new ConflictException('Assessment is not bound to the pinned course version');
+    if (version.purpose !== 'KNOWLEDGE_CHECK') {
+      if (!enrollment.courseVersionId) throw new ConflictException('Enrollment has not been pinned to a course version');
+      const courseVersion = await getCourseVersionById(enrollment.courseVersionId);
+      if (!courseVersion || courseVersion.courseId !== enrollment.courseId) {
+        throw new ConflictException('Pinned course version is unavailable');
+      }
+      if (!courseVersion.completionPolicy.requiredAssessmentKeys.includes(version.id)) {
+        throw new ConflictException('Assessment is not bound to the pinned course version');
+      }
     }
 
     const previousAttempts = await this.prisma.assessmentAttempt.count({
@@ -155,7 +209,17 @@ export class AssessmentAttemptService {
     }
     return {
       attempt,
-      assessment: { id: version.id, title: version.title, description: version.description, feedbackPolicy: version.feedbackPolicy },
+      assessment: {
+        id: version.id,
+        title: version.title,
+        description: version.description,
+        feedbackPolicy: version.feedbackPolicy,
+        purpose: version.purpose,
+        contentUnitKey: version.contentUnitKey,
+        conceptKeys: version.conceptKeys,
+        skillKeys: version.skillKeys,
+        definitionVersion: version.definitionVersion,
+      },
       items: version.items.map(({ correctKey: _correctKey, rationale: _rationale, ...item }) => item),
     };
   }
@@ -224,7 +288,9 @@ export class AssessmentAttemptService {
         metadata: { enrollmentId: attempt.enrollmentId, courseId: attempt.enrollment.courseId },
       });
     }
-    const completion = await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
+    const completion = attempt.assessmentVersion.purpose === 'KNOWLEDGE_CHECK'
+      ? null
+      : await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
     if (completion?.decision?.outcome === 'COMPLETED' && (this.prisma as any).learningJourneyEvent) {
       await recordLearningJourneyEvent(this.prisma, {
         userId,
@@ -245,7 +311,8 @@ export class AssessmentAttemptService {
         enrollment: true,
         answers: true,
         assessmentVersion: { include: { items: { orderBy: { order: 'asc' } } } },
-        gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1 },
+        gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1, include: { objectiveEvidence: true } },
+        objectiveEvidence: { orderBy: { createdAt: 'desc' }, take: 1 },
       },
     });
     if (!attempt) throw new NotFoundException('Attempt not found');
@@ -255,6 +322,7 @@ export class AssessmentAttemptService {
       attempt.assessmentVersion.feedbackPolicy !== 'AFTER_PASS' || attempt.isPassed === true
     );
     const decision = attempt.gradingDecisions[0] ?? null;
+    const latestEvidence = attempt.objectiveEvidence?.[0] ?? null;
     const editable = ['CREATED', 'IN_PROGRESS'].includes(attempt.status);
     return {
       attempt: {
@@ -262,12 +330,36 @@ export class AssessmentAttemptService {
         status: attempt.status, percentage: attempt.percentage, isPassed: attempt.isPassed,
         startedAt: attempt.startedAt, submittedAt: attempt.submittedAt, expiresAt: attempt.expiresAt,
       },
-      assessment: { title: attempt.assessmentVersion.title, feedbackPolicy: attempt.assessmentVersion.feedbackPolicy },
+      assessment: {
+        title: attempt.assessmentVersion.title,
+        feedbackPolicy: attempt.assessmentVersion.feedbackPolicy,
+        purpose: attempt.assessmentVersion.purpose,
+        contentUnitKey: attempt.assessmentVersion.contentUnitKey,
+        conceptKeys: attempt.assessmentVersion.conceptKeys,
+        skillKeys: attempt.assessmentVersion.skillKeys,
+        definitionVersion: attempt.assessmentVersion.definitionVersion,
+      },
       items: editable
         ? attempt.assessmentVersion.items.map(({ correctKey: _correctKey, rationale: _rationale, ...item }) => item)
         : undefined,
       answers: attempt.answers,
       review: mayReview ? decision?.itemResults ?? [] : null,
+      evidence: latestEvidence
+        ? {
+            id: latestEvidence.id,
+            status: latestEvidence.status,
+            gradingDecisionId: latestEvidence.gradingDecisionId,
+            assessmentVersionId: latestEvidence.assessmentVersionId,
+            purpose: latestEvidence.purpose,
+            conceptKeys: latestEvidence.conceptKeys,
+            skillKeys: latestEvidence.skillKeys,
+            definitionVersion: latestEvidence.definitionVersion,
+            provenance: mayReview
+              ? latestEvidence.provenance
+              : { assessmentVersionId: latestEvidence.assessmentVersionId, definitionVersion: latestEvidence.definitionVersion },
+            createdAt: latestEvidence.createdAt,
+          }
+        : null,
     };
   }
 }

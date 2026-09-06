@@ -271,6 +271,54 @@ export interface NextLearningActionDto {
   goalPlan: GoalPlanDto | null;
 }
 
+export interface GoalLearningUnitSummaryDto {
+  id: string;
+  key: string;
+  title: string;
+  order: number;
+  conceptKey: string;
+  summary: string;
+  estimatedMinutes: number;
+  courseId: string | null;
+}
+
+export interface GoalLearningPackDto {
+  key: string;
+  title: string;
+  description: string | null;
+  goalId: string;
+  version: number;
+  publishedAt: string | null;
+  targetClaims: string[];
+  prerequisites: string[];
+  units: GoalLearningUnitSummaryDto[];
+}
+
+export interface GoalLearningUnitDto {
+  id: string;
+  key: string;
+  title: string;
+  order: number;
+  conceptKey: string;
+  summary: string;
+  mentalModel: string;
+  examples: string[];
+  counterexamples: string[];
+  misconceptions: string[];
+  tradeoffs: string[];
+  verificationCues: string[];
+  prerequisiteKeys: string[];
+  assessmentBlueprint: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
+  sourceReferences: Array<{ title: string; uri: string; version: string; reviewedAt: string }>;
+  freshnessAt: string | null;
+  estimatedMinutes: number;
+  courseId: string | null;
+  courseVersionId: string | null;
+  lessonVersionId: string | null;
+  pack: { key: string; title: string; version: number; goalId: string };
+  courseVersion: { id: string; courseId: string; versionNumber: number; status: string; title: string } | null;
+}
+
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
 export async function enrollFreeAction(courseId: string) {
@@ -414,6 +462,31 @@ export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'ti
 export async function getNextRecommendationAction() {
   return callApi<NextLearningActionDto>(
     `${LEARNING_API_PREFIX}/recommendations/next`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getGoalLearningPacksAction(goalId?: string) {
+  const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
+  return callApi<GoalLearningPackDto[]>(
+    `/course/api/goal-packs${query}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getGoalLearningPackAction(key: string) {
+  return callApi<GoalLearningPackDto>(
+    `/course/api/goal-packs/${encodeURIComponent(key)}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getLearningUnitAction(unitId: string) {
+  return callApi<GoalLearningUnitDto>(
+    `/course/api/learning-units/${encodeURIComponent(unitId)}`,
     { method: 'GET' },
     true,
   );

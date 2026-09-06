@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Award, BookOpen, Clock3, MessageCircle, Sparkles, TrendingUp } from 'lucide-react';
+import { Award, BookOpen, Clock3, MessageCircle, Sparkles, Target, TrendingUp } from 'lucide-react';
 import { getDashboardData } from '@/app/actions/dashboard';
 import type { MyCourseSummary } from '@/app/actions/learning';
 import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
@@ -118,6 +118,7 @@ export default function DashboardOverviewPage() {
       <div className="grid gap-4 md:grid-cols-3">
         {[
           { title: 'Khóa học của tôi', description: 'Xem tiến độ và tiếp tục học', href: '/dashboard/courses', icon: BookOpen },
+          { title: 'Learning packs', description: 'Học đúng key knowledge cho goal', href: '/learning-packs', icon: Target },
           { title: 'Chứng chỉ', description: 'Xem chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
           { title: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
         ].map((item) => (

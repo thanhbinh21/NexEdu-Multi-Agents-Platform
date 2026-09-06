@@ -59,6 +59,7 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
     return (
       <div role="status" className={`rounded-xl border p-4 ${view.attempt.isPassed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
         <p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5" /> Kết quả: {view.attempt.percentage ?? 0}% · {view.attempt.isPassed ? 'Đạt' : 'Chưa đạt'}</p>
+        {view.evidence && <p className="mt-1 text-xs text-slate-600">Objective evidence: {view.evidence.id} · definition {view.evidence.definitionVersion} · {view.evidence.status}</p>}
         {view.review && <ul className="mt-2 space-y-1 text-sm">{view.review.map((item) => <li key={item.itemKey}>{item.itemKey}: {item.isCorrect ? 'Đúng' : 'Sai'}{item.rationale ? ` — ${item.rationale}` : ''}</li>)}</ul>}
         {!view.attempt.isPassed && (
           <Button className="mt-3" type="button" variant="outline" onClick={() => void start()} disabled={busy}>
