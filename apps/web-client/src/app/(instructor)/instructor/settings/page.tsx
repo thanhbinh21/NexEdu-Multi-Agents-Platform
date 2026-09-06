@@ -334,10 +334,10 @@ export default function InstructorChannelSettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {payoutCapability && !payoutCapability.enabled ? (
+              {payoutCapability?.enabled !== true ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                  <p className="font-bold">Payout chưa khả dụng trong pilot</p>
-                  <p className="mt-1 text-xs">Earnings vẫn ở chế độ read-only. Tính năng tạo payout sẽ chỉ hiển thị khi capability được bật.</p>
+                  <p className="font-bold">{loading ? 'Đang kiểm tra payout capability' : 'Payout chưa khả dụng trong pilot'}</p>
+                  <p className="mt-1 text-xs">Earnings vẫn ở chế độ read-only. Tính năng tạo payout chỉ hiển thị sau khi capability được xác nhận bật.</p>
                 </div>
               ) : (
                 <>

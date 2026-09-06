@@ -1,0 +1,48 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { GitBranch, ShieldCheck } from 'lucide-react';
+import { getAdminPathVersionsAction, getAdminSkillFrameworkAction, type AdminPathVersionDto, type AdminSkillFrameworkDto } from '@/app/actions/admin';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+
+export default function AdminLearningFoundationPage() {
+  const [framework, setFramework] = useState<AdminSkillFrameworkDto | null>(null);
+  const [paths, setPaths] = useState<AdminPathVersionDto[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getAdminSkillFrameworkAction(), getAdminPathVersionsAction()]).then(([frameworkResult, pathResult]) => {
+      if (!active) return;
+      if (frameworkResult.success) setFramework(frameworkResult.data);
+      else setMessage(frameworkResult.message);
+      if (pathResult.success && pathResult.data) setPaths(pathResult.data);
+      else if (!pathResult.success) setMessage(pathResult.message);
+    });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <div className="workspace-page">
+      <div className="workspace-page-header">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Governance</p>
+        <h1 className="workspace-page-title">Learning foundation</h1>
+        <p className="workspace-page-description">Theo dõi taxonomy, behavioral descriptors, path version và freshness boundary đang được learner sử dụng.</p>
+      </div>
+      {message && <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">{message}</p>}
+      <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+        <Card className="rounded-2xl border-white/60 bg-white/70">
+          <CardHeader><div className="flex items-center gap-2 text-primary"><ShieldCheck className="size-5" /><CardTitle>Published skill framework</CardTitle></div><CardDescription>{framework ? `${framework.framework.name} · v${framework.version} · ${framework.skills.length} skills` : 'Chưa có framework published.'}</CardDescription></CardHeader>
+          <CardContent className="space-y-3">
+            {framework?.skills.map((skill) => <details key={skill.key} className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-bold">{skill.name} <span className="ml-2 text-xs font-normal text-muted-foreground">{skill.key}</span></summary><div className="mt-3 grid gap-2 sm:grid-cols-2">{skill.descriptors.map((descriptor) => <div key={descriptor.level} className="rounded-lg bg-slate-50 p-2"><p className="text-xs font-bold">Level {descriptor.level} · {descriptor.label}</p><p className="mt-1 text-xs text-muted-foreground">{descriptor.behavior}</p></div>)}</div></details>)}
+            {framework && <p className="text-xs text-muted-foreground">Relations: {framework.associations.map((association) => `${association.fromSkillKey} ${association.relationType} ${association.toSkillKey}`).join(' · ') || 'Chưa khai báo'}</p>}
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-white/60 bg-white/70">
+          <CardHeader><div className="flex items-center gap-2 text-primary"><GitBranch className="size-5" /><CardTitle>Published path versions</CardTitle></div><CardDescription>Chỉ hiển thị path đã pin framework và course version.</CardDescription></CardHeader>
+          <CardContent className="space-y-2">{paths.length === 0 && <p className="text-sm text-muted-foreground">Chưa có published path version.</p>}{paths.map((path) => <div key={path.id} className="rounded-xl border border-slate-200 bg-white p-3"><div className="flex items-start justify-between gap-3"><p className="text-sm font-bold">{path.title}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">v{path.version}</span></div><p className="mt-1 text-xs text-muted-foreground">{path.goalId} · framework v{path.frameworkVersion} · {path.items.length} units</p><p className="mt-2 text-[11px] text-muted-foreground">{path.items.map((item) => item.courseVersion ? `${item.courseVersion.title} (${item.courseVersion.status})` : 'Missing course version').join(' · ')}</p></div>)}</CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

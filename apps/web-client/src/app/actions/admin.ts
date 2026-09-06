@@ -9,3 +9,4 @@ export * from './admin/audit';
 export * from './admin/ops';
 export * from './admin/orders';
 export * from './admin/metrics';
+export * from './admin/learning-foundation';

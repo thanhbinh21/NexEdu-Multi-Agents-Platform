@@ -14,6 +14,11 @@ type GoalSelection = {
   goalId: LearningGoalId;
   timeframe: LearningTimeframe;
   experience: LearningExperience;
+  topicKey?: string;
+  targetOutcome?: string;
+  weeklyBudgetMinutes?: number;
+  implementationObstacle?: string;
+  implementationAction?: string;
 };
 
 export const LEARNING_GOALS: Array<{
@@ -82,6 +87,11 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   const [goalId, setGoalId] = useState<LearningGoalId>('FOUNDATION');
   const [timeframe, setTimeframe] = useState<LearningTimeframe>('FLEXIBLE');
   const [experience, setExperience] = useState<LearningExperience>('BEGINNER');
+  const [topicKey, setTopicKey] = useState('');
+  const [targetOutcome, setTargetOutcome] = useState('');
+  const [weeklyBudgetMinutes, setWeeklyBudgetMinutes] = useState('120');
+  const [implementationObstacle, setImplementationObstacle] = useState('');
+  const [implementationAction, setImplementationAction] = useState('');
   const [serverSelection, setServerSelection] = useState<GoalSelection | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -90,11 +100,16 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
     if (!mounted) return;
     void getCurrentGoalPlanAction().then((result) => {
       if (result.success && result.data) {
-        const next = { goalId: result.data.goalId, timeframe: result.data.timeframe, experience: result.data.experience };
+        const next = { goalId: result.data.goalId, timeframe: result.data.timeframe, experience: result.data.experience, topicKey: result.data.topicKey ?? '', targetOutcome: result.data.targetOutcome ?? '', weeklyBudgetMinutes: result.data.weeklyBudgetMinutes ?? 120, implementationObstacle: result.data.implementationObstacle ?? '', implementationAction: result.data.implementationAction ?? '' };
         setServerSelection(next);
         setGoalId(next.goalId);
         setTimeframe(next.timeframe);
         setExperience(next.experience);
+        setTopicKey(next.topicKey ?? '');
+        setTargetOutcome(next.targetOutcome ?? '');
+        setWeeklyBudgetMinutes(String(next.weeklyBudgetMinutes ?? 120));
+        setImplementationObstacle(next.implementationObstacle ?? '');
+        setImplementationAction(next.implementationAction ?? '');
         onGoalChange?.(next.goalId);
       }
     });
@@ -118,7 +133,7 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   if (!mounted) return null;
 
   const saveSelection = async () => {
-    const nextSelection = { goalId, timeframe, experience };
+    const nextSelection = { goalId, timeframe, experience, topicKey: topicKey.trim() || undefined, targetOutcome: targetOutcome.trim() || undefined, weeklyBudgetMinutes: Math.max(15, Number(weeklyBudgetMinutes) || 120), implementationObstacle: implementationObstacle.trim() || undefined, implementationAction: implementationAction.trim() || undefined };
     setSaving(true);
     setSyncMessage(null);
     try {
@@ -209,6 +224,24 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
             <select value={experience} onChange={(event) => setExperience(event.target.value as LearningExperience)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
               {EXPERIENCES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
+          </label>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="space-y-2 text-sm font-semibold text-slate-700">Topic hoặc target outcome
+            <input value={topicKey} onChange={(event) => setTopicKey(event.target.value)} placeholder="Ví dụ: web-foundations" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
+          </label>
+          <label className="space-y-2 text-sm font-semibold text-slate-700">Ngân sách học mỗi tuần (phút)
+            <input type="number" min={15} max={10080} value={weeklyBudgetMinutes} onChange={(event) => setWeeklyBudgetMinutes(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
+          </label>
+          <label className="space-y-2 text-sm font-semibold text-slate-700 md:col-span-2">Kết quả bạn muốn đạt
+            <textarea value={targetOutcome} onChange={(event) => setTargetOutcome(event.target.value)} placeholder="Mô tả outcome có thể quan sát được" className="min-h-20 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
+          </label>
+          <label className="space-y-2 text-sm font-semibold text-slate-700">Nếu gặp trở ngại...
+            <input value={implementationObstacle} onChange={(event) => setImplementationObstacle(event.target.value)} placeholder="Ví dụ: không có thời gian buổi tối" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
+          </label>
+          <label className="space-y-2 text-sm font-semibold text-slate-700">Tôi sẽ hành động...
+            <input value={implementationAction} onChange={(event) => setImplementationAction(event.target.value)} placeholder="Ví dụ: học 25 phút trước giờ làm" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
           </label>
         </div>
 

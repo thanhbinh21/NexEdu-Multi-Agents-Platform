@@ -29,6 +29,7 @@ Review the target environment and use placeholder/example configuration only in 
 | `seed-all.ts` | `pnpm seed` | Creates/replaces demo-domain data and is not safe for production. Requires explicit seed authorization. |
 | `seed-phase7-pilot.ts` | `pnpm seed:phase7:pilot` | Idempotently upserts the small Phase 7.1 browser/metrics fixture set. Use only with approved development/pilot databases; never prints credentials. |
 | `seed-dlq-demo.ts` | `pnpm seed:dlq-demo` | Writes learning DLQ demo records. Use only in an approved demo/test database. |
+| `collect-phase7-metrics.ts` | `pnpm --filter @lms/learning-service metrics:phase7 [-- --from=<ISO> --to=<ISO>]` | Emits server-owned activation, first-practice, completion and retention snapshots for a bounded, reproducible cohort window. |
 | `test-cache.mjs` | Manual | Connects to configured cache and may write test keys; requires a local/test stack. |
 | `test-course-publish-flow.ts` | Manual | Exercises a course workflow and can mutate data; requires approved demo accounts/services. |
 | `test-learning-flow.ts` | Manual | Exercises enrollment/progress data; requires approved demo accounts/services. |

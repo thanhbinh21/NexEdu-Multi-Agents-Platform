@@ -52,6 +52,30 @@ describe('pilot metrics controller', () => {
       expect.objectContaining({ key: 'activation_24h', status: 'AVAILABLE', numerator: 1, denominator: 1, value: 100 }),
       expect.objectContaining({ key: 'completion', status: 'AVAILABLE', numerator: 1, denominator: 1, value: 100 }),
     ]));
+    expect(prisma.learningJourneyEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ occurredAt: expect.objectContaining({ lte: new Date('2026-08-31T00:00:00.000Z') }) }),
+    }));
+    expect(prisma.completionDecision.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ evaluatedAt: { lte: new Date('2026-08-31T00:00:00.000Z') } }),
+    }));
+  });
+
+  it('rejects an inverted cohort window', async () => {
+    const prisma: any = {
+      enrollment: { findMany: vi.fn() },
+      learningJourneyEvent: { findMany: vi.fn() },
+      completionDecision: { findMany: vi.fn() },
+    };
+    const controller = new PilotMetricsController(prisma);
+    const res = response();
+
+    await controller.getPilotMetrics({
+      query: { from: '2026-08-31', to: '2026-08-01' }, headers: { 'x-trace-id': 'trace-inverted' }, method: 'GET', url: '/api/admin/pilot-metrics',
+    } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ success: false, code: 400 });
+    expect(prisma.enrollment.findMany).not.toHaveBeenCalled();
   });
 
   it('uses the first assessment practice and only activated learners for retention', async () => {

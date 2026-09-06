@@ -1,0 +1,95 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, ClipboardCheck, ExternalLink } from 'lucide-react';
+import {
+  getPracticalReviewQueueAction,
+  reviewPracticalSubmissionAction,
+  type PracticalReviewQueueItemDto,
+} from '@/app/actions/learning';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+
+function initialRubric(item: PracticalReviewQueueItemDto) {
+  return Object.fromEntries(item.task.rubric.map((criterion) => [criterion.key, { score: 0, note: '' }]));
+}
+
+export function InstructorPracticalReviewQueue() {
+  const [items, setItems] = useState<PracticalReviewQueueItemDto[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [rubricResult, setRubricResult] = useState<Record<string, { score: number; note?: string }>>({});
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+  const aggregateScore = useMemo(() => {
+    if (!selected || selected.task.rubric.length === 0) return 0;
+    const weighted = selected.task.rubric.reduce((sum, criterion) => sum + (rubricResult[criterion.key]?.score ?? 0) * criterion.weight, 0);
+    const totalWeight = selected.task.rubric.reduce((sum, criterion) => sum + criterion.weight, 0);
+    return totalWeight > 0 ? Math.round(weighted / totalWeight) : 0;
+  }, [rubricResult, selected]);
+
+  useEffect(() => {
+    let active = true;
+    void getPracticalReviewQueueAction().then((result) => {
+      if (!active) return;
+      if (result.success && result.data) {
+        setItems(result.data);
+        const first = result.data[0];
+        if (first) {
+          setSelectedId(first.id);
+          setRubricResult(initialRubric(first));
+        }
+      } else setMessage(result.message);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const selectItem = (item: PracticalReviewQueueItemDto) => {
+    setSelectedId(item.id);
+    setRubricResult(initialRubric(item));
+    setReviewNotes('');
+    setMessage(null);
+  };
+
+  const submitReview = async () => {
+    if (!selected || busy) return;
+    setBusy(true);
+    const result = await reviewPracticalSubmissionAction(selected.id, { score: aggregateScore, reviewNotes: reviewNotes.trim() || undefined, rubricResult });
+    if (result.success) {
+      const remaining = items.filter((item) => item.id !== selected.id);
+      setItems(remaining);
+      const next = remaining[0];
+      setSelectedId(next?.id ?? null);
+      setRubricResult(next ? initialRubric(next) : {});
+      setReviewNotes('');
+    }
+    setMessage(result.success ? 'Review đã được lưu và evidence được trace theo rubric.' : result.message);
+    setBusy(false);
+  };
+
+  return (
+    <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
+      <CardHeader>
+        <div className="flex items-center gap-2 text-primary"><ClipboardCheck className="size-5" /><CardTitle>Practical review queue</CardTitle></div>
+        <CardDescription>Review độc lập theo criterion; chỉ criterion có skill mapping mới tạo mastery evidence.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,1.8fr)]">
+        <div className="space-y-2" aria-label="Submissions chờ review">
+          {items.length === 0 && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Queue hiện đang trống.</p>}
+          {items.map((item) => <button key={item.id} type="button" onClick={() => selectItem(item)} className={`w-full rounded-xl border p-3 text-left transition ${selected?.id === item.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-primary/40'}`}><p className="truncate text-sm font-bold">{item.task.title}</p><p className="mt-1 text-xs text-muted-foreground">Attempt {item.attemptNumber} · {item.status}</p></button>)}
+        </div>
+        {selected && <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+          <div><p className="text-sm font-bold">{selected.task.title}</p><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{selected.textContent || 'Submission không có text.'}</p>{selected.linkUrl && <a className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline" href={selected.linkUrl} target="_blank" rel="noreferrer">Mở link submission <ExternalLink className="size-3" /></a>}</div>
+          <div className="space-y-3">
+            {selected.task.rubric.map((criterion) => <label key={criterion.key} className="block text-xs font-semibold text-slate-700">{criterion.label}{criterion.skillKey && <span className="ml-2 font-normal text-muted-foreground">({criterion.skillKey})</span>}<input type="number" min={0} max={100} value={rubricResult[criterion.key]?.score ?? 0} onChange={(event) => setRubricResult((current) => ({ ...current, [criterion.key]: { ...current[criterion.key], score: Math.min(100, Math.max(0, Number(event.target.value) || 0)) } }))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2" /></label>)}
+          </div>
+          <label className="block text-xs font-semibold text-slate-700">Ghi chú review<textarea value={reviewNotes} onChange={(event) => setReviewNotes(event.target.value)} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-2 text-sm" /></label>
+          <div className="flex items-center justify-between gap-3"><p className="text-sm font-bold">Aggregate: {aggregateScore}/100</p><Button type="button" disabled={busy || selected.task.rubric.length === 0} onClick={() => void submitReview()}><CheckCircle2 className="size-4" /> Lưu review</Button></div>
+        </div>}
+      </CardContent>
+      {message && <p className="px-6 pb-5 text-xs font-medium text-muted-foreground" role="status">{message}</p>}
+    </Card>
+  );
+}
