@@ -14,14 +14,20 @@ export default function AdminLearningFoundationPage() {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getAdminSkillFrameworkAction(), getAdminPathVersionsAction(), getAdminGoalPacksAction()]).then(([frameworkResult, pathResult, packResult]) => {
+    void Promise.allSettled([getAdminSkillFrameworkAction(), getAdminPathVersionsAction(), getAdminGoalPacksAction()]).then(([frameworkOutcome, pathOutcome, packOutcome]) => {
       if (!active) return;
-      if (frameworkResult.success) setFramework(frameworkResult.data);
-      else setMessage(frameworkResult.message);
-      if (pathResult.success && pathResult.data) setPaths(pathResult.data);
-      else if (!pathResult.success) setMessage(pathResult.message);
-      if (packResult.success && packResult.data) setPacks(packResult.data);
-      else if (!packResult.success) setMessage(packResult.message);
+      if (frameworkOutcome.status === 'fulfilled') {
+        if (frameworkOutcome.value.success) setFramework(frameworkOutcome.value.data);
+        else setMessage(frameworkOutcome.value.message);
+      }
+      if (pathOutcome.status === 'fulfilled') {
+        if (pathOutcome.value.success && pathOutcome.value.data) setPaths(pathOutcome.value.data);
+        else if (!pathOutcome.value.success) setMessage(pathOutcome.value.message);
+      }
+      if (packOutcome.status === 'fulfilled') {
+        if (packOutcome.value.success && packOutcome.value.data) setPacks(packOutcome.value.data);
+        else if (!packOutcome.value.success) setMessage(packOutcome.value.message);
+      }
     });
     return () => { active = false; };
   }, []);

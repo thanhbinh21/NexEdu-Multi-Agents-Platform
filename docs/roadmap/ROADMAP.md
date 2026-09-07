@@ -1,7 +1,7 @@
 # NexEdu roadmap — Phase 8–19
 
-**Status:** `CANONICAL EXECUTION ROADMAP — Phase 13 technical baseline implemented; runtime gate pending published pack`
-**Effective date:** 2026-09-06
+**Status:** `CANONICAL EXECUTION ROADMAP — Phase 13 producer handoff explicit; Phase 14–15 technical exit passed; Phase 16 ready for implementation`
+**Effective date:** 2026-09-07
 **Predecessor:** Phase 7.1/7.2 implementation with blocked or partial exit evidence.
 
 ## Product chain
@@ -43,6 +43,8 @@ Course remains a content/commercial container. Product foundation comes before e
 The roadmap is executed one phase at a time. The graph expresses required evidence, not permission to run parallel implementation.
 
 ## Execution grouping after Phase 12
+
+Phase 14–15 technical exit has passed with deterministic policy/service/UI slices and explicit Phase 16 handoff: [record](../phases/phase-14-15/README.md), [walkthrough](../phases/phase-14-15/WALKTHROUGH.md), [plan](../phases/phase-14-15/PLAN.md). Phase 16 is the next implementation phase: [Phase 16 plan](../phases/phase-16/PLAN.md). Phase 13 producer/knowledge-state residuals remain explicit prerequisites for full product and research claims; Phase 16 must reopen their owner when integration exposes a producer defect.
 
 Phase 13 remains a separate contract gate because knowledge interpretation must be stable before content pruning or recommendation. Phases 14 and 15 share one implementation/verification cycle: checkpoint 14 closes unit path selection, then checkpoint 15 closes next action and goal closure using the same active-goal context, path revision and invalidation rules. Phases 16–19 stay separate because runtime acceptance, measurement, protocol feasibility and thesis evaluation have independent evidence gates.
 

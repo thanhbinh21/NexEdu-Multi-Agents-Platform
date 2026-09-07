@@ -69,6 +69,7 @@ If validation cannot be run, explain why and provide manual steps.
 - Do not create phase-specific test projects, environments, Docker stacks, servers, databases, migrations, toolchains, `node_modules`, or command runners. Test doubles stay under `test/` and only replace unavailable external boundaries.
 - For runtime proof, start the existing service as a developer would. Run the normal migration flow only against a verified development/disposable database; never rewrite migration history or delete `_prisma_migrations` records as a workaround.
 - Run the smallest relevant check first and broaden only when risk warrants it. Avoid repeated full-workspace commands or parallel processes that add no evidence.
+- For browser inspection and UI runtime verification, prioritize Playwright MCP configured for the project (`.codex/config.toml`). Do not create ad-hoc temporary browser runner scripts (e.g. `tmp-*.mjs` or custom `node` scripts with direct `chromium.launch()`). Keep `@playwright/test` strictly for standard, deterministic E2E/regression test suites (e.g., `tests/e2e/`).
 - A passing simulation or source-text assertion is not proof that production code, a migration chain, or a cross-service flow works.
 - Do not change machine-level environment or commit generated/dependency artifacts to bypass local workflow problems. Report the exact missing API key or secret instead of inventing one.
 

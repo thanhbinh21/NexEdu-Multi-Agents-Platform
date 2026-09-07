@@ -25,6 +25,7 @@ import {
   type RetrievalPurpose,
 } from './retrieval-policy.js';
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
+import { GoalJourneyService } from './goal-journey.service.js';
 
 const goalSchema = z.object({
   goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
@@ -273,7 +274,7 @@ function aggregateRubricResult(reviews: ReviewSnapshot[]): Record<string, { scor
 @Controller()
 @UseInterceptors(FoundationFeatureInterceptor)
 export class FoundationController {
-  constructor(private readonly prisma: PrismaService, @Optional() private readonly knowledgeState?: KnowledgeStateService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly knowledgeState?: KnowledgeStateService, @Optional() private readonly goalJourney?: GoalJourneyService) {}
 
   @Get('api/goal-plans/current')
   @UseGuards(AuthGuard)
@@ -582,6 +583,18 @@ export class FoundationController {
       return ok(res, trace, await this.knowledgeState.getCurrent(userId(req), goalPlanId));
     } catch {
       return fail(res, trace, 500, 'Không thể tính knowledge state');
+    }
+  }
+
+  @Get('api/learning-journey/current')
+  @UseGuards(AuthGuard)
+  async currentLearningJourney(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    if (!this.goalJourney) return fail(res, trace, 503, 'Learning journey capability is unavailable');
+    try {
+      return ok(res, trace, await this.goalJourney.getCurrent(userId(req)));
+    } catch {
+      return fail(res, trace, 500, 'Không thể tính learning journey hiện tại');
     }
   }
 
