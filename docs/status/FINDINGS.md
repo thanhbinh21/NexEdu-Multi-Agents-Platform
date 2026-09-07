@@ -42,3 +42,6 @@ The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](.
 ## F1–F9 handoff rule
 
 F1–F9 are the current learning-foundation findings. Their owner phase must produce the close evidence in the roadmap. Legacy findings may provide context or regression constraints, but they cannot be used to claim an F1–F9 close without the current close evidence.
+## Phase 16-A boundary
+
+The account-boundary implementation is recorded separately from F1-F9. Canonical registration accepts `LEARNER` or `CREATOR`; Creator application approval only grants publishing eligibility, and deterministic course/goal-pack validation remains the content gate. Runtime/browser evidence, migration application and Creator credibility/product validation are still open. See [`Phase 16-A record`](../phases/phase-16-a/README.md).

@@ -16,12 +16,12 @@ interface AuthResponse {
     name: string;
     username: string | null;
     avatar?: string | null;
-    role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+    role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
   };
   accessToken?: string;
 }
 
-type UserRole = 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+type UserRole = 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
 
 interface TokenPayload {
   userId: string;
@@ -61,7 +61,8 @@ function clearAuthCookie(cookieStore: CookieStore, name: string) {
 function normalizeRole(role?: string | null): UserRole {
   if (!role) return 'STUDENT';
   const normalized = role.toUpperCase();
-  if (normalized === 'INSTRUCTOR') return 'INSTRUCTOR';
+  if (normalized === 'INSTRUCTOR' || normalized === 'CREATOR') return 'INSTRUCTOR';
+  if (normalized === 'STUDENT' || normalized === 'LEARNER') return 'STUDENT';
   if (normalized === 'ADMIN') return 'ADMIN';
   return 'STUDENT';
 }

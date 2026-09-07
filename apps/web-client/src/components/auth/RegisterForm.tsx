@@ -19,7 +19,7 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
-export default function RegisterForm() {
+export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?: 'LEARNER' | 'CREATOR' }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
@@ -33,6 +33,7 @@ export default function RegisterForm() {
       email: '',
       password: '',
       confirmPassword: '',
+      accountType,
     },
   });
 
@@ -41,7 +42,7 @@ export default function RegisterForm() {
     setError('');
 
     try {
-      const result = await registerAction(data);
+      const result = await registerAction({ ...data, accountType });
 
       if (result.success && result.user && result.accessToken) {
         const user = result.user;

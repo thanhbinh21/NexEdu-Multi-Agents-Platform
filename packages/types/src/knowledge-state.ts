@@ -5,6 +5,10 @@ export interface KnowledgeCriterionRequirement {
   key: string;
   source: Exclude<KnowledgeEvidenceSource, 'SELF_REPORT'>;
   minScore?: number;
+  /** Explicit producer references are required for canonical evidence. */
+  itemKeys?: string[];
+  rubricKeys?: string[];
+  retrievalItemIds?: string[];
 }
 
 export interface KnowledgeRequirement {

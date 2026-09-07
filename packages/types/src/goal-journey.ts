@@ -20,6 +20,7 @@ export interface GoalJourneyRequirementInput {
   claimKey: string;
   unitKeys: string[];
   conceptKeys?: string[];
+  skillKeys?: string[];
   verification?: { requiresDelayedRecall?: boolean };
 }
 
@@ -145,7 +146,10 @@ export function projectGoalPath(input: {
       else decisions.set(unit.key, { ...unit, status: 'BLOCKED', reasonCodes: ['UNIT_PREREQUISITE_CYCLE'], coveredClaimKeys: [] });
     }
   }
-  const finalUnits = input.units.map((unit) => decisions.get(unit.key)!).sort((left, right) => stableUnitOrder(left, right));
+  // Keep the dependency order produced by Kahn's algorithm. Sorting the final
+  // result by the author's display order can place a dependent unit before its
+  // prerequisite and make a valid path look executable when it is not.
+  const finalUnits = (cycle ? input.units : ordered).map((unit) => decisions.get(unit.key)!);
   return {
     units: finalUnits,
     blockedUnitKeys: finalUnits.filter((unit) => unit.status === 'BLOCKED').map((unit) => unit.key),
@@ -154,7 +158,7 @@ export function projectGoalPath(input: {
   };
 }
 
-export type GoalJourneyAction = 'REVISE_PRACTICE' | 'VERIFY_CLAIM' | 'RETRIEVAL_DUE' | 'LEARN_UNIT' | 'WAIT_UNTIL' | 'RESELECT_PACK' | 'GOAL_ACHIEVED' | 'BLOCKED' | 'NO_ACTION';
+export type GoalJourneyAction = 'REVISE_PRACTICE' | 'VERIFY_CLAIM' | 'RETRIEVAL_DUE' | 'TAKE_KNOWLEDGE_CHECK' | 'START_PRACTICE' | 'LEARN_UNIT' | 'WAIT_UNTIL' | 'RESELECT_PACK' | 'GOAL_ACHIEVED' | 'BLOCKED' | 'NO_ACTION';
 
 export interface GoalJourneyActionDto {
   action: GoalJourneyAction;
@@ -174,6 +178,8 @@ export function resolveGoalNextAction(input: {
   dueVerification?: { id: string; estimatedMinutes?: number };
   dueRetrieval?: { id: string; estimatedMinutes?: number };
   revisionSubmission?: { id: string; estimatedMinutes?: number };
+  nextKnowledgeCheck?: { id: string; estimatedMinutes?: number };
+  nextPractice?: { id: string; estimatedMinutes?: number };
   packReady: boolean;
   generatedAt?: string;
 }): GoalJourneyActionDto {
@@ -199,6 +205,8 @@ export function resolveGoalNextAction(input: {
   if (input.revisionSubmission) return { action: 'REVISE_PRACTICE', targetType: 'PRACTICAL_SUBMISSION', targetId: input.revisionSubmission.id, reasonCode: 'REVISION_REQUIRED', estimatedMinutes: input.revisionSubmission.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
   if (input.dueVerification) return { action: 'VERIFY_CLAIM', targetType: 'RETRIEVAL_ITEM', targetId: input.dueVerification.id, reasonCode: 'DELAYED_VERIFICATION_DUE', estimatedMinutes: input.dueVerification.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
   if (input.dueRetrieval) return { action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: input.dueRetrieval.id, reasonCode: 'RETRIEVAL_DUE', estimatedMinutes: input.dueRetrieval.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
+  if (input.nextKnowledgeCheck) return { action: 'TAKE_KNOWLEDGE_CHECK', targetType: 'KNOWLEDGE_CHECK', targetId: input.nextKnowledgeCheck.id, reasonCode: 'KNOWLEDGE_CHECK_REQUIRED', estimatedMinutes: input.nextKnowledgeCheck.estimatedMinutes ?? 10, blockingClaimKeys: missing, generatedAt };
+  if (input.nextPractice) return { action: 'START_PRACTICE', targetType: 'PRACTICAL_TASK', targetId: input.nextPractice.id, reasonCode: 'PRACTICE_REQUIRED', estimatedMinutes: input.nextPractice.estimatedMinutes ?? 20, blockingClaimKeys: missing, generatedAt };
   const nextUnit = input.path.units.find((unit) => unit.status === 'KEEP');
   if (nextUnit) return { action: 'LEARN_UNIT', targetType: 'LEARNING_UNIT', targetId: nextUnit.id, reasonCode: nextUnit.reasonCodes.includes('NO_CLAIM_MAPPING') ? 'UNIT_SUPPORTS_PACK' : 'MISSING_CLAIM_KNOWLEDGE', estimatedMinutes: nextUnit.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
   const waitingClaims = input.requirements.filter((requirement) => {

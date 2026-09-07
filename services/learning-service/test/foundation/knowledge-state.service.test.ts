@@ -8,12 +8,12 @@ describe('KnowledgeStateService', () => {
     const db: any = {
       goalPlan: {
         findFirst: vi.fn().mockResolvedValue({ id: 'goal-1', packVersionId: 'pack-v1', requirementVersion: 'pack:pack-v1:v1', requirementHash: 'hash', requirementSnapshot: [{
-          claimKey: 'retry-classification', description: 'Retry classification', conceptKeys: ['RETRY_REASONING'], skillKeys: ['backend.retry'], unitKeys: ['RETRY_MENTAL_MODEL'], criteria: [{ key: 'objective', source: 'OBJECTIVE' }, { key: 'practical', source: 'PRACTICAL' }], verification: { requiresDelayedRecall: true },
+          claimKey: 'retry-classification', description: 'Retry classification', conceptKeys: ['RETRY_REASONING'], skillKeys: ['backend.retry'], unitKeys: ['RETRY_MENTAL_MODEL'], criteria: [{ key: 'objective', source: 'OBJECTIVE', itemKeys: ['Q1'] }, { key: 'practical', source: 'PRACTICAL', rubricKeys: ['retry'] }], verification: { requiresDelayedRecall: true },
         }], updatedAt: new Date('2026-09-01') }),
         update,
       },
-      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'objective-1', status: 'ACTIVE', skillKeys: ['backend.retry'], conceptKeys: ['RETRY_REASONING'], isPassed: true, percentage: 90, definitionVersion: 'v1', createdAt: new Date('2026-09-01'), provenance: {} }]) },
-      masteryEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'practical-1', status: 'ACTIVE', sourceType: 'PRACTICAL_TASK', skillKey: 'backend.retry', score: 85, verifiedAt: new Date('2026-09-02'), createdAt: new Date('2026-09-02'), evidence: {} }]) },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'objective-1', status: 'ACTIVE', skillKeys: ['backend.retry'], conceptKeys: ['RETRY_REASONING'], isPassed: true, percentage: 90, definitionVersion: 'v1', createdAt: new Date('2026-09-01'), provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true }] } }]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'practical-1', status: 'ACTIVE', sourceType: 'PRACTICAL_TASK', skillKey: 'backend.retry', score: 85, verifiedAt: new Date('2026-09-02'), createdAt: new Date('2026-09-02'), evidence: { rubricResult: { retry: { score: 85 } } } }]) },
       spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([{ id: 'training-1', userId: 'learner-1', purpose: 'TRAINING', isCorrect: true, reviewedAt: new Date('2026-09-03'), item: { skillKey: 'backend.retry', sourceId: 'RETRY_MENTAL_MODEL', itemVersion: 'v1', purpose: 'TRAINING' } }, { id: 'delayed-1', userId: 'learner-1', purpose: 'DELAYED_RECALL', isCorrect: true, reviewedAt: new Date('2026-09-04'), item: { skillKey: 'backend.retry', sourceId: 'RETRY_MENTAL_MODEL', itemVersion: 'v1', purpose: 'DELAYED_RECALL' } }]) },
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update } })),
     };

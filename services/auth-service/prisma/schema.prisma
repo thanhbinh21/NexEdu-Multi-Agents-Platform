@@ -14,7 +14,7 @@ model User {
   email              String         @unique
   password           String
   name               String
-  role               UserRole       @default(STUDENT)
+  role               UserRole       @default(LEARNER)
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
   sourceType         String         @default("CREDENTIALS") @map("source_type")
@@ -216,6 +216,8 @@ model InstructorRequest {
 }
 
 enum UserRole {
+  LEARNER
+  CREATOR
   STUDENT
   INSTRUCTOR
   ADMIN

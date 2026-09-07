@@ -36,6 +36,7 @@ function createPrismaMock() {
     user: {
       findUnique: vi.fn(),
       update: vi.fn(),
+      create: vi.fn(),
     },
     refreshToken: {
       findUnique: vi.fn(),
@@ -67,6 +68,23 @@ describe('AuthService containment policy', () => {
       if (Array.isArray(arg)) return Promise.all(arg);
       return arg;
     });
+  });
+
+  it('registers a Creator account from explicit account intent without creating a learner role', async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({
+      id: 'creator-1', email: 'creator@example.test', name: 'Creator', username: 'creator', role: 'CREATOR', createdAt: new Date(),
+    });
+    prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
+
+    const result = await service.register({
+      email: 'creator@example.test', password: 'password123', name: 'Creator', accountType: 'CREATOR',
+    }, 'trace-register');
+
+    expect(result.success).toBe(true);
+    expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ role: 'CREATOR' }),
+    }));
   });
 
   it.each(['SUSPENDED', 'BANNED'])('does not mint tokens for a %s account during login', async (status) => {
