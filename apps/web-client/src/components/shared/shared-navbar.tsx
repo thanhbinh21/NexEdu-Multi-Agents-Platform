@@ -7,7 +7,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   BookOpen,
   Clapperboard,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -60,24 +59,26 @@ export function SharedNavbar() {
   const showRoleAware = mounted && isAuthenticated && user;
 
   const normalizedRole = (user?.role || '').toUpperCase();
-  const primaryHref = normalizedRole === 'ADMIN' ? '/admin' : normalizedRole === 'INSTRUCTOR' ? '/instructor' : '/dashboard';
-  const primaryLabel = normalizedRole === 'ADMIN' ? 'Admin' : normalizedRole === 'INSTRUCTOR' ? 'Studio' : 'Dashboard';
-  const PrimaryIcon = normalizedRole === 'INSTRUCTOR' ? Clapperboard : LayoutDashboard;
+  const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
+  const isLearner = normalizedRole === 'STUDENT' || normalizedRole === 'LEARNER';
+  const primaryHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/studio' : '/dashboard';
+  const primaryLabel = normalizedRole === 'ADMIN' ? 'Admin' : isCreator ? 'Creator Studio' : 'Dashboard';
+  const PrimaryIcon = isCreator ? Clapperboard : LayoutDashboard;
 
   const accountLinks = useMemo(() => {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
       { label: 'Hồ sơ & cài đặt', href: '/settings', icon: Settings },
     ];
-    if (normalizedRole === 'STUDENT') {
+    if (isLearner) {
       links.splice(1, 0, { label: 'Khóa học của tôi', href: '/dashboard/courses', icon: BookOpen });
-      links.push({ label: 'Trở thành giảng viên', href: '/become-instructor', icon: GraduationCap });
+      links.push({ label: 'Tạo tài khoản Creator', href: '/register/creator', icon: Clapperboard });
     }
     if (normalizedRole === 'ADMIN') {
       links.push({ label: 'Quản trị hệ thống', href: '/admin/system', icon: ShieldCheck });
     }
     return links;
-  }, [PrimaryIcon, normalizedRole, primaryHref, primaryLabel]);
+  }, [PrimaryIcon, isLearner, normalizedRole, primaryHref, primaryLabel]);
 
   const closeMobileMenu = useCallback(() => setMobileOpen(false), []);
 

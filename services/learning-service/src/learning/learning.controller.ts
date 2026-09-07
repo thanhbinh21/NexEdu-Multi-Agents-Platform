@@ -1418,7 +1418,7 @@ export class LearningController {
           ...answer,
           userName: usersMap[answer.userId]?.name || 'Người dùng',
           userRole: usersMap[answer.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[answer.userId]?.role === 'INSTRUCTOR' || usersMap[answer.userId]?.role === 'ADMIN',
+          isInstructor: usersMap[answer.userId]?.role === 'INSTRUCTOR' || usersMap[answer.userId]?.role === 'CREATOR' || usersMap[answer.userId]?.role === 'ADMIN',
         })),
       };
     });
@@ -1494,7 +1494,7 @@ export class LearningController {
       const course = await getCourseById(question.courseId);
       const canAccess = userRole === 'ADMIN'
         || question.userId === userId
-        || (userRole === 'INSTRUCTOR' && course?.instructorId === userId);
+        || ((userRole === 'INSTRUCTOR' || userRole === 'CREATOR') && course?.instructorId === userId);
       if (!canAccess) {
         return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
       }
@@ -1522,7 +1522,7 @@ export class LearningController {
       });
 
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      const course = userRole === 'INSTRUCTOR' ? await getCourseById(courseId) : null;
+      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
       const canAccess = Boolean(enrollment && !enrollment.revokedAt) || userRole === 'ADMIN' || course?.instructorId === userId;
 
       if (!canAccess) {
@@ -1568,7 +1568,7 @@ export class LearningController {
           ...a,
           userName: usersMap[a.userId]?.name || 'Người dùng',
           userRole: usersMap[a.userId]?.role || 'STUDENT',
-          isInstructor: usersMap[a.userId]?.role === 'INSTRUCTOR' || usersMap[a.userId]?.role === 'ADMIN',
+          isInstructor: usersMap[a.userId]?.role === 'INSTRUCTOR' || usersMap[a.userId]?.role === 'CREATOR' || usersMap[a.userId]?.role === 'ADMIN',
         })),
       }));
 
@@ -1688,7 +1688,7 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      const course = userRole === 'INSTRUCTOR' ? await getCourseById(courseId) : null;
+      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
       const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
 
       if ((!enrollment || enrollment.revokedAt) && !isInstructor) {

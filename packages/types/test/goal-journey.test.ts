@@ -9,6 +9,23 @@ const base = {
 };
 
 describe('goal journey policy', () => {
+  it('keeps prerequisite order even when display order is different', () => {
+    const projection = projectGoalPath({
+      policyVersion: 'goal-path-v1',
+      requirements: [
+        { claimKey: 'advanced', unitKeys: ['advanced'] },
+        { claimKey: 'foundation', unitKeys: ['foundation'] },
+      ],
+      claims: [],
+      units: [
+        { ...base, id: 'advanced-id', key: 'advanced', title: 'Advanced', order: 1, prerequisiteKeys: ['foundation'] },
+        { ...base, id: 'foundation-id', key: 'foundation', title: 'Foundation', order: 99, prerequisiteKeys: [] },
+      ],
+    });
+
+    expect(projection.units.map((unit) => unit.key)).toEqual(['foundation', 'advanced']);
+  });
+
   it('skips only mapped units whose claims are currently demonstrated', () => {
     const projection = projectGoalPath({
       policyVersion: 'goal-path-v1',
@@ -107,6 +124,24 @@ describe('goal journey policy', () => {
 
     const due = resolveGoalNextAction({ path, claims: [], requirements, dueRetrieval: { id: 'retrieval-2' }, packReady: true });
     expect(due).toMatchObject({ action: 'RETRIEVAL_DUE', targetId: 'retrieval-2', blockingClaimKeys: ['retry'] });
+  });
+
+  it('resolves an exact practice target before selecting a learning unit', () => {
+    const requirements = [{ claimKey: 'retry', unitKeys: ['retry'] }];
+    const path = projectGoalPath({
+      policyVersion: 'goal-path-v1',
+      requirements,
+      claims: [],
+      units: [{ ...base, id: 'retry-id', key: 'retry', title: 'Retry', order: 1, prerequisiteKeys: [] }],
+    });
+
+    expect(resolveGoalNextAction({
+      path,
+      claims: [],
+      requirements,
+      nextPractice: { id: 'practice-1', estimatedMinutes: 20 },
+      packReady: true,
+    })).toMatchObject({ action: 'START_PRACTICE', targetType: 'PRACTICAL_TASK', targetId: 'practice-1' });
   });
 
   it('only closes a goal when every published requirement is current and sufficient', () => {

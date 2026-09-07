@@ -13,6 +13,7 @@ import { fetchWithTimeout } from '../lib/http.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { CoursePromiseSchema } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
+import { fetchCreatorEligibility } from '../lib/auth-client.js';
 
 // Schema tao khoa hoc
 const createCourseSchema = z.object({
@@ -1526,6 +1527,20 @@ export class CourseController {
           success: false, code: 403, message: 'Khong co quyen - khong phai khoa hoc cua ban', data: null, trace_id: traceId,
         };
         return res.status(403).json(forbidden);
+      }
+
+      if (String(userRole).toUpperCase() === 'CREATOR') {
+        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
+        if (!eligibility?.eligible) {
+          const forbidden: ApiResponse<null> = {
+            success: false,
+            code: 403,
+            message: 'Creator cần được duyệt hồ sơ trước khi publish nội dung',
+            data: null,
+            trace_id: traceId,
+          };
+          return res.status(403).json(forbidden);
+        }
       }
 
       if (expectedRevision !== undefined && course.draftRevision !== expectedRevision) {

@@ -7,6 +7,7 @@ import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
+import { fetchCreatorEligibility } from '../lib/auth-client.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
@@ -56,6 +57,9 @@ const requirementSchema = z.object({
     key: z.string().trim().regex(/^[a-z0-9][a-z0-9._:-]{1,119}$/),
     source: z.enum(['OBJECTIVE', 'PRACTICAL', 'RETRIEVAL']),
     minScore: z.number().int().min(0).max(100).optional(),
+    itemKeys: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+    rubricKeys: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+    retrievalItemIds: z.array(z.string().trim().min(1).max(160)).max(50).optional(),
   })).min(1).max(20),
   verification: z.object({ requiresDelayedRecall: z.boolean().optional() }).optional(),
   freshnessWindowDays: z.number().int().positive().max(3650).nullable().optional(),
@@ -160,6 +164,9 @@ export class GoalPackController {
     const input = parsed.data;
     const ownerId = actorId(req);
     if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    // A Creator may prepare drafts before approval, but publishing eligibility
+    // is checked at the publish boundary. Legacy INSTRUCTOR tokens remain
+    // readable during migration and are not reclassified here.
     if (new Set(input.units.map((unit) => unit.key)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
     if (new Set(input.units.map((unit) => unit.order)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
     try {
@@ -263,6 +270,10 @@ export class GoalPackController {
       if (!version) return fail(res, trace, 404, 'Goal pack version not found');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Only draft goal pack versions can be published');
       if (role(req) !== 'ADMIN' && version.pack.ownerId !== actorId(req)) return fail(res, trace, 403, 'Instructor chỉ được publish pack của mình');
+      if (role(req) === 'CREATOR') {
+        const eligibility = await fetchCreatorEligibility(actorId(req), trace);
+        if (!eligibility?.eligible) return fail(res, trace, 403, 'Creator cần được duyệt hồ sơ trước khi publish nội dung');
+      }
       if (version.units.length === 0) return fail(res, trace, 400, 'Goal pack phải có ít nhất một learning unit');
       const unitKeys = new Set(version.units.map((unit) => unit.key));
       if (version.units.some((unit) => strings(unit.prerequisiteKeys).some((key) => !unitKeys.has(key)))) return fail(res, trace, 400, 'Prerequisite tham chiếu learning unit không tồn tại');
@@ -276,7 +287,13 @@ export class GoalPackController {
         if (requirements.some((item) => {
           if (!item || typeof item !== 'object') return true;
           const value = item as { unitKeys?: unknown; criteria?: unknown };
-          return !Array.isArray(value.unitKeys) || value.unitKeys.some((key) => !unitKeys.has(key)) || !Array.isArray(value.criteria) || value.criteria.length === 0;
+          if (!Array.isArray(value.unitKeys) || value.unitKeys.some((key) => !unitKeys.has(key)) || !Array.isArray(value.criteria) || value.criteria.length === 0) return true;
+          return value.criteria.some((criterion) => {
+            if (!criterion || typeof criterion !== 'object') return true;
+            const entry = criterion as { source?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
+            const refs = entry.source === 'OBJECTIVE' ? entry.itemKeys : entry.source === 'PRACTICAL' ? entry.rubricKeys : entry.retrievalItemIds;
+            return !Array.isArray(refs) || refs.length === 0 || refs.some((ref) => typeof ref !== 'string' || !ref.trim());
+          });
         })) return fail(res, trace, 400, 'Structured requirement phải pin unit và criterion tồn tại');
       }
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');

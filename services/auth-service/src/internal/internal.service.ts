@@ -22,6 +22,32 @@ export class InternalService {
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
   }
 
+  async getCreatorEligibility(id: string, traceId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } });
+    if (!user) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    const application = await this.prisma.instructorRequest.findFirst({
+      where: { userId: id }, orderBy: { createdAt: 'desc' }, select: { status: true, id: true },
+    });
+    const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: {
+        eligible: creatorRole && user.status === 'ACTIVE' && application?.status === 'approved',
+        role: user.role,
+        applicationStatus: application?.status || 'not_submitted',
+        applicationId: application?.id || null,
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
   async getUsersBatch(body: any, traceId: string) {
     const { userIds } = body as { userIds?: string[] };
     if (!userIds || !Array.isArray(userIds) || userIds.length === 0) {
@@ -47,7 +73,7 @@ export class InternalService {
 
   async getInstructors(traceId: string) {
     const instructors = await this.prisma.user.findMany({
-      where: { role: 'INSTRUCTOR' },
+      where: { role: { in: ['CREATOR', 'INSTRUCTOR'] as any } },
       select: { id: true, name: true, email: true, username: true, role: true },
       orderBy: { name: 'asc' },
     });

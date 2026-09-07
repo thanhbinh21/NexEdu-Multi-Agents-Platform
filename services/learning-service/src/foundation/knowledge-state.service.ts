@@ -33,7 +33,14 @@ function normalizeRequirements(value: unknown): KnowledgeRequirement[] {
       criteria: candidate.criteria.flatMap((criterion) => {
         const c = record(criterion);
         if (typeof c.key !== 'string' || !['OBJECTIVE', 'PRACTICAL', 'RETRIEVAL'].includes(String(c.source))) return [];
-        return [{ key: c.key, source: c.source as 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL', minScore: typeof c.minScore === 'number' ? c.minScore : undefined }];
+        return [{
+          key: c.key,
+          source: c.source as 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL',
+          minScore: typeof c.minScore === 'number' ? c.minScore : undefined,
+          itemKeys: strings(c.itemKeys),
+          rubricKeys: strings(c.rubricKeys),
+          retrievalItemIds: strings(c.retrievalItemIds),
+        }];
       }),
       verification: record(candidate.verification) as { requiresDelayedRecall?: boolean },
       freshnessWindowDays: typeof candidate.freshnessWindowDays === 'number' ? candidate.freshnessWindowDays : null,
@@ -51,8 +58,14 @@ function matchesRequirement(requirement: KnowledgeRequirement, skillKeys: string
   return requirement.skillKeys.some((key) => skillKeys.includes(key)) || requirement.conceptKeys.some((key) => conceptKeys.includes(key));
 }
 
-function criterionKeysFor(requirement: KnowledgeRequirement, source: NormalizedKnowledgeEvidence['source']): string[] {
-  return requirement.criteria.filter((criterion) => criterion.source === source).map((criterion) => criterion.key);
+function explicitCriterionKeys(requirement: KnowledgeRequirement, source: NormalizedKnowledgeEvidence['source'], availableKeys: string[]): string[] {
+  return requirement.criteria
+    .filter((criterion) => criterion.source === source)
+    .filter((criterion) => {
+      const refs = source === 'OBJECTIVE' ? criterion.itemKeys : source === 'PRACTICAL' ? criterion.rubricKeys : criterion.retrievalItemIds;
+      return (refs?.length ? refs : [criterion.key]).some((key) => availableKeys.includes(key));
+    })
+    .map((criterion) => criterion.key);
 }
 
 @Injectable()
@@ -79,6 +92,7 @@ export class KnowledgeStateService {
     for (const row of objectiveRows as any[]) {
       const version = String(row.definitionVersion ?? '');
       const provenance = record(row.provenance);
+      const itemResults = Array.isArray(provenance.itemResults) ? provenance.itemResults : [];
       const claimKeys = strings(provenance.claimKeys);
       const skillKeys = strings(row.skillKeys);
       const conceptKeys = strings(row.conceptKeys);
@@ -88,8 +102,8 @@ export class KnowledgeStateService {
           id: `objective:${row.id}:${requirement.claimKey}`,
           source: 'OBJECTIVE',
           claimKeys: [requirement.claimKey],
-          criterionKeys: criterionKeysFor(requirement, 'OBJECTIVE'),
-          passed: Boolean(row.isPassed),
+          criterionKeys: explicitCriterionKeys(requirement, 'OBJECTIVE', itemResults.flatMap((item: any) => typeof item?.itemKey === 'string' ? [item.itemKey] : [])),
+          passed: itemResults.length > 0 ? itemResults.every((item: any) => item?.isCorrect === true) : false,
           verified: true,
           observedAt: dateString(row.createdAt),
           definitionVersion: version || null,
@@ -99,6 +113,7 @@ export class KnowledgeStateService {
     }
     for (const row of practicalRows as any[]) {
       const evidence = record(row.evidence);
+      const rubricResult = record(evidence.rubricResult);
       const claimKeys = strings(evidence.claimKeys);
       const skillKeys = [row.skillKey, ...strings(evidence.skillKeys)];
       for (const requirement of requirements) {
@@ -107,9 +122,9 @@ export class KnowledgeStateService {
           id: `practical:${row.id}:${requirement.claimKey}`,
           source: 'PRACTICAL',
           claimKeys: [requirement.claimKey],
-          criterionKeys: criterionKeysFor(requirement, 'PRACTICAL'),
-          passed: typeof row.score === 'number' ? row.score >= 70 : Boolean(row.verifiedAt),
-          verified: Boolean(row.verifiedAt),
+          criterionKeys: explicitCriterionKeys(requirement, 'PRACTICAL', Object.keys(rubricResult)),
+          passed: typeof row.score === 'number' ? row.score >= 70 : false,
+          verified: false,
           observedAt: dateString(row.createdAt),
           definitionVersion: typeof evidence.taskDefinitionVersion === 'string' ? evidence.taskDefinitionVersion : null,
           score: row.score,
@@ -127,7 +142,7 @@ export class KnowledgeStateService {
           id: `retrieval:${row.id}:${requirement.claimKey}`,
           source: 'RETRIEVAL',
           claimKeys: [requirement.claimKey],
-          criterionKeys: criterionKeysFor(requirement, 'RETRIEVAL'),
+          criterionKeys: explicitCriterionKeys(requirement, 'RETRIEVAL', [sourceId]),
           passed: Boolean(row.isCorrect),
           verified: purpose === 'DELAYED_RECALL',
           observedAt: dateString(row.reviewedAt),
@@ -140,7 +155,20 @@ export class KnowledgeStateService {
 
     const computedAt = new Date();
     const projections = projectKnowledgeState(requirements, normalized, computedAt.toISOString());
-    const inputFingerprint = hash({ requirements, normalized: normalized.map(({ id, passed, observedAt, purpose }) => ({ id, passed, observedAt, purpose })) });
+    const inputFingerprint = hash({
+      requirements,
+      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score }) => ({
+        id,
+        passed,
+        observedAt,
+        purpose,
+        definitionVersion,
+        criterionKeys,
+        verified,
+        excludedReason,
+        score,
+      })),
+    });
     await db.$transaction(async (tx: any) => {
       for (const projection of projections) {
         await tx.knowledgeStateProjection.upsert({

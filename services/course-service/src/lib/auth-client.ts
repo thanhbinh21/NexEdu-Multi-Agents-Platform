@@ -41,7 +41,7 @@ export async function fetchInternalInstructors(traceId?: string): Promise<Intern
       return [];
     }
 
-    return json.data.users.filter((user) => user.role === 'INSTRUCTOR');
+    return json.data.users.filter((user) => user.role === 'INSTRUCTOR' || user.role === 'CREATOR');
   } catch {
     return [];
   }
@@ -77,5 +77,31 @@ export async function fetchInternalUsersBatch(
     return json.data.users;
   } catch {
     return {};
+  }
+}
+
+export interface CreatorEligibility {
+  eligible: boolean;
+  role: string;
+  applicationStatus: string;
+  applicationId: string | null;
+}
+
+export async function fetchCreatorEligibility(userId: string, traceId?: string): Promise<CreatorEligibility | null> {
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-call': 'course-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+        'x-trace-id': traceId || '',
+      },
+    });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { success?: boolean; data?: CreatorEligibility };
+    return json.success && json.data ? json.data : null;
+  } catch {
+    return null;
   }
 }

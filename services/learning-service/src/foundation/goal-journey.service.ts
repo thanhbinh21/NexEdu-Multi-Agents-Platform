@@ -38,6 +38,7 @@ function mapRequirements(value: unknown): GoalJourneyRequirementInput[] {
       claimKey: candidate.claimKey,
       unitKeys: strings(candidate.unitKeys),
       conceptKeys: strings(candidate.conceptKeys),
+      skillKeys: strings(candidate.skillKeys),
       verification: typeof verification.requiresDelayedRecall === 'boolean' ? { requiresDelayedRecall: verification.requiresDelayedRecall } : undefined,
     }];
   });
@@ -107,16 +108,26 @@ export class GoalJourneyService {
     const pack = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
     if (!pack || pack.status !== 'PUBLISHED') return { status: 'PACK_RETIRED' as const, goalPlanId: plan.id, packVersionId: plan.packVersionId, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: plan.packVersionId, reasonCode: 'PACK_RETIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
 
-    const [state, enrollments, revisionSubmission, dueVerification, dueRetrieval] = await Promise.all([
+    const requirements = mapRequirements(pack.requirements);
+    const goalSkillKeys = [...new Set(requirements.flatMap((requirement) => requirement.skillKeys ?? []))];
+    const goalUnitKeys = [...new Set(requirements.flatMap((requirement) => requirement.unitKeys))];
+    const retrievalScope = [...goalSkillKeys.map((skillKey) => ({ skillKey })), ...goalUnitKeys.map((sourceId) => ({ sourceId }))];
+    const [state, enrollments, revisionSubmission, dueVerification, dueRetrieval, nextPractice] = await Promise.all([
       this.knowledgeState.getCurrent(userId, plan.id),
       this.prisma.enrollment.findMany({ where: { userId, revokedAt: null }, select: { courseId: true, courseVersionId: true } }),
-      this.prisma.practicalSubmission.findFirst({ where: { userId, status: 'NEEDS_REVISION' }, orderBy: { submittedAt: 'asc' }, select: { id: true, task: { select: { estimatedMinutes: true } } } }),
-      this.prisma.spacedReviewItem.findFirst({ where: { userId, purpose: 'DELAYED_RECALL', dueAt: { lte: new Date() } }, orderBy: { dueAt: 'asc' }, select: { id: true } }),
-      this.prisma.spacedReviewItem.findFirst({ where: { userId, purpose: 'TRAINING', dueAt: { lte: new Date() } }, orderBy: { dueAt: 'asc' }, select: { id: true } }),
+      this.prisma.practicalSubmission.findFirst({ where: { userId, status: 'NEEDS_REVISION', task: { goalId: plan.goalId } }, orderBy: { submittedAt: 'asc' }, select: { id: true, task: { select: { estimatedMinutes: true } } } }),
+      retrievalScope.length > 0
+        ? this.prisma.spacedReviewItem.findFirst({ where: { userId, purpose: 'DELAYED_RECALL', dueAt: { lte: new Date() }, OR: retrievalScope }, orderBy: { dueAt: 'asc' }, select: { id: true } })
+        : Promise.resolve(null),
+      retrievalScope.length > 0
+        ? this.prisma.spacedReviewItem.findFirst({ where: { userId, purpose: 'TRAINING', dueAt: { lte: new Date() }, OR: retrievalScope }, orderBy: { dueAt: 'asc' }, select: { id: true } })
+        : Promise.resolve(null),
+      this.prisma.practicalTask?.findFirst
+        ? this.prisma.practicalTask.findFirst({ where: { goalId: plan.goalId, status: 'PUBLISHED' }, orderBy: { updatedAt: 'desc' }, select: { id: true, estimatedMinutes: true } })
+        : Promise.resolve(null),
     ]);
 
     const entitledCourses = new Set(enrollments.map((item) => `${item.courseId}:${item.courseVersionId ?? ''}`));
-    const requirements = mapRequirements(pack.requirements);
     const claims = state.status === 'READY' ? mapClaims(state.projections) : [];
     const path = projectGoalPath({ units: mapUnits(pack.units, entitledCourses), requirements, claims, policyVersion: GOAL_PATH_POLICY_VERSION });
     const pathRevision = hash({
@@ -126,7 +137,7 @@ export class GoalJourneyService {
       requirementHash: plan.requirementHash,
       knowledgeStateRevision: state.revision,
       policyVersion: GOAL_PATH_POLICY_VERSION,
-      units: path.units.map((unit) => ({ key: unit.key, status: unit.status, reasonCodes: unit.reasonCodes, entitled: unit.entitled, lifecycleAllowed: unit.lifecycleAllowed, freshness: unit.freshness })),
+      units: path.units.map((unit) => ({ key: unit.key, status: unit.status, reasonCodes: unit.reasonCodes, coveredClaimKeys: unit.coveredClaimKeys, entitled: unit.entitled, lifecycleAllowed: unit.lifecycleAllowed, freshness: unit.freshness })),
     });
     const nextAction = resolveGoalNextAction({
       path,
@@ -136,6 +147,7 @@ export class GoalJourneyService {
       revisionSubmission: revisionSubmission ? { id: revisionSubmission.id, estimatedMinutes: revisionSubmission.task.estimatedMinutes } : undefined,
       dueVerification: dueVerification ? { id: dueVerification.id } : undefined,
       dueRetrieval: dueRetrieval ? { id: dueRetrieval.id } : undefined,
+      nextPractice: nextPractice ? { id: nextPractice.id, estimatedMinutes: nextPractice.estimatedMinutes } : undefined,
     });
     return {
       status: 'READY' as const,
