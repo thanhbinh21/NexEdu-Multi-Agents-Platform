@@ -527,6 +527,36 @@ model ContentFreshnessRecord {
   @@map("content_freshness_records")
 }
 
+/// Curated technology update that can become a learning opportunity.
+/// Mappings are explicit JSON keys so relevance never depends on text matching.
+model TechnologyOpportunity {
+  id               String   @id @default(uuid())
+  slug             String   @unique
+  title            String
+  summary          String   @db.Text
+  sourceName       String   @map("source_name")
+  sourceUrl        String   @map("source_url")
+  publishedAt      DateTime @map("published_at")
+  technologyKeys   Json     @default("[]") @map("technology_keys")
+  goalKeys         Json     @default("[]") @map("goal_keys")
+  conceptKeys      Json     @default("[]") @map("concept_keys")
+  learningUnitIds  Json     @default("[]") @map("learning_unit_ids")
+  impactSummary    String   @map("impact_summary") @db.Text
+  affectedAudience String   @map("affected_audience") @db.Text
+  learningNeed     String   @map("learning_need") @db.Text
+  actionLabel      String?  @map("action_label")
+  actionUrl        String?  @map("action_url")
+  editorialLabel   String?  @map("editorial_label")
+  status           String   @default("DRAFT")
+  ownerId          String   @map("owner_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([status, publishedAt(sort: Desc)])
+  @@index([ownerId, status])
+  @@map("technology_opportunities")
+}
+
 // Phase 7.2: immutable, publishable competency language. Legacy Skill/SkillDomain
 // remain readable for compatibility; new path projections pin these versions.
 model SkillFramework {

@@ -1,6 +1,6 @@
 # NexEdu roadmap — Phase 8–19
 
-**Status:** `CANONICAL EXECUTION ROADMAP — Phase 13 producer handoff explicit; Phase 14–15 technical exit passed; Phase 16-A account boundary implemented; runtime acceptance pending`
+**Status:** `CANONICAL EXECUTION ROADMAP — Phase 16-A…G capability slices implemented; final runtime/UI acceptance pending`
 **Effective date:** 2026-09-07
 **Predecessor:** Phase 7.1/7.2 implementation with blocked or partial exit evidence.
 
@@ -25,7 +25,13 @@ Course remains a content/commercial container. Product foundation comes before e
 | 13 | Knowledge state is inconsistent | 9–12 | Explainable gap/mastery projections |
 | 14–15 | Goal journey still needs unit path, next action and closure | 13 (+ producer actions from 9–12) | Minimal unit path, executable next action and claim-level goal closure |
 | 16-A | Learner, Creator and Admin identity/publish boundary is mixed | 14–15 | Separate Creator account, first-time application approval and deterministic self-publish eligibility |
-| 16 | Full loop lacks runtime/UI proof | 16-A + 9–15 | Stable Web → Kong → service learning loop |
+| 16-B | Product language and information architecture are technical | 16-A | Shared shell and navigation for goal learning, trusted knowledge, Creator and technology discovery |
+| 16-C | Creator credibility and trusted authoring are unclear | 16-A, 16-B | Approved profile proof, ownership and deterministic publish boundary |
+| 16-D | Development content and demo data are misleading | 16-C | Repeatable canonical pack/opportunity seed without fake credibility or outcomes |
+| 16-E | Learner flow exposes internal state and fragments actions | 13–15, 16-B | User-facing learner journey with correct target and recovery copy |
+| 16-F | Technology updates do not become learning opportunities | 16-B, 16-C, 16-D | Source-backed, explicitly mapped discovery and learning action |
+| 16-G | Creator/Admin operations are fragmented | 16-A, 16-C, 16-E | Correct approval, archive, review, revenue and curated discovery operations |
+| 16 | Full loop lacks runtime/UI proof | 16-A…16-G + 9–15 | Stable Web → Kong → service learning loop across all product pillars |
 | 17 | Metrics mix instrumentation and outcome claims | 16 | Reproducible learning-outcome data |
 | 18 | Study protocol/recruitment not ready | 16, 17 | Frozen feasible research protocol |
 | 19 | Thesis effectiveness not evaluated | 18 | Auditable study readout and bounded conclusion |
@@ -38,15 +44,15 @@ Course remains a content/commercial container. Product foundation comes before e
           └→ 12
 9 + 10 + 11 + 12 → 13
 13 → 14–15
-14–15 → 16-A → 16 → 17 → 18 → 19
+14–15 → 16-A → 16-B → 16-C → 16-D → 16-E → 16-F → 16-G → 16 → 17 → 18 → 19
+
 ```
 
 The roadmap is executed one phase at a time. The graph expresses required evidence, not permission to run parallel implementation.
 
 ## Execution grouping after Phase 12
 
-Phase 14–15 technical exit has passed with deterministic policy/service/UI slices and explicit account-boundary handoff: [record](../phases/phase-14-15/README.md), [walkthrough](../phases/phase-14-15/WALKTHROUGH.md), [plan](../phases/phase-14-15/PLAN.md). Phase 16-A now owns separate Learner/Creator accounts and first-time Creator application approval: [plan](../phases/phase-16-a/PLAN.md), [record](../phases/phase-16-a/README.md). Full Phase 16 follows only after runtime/browser acceptance; Phase 13 producer/knowledge-state residuals remain explicit prerequisites for full product and research claims.
-
+Phase 14–15 technical exit has passed with deterministic policy/service/UI slices and explicit account-boundary handoff. Phase 16-A through 16-G now have scoped capability records; full Phase 16 remains the final Web → Kong → owner-service runtime/accessibility gate.
 Phase 13 remains a separate contract gate because knowledge interpretation must be stable before content pruning or recommendation. Phases 14 and 15 share one implementation/verification cycle: checkpoint 14 closes unit path selection, then checkpoint 15 closes next action and goal closure using the same active-goal context, path revision and invalidation rules. Phases 16–19 stay separate because runtime acceptance, measurement, protocol feasibility and thesis evaluation have independent evidence gates.
 
 ## Phase contracts
@@ -217,3 +223,7 @@ AI/Agent has the same evidence gate but is not a mandatory phase. A proposal mus
 ## Phase lifecycle
 
 Each phase follows `Research → Detailed plan → Implement → Verify → Close`. A phase may close technical scope without closing product validation or thesis evidence. Residuals must be assigned to an owner phase; Phase 16 is not a general cleanup phase.
+
+## Phase 16 R1–R6 correction (2026-09-08)
+
+R1–R5 đã có implementation và vertical-slice evidence trên Neon development. R6 final runtime/UI acceptance vẫn mở; chưa được dùng kết quả seed, build hoặc một vài browser slice để mở Phase 17. Các scenario còn thiếu gồm recovery, revoked access/content version, correction conflict, cross-owner isolation và accessibility. Xem [Phase 16 record](../phases/phase-16/README.md) và [evidence matrix](../evidence/phase-16-r1-r6-2026-09-08.md).

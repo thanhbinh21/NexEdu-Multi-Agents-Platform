@@ -46,7 +46,7 @@ export const CreateAssessmentSchema = z.object({
   courseId: z.string().trim().min(1),
   scope: z.enum(['LESSON', 'FINAL_COURSE']).default('FINAL_COURSE'),
   purpose: z.enum(['COURSE_COMPLETION', 'KNOWLEDGE_CHECK']).default('COURSE_COMPLETION'),
-  contentUnitKey: z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{1,99}$/).optional(),
+  contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/).optional(),
   conceptKeys: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
   skillKeys: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
   definitionVersion: z.string().trim().min(1).max(100).default('v1'),
@@ -97,7 +97,7 @@ export const StartAssessmentAttemptSchema = z.object({
 
 export const KnowledgeCheckQuerySchema = z.object({
   courseId: z.string().trim().min(1),
-  contentUnitKey: z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{1,99}$/),
+  contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/),
 });
 
 export const SaveAssessmentAnswerSchema = z.object({

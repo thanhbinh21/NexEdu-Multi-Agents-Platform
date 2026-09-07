@@ -334,10 +334,15 @@ describe('FoundationController', () => {
 
     expect(prisma.spacedReviewItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        OR: expect.arrayContaining([
+        AND: expect.arrayContaining([
           expect.objectContaining({
-            purpose: 'DELAYED_RECALL',
-            attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+            OR: expect.arrayContaining([
+              expect.objectContaining({
+                purpose: 'DELAYED_RECALL',
+                dueAt: expect.objectContaining({ lte: expect.any(Date) }),
+                attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+              }),
+            ]),
           }),
         ]),
       }),

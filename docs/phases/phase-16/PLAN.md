@@ -1,6 +1,6 @@
 # Phase 16 — Full learning-loop runtime và UI acceptance
 
-**Status:** `DETAILED PLAN — CHƯA IMPLEMENT / CHƯA CHẠY VERIFICATION`  
+**Status:** `IMPLEMENTATION IN PROGRESS — R1–R5 IMPLEMENTED / R6 FINAL ACCEPTANCE OPEN`
 **Ngày:** 2026-09-07  
 **Baseline khảo sát:** `d228bbbbdd615d869baace018fe7c7243e715187`.  
 **Dependency:** [Nhóm 14–15](../phase-14-15/PLAN.md) đạt exit gate; producer capabilities được sử dụng từ 9–13 có evidence tương ứng.  

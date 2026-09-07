@@ -193,6 +193,19 @@ export interface InstructorProfileDto {
   socialLinks: Record<string, string>;
   createdAt: string;
   updatedAt: string;
+  creatorCredibility?: CreatorCredibilityDto | null;
+}
+
+export interface CreatorCredibilityDto {
+  status: 'APPROVED';
+  applicationId: string;
+  expertise: string;
+  specialization: string;
+  experienceYears: number;
+  currentJob?: string | null;
+  bio: string;
+  proofOfWork: Array<{ label: string; url: string }>;
+  reviewedAt?: string | null;
 }
 
 export interface PublicInstructorCardDto {
@@ -208,6 +221,7 @@ export interface PublicInstructorCardDto {
   averageRating: number;
   createdAt: string;
   updatedAt: string;
+  creatorCredibility?: CreatorCredibilityDto | null;
 }
 
 export interface InstructorCourseSummaryDto {

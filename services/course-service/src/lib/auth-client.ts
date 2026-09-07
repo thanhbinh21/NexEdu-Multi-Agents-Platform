@@ -9,6 +9,17 @@ export interface InternalInstructorUser {
   email: string;
   username: string | null;
   role: string;
+  creatorCredibility?: {
+    status: 'APPROVED';
+    applicationId: string;
+    expertise: string;
+    specialization: string;
+    experienceYears: number;
+    currentJob: string | null;
+    bio: string;
+    proofOfWork: Array<{ label: string; url: string }>;
+    reviewedAt: string | null;
+  } | null;
 }
 
 export interface InternalUserSummary {

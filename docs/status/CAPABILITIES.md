@@ -1,7 +1,7 @@
 # NexEdu capability status
 
 **Status:** `CANONICAL CURRENT-STATE REGISTER`
-**As of:** 2026-09-07
+**As of:** 2026-09-08
 **Evidence rule:** source/schema evidence, runtime acceptance, product validation and research evidence are separate claims.
 
 ## Status vocabulary
@@ -21,8 +21,8 @@
 | Capability / owner | Implementation | Runtime acceptance | Product validation | Research evidence | Source / evidence and limitation | Next owner |
 |---|---|---|---|---|---|---|
 | Identity, roles, sessions / Auth | Implemented | Not verified for this Phase 8 baseline | Not assessed | Not applicable | [`auth-service`](../../services/auth-service/src); historical Phase 1 checks are not fresh Phase 8 evidence | Regression owner / Phase 16 |
-| Learner/Creator account boundary / Auth + Web | Implemented | Not verified through browser | Not validated | Not applicable | [`Phase 16-A plan`](../phases/phase-16-a/PLAN.md); canonical account intent, Creator application aliases and eligibility guard are implemented; Neon migration/browser evidence remains pending | Phase 16-A runtime / 16 |
-| Creator credibility/application / Auth | Implemented (physical InstructorRequest retained) | Not verified | Not validated | Not applicable | [`creator application controller`](../../services/auth-service/src/instructor-request/instructor-request.controller.ts); first-time approval changes publishing eligibility only, not account role | Phase 16-A runtime |
+| Learner/Creator account boundary / Auth + Web | Implemented | Accepted for Auth/Web/Kong boundary; full successful publish remains open | Not validated | Not applicable | [`Phase 16-A runtime evidence`](../evidence/phase-16-a-runtime-2026-09-07.md); separate account intent, pending/approved eligibility and no role switch were exercised; owner isolation and complete publish remain open | Phase 16 final |
+| Creator credibility/application / Auth | Implemented (physical InstructorRequest retained) | Accepted for first-time application lifecycle | Not validated | Not applicable | [`creator application controller`](../../services/auth-service/src/instructor-request/instructor-request.controller.ts), [`Phase 16-A runtime evidence`](../evidence/phase-16-a-runtime-2026-09-07.md); approval changes publishing eligibility only, not account role | Phase 16 final |
 | Course catalog, versioning, publish / Course | Implemented | Partial | Supporting foundation | Not applicable | [`course foundation`](../../services/course-service/src/foundation/foundation.controller.ts), [`course schema`](../../services/course-service/prisma/schema.prisma); browser and migrated-stack evidence remains scoped to prior records | Phase 9 / 16 |
 | Skill framework and course-based path / Course | Implemented | Partial | Useful technical base; goal-unit path is now a separate deterministic projection | Not applicable | [`learning path models`](../../services/course-service/prisma/schema.prisma), [`goal journey policy`](../../packages/types/src/goal-journey.ts); legacy course path remains for compatibility | Phase 16 |
 | Enrollment and entitlement / Learning | Implemented | Partial | Access foundation, not goal achievement | Not applicable | [`enrollment controller`](../../services/learning-service/src/enrollment/enrollment.controller.ts), [`learning schema`](../../services/learning-service/prisma/schema.prisma); full Web → Kong journey is not re-proven here | Phase 16 |
@@ -50,7 +50,24 @@
 | AI/Agent product use cases / Experimental | Candidate only | Not applicable | No production commitment | Not ready | [`product strategy`](../product/STRATEGY.md); candidate proposals require a deterministic baseline and safety gate | Post-16 entry gate |
 | Career/interview expansion / Product | Deferred candidate | Not applicable | Demand not demonstrated | Not applicable | [`roadmap`](../roadmap/ROADMAP.md); may be a goal category but is not critical path | Demand gate |
 | Canonical documentation baseline / Product + Research | Implemented | Not applicable | Phase 8 documentation gate closed | Not applicable | [`Phase 8 plan`](../phases/phase-08/PLAN.md), [`Phase 8 closeout`](../phases/phase-08/README.md); later phase evidence remains open | Phase 9 onward |
-
+| Technology Discovery / Course + Web | Implemented | Partial — Neon migration/seed and public list route verified; full Creator/Admin browser acceptance pending | Opportunity value not validated | Not available | [`TechnologyOpportunity model`](../../services/course-service/prisma/schema.prisma), [`technology controller`](../../services/course-service/src/technology/technology.controller.ts), [`Phase 16-F record`](../phases/phase-16-f/README.md); deterministic explicit mappings only, no trending/effectiveness claim | Phase 16 final / 17 |
 ## Reading rules
 
+## Phase 16 correction (2026-09-08)
+
+R1–R5 đã có implementation và vertical-slice runtime evidence mới. R2 dùng canonical pack v4 và seed idempotent trên Neon; R3 dùng criterion-level interpretation và delayed due/provenance; R4 đã exercise Creator approval → self-publish opportunity; R5 đã exercise learner goal → unit → check/practice → delayed retrieval → next action. R6 vẫn mở cho recovery, revoked access/version, conflict correction, cross-owner isolation và accessibility. Không mở Phase 17 chỉ vì seed/build/UI slice đã pass.
+
 An implementation row does not close a finding. Runtime acceptance requires fresh evidence through the normal boundary. Product validation requires an outcome relevant to the target user. Research readiness requires valid measurement and protocol gates. A missing participant, environment or outcome is represented as `Not available`, not as a failed or passing effectiveness result.
+
+### Current Phase 16 evidence overrides
+
+The following evidence is newer than the historical row wording above and should be read together with the residuals in the Phase 16 record:
+
+| Capability | Current evidence | Remaining boundary |
+|---|---|---|
+| Unified claim-level knowledge state | Criterion-level objective/practical/retrieval interpretation and delayed-recall provenance are exercised on the canonical Neon pack. | Full correction/conflict/version and independent accessibility acceptance remains open. |
+| Practical task/review | Learner submission and Creator reviewer flow are exercised through the Web UI; canonical tasks are goal-scoped. | Reviewer disagreement and correction matrix still needs final R6 evidence. |
+| Retrieval | Goal-scoped delayed queue, server grading, due filtering and next-action refresh are exercised through Web → Kong → Learning → Neon. | Full retry/offline/revoked-access matrix remains open. |
+| Technology Discovery | Approved Creator published a complete mapped opportunity through Studio; public `/technology` rendered the related unit and source. | Public value and moderation/archive edge cases remain product-validation work. |
+
+These overrides do not close Phase 16 or F4/F5/F9 by themselves.

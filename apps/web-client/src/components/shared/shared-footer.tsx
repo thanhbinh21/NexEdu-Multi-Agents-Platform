@@ -7,6 +7,7 @@ const footerGroups = [
     links: [
       { label: 'Giới thiệu', href: '/about' },
       { label: 'Khóa học', href: '/courses' },
+      { label: 'Cập nhật công nghệ', href: '/technology' },
       { label: 'Creators', href: '/instructors' },
     ],
   },
@@ -37,8 +38,7 @@ export function SharedFooter() {
             <p className="text-lg font-bold">NexEdu Academy</p>
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
-            Nền tảng học tập trực tuyến giúp học viên phát triển kỹ năng nghề nghiệp qua khóa học thực chiến,
-            mentor chất lượng và đội ngũ hỗ trợ khi cần.
+            NexEdu giúp bạn biết cần học gì, học từ ai đáng tin, học đúng phần cần thiết và theo kịp công nghệ mới.
           </p>
         </div>
 

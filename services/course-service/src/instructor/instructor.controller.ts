@@ -168,7 +168,7 @@ export class InstructorController {
     try {
       const profile = await this.ensureInstructorProfile(userId);
 
-      const response: ApiResponse<typeof profile> = {
+  const response: ApiResponse<typeof profile> = {
         success: true,
         code: 200,
         message: 'Ho so giang vien',
@@ -321,7 +321,7 @@ export class InstructorController {
       const profiles = instructors.map((instructor) => {
         const existingProfile = profileMap.get(instructor.id);
         if (existingProfile) {
-          return existingProfile;
+          return { ...existingProfile, creatorCredibility: instructor.creatorCredibility ?? null };
         }
 
         const displayName = instructor.name || instructor.username || `Giảng viên #${instructor.id.slice(0, 8)}`;
@@ -338,6 +338,7 @@ export class InstructorController {
           socialLinks: {},
           createdAt: new Date(),
           updatedAt: new Date(),
+          creatorCredibility: instructor.creatorCredibility ?? null,
         };
       });
 
@@ -580,6 +581,9 @@ export class InstructorController {
         return res.status(404).json(response);
       }
 
+      const creator = (await fetchInternalInstructors(traceId)).find((item) => item.id === profile.instructorId);
+      const enrichedProfile = { ...profile, creatorCredibility: creator?.creatorCredibility ?? null };
+
       const [courseStats, courses] = await this.prisma.$transaction([
         this.prisma.course.aggregate({
           where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
@@ -607,7 +611,7 @@ export class InstructorController {
       ]);
 
       const response: ApiResponse<{
-        profile: typeof profile;
+        profile: typeof enrichedProfile;
         courseCount: number;
         averageRating: number;
         courses: Array<ReturnType<typeof mapCourseSummary>>;
@@ -616,7 +620,7 @@ export class InstructorController {
         code: 200,
         message: 'Ho so giang vien',
         data: {
-          profile,
+          profile: enrichedProfile,
           courseCount: courseStats._count.id,
           averageRating: Number((courseStats._avg.averageRating ?? 0).toFixed(2)),
           courses: courses.map(mapCourseSummary),

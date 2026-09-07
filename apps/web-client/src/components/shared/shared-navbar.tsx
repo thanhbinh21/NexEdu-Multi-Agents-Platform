@@ -26,6 +26,7 @@ import { useHydrated } from '@/hooks/use-hydrated';
 const navItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Khóa học', href: '/courses' },
+  { label: 'Cập nhật công nghệ', href: '/technology' },
   { label: 'Creators', href: '/instructors' },
   { label: 'Hỗ trợ', href: '/support' },
 ];

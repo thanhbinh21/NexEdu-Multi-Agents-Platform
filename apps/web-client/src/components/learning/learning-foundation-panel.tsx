@@ -67,11 +67,11 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const visiblePaths = selectedTopicKey ? paths.filter((path) => path.topicKey === selectedTopicKey) : paths;
   const firstPath = visiblePaths[0];
   const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
-  const firstReview = (targetReviewId && reviews.find((review) => review.id === targetReviewId)) || reviews[0];
+  const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
   const targetPracticeId = journey?.nextAction.targetType === 'PRACTICAL_TASK' || journey?.nextAction.targetType === 'PRACTICAL_SUBMISSION'
     ? journey.nextAction.targetId
     : null;
-  const activeTask = (targetPracticeId && tasks.find((task) => task.id === targetPracticeId)) || selectedTask;
+  const activeTask = targetPracticeId ? tasks.find((task) => task.id === targetPracticeId) : selectedTask;
   const journeyStateCopy = journey?.nextAction.action === 'GOAL_ACHIEVED'
     ? 'Bạn đã đạt mục tiêu này theo các phần đã kiểm chứng.'
     : journey?.nextAction.action === 'WAIT_UNTIL'
@@ -97,6 +97,9 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
         setTasks((current) => current.map((task) => task.id === activeTask.id ? { ...task, submissions: [result.data!, ...(task.submissions ?? []).slice(0, 4)] } : task));
         setSelectedTask((current) => current ? { ...current, submissions: [result.data!, ...(current.submissions ?? []).slice(0, 4)] } : current);
       }
+      const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
+      if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
+      if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
     }
     setBusy(false);
   };
@@ -116,6 +119,11 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${new Date(grading.nextDueAt).toLocaleString()}` : 'đã ghi nhận kết quả'}`
           : 'Câu trả lời đã được ghi nhận; phần này sẽ được kiểm tra lại khi có đủ thông tin.'
         : 'Đã cập nhật lịch ôn tập.');
+    }
+    if (result.success) {
+      const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
+      if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
+      if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
     }
     if (!result.success) setMessage(result.message);
     setBusy(false);
@@ -147,7 +155,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           {knowledgeState?.status === 'NO_ACTIVE_GOAL' && <p className="mt-2 text-sm text-muted-foreground">Chọn một mục tiêu để xem phần kiến thức phù hợp.</p>}
           {knowledgeState?.status === 'READY' && <div className="mt-3 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{knowledgeState.projections.map((claim) => <div key={claim.claimKey} className="rounded-lg border border-white/80 bg-white/80 p-3"><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{claim.description}</p><span className="text-[11px] font-bold text-primary">{claim.state === 'VERIFIED' ? 'Đã kiểm chứng' : claim.state === 'DEMONSTRATED' ? 'Đã thể hiện' : claim.state === 'INSUFFICIENT' ? 'Cần kiểm tra thêm' : claim.state === 'CONFLICT' ? 'Cần xem lại' : 'Chưa kiểm tra'}</span></div><p className="mt-2 text-[11px] text-slate-500">{claim.state === 'UNKNOWN' ? 'Chưa có bằng chứng đủ để xác nhận phần này.' : claim.state === 'INSUFFICIENT' ? 'Hãy hoàn thành bước kiểm tra hoặc thực hành được đề xuất.' : claim.state === 'CONFLICT' ? 'Các kết quả hiện chưa thống nhất.' : 'Bạn có thể xem lại phần giải thích và phản hồi liên quan.'}</p></div>)}</div>}
         </div>
-        <div className="rounded-xl border border-slate-200 p-4 lg:col-span-2">
+        {false && <div className="rounded-xl border border-slate-200 p-4 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2"><Route className="size-4 text-primary" /><p className="text-sm font-bold">Nội dung tham khảo</p></div>
         {topics.length > 0 && <label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span className="sr-only">Chủ đề học tập</span><select aria-label="Chủ đề học tập" value={selectedTopicKey} onChange={(event) => setTopicKey(event.target.value)} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"><option value="">Tất cả chủ đề</option>{topics.map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></label>}
@@ -158,7 +166,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
               {firstPath.items.slice(0, 4).map((item) => <div key={item.id} className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">Phần {item.order}</p><p className="mt-1 text-sm font-semibold text-slate-800">{item.course.title}</p><span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700"><Clock3 className="size-3" />Nội dung được cập nhật theo chủ đề</span><Link href={`/courses/${item.course.slug}${firstPath.topicKey ? `?topicKey=${encodeURIComponent(firstPath.topicKey)}` : ''}`} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">Xem nội dung <ArrowRight className="size-3" /></Link></div>)}
             </div>
           </div> : <p className="mt-3 text-sm text-muted-foreground">Chưa có nội dung tham khảo phù hợp; hãy bắt đầu từ phần học được đề xuất ở trên.</p>}
-        </div>
+        </div>}
 
         <div id={firstReview ? `retrieval-practice-${firstReview.id}` : 'retrieval-practice'} className="rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2"><BrainCircuit className="size-4 text-primary" /><p className="text-sm font-bold">Ôn tập để nhớ lâu</p></div>

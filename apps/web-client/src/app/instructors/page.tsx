@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { AlertCircle, UserCircle, GraduationCap, Star } from 'lucide-react';
+import { AlertCircle, UserCircle, GraduationCap, ShieldCheck, Star } from 'lucide-react';
 import { listInstructorsAction } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
@@ -61,7 +61,7 @@ export default async function InstructorsPage({
           description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NexEdu.'}
           action={
             <Button asChild className="rounded-xl font-semibold">
-              <Link href="/become-instructor">
+              <Link href="/register/creator">
                 <GraduationCap className="mr-2 size-4" />
                 Trở thành Creator
               </Link>
@@ -87,6 +87,9 @@ export default async function InstructorsPage({
                     />
                   </div>
                   <h2 className="mt-4 line-clamp-1 text-lg font-bold transition-colors group-hover:text-primary">{instructor.displayName}</h2>
+                  {instructor.creatorCredibility?.status === 'APPROVED' ? (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700"><ShieldCheck className="size-3.5" /> Hồ sơ đã duyệt</span>
+                  ) : null}
                   <p className="mt-1 line-clamp-2 min-h-10 text-xs font-bold text-primary tracking-wide uppercase">
                     {instructor.headline || 'Creator NexEdu'}
                   </p>

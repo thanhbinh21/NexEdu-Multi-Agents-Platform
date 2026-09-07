@@ -78,8 +78,9 @@ const requirements = [
     skillKeys: ['backend.retry'],
     unitKeys: ['RETRY_MENTAL_MODEL'],
     criteria: [
-      { key: 'retry-classification-objective', source: 'OBJECTIVE' as const, minScore: 70 },
-      { key: 'retry-classification-practical', source: 'PRACTICAL' as const, minScore: 70 },
+      { key: 'retry-classification-objective', source: 'OBJECTIVE' as const, itemKeys: ['RETRY_CLASSIFICATION_Q1'], minScore: 70 },
+      { key: 'retry-classification-practical', source: 'PRACTICAL' as const, rubricKeys: ['RETRY_CLASSIFICATION_RUBRIC'], minScore: 70 },
+      { key: 'retry-classification-retrieval', source: 'RETRIEVAL' as const, retrievalItemIds: ['RETRY_CLASSIFICATION_DELAYED'], minScore: 70 },
     ],
     verification: { requiresDelayedRecall: true },
     definitionVersion: 'v1',
@@ -91,8 +92,9 @@ const requirements = [
     skillKeys: ['backend.idempotency'],
     unitKeys: ['IDEMPOTENCY_BOUNDARY'],
     criteria: [
-      { key: 'idempotency-boundary-objective', source: 'OBJECTIVE' as const, minScore: 70 },
-      { key: 'idempotency-boundary-practical', source: 'PRACTICAL' as const, minScore: 70 },
+      { key: 'idempotency-boundary-objective', source: 'OBJECTIVE' as const, itemKeys: ['IDEMPOTENCY_BOUNDARY_Q1'], minScore: 70 },
+      { key: 'idempotency-boundary-practical', source: 'PRACTICAL' as const, rubricKeys: ['IDEMPOTENCY_BOUNDARY_RUBRIC'], minScore: 70 },
+      { key: 'idempotency-boundary-retrieval', source: 'RETRIEVAL' as const, retrievalItemIds: ['IDEMPOTENCY_BOUNDARY_DELAYED'], minScore: 70 },
     ],
     verification: { requiresDelayedRecall: true },
     definitionVersion: 'v1',
@@ -104,8 +106,9 @@ const requirements = [
     skillKeys: ['backend.error-reasoning'],
     unitKeys: ['ERROR_REASONING'],
     criteria: [
-      { key: 'error-verification-objective', source: 'OBJECTIVE' as const, minScore: 70 },
-      { key: 'error-verification-practical', source: 'PRACTICAL' as const, minScore: 70 },
+      { key: 'error-verification-objective', source: 'OBJECTIVE' as const, itemKeys: ['ERROR_VERIFICATION_Q1'], minScore: 70 },
+      { key: 'error-verification-practical', source: 'PRACTICAL' as const, rubricKeys: ['ERROR_VERIFICATION_RUBRIC'], minScore: 70 },
+      { key: 'error-verification-retrieval', source: 'RETRIEVAL' as const, retrievalItemIds: ['ERROR_VERIFICATION_DELAYED'], minScore: 70 },
     ],
     verification: { requiresDelayedRecall: true },
     definitionVersion: 'v1',
@@ -113,29 +116,46 @@ const requirements = [
 ];
 
 async function main(): Promise<void> {
+  const accessCourseSlug = process.env.PHASE9_ACCESS_COURSE_SLUG || 'phase7-pilot-free-course';
   const courseVersion = await prisma.courseVersion.findFirst({
     where: {
       status: 'PUBLISHED',
-      OR: [
-        { title: { contains: 'retry', mode: 'insensitive' } },
-        { title: { contains: 'idempot', mode: 'insensitive' } },
-        { description: { contains: 'retry', mode: 'insensitive' } },
-        { description: { contains: 'idempot', mode: 'insensitive' } },
-      ],
+      course: { slug: accessCourseSlug, status: 'PUBLISHED', price: 0 },
     },
-    orderBy: { publishedAt: 'desc' },
+    orderBy: { versionNumber: 'desc' },
     include: { course: { select: { id: true, title: true } }, sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' }, take: 1 } } } },
   });
-  if (!courseVersion) throw new Error('No published retry/idempotency/error course version found; seed is intentionally fail-closed.');
+  if (!courseVersion) throw new Error(`No published free access course found for slug ${accessCourseSlug}; seed is intentionally fail-closed.`);
 
-  const existing = await prisma.goalLearningPack.findUnique({ where: { key: 'GOAL_BACKEND_RETRY_REASONING' }, include: { versions: true } });
-  if (existing) {
+  const existing = await prisma.goalLearningPack.findUnique({ where: { key: 'GOAL_BACKEND_RETRY_REASONING' }, include: { versions: { include: { units: { select: { courseId: true } } } } } });
+  const latestExisting = existing?.versions.slice().sort((a, b) => b.version - a.version)[0];
+  const hasStructuredRequirements = Boolean(latestExisting && latestExisting.units.every((unit) => unit.courseId === courseVersion.courseId) && Array.isArray(latestExisting.requirements) && (latestExisting.requirements as Array<{ criteria?: Array<{ itemKeys?: string[]; rubricKeys?: string[]; retrievalItemIds?: string[] }> }>).every((requirement) => Array.isArray(requirement.criteria) && requirement.criteria.every((criterion) => Boolean(criterion.itemKeys?.length || criterion.rubricKeys?.length || criterion.retrievalItemIds?.length))));
+  if (existing && hasStructuredRequirements) {
     console.log(JSON.stringify({ status: 'EXISTS', packId: existing.id, versions: existing.versions.map((version) => version.version) }));
     return;
   }
 
-  const latestVersion = 1;
+  const latestVersion = (latestExisting?.version ?? 0) + 1;
   const lessonVersionId = courseVersion.sections[0]?.lessons[0]?.id ?? null;
+  if (existing) {
+    const version = await prisma.goalLearningPackVersion.create({
+      data: {
+        packId: existing.id,
+        version: latestVersion,
+        goalId: 'FOUNDATION',
+        title: 'Backend retry, idempotency and error reasoning',
+        description: 'Key knowledge pack for backend reliability reasoning.',
+        targetClaims: units.flatMap((unit) => unit.assessmentBlueprint.claims),
+        requirements,
+        prerequisites: ['HTTP request/response and basic backend code knowledge.'],
+        sourceReferences,
+        ownerId: existing.ownerId,
+        units: { create: units.map((unit) => ({ ...unit, sourceReferences, freshnessAt: new Date('2026-09-06T00:00:00.000Z'), courseId: courseVersion.courseId, courseVersionId: courseVersion.id, lessonVersionId })) },
+      },
+    });
+    console.log(JSON.stringify({ status: 'CREATED_DRAFT_VERSION', packId: existing.id, versionId: version.id, version: latestVersion }));
+    return;
+  }
   const pack = await prisma.goalLearningPack.create({
     data: {
       key: 'GOAL_BACKEND_RETRY_REASONING',
