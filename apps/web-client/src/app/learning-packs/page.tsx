@@ -15,7 +15,7 @@ export default function LearningPacksPage() {
     void getGoalLearningPacksAction().then((result) => {
       if (!active) return;
       if (result.success && result.data) setPacks(result.data);
-      else setError(result.message || 'Không thể tải learning packs.');
+      else setError(result.message || 'Không thể tải các gói kiến thức.');
     });
     return () => { active = false; };
   }, []);
@@ -27,13 +27,13 @@ export default function LearningPacksPage() {
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
         <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Dashboard</Link>
-        <header><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Goal-oriented learning</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Learning packs</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">Chọn đúng key knowledge cho goal hiện tại. Mỗi pack gồm các unit có thể mở trực tiếp.</p></header>
-        {packs.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">Chưa có published learning pack.</div> : <div className="grid gap-4 md:grid-cols-2">{packs.map((pack) => <Link key={`${pack.key}-${pack.version}`} href={`/learning-packs/${pack.key}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"><div className="flex items-center justify-between gap-3"><span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-primary"><Target className="size-4" /> {pack.goalId}</span><span className="text-xs font-semibold text-slate-500">v{pack.version}</span></div><h2 className="mt-3 text-lg font-bold text-slate-900">{pack.title}</h2><p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-600">{pack.description || 'Published key-knowledge pack'}</p><p className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-slate-500"><BookOpen className="size-3.5" /> {pack.units.length} units</p></Link>)}</div>}
+        <header><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Học theo mục tiêu</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Gói kiến thức cốt lõi</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">Chọn đúng phần kiến thức cho mục tiêu hiện tại. Mỗi gói gồm các phần học có thể mở trực tiếp.</p></header>
+        {packs.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">Chưa có gói kiến thức được phát hành.</div> : <div className="grid gap-4 md:grid-cols-2">{packs.map((pack) => <Link key={`${pack.key}-${pack.version}`} href={`/learning-packs/${pack.key}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"><div className="flex items-center justify-between gap-3"><span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-primary"><Target className="size-4" /> {pack.goalId}</span><span className="text-xs font-semibold text-slate-500">Bản {pack.version}</span></div><h2 className="mt-3 text-lg font-bold text-slate-900">{pack.title}</h2><p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-600">{pack.description || 'Gói kiến thức cốt lõi cho mục tiêu này.'}</p><p className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-slate-500"><BookOpen className="size-3.5" /> {pack.units.length} phần học</p></Link>)}</div>}
       </div>
     </main>
   );
 }
 
 function PackListState({ loading, message }: { loading?: boolean; message?: string }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải learning packs...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
+  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải các gói kiến thức...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
 }

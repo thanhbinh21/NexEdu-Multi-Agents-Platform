@@ -18,7 +18,7 @@ export default function LearningPackPage() {
     void getGoalLearningPackAction(packKey).then((result) => {
       if (!active) return;
       if (result.success && result.data) setPack(result.data);
-      else setError(result.message || 'Không thể tải learning pack.');
+      else setError(result.message || 'Không thể tải gói kiến thức.');
     });
     return () => { active = false; };
   }, [packKey]);
@@ -31,19 +31,19 @@ export default function LearningPackPage() {
       <div className="mx-auto max-w-4xl space-y-6">
         <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Dashboard</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> {pack.goalId} · v{pack.version}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> Phần học theo mục tiêu</div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Một learning pack tập trung vào key knowledge cần cho goal hiện tại.'}</p>
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Một gói kiến thức tập trung vào những phần cần cho mục tiêu hiện tại.'}</p>
           <div className="mt-6 grid gap-3 md:grid-cols-2">
-            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Target claims</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.targetClaims.map((claim) => <li key={claim}>{claim}</li>)}</ul></div>
-            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prerequisites</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.prerequisites.length ? pack.prerequisites.map((item) => <li key={item}>{item}</li>) : <li>Không yêu cầu thêm.</li>}</ul></div>
+            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Sau khi học, bạn sẽ làm được</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.targetClaims.map((claim) => <li key={claim}>{claim}</li>)}</ul></div>
+            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Nên biết trước</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.prerequisites.length ? pack.prerequisites.map((item) => <li key={item}>{item}</li>) : <li>Không yêu cầu thêm.</li>}</ul></div>
           </div>
         </header>
         <section aria-labelledby="learning-units-title" className="space-y-3">
-          <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Learning units</h2></div>
+          <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Các phần kiến thức</h2></div>
           {pack.units.map((unit) => (
             <Link key={unit.id} href={`/learn/unit/${unit.id}`} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
-              <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">{unit.conceptKey}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.order + 1}. {unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+              <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
               <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
             </Link>
           ))}
@@ -54,5 +54,5 @@ export default function LearningPackPage() {
 }
 
 function PackState({ loading, message }: { loading?: boolean; message?: string }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải learning pack...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
+  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
 }

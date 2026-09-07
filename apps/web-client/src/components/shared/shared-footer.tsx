@@ -7,13 +7,13 @@ const footerGroups = [
     links: [
       { label: 'Giới thiệu', href: '/about' },
       { label: 'Khóa học', href: '/courses' },
-      { label: 'Giảng viên', href: '/instructors' },
+      { label: 'Creators', href: '/instructors' },
     ],
   },
   {
     title: 'Nghề nghiệp',
     links: [
-      { label: 'Trở thành giảng viên', href: '/become-instructor' },
+      { label: 'Trở thành Creator', href: '/register/creator' },
       { label: 'Tuyển dụng', href: '/careers' },
     ],
   },

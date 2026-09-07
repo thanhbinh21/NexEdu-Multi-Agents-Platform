@@ -26,7 +26,7 @@ import { useHydrated } from '@/hooks/use-hydrated';
 const navItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Khóa học', href: '/courses' },
-  { label: 'Giảng viên', href: '/instructors' },
+  { label: 'Creators', href: '/instructors' },
   { label: 'Hỗ trợ', href: '/support' },
 ];
 
@@ -40,8 +40,10 @@ function roleLabel(role?: string) {
     case 'ADMIN':
       return 'Quản trị viên';
     case 'INSTRUCTOR':
-      return 'Giảng viên';
+    case 'CREATOR':
+      return 'Creator';
     case 'STUDENT':
+    case 'LEARNER':
     default:
       return 'Học viên';
   }

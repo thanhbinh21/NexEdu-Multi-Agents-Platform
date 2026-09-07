@@ -271,10 +271,10 @@ export default function InstructorQaInboxPage() {
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-bold text-foreground flex items-center gap-1.5">
                               <User className="size-3.5" />
-                              {ans.userName || (ans.isInstructor ? 'Giảng viên' : 'Học viên')}
+                              {ans.userName || (ans.isInstructor ? 'Creator' : 'Học viên')}
                               {ans.isInstructor && (
                                 <span className="rounded bg-primary/20 px-1.5 py-0.2 text-[10px] font-bold text-primary">
-                                  Giảng viên
+                                  Creator
                                 </span>
                               )}
                             </span>
@@ -291,7 +291,7 @@ export default function InstructorQaInboxPage() {
                   {/* Reply Form */}
                   <div className="space-y-2 border-t border-border/40 pt-3">
                     <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      Phản hồi với tư cách Giảng viên:
+                      Phản hồi với tư cách Creator:
                     </p>
                     <div className="flex gap-2">
                       <Textarea

@@ -83,7 +83,7 @@ export default function InstructorProfilePage() {
           linkedin: res.data.socialLinks?.linkedin || '',
         });
       } else {
-        setError(res.message || 'Không thể tải hồ sơ giảng viên.');
+        setError(res.message || 'Không thể tải hồ sơ Creator.');
       }
       setLoading(false);
     }
@@ -178,8 +178,8 @@ export default function InstructorProfilePage() {
         return;
       }
 
-      setSuccess('Đã lưu hồ sơ giảng viên.');
-      toast('success', 'Đã lưu hồ sơ giảng viên');
+      setSuccess('Đã lưu hồ sơ Creator.');
+      toast('success', 'Đã lưu hồ sơ Creator');
       if (res.data) {
         setProfile(res.data);
         setSlug(res.data.slug);
@@ -199,7 +199,7 @@ export default function InstructorProfilePage() {
     return (
       <div className="workspace-page flex h-[60vh] items-center justify-center">
         <Loader2 className="mr-2 size-6 animate-spin text-primary" />
-        <span className="text-sm text-muted-foreground">Đang tải hồ sơ giảng viên...</span>
+        <span className="text-sm text-muted-foreground">Đang tải hồ sơ Creator...</span>
       </div>
     );
   }
@@ -212,7 +212,7 @@ export default function InstructorProfilePage() {
         <div>
           <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
             <UserCircle className="size-3.5" />
-            Hồ sơ giảng viên
+            Hồ sơ Creator
           </div>
           <h1 className="workspace-page-title">Hồ sơ công khai</h1>
           <p className="workspace-page-description">
@@ -248,7 +248,7 @@ export default function InstructorProfilePage() {
                   {avatar ? (
                     // Dùng img để preview ngay URL upload tạm thời từ media service.
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={avatar} alt="Ảnh đại diện giảng viên" className="size-full object-cover" />
+                    <img src={avatar} alt="Ảnh đại diện Creator" className="size-full object-cover" />
                   ) : (
                     <UserCircle className="size-full text-slate-300" />
                   )}
@@ -284,7 +284,7 @@ export default function InstructorProfilePage() {
               <div className="space-y-2">
                 <label className="text-xs font-bold text-muted-foreground">Headline</label>
                 <Input
-                  placeholder="VD: Chuyên gia phát triển phần mềm | Giảng viên lập trình"
+                  placeholder="VD: Chuyên gia phát triển phần mềm | Creator lập trình"
                   value={headline}
                   onChange={(event) => setHeadline(event.target.value)}
                   className="rounded-xl"
@@ -356,7 +356,7 @@ export default function InstructorProfilePage() {
                   <UserCircle className="size-full text-slate-300" />
                 )}
               </div>
-              <p className="text-base font-bold">{displayName || 'Tên giảng viên'}</p>
+              <p className="text-base font-bold">{displayName || 'Tên Creator'}</p>
               <p className="mt-1 text-sm text-muted-foreground">{headline || 'Headline chuyên môn sẽ hiển thị tại đây.'}</p>
               <p className="mt-3 line-clamp-5 text-xs leading-relaxed text-muted-foreground">{bio || 'Tiểu sử giúp học viên hiểu kinh nghiệm và phong cách giảng dạy của bạn.'}</p>
               <div className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-muted-foreground">

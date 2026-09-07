@@ -85,7 +85,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     ]);
 
     if (!statsRes.success || !statsRes.stats) {
-      setError(statsRes.message || 'Không tải được thống kê đơn đăng ký giảng viên.');
+      setError(statsRes.message || 'Không tải được thống kê đơn đăng ký Creator.');
       setStats(null);
     } else {
       setStats(statsRes.stats);
@@ -152,7 +152,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       toast('error', 'Duyệt thất bại', message);
       return;
     }
-    toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành giảng viên.`);
+    toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành Creator.`);
     onBackToList();
   };
 
@@ -254,7 +254,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 <CardTitle className="text-lg">Thông tin hồ sơ</CardTitle>
                 <CardDescription>
                   {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ admin xử lý.'}
-                  {normalizeStatus(detail.status) === 'APPROVED' && 'Đơn đã được duyệt và tài khoản đã nâng quyền INSTRUCTOR.'}
+                  {normalizeStatus(detail.status) === 'APPROVED' && 'Đơn đã được duyệt; tài khoản đã đủ điều kiện publish với tư cách Creator.'}
                   {normalizeStatus(detail.status) === 'REJECTED' && 'Đơn đã bị từ chối. Lý do hiển thị cho học viên.'}
                 </CardDescription>
               </CardHeader>
@@ -287,11 +287,11 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               isOpen={confirmDialog.isOpen}
               onClose={() => setConfirmDialog({ isOpen: false, mode: null })}
               onConfirm={confirmDialog.mode === 'reject' ? handleReject : handleApprove}
-              title={confirmDialog.mode === 'reject' ? 'Từ chối đơn giảng viên' : 'Duyệt đơn giảng viên'}
+              title={confirmDialog.mode === 'reject' ? 'Từ chối đơn Creator' : 'Duyệt đơn Creator'}
               message={
                 confirmDialog.mode === 'reject'
                   ? 'Bạn có chắc muốn từ chối đơn này? Lý do từ chối sẽ được lưu và hiển thị cho học viên.'
-                  : 'Bạn có chắc muốn duyệt đơn này và nâng quyền tài khoản thành giảng viên?'
+                  : 'Bạn có chắc muốn duyệt hồ sơ này và mở quyền publish cho Creator account?'
               }
               variant={confirmDialog.mode === 'reject' ? 'danger' : 'default'}
               confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : 'Duyệt'}
@@ -308,9 +308,9 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       <div className="flex items-center gap-2">
         <ClipboardList className="size-7 text-primary md:size-8" />
         <div>
-          <h2 className="text-2xl font-bold tracking-tight md:text-3xl">Quản lý đơn đăng ký giảng viên</h2>
+          <h2 className="text-2xl font-bold tracking-tight md:text-3xl">Quản lý đơn đăng ký Creator</h2>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground md:text-base">
-            Xem thống kê và xử lý hồ sơ học viên gửi đăng ký trở thành giảng viên.
+            Xem thống kê và xử lý hồ sơ học viên gửi đăng ký trở thành Creator.
           </p>
         </div>
       </div>

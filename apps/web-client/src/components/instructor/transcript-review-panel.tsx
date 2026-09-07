@@ -74,7 +74,7 @@ export function TranscriptReviewPanel({ lessonId }: { lessonId: string }) {
         className="min-h-28 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        placeholder="Nhập transcript nguyên văn để giảng viên duyệt"
+        placeholder="Nhập transcript nguyên văn để Creator duyệt"
         disabled={busy}
       />
       <div className="flex flex-wrap gap-2">

@@ -44,7 +44,7 @@ const SETTING_GROUPS: SettingGroup[] = [
   {
     id: 'revenue',
     title: 'Doanh thu & phí nền tảng',
-    description: 'Quy định tỉ lệ chia sẻ doanh thu giữa nền tảng và giảng viên.',
+    description: 'Quy định tỉ lệ chia sẻ doanh thu giữa nền tảng và Creator.',
     icon: <Percent className="size-5" />,
     settings: [
       {
@@ -60,8 +60,8 @@ const SETTING_GROUPS: SettingGroup[] = [
       },
       {
         key: 'instructor_revenue_pct',
-        label: 'Tỉ lệ giảng viên nhận (%)',
-        description: 'Phần trăm doanh thu ghi nhận cho giảng viên sau khi trừ phí nền tảng.',
+        label: 'Tỉ lệ Creator nhận (%)',
+        description: 'Phần trăm doanh thu ghi nhận cho Creator sau khi trừ phí nền tảng.',
         type: 'number',
         defaultValue: 70,
         min: 0,
@@ -74,7 +74,7 @@ const SETTING_GROUPS: SettingGroup[] = [
   {
     id: 'payout',
     title: 'Rút tiền / payout',
-    description: 'Điều kiện và SLA xử lý yêu cầu rút tiền của giảng viên.',
+    description: 'Điều kiện và SLA xử lý yêu cầu rút tiền của Creator.',
     icon: <Wallet className="size-5" />,
     settings: [
       {

@@ -18,8 +18,10 @@ const statusColorMap: Record<string, string> = {
   OPEN: 'bg-amber-100 text-amber-700',
   CLOSED: 'bg-zinc-100 text-zinc-700',
   INSTRUCTOR: 'bg-blue-100 text-blue-700',
+  CREATOR: 'bg-blue-100 text-blue-700',
   ADMIN: 'bg-violet-100 text-violet-700',
   STUDENT: 'bg-zinc-100 text-zinc-700',
+  LEARNER: 'bg-zinc-100 text-zinc-700',
 };
 
 const statusLabelMap: Record<string, string> = {
@@ -27,8 +29,10 @@ const statusLabelMap: Record<string, string> = {
   BANNED: 'Bị cấm',
   SUSPENDED: 'Tạm khóa',
   STUDENT: 'Học viên',
-  INSTRUCTOR: 'Giảng viên',
+  INSTRUCTOR: 'Creator',
+  CREATOR: 'Creator',
   ADMIN: 'Admin',
+  LEARNER: 'Học viên',
   DRAFT: 'Bản nháp',
   PUBLISHED: 'Đã xuất bản',
   ARCHIVED: 'Lưu trữ',

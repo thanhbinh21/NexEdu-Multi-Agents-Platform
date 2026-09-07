@@ -21,7 +21,7 @@ const faqs = [
   },
   {
     icon: MessageSquare,
-    question: 'Tôi đặt câu hỏi cho giảng viên ở đâu?',
+    question: 'Tôi đặt câu hỏi cho Creator ở đâu?',
     answer: 'Trong màn hình học, mở mục Hỏi đáp của bài học hoặc vào Dashboard > Hỏi đáp để theo dõi phản hồi.',
   },
   {
@@ -31,8 +31,8 @@ const faqs = [
   },
   {
     icon: ShieldQuestion,
-    question: 'Làm sao để trở thành giảng viên?',
-    answer: 'Gửi hồ sơ tại trang Trở thành giảng viên. Admin sẽ xét duyệt và phản hồi trong 1-3 ngày làm việc.',
+    question: 'Làm sao để trở thành Creator?',
+    answer: 'Gửi hồ sơ tại trang Trở thành Creator. Admin sẽ xét duyệt và phản hồi trong 1-3 ngày làm việc.',
   },
 ];
 

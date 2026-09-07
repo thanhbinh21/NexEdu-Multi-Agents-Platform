@@ -2,8 +2,6 @@
 
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
-export type { ApiResponse };
-
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 

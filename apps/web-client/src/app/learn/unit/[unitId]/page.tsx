@@ -52,7 +52,7 @@ export default function LearningUnitPage() {
       <article className="mx-auto max-w-4xl space-y-6">
         <Link href={`/learning-packs/${unit.pack.key}`} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {unit.pack.title}</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>{unit.pack.goalId}</span><span>·</span><span>{unit.conceptKey}</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>Kiến thức cốt lõi</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{unit.title}</h1>
           <p className="mt-3 text-base leading-7 text-slate-600">{unit.summary}</p>
         </header>
@@ -67,19 +67,19 @@ export default function LearningUnitPage() {
           })}
         </div>
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="verification-title">
-          <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-emerald-600" /><h2 id="verification-title" className="text-base font-bold text-slate-900">Verification blueprint</h2></div>
+          <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-emerald-600" /><h2 id="verification-title" className="text-base font-bold text-slate-900">Bạn sẽ kiểm tra được gì</h2></div>
           <ul className="mt-3 space-y-2 text-sm text-slate-700">{(unit.assessmentBlueprint.claims || []).map((claim) => <li key={claim} className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />{claim}</li>)}</ul>
-          <p className="mt-4 text-xs text-slate-500">Blueprint này được map vào knowledge check đã publish khi có assessment phù hợp.</p>
+          <p className="mt-4 text-xs text-slate-500">Các ý này giúp bạn biết mình cần hiểu và kiểm chứng điều gì sau khi học.</p>
         </section>
         {unit.courseId && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="knowledge-check-title">
           <div>
             <h2 id="knowledge-check-title" className="text-base font-bold text-slate-900">Knowledge check</h2>
-            <p className="mt-1 text-sm text-slate-600">Bài kiểm tra ghi nhận objective evidence cho unit, không tự hoàn thành course.</p>
+            <p className="mt-1 text-sm text-slate-600">Bài kiểm tra ngắn giúp bạn kiểm tra mức hiểu trước khi chuyển sang phần tiếp theo.</p>
           </div>
           {knowledgeChecks.length > 0 ? knowledgeChecks.map((check) => <AssessmentPanel key={check.id} assessmentVersionId={check.id} onCompleted={() => undefined} />) : <p className="text-sm text-slate-500">Chưa có knowledge check được publish cho unit này.</p>}
         </section>}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">Sources</h2><ul className="mt-3 space-y-2 text-sm">{unit.sourceReferences.map((source) => <li key={`${source.uri}-${source.version}`}><a href={source.uri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">{source.title} <ExternalLink className="size-3.5" /></a><span className="ml-2 text-xs text-slate-500">v{source.version} · reviewed {new Date(source.reviewedAt).toLocaleDateString('vi-VN')}</span></li>)}</ul></section>
-        {unit.courseVersion?.courseId && <Button asChild variant="outline"><Link href={`/learn/${unit.courseVersion.courseId}`}>Mở course container</Link></Button>}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">Nguồn tham khảo</h2><ul className="mt-3 space-y-2 text-sm">{unit.sourceReferences.map((source) => <li key={`${source.uri}-${source.version}`}><a href={source.uri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">{source.title} <ExternalLink className="size-3.5" /></a><span className="ml-2 text-xs text-slate-500">Cập nhật {new Date(source.reviewedAt).toLocaleDateString('vi-VN')}</span></li>)}</ul></section>
+        {unit.courseVersion?.courseId && <Button asChild variant="outline"><Link href={`/learn/${unit.courseVersion.courseId}`}>Xem khóa học đầy đủ</Link></Button>}
       </article>
     </main>
   );

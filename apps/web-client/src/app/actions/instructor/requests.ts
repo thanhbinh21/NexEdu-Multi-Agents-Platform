@@ -43,7 +43,7 @@ export async function createInstructorRequestAction(data: BecomeInstructorInput)
       result.message ||
       (result.success
         ? 'Đã gửi hồ sơ thành công. Admin sẽ xem xét trong thời gian sớm nhất.'
-        : 'Không thể gửi hồ sơ ứng tuyển giảng viên.'),
+        : 'Không thể gửi hồ sơ ứng tuyển Creator.'),
   };
 }
 

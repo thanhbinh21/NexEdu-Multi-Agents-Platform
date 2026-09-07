@@ -48,9 +48,9 @@ export default async function InstructorProfilePublicPage({
 
           <div className="min-w-0 flex-1 text-center md:text-left">
             <PublicPageHeader
-              eyebrow="Hồ sơ giảng viên"
+              eyebrow="Hồ sơ Creator"
               title={profile.displayName}
-              description={profile.headline || 'Giảng viên tại NexEdu'}
+              description={profile.headline || 'Creator tại NexEdu'}
               className="py-0"
             />
 
@@ -106,7 +106,7 @@ export default async function InstructorProfilePublicPage({
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-xl font-bold">Khóa học nổi bật</h2>
-            <p className="text-sm font-medium text-muted-foreground">Các chương trình đang được giảng viên này phụ trách.</p>
+            <p className="text-sm font-medium text-muted-foreground">Các chương trình đang được Creator này phụ trách.</p>
           </div>
           {courseCount > courses.length ? (
             <Button asChild variant="outline" className="rounded-xl bg-white/70">
@@ -121,7 +121,7 @@ export default async function InstructorProfilePublicPage({
         {courses.length === 0 ? (
           <PublicState
             icon={BookOpen}
-            title="Giảng viên chưa có khóa học công khai"
+            title="Creator chưa có khóa học công khai"
             description="Các khóa học mới sẽ xuất hiện tại đây sau khi được xuất bản."
           />
         ) : (

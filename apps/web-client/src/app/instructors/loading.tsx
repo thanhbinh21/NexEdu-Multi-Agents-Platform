@@ -6,9 +6,9 @@ export default function InstructorsLoading() {
     <PublicPageShell mainClassName="space-y-8 py-10">
       <PublicPageHeader
         centered
-        eyebrow="Giảng viên"
+        eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ giảng viên, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
+        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
       />
 
       {/* Placeholder bộ lọc */}

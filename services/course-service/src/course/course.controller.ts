@@ -1644,6 +1644,24 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
+      // Creator accounts may prepare drafts before their first application is
+      // approved, but every publish command must enforce the same eligibility
+      // boundary as the generic course update path. Admin remains the
+      // operational bypass for moderation/recovery workflows.
+      if (String(userRole).toUpperCase() === 'CREATOR') {
+        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
+        if (!eligibility?.eligible) {
+          const forbidden: ApiResponse<null> = {
+            success: false,
+            code: 403,
+            message: 'Creator cần được duyệt hồ sơ trước khi publish nội dung',
+            data: null,
+            trace_id: traceId,
+          };
+          return res.status(403).json(forbidden);
+        }
+      }
+
       const nextThumbnail = payload.thumbnail?.trim() || course.thumbnail || '';
       const nextPrice = Number(course.price);
       const publishValidationError = await this.validateCourseBeforePublish(course.id, nextThumbnail, nextPrice, traceId);

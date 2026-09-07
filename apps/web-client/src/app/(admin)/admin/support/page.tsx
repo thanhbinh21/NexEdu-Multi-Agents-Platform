@@ -102,7 +102,7 @@ export default function AdminSupportPage() {
         </div>
         <h1 className="workspace-page-title">Quản lý hỗ trợ</h1>
         <p className="workspace-page-description">
-          Theo dõi và phản hồi các yêu cầu hỗ trợ từ học viên và giảng viên.
+          Theo dõi và phản hồi các yêu cầu hỗ trợ từ học viên và Creator.
         </p>
       </div>
 

@@ -39,7 +39,7 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
   const course = result.data;
   const totalLessons = course.chapters.reduce((acc, chapter) => acc + chapter.lessons.length, 0);
   const totalChapters = course.chapters.length;
-  const instructorDisplayName = course.instructor?.displayName || `Giảng viên #${(course.instructorId || '').slice(0, 8)}`;
+  const instructorDisplayName = course.instructor?.displayName || `Creator #${(course.instructorId || '').slice(0, 8)}`;
   const price = Number(course.price || 0);
   const formattedPrice = price > 0 ? `${price.toLocaleString('vi-VN')}đ` : 'Miễn phí';
   const dateSource = course.updatedAt || course.createdAt;
@@ -74,7 +74,7 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
             <PublicPageHeader
               eyebrow="Chi tiết khóa học"
               title={course.title}
-              description={course.description || 'Khóa học đang được giảng viên cập nhật nội dung chi tiết.'}
+              description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
               className="py-0"
             />
             <div className="mt-5 flex flex-wrap gap-2">
@@ -143,7 +143,7 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
           <PublicState
             icon={BookOpen}
             title="Khóa học chưa có chương công khai"
-            description="Nội dung sẽ xuất hiện sau khi giảng viên xuất bản chương và bài học."
+            description="Nội dung sẽ xuất hiện sau khi Creator xuất bản chương và bài học."
           />
         ) : (
           <div className="space-y-4">
@@ -184,7 +184,7 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
         <section className="space-y-4">
           <div>
             <h2 className="text-xl font-bold">Khóa học liên quan</h2>
-            <p className="text-sm font-medium text-muted-foreground">Gợi ý thêm theo cùng chủ đề hoặc giảng viên.</p>
+            <p className="text-sm font-medium text-muted-foreground">Gợi ý thêm theo cùng chủ đề hoặc Creator.</p>
           </div>
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {course.relatedCourses.map((item) => (
