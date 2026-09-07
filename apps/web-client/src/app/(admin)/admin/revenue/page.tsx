@@ -40,7 +40,7 @@ export default function AdminRevenuePage() {
           </div>
         }
         title="Theo dõi doanh thu"
-        description="Tổng hợp GMV, phí nền tảng, phần thực nhận của giảng viên và các khóa học tạo doanh thu tốt nhất."
+        description="Tổng hợp GMV, phí nền tảng, phần thực nhận của Creator và các khóa học tạo doanh thu tốt nhất."
       />
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
@@ -48,7 +48,7 @@ export default function AdminRevenuePage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStatCard label="Tổng GMV" value={loading ? '...' : formatVnd(data?.grossRevenue ?? 0)} hint="Đơn đã thanh toán" />
         <AdminStatCard label="Phí nền tảng" value={loading ? '...' : formatVnd(data?.platformFeeRevenue ?? 0)} hint="Doanh thu nền tảng" tone="success" />
-        <AdminStatCard label="Giảng viên thực nhận" value={loading ? '...' : formatVnd(data?.instructorNetRevenue ?? 0)} hint="Ghi nhận earning" />
+        <AdminStatCard label="Creator thực nhận" value={loading ? '...' : formatVnd(data?.instructorNetRevenue ?? 0)} hint="Ghi nhận earning" />
         <AdminStatCard label="Đơn hoàn tất" value={loading ? '...' : (data?.totalCompletedOrders ?? 0)} hint="COMPLETED orders" />
       </div>
 
@@ -81,7 +81,7 @@ export default function AdminRevenuePage() {
 
           <Card className="glass-panel rounded-xl border-white/60">
             <CardHeader>
-              <CardTitle className="text-lg">Giảng viên nổi bật</CardTitle>
+              <CardTitle className="text-lg">Creator nổi bật</CardTitle>
               <CardDescription>Xếp theo GMV đã hoàn tất.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -93,7 +93,7 @@ export default function AdminRevenuePage() {
               ))}
               {(data?.topInstructors?.length ?? 0) === 0 && (
                 <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-sm text-muted-foreground">
-                  Chưa có giảng viên phát sinh doanh thu.
+                  Chưa có Creator phát sinh doanh thu.
                 </div>
               )}
             </CardContent>

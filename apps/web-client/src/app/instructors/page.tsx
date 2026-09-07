@@ -23,9 +23,9 @@ export default async function InstructorsPage({
     <PublicPageShell mainClassName="space-y-8 py-10">
       <PublicPageHeader
         centered
-        eyebrow="Giảng viên"
+        eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ giảng viên, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
+        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp - Client Component quản lý trạng thái URL */}
@@ -43,7 +43,7 @@ export default async function InstructorsPage({
           <div className="mx-auto size-12 rounded-full bg-red-100 flex items-center justify-center text-red-600">
             <AlertCircle className="size-6" />
           </div>
-          <h2 className="text-lg font-bold text-foreground">Không thể tải danh sách giảng viên</h2>
+          <h2 className="text-lg font-bold text-foreground">Không thể tải danh sách Creator</h2>
           <p className="text-sm text-muted-foreground">
             {result.message || 'Đã xảy ra sự cố kết nối tới máy chủ. Vui lòng tải lại hoặc thử lại sau.'}
           </p>
@@ -53,24 +53,24 @@ export default async function InstructorsPage({
         </div>
       ) : null}
 
-      {/* TRẠNG THÁI 2: Không có dữ liệu giảng viên */}
+      {/* TRẠNG THÁI 2: Không có dữ liệu Creator */}
       {result.success && items.length === 0 ? (
         <PublicState
           icon={UserCircle}
-          title={q ? 'Không tìm thấy giảng viên phù hợp' : 'Chưa có giảng viên công khai'}
-          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành giảng viên đầu tiên và xây dựng khóa học trên NexEdu.'}
+          title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
+          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NexEdu.'}
           action={
             <Button asChild className="rounded-xl font-semibold">
               <Link href="/become-instructor">
                 <GraduationCap className="mr-2 size-4" />
-                Trở thành giảng viên
+                Trở thành Creator
               </Link>
             </Button>
           }
         />
       ) : null}
 
-      {/* TRẠNG THÁI 3: Hiển thị danh sách giảng viên thành công */}
+      {/* TRẠNG THÁI 3: Hiển thị danh sách Creator thành công */}
       {result.success && items.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {items.map((instructor) => (
@@ -88,7 +88,7 @@ export default async function InstructorsPage({
                   </div>
                   <h2 className="mt-4 line-clamp-1 text-lg font-bold transition-colors group-hover:text-primary">{instructor.displayName}</h2>
                   <p className="mt-1 line-clamp-2 min-h-10 text-xs font-bold text-primary tracking-wide uppercase">
-                    {instructor.headline || 'Giảng viên NexEdu'}
+                    {instructor.headline || 'Creator NexEdu'}
                   </p>
                   
                   {/* Phần giới thiệu ngắn - bio */}

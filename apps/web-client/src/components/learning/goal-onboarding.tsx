@@ -241,17 +241,17 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
           </label>
         </div>
 
-        <label className="block space-y-2 text-sm font-semibold text-slate-700">Learning pack cho goal
+        <label className="block space-y-2 text-sm font-semibold text-slate-700">Gói kiến thức cho mục tiêu
           <select aria-label="Chọn learning pack" value={packVersionId} onChange={(event) => setPackVersionId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <option value="">Chưa pin pack (chỉ lưu goal)</option>
             {packs.map((pack) => <option key={pack.versionId} value={pack.versionId}>{pack.title} · v{pack.version}</option>)}
           </select>
-          <span className="block text-xs font-normal text-muted-foreground">Pack published quyết định requirement; learner không tự đặt chuẩn đạt.</span>
+          <span className="block text-xs font-normal text-muted-foreground">Gói đã phát hành định nghĩa phần cần đạt; bạn không phải tự đặt chuẩn.</span>
         </label>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="space-y-2 text-sm font-semibold text-slate-700">Topic hoặc target outcome
-            <input value={topicKey} onChange={(event) => setTopicKey(event.target.value)} placeholder="Ví dụ: web-foundations" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
+          <label className="space-y-2 text-sm font-semibold text-slate-700">Chủ đề hoặc kết quả muốn đạt
+            <input value={topicKey} onChange={(event) => setTopicKey(event.target.value)} placeholder="Ví dụ: nền tảng web" className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
           </label>
           <label className="space-y-2 text-sm font-semibold text-slate-700">Ngân sách học mỗi tuần (phút)
             <input type="number" min={15} max={10080} value={weeklyBudgetMinutes} onChange={(event) => setWeeklyBudgetMinutes(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />

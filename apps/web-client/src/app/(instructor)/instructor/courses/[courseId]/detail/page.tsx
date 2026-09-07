@@ -192,7 +192,7 @@ export default function InstructorCourseDetailPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="workspace-page-title">{course.title}</h1>
-          <p className="text-muted-foreground mt-1 text-sm font-medium">Trang chi tiết đầy đủ dành cho giảng viên.</p>
+          <p className="text-muted-foreground mt-1 text-sm font-medium">Trang chi tiết đầy đủ dành cho Creator.</p>
         </div>
         <div className="flex gap-3">
           <Button variant="outline" onClick={() => router.push(`/instructor/courses/${courseId}?step=2`)}>

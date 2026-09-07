@@ -43,7 +43,7 @@ const navGroups: NavGroup[] = [
     title: 'Nội dung khóa học',
     links: [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
-      { label: 'Practical review', description: 'Chấm evidence theo rubric', href: '/instructor/reviews', icon: ClipboardCheck },
+      { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
     ],
   },
@@ -55,7 +55,7 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: 'Hồ sơ giảng viên',
+    title: 'Hồ sơ Creator',
     links: [
       { label: 'Hồ sơ công khai', description: 'Tên, bio, avatar, liên kết', href: '/instructor/profile', icon: UserCircle },
     ],
@@ -88,7 +88,7 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
       router.replace('/login');
     } else if (user?.role === 'ADMIN') {
       router.replace('/');
-    } else if (user?.role !== 'INSTRUCTOR') {
+    } else if (user?.role !== 'INSTRUCTOR' && user?.role !== 'CREATOR') {
       router.replace('/dashboard');
     }
   }, [user, isAuthenticated, isLoading, router]);
@@ -96,12 +96,12 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
   if (!mounted || isLoading || !user) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <p className="text-sm font-medium text-muted-foreground">Đang tải Instructor Studio...</p>
+        <p className="text-sm font-medium text-muted-foreground">Đang tải Creator Studio...</p>
       </div>
     );
   }
 
-  if (user.role !== 'INSTRUCTOR') {
+  if (user.role !== 'INSTRUCTOR' && user.role !== 'CREATOR') {
     return null;
   }
 
@@ -110,12 +110,12 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
         <Link href="/" className="flex items-center gap-2">
           <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={28} height={28} />
-          <span className="text-sm font-bold">NexEdu Studio</span>
+          <span className="text-sm font-bold">NexEdu Creator Studio</span>
         </Link>
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Mở menu giảng viên"
+          aria-label="Mở menu Creator"
           onClick={() => setMobileOpen((prev) => !prev)}
         >
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -139,7 +139,7 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
         <div className="flex h-full flex-col overflow-y-auto overscroll-contain p-5 pt-20 [scrollbar-width:thin] md:pt-6">
           <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
             <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={32} height={32} />
-            <span className="token-section-title">NexEdu Studio</span>
+            <span className="token-section-title">NexEdu Creator Studio</span>
           </Link>
 
           <div className="mb-2 space-y-4">
@@ -187,7 +187,7 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
               </div>
               <div className="min-w-0 overflow-hidden">
                 <p className="truncate text-[13px] font-bold">{user.name}</p>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{user.role}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Creator</p>
               </div>
             </div>
           </div>

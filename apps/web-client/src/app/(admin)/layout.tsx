@@ -54,22 +54,22 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: 'Người dùng & giảng viên',
+    label: 'Người dùng & Creator',
     links: [
       { label: 'Người dùng', description: 'Vai trò, trạng thái, tài khoản', href: '/admin/users', icon: Users },
       {
-        label: 'Đơn giảng viên',
-        description: 'Duyệt hồ sơ trở thành giảng viên',
+        label: 'Đơn Creator',
+        description: 'Duyệt hồ sơ trở thành Creator',
         href: '/admin/instructor-requests',
         icon: GraduationCap,
       },
-      { label: 'Hỗ trợ', description: 'Ticket từ học viên và giảng viên', href: '/admin/support', icon: Headphones },
+      { label: 'Hỗ trợ', description: 'Ticket từ học viên và Creator', href: '/admin/support', icon: Headphones },
     ],
   },
   {
     label: 'Nội dung học tập',
     links: [
-      { label: 'Khóa học', description: 'Duyệt, lưu trữ, mở lại khóa học', href: '/admin/courses', icon: BookOpen },
+      { label: 'Nội dung', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
       { label: 'Learning foundation', description: 'Taxonomy, path version và freshness', href: '/admin/learning-foundation', icon: GitBranch },

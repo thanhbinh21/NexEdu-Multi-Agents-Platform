@@ -56,7 +56,7 @@ export function InstructorFilters({ initialQ, initialSortBy }: InstructorFilters
           defaultValue={initialQ}
           placeholder="Tìm theo tên hoặc chuyên môn..."
           className="h-11 w-full rounded-xl border border-white/80 bg-white/70 pl-9 pr-4 text-sm font-medium outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
-          aria-label="Tìm giảng viên"
+          aria-label="Tìm Creator"
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">

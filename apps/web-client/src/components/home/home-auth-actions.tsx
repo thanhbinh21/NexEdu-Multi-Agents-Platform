@@ -20,7 +20,7 @@ export function HomeAuthActions({ context }: HomeAuthActionsProps) {
   const normalizedRole = (user?.role || '').toUpperCase();
   const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
   const workspaceHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/studio' : '/dashboard';
-  const workspaceLabel = normalizedRole === 'INSTRUCTOR' ? 'Vào Studio' : normalizedRole === 'ADMIN' ? 'Vào Admin' : 'Vào Dashboard';
+  const workspaceLabel = isCreator ? 'Vào Creator Studio' : normalizedRole === 'ADMIN' ? 'Vào Admin' : 'Vào Dashboard';
   const WorkspaceIcon = isCreator ? Clapperboard : LayoutDashboard;
 
   if (!showRoleAware) {

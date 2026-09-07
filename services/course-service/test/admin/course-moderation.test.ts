@@ -79,52 +79,36 @@ describe('Admin course moderation contract', () => {
     }));
   });
 
-  it('rejects direct publish when there is no validated course version to reopen', async () => {
-    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', status: 'DRAFT' });
-    prisma.courseVersion.findFirst.mockResolvedValue(null);
+  it('rejects admin publish so Creator remains the publishing authority', async () => {
     const res = response();
 
     await controller.updateCourseStatus({
       params: { id: 'course-1' },
-      body: { status: 'PUBLISHED', reason: 'Duyệt khóa học sau khi kiểm tra' },
+      body: { status: 'PUBLISHED', reason: 'Creator phải tự publish qua workflow' },
       headers: { 'x-trace-id': 'trace-publish-guard', 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN' },
       query: {}, method: 'PATCH', url: '/api/admin/courses/course-1/status',
     } as any, res);
 
-    expect(res.statusCode).toBe(409);
-    expect(res.body).toMatchObject({ success: false, code: 409 });
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ success: false, code: 403 });
     expect(prisma.course.update).not.toHaveBeenCalled();
     expect(prisma.courseModerationAction.create).not.toHaveBeenCalled();
   });
 
-  it('reopens the latest validated version before recording an admin publish action', async () => {
-    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', status: 'ARCHIVED' });
-    prisma.courseVersion.findFirst.mockResolvedValue({
-      id: 'version-1',
-      status: 'RETIRED',
-      sections: [{ lessons: [{ isRequired: true, duration: 120 }] }],
-    });
-    prisma.courseVersion.updateMany.mockResolvedValue({ count: 0 });
-    prisma.courseVersion.update.mockResolvedValue({ id: 'version-1', status: 'PUBLISHED' });
-    prisma.course.update.mockResolvedValue({ id: 'course-1', status: 'PUBLISHED' });
-    prisma.chapter.updateMany.mockResolvedValue({ count: 1 });
-    prisma.lesson.updateMany.mockResolvedValue({ count: 1 });
-    prisma.courseModerationAction.create.mockResolvedValue({ id: 'moderation-2' });
+  it('does not reopen archived content from the admin surface', async () => {
     const res = response();
 
     await controller.updateCourseStatus({
       params: { id: 'course-1' },
-      body: { status: 'PUBLISHED', reason: 'Mở lại bản phát hành đã kiểm duyệt' },
+      body: { status: 'DRAFT', reason: 'Creator sẽ cập nhật qua Studio' },
       headers: { 'x-trace-id': 'trace-reopen', 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN' },
       query: {}, method: 'PATCH', url: '/api/admin/courses/course-1/status',
     } as any, res);
 
-    expect(res.statusCode).toBe(200);
-    expect(prisma.courseVersion.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'version-1' },
-      data: expect.objectContaining({ status: 'PUBLISHED' }),
-    }));
-    expect(prisma.courseModerationAction.create).toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ success: false, code: 403 });
+    expect(prisma.course.update).not.toHaveBeenCalled();
+    expect(prisma.courseModerationAction.create).not.toHaveBeenCalled();
   });
 
   it('lists newest moderation actions for the admin evidence panel', async () => {

@@ -59,12 +59,12 @@ function clearAuthCookie(cookieStore: CookieStore, name: string) {
 }
 
 function normalizeRole(role?: string | null): UserRole {
-  if (!role) return 'STUDENT';
+  if (!role) return 'LEARNER';
   const normalized = role.toUpperCase();
-  if (normalized === 'INSTRUCTOR' || normalized === 'CREATOR') return 'INSTRUCTOR';
-  if (normalized === 'STUDENT' || normalized === 'LEARNER') return 'STUDENT';
+  if (normalized === 'INSTRUCTOR' || normalized === 'CREATOR') return 'CREATOR';
+  if (normalized === 'LEARNER' || normalized === 'STUDENT') return 'LEARNER';
   if (normalized === 'ADMIN') return 'ADMIN';
-  return 'STUDENT';
+  return 'LEARNER';
 }
 
 function normalizeUserFromApi(user: {

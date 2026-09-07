@@ -9,8 +9,6 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
-class PublishPreconditionError extends Error {}
-
 async function invalidateCourseDiscoveryCachesForStatusChange(): Promise<void> {
   await Promise.all([
     cacheInvalidatePattern('cache:courses:list:*'),
@@ -104,15 +102,15 @@ export class AdminController {
       const { status, reason } = req.body as { status?: string; reason?: string };
       const normalizedReason = String(reason || '').trim();
 
-      if (!status || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) {
+      if (status !== 'ARCHIVED') {
         const bad: ApiResponse<null> = {
           success: false,
-          code: 400,
-          message: 'Invalid status. Must be DRAFT, PUBLISHED or ARCHIVED',
+          code: 403,
+          message: 'Admin chỉ được archive hoặc ẩn nội dung. Creator phải tự publish qua workflow canonical.',
           data: null,
           trace_id: traceId,
         };
-        return res.status(400).json(bad);
+        return res.status(403).json(bad);
       }
       if (normalizedReason.length < 5 || normalizedReason.length > 1000) {
         const bad: ApiResponse<null> = {
@@ -153,46 +151,17 @@ export class AdminController {
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
 
       const course = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        let reopenedVersion: { id: string; sections: Array<{ lessons: Array<{ isRequired: boolean; duration: number }> }> } | null = null;
-        if (status === 'PUBLISHED') {
-          reopenedVersion = await tx.courseVersion.findFirst({
-            where: { courseId: id, status: { in: ['PUBLISHED', 'RETIRED'] } },
-            orderBy: { versionNumber: 'desc' },
-            include: { sections: { select: { lessons: { select: { isRequired: true, duration: true } } } } },
-          });
-          const requiredLessons = reopenedVersion?.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.isRequired) ?? [];
-          if (!reopenedVersion || requiredLessons.length === 0) {
-            throw new PublishPreconditionError('No validated published course version is available; use the canonical publish workflow');
-          }
-
-          await tx.courseVersion.updateMany({
-            where: { courseId: id, status: 'PUBLISHED', id: { not: reopenedVersion.id } },
-            data: { status: 'RETIRED' },
-          });
-          await tx.courseVersion.update({ where: { id: reopenedVersion.id }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
-        }
-
         const updated = await tx.course.update({
           where: { id },
-          data: { status: status as 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' },
+          data: { status: 'ARCHIVED' },
         });
-        if (status === 'PUBLISHED') {
-          await tx.chapter.updateMany({
-            where: { courseId: id },
-            data: { isPublished: true },
-          });
-          await tx.lesson.updateMany({
-            where: { chapter: { courseId: id } },
-            data: { isPublished: true },
-          });
-        }
         await tx.courseModerationAction.create({
           data: {
             courseId: id,
             actorId,
             actorRole,
             fromStatus: previousStatus,
-            toStatus: status as 'DRAFT' | 'PUBLISHED' | 'ARCHIVED',
+            toStatus: 'ARCHIVED',
             reason: normalizedReason,
             traceId,
           },
@@ -200,10 +169,7 @@ export class AdminController {
         return updated;
       }, { isolationLevel: 'Serializable' });
 
-      logger.info(
-        { courseId: id, previousStatus, status, reopenedVersion: status === 'PUBLISHED' },
-        'Admin updated course status',
-      );
+      logger.info({ courseId: id, previousStatus, status: 'ARCHIVED' }, 'Admin archived course');
 
       await invalidateCourseDiscoveryCachesForStatusChange();
 
@@ -216,9 +182,6 @@ export class AdminController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      if (err instanceof PublishPreconditionError) {
-        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
-      }
       return handlePrismaError(err, res, traceId, 'updateCourseStatus');
     }
   }

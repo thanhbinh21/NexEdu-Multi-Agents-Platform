@@ -71,7 +71,7 @@ export default function QuestionThreadPage() {
             <div className="space-y-3">
               {question.answers.map((item) => (
                 <div key={item.id} className={`rounded-xl p-4 text-sm ${item.isInstructor ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
-                  <p className="font-bold">{item.isInstructor ? 'Giảng viên' : item.userName || 'Học viên'}</p>
+                  <p className="font-bold">{item.isInstructor ? 'Creator' : item.userName || 'Học viên'}</p>
                   <p className="mt-1 whitespace-pre-wrap leading-6 text-slate-700">{item.content}</p>
                   <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
                 </div>

@@ -67,7 +67,7 @@ export default function AdminPayoutsPage() {
 
   function openUpdateConfirm(payout: AdminPayoutDto, nextStatus: PayoutAction) {
     if (nextStatus === 'REJECTED' && rejectReason.trim().length < 10) {
-      toast('error', 'Thiếu lý do từ chối', 'Lý do từ chối cần ít nhất 10 ký tự để giảng viên hiểu cách xử lý tiếp.');
+      toast('error', 'Thiếu lý do từ chối', 'Lý do từ chối cần ít nhất 10 ký tự để Creator hiểu cách xử lý tiếp.');
       return;
     }
     setConfirmDialog({ isOpen: true, payout, nextStatus });
@@ -117,7 +117,7 @@ export default function AdminPayoutsPage() {
           </div>
         }
         title="Quản lý rút tiền"
-        description="Duyệt, từ chối hoặc xác nhận đã chi trả các yêu cầu rút tiền của giảng viên. Từ chối phải có lý do rõ ràng."
+        description="Duyệt, từ chối hoặc xác nhận đã chi trả các yêu cầu rút tiền của Creator. Từ chối phải có lý do rõ ràng."
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -167,7 +167,7 @@ export default function AdminPayoutsPage() {
               <table className="w-full min-w-[980px] text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">Giảng viên</th>
+                    <th className="pb-3 pr-4">Creator</th>
                     <th className="pb-3 pr-4">Số tiền</th>
                     <th className="pb-3 pr-4">Tài khoản</th>
                     <th className="pb-3 pr-4">Trạng thái</th>

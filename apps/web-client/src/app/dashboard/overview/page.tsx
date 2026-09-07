@@ -85,7 +85,7 @@ export default function DashboardOverviewPage() {
         {canBecomeInstructor && (
           <Button onClick={() => router.push('/become-instructor')} className="w-full rounded-xl font-bold shadow-sm md:w-auto">
             <Sparkles className="mr-2 size-4" />
-            Trở thành giảng viên
+            Trở thành Creator
           </Button>
         )}
       </div>
@@ -123,7 +123,7 @@ export default function DashboardOverviewPage() {
       <div className="grid gap-4 md:grid-cols-3">
         {[
           { title: 'Khóa học của tôi', description: 'Xem tiến độ và tiếp tục học', href: '/dashboard/courses', icon: BookOpen },
-          { title: 'Learning packs', description: 'Học đúng key knowledge cho goal', href: '/learning-packs', icon: Target },
+          { title: 'Gói kiến thức', description: 'Học đúng phần cốt lõi cho mục tiêu', href: '/learning-packs', icon: Target },
           { title: 'Chứng chỉ', description: 'Xem chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
           { title: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
         ].map((item) => (

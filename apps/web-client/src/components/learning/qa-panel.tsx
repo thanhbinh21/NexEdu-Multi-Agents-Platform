@@ -43,7 +43,7 @@ export function QaPanel({ courseId, lessonId }: { courseId: string; lessonId: st
     <section className="space-y-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="lesson-qa-title">
       <div>
         <h2 id="lesson-qa-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5" /> Hỏi đáp bài học</h2>
-        <p className="text-xs text-muted-foreground">Câu hỏi chỉ hiển thị cho học viên đã ghi danh và giảng viên sở hữu khóa học.</p>
+        <p className="text-xs text-muted-foreground">Câu hỏi chỉ hiển thị cho học viên đã ghi danh và Creator sở hữu khóa học.</p>
       </div>
       <div className="grid gap-2">
         <input aria-label="Tiêu đề câu hỏi" className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Tiêu đề câu hỏi" maxLength={200} />
@@ -56,7 +56,7 @@ export function QaPanel({ courseId, lessonId }: { courseId: string; lessonId: st
           <article key={question.id} className="rounded-xl border border-slate-200 p-4">
             <h3 className="font-semibold text-slate-800">{question.title}</h3>
             <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{question.content}</p>
-            <div className="mt-3 space-y-2">{question.answers.map((answer) => <div key={answer.id} className="rounded-lg bg-slate-50 p-3 text-sm"><span className="font-semibold">{answer.isInstructor ? 'Giảng viên' : 'Học viên'}:</span> {answer.content}</div>)}</div>
+            <div className="mt-3 space-y-2">{question.answers.map((answer) => <div key={answer.id} className="rounded-lg bg-slate-50 p-3 text-sm"><span className="font-semibold">{answer.isInstructor ? 'Creator' : 'Học viên'}:</span> {answer.content}</div>)}</div>
             <div className="mt-3 flex gap-2">
               <input aria-label={`Trả lời ${question.title}`} className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-sm" value={answers[question.id] || ''} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} maxLength={5000} />
               <Button type="button" size="sm" disabled={busy || !answers[question.id]?.trim()} onClick={() => void answer(question.id)}><Send className="size-4" /><span className="sr-only">Gửi trả lời</span></Button>
