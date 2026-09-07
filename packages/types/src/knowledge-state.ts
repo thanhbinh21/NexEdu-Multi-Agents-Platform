@@ -33,6 +33,13 @@ export interface NormalizedKnowledgeEvidence {
   observedAt: string;
   definitionVersion?: string | null;
   purpose?: RetrievalEvidencePurpose;
+  /** Whether the producer supplied the pinned definition/item lineage required by the claim. */
+  provenanceComplete?: boolean;
+  /** Retrieval verification is only eligible after the producer proves its delay/independence rules. */
+  verificationEligible?: boolean;
+  /** Snapshot of the due boundary used for delayed verification. */
+  dueAt?: string | null;
+  independence?: 'INDEPENDENT' | 'TRAINING_CONTAMINATED' | 'UNKNOWN';
   score?: number | null;
   excludedReason?: string;
 }
@@ -62,6 +69,8 @@ const formalSources = new Set<KnowledgeEvidenceSource>(['OBJECTIVE', 'PRACTICAL'
 function isUsableEvidence(evidence: NormalizedKnowledgeEvidence): boolean {
   if (!formalSources.has(evidence.source)) return false;
   if (evidence.source === 'RETRIEVAL' && evidence.purpose !== 'DELAYED_RECALL') return false;
+  if (evidence.provenanceComplete === false) return false;
+  if (evidence.independence === 'TRAINING_CONTAMINATED') return false;
   return !evidence.excludedReason;
 }
 
@@ -113,7 +122,14 @@ export function projectKnowledgeState(
     const evidenceSufficiency: KnowledgeEvidenceSufficiency = hasConflict ? 'CONFLICT' : missingCriteria.length > 0 ? 'MISSING' : 'SUFFICIENT';
     const stale = allMatchingEvidence.length > 0 && allMatchingEvidence.some((item) => isStale(item, requirement, at));
     const freshness: KnowledgeFreshness = stale ? 'STALE' : allMatchingEvidence.length === 0 ? 'UNKNOWN' : 'CURRENT';
-    const delayedRecallPassed = evidence.some((item) => item.claimKeys.includes(requirement.claimKey) && item.source === 'RETRIEVAL' && item.purpose === 'DELAYED_RECALL' && item.passed && !isStale(item, requirement, at));
+    const delayedRecallPassed = evidence.some((item) => {
+      if (!item.claimKeys.includes(requirement.claimKey) || item.source !== 'RETRIEVAL' || item.purpose !== 'DELAYED_RECALL') return false;
+      if (!isUsableEvidence(item) || !item.passed || isStale(item, requirement, at)) return false;
+      if (item.verificationEligible === false || item.independence === 'TRAINING_CONTAMINATED') return false;
+      if (item.dueAt && Date.parse(item.observedAt) < Date.parse(item.dueAt)) return false;
+      const retrievalCriteria = requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL');
+      return retrievalCriteria.length === 0 || retrievalCriteria.some((criterion) => item.criterionKeys.includes(criterion.key));
+    });
     const verified = allPassed && !hasConflict && !stale && (!requirement.verification?.requiresDelayedRecall || delayedRecallPassed);
 
     const reasonCodes: string[] = [];

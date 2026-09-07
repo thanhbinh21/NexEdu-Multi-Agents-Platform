@@ -28,10 +28,19 @@ describe('Phase 10 knowledge-check contract', () => {
     if (result.success) expect(result.data.purpose).toBe('KNOWLEDGE_CHECK');
   });
 
+  it('accepts stable published unit keys used by goal packs', () => {
+    const result = CreateAssessmentSchema.safeParse({
+      courseId: 'course-1', purpose: 'KNOWLEDGE_CHECK', contentUnitKey: 'RETRY_MENTAL_MODEL',
+      conceptKeys: ['RETRY_REASONING'], definitionVersion: 'pack-v4',
+      sourceReferences: [{ title: 'HTTP Semantics', uri: 'https://www.rfc-editor.org/rfc/rfc9110', version: '2022' }],
+      title: 'Retry check', items: [item],
+    });
+    expect(result.success).toBe(true);
+  });
+
   it('keeps old authoring payloads as course-completion assessments', () => {
     const result = CreateAssessmentSchema.safeParse({ courseId: 'course-1', title: 'Final', items: [item] });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.purpose).toBe('COURSE_COMPLETION');
   });
 });
-

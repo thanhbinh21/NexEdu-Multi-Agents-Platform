@@ -42,6 +42,14 @@ The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](.
 ## F1–F9 handoff rule
 
 F1–F9 are the current learning-foundation findings. Their owner phase must produce the close evidence in the roadmap. Legacy findings may provide context or regression constraints, but they cannot be used to claim an F1–F9 close without the current close evidence.
+## Phase 16 correction (2026-09-08)
+
+Phase 16-A–G implementation is present, but the implementation label is not a final acceptance claim. R1–R5 add the missing content, producer-interpretation, Creator/Discovery and learner-journey checks; R6 remains open until the full Web → Kong → owner services → Neon scenario matrix produces fresh artifacts. F4/F5 remain open until criterion-level objective, practical and delayed-recall fixtures are exercised. F9 remains open until browser, recovery, authorization and accessibility evidence is recorded. No measurement or effectiveness claim is made here.
+
 ## Phase 16-A boundary
 
 The account-boundary implementation is recorded separately from F1-F9. Canonical registration accepts `LEARNER` or `CREATOR`; Creator application approval only grants publishing eligibility, and deterministic course/goal-pack validation remains the content gate. Runtime/browser evidence, migration application and Creator credibility/product validation are still open. See [`Phase 16-A record`](../phases/phase-16-a/README.md).
+
+## Phase 16 R1–R6 correction (2026-09-08)
+
+R2 đã có canonical backend pack v4 và seed idempotent trên Neon development; R3 đã sửa interpretation theo criterion và delayed due/provenance; R4 đã exercise Creator approval → self-publish opportunity; R5 đã exercise learner goal → unit → check/practice → delayed retrieval → next canonical action. Các kết quả này không đóng F4/F5/F9 toàn phần. R6 vẫn mở cho final browser/recovery/authorization/accessibility matrix; Phase 17 measurement và mọi Agent/AI experiment vẫn bị khóa.

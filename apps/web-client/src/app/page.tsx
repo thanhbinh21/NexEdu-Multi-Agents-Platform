@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { getPublicCoursesAction } from '@/app/actions/instructor';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeAuthActions } from '@/components/home/home-auth-actions';
@@ -8,23 +8,27 @@ import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { SITE_STATS } from '@/config/site-stats';
 
 const highlights = [
   {
-    title: 'Lộ trình rõ ràng',
-    description: 'Khóa học được chia theo chương, bài học và tiến độ học tập.',
+    title: 'Học theo mục tiêu',
+    description: 'Bắt đầu từ điều bạn muốn làm, xác định phần còn thiếu rồi học đúng đơn vị kiến thức cần thiết.',
     icon: BookOpen,
   },
   {
-    title: 'Tiến độ minh bạch',
-    description: 'Theo dõi các bài học đã hoàn thành trong khóa học đã ghi danh.',
+    title: 'Kiến thức có căn cứ',
+    description: 'Nguồn, phạm vi áp dụng, ví dụ và cách kiểm chứng được đặt ngay cạnh phần kiến thức.',
     icon: ShieldCheck,
   },
   {
-    title: 'Hỗ trợ rõ ràng',
-    description: 'Gửi ticket đến đội ngũ hỗ trợ khi cần trợ giúp với tài khoản hoặc khóa học.',
+    title: 'Học từ Creator đáng tin',
+    description: 'Xem chuyên môn, kinh nghiệm và proof-of-work để chọn người tạo nội dung phù hợp.',
     icon: Users,
+  },
+  {
+    title: 'Theo kịp công nghệ',
+    description: 'Cập nhật có nguồn được nối với concept và cơ hội học tập, thay vì chỉ là một feed tin tức.',
+    icon: Compass,
   },
 ];
 
@@ -56,15 +60,16 @@ export default async function Home() {
           <div className="flex flex-wrap gap-3">
             <HomeAuthActions context="hero" />
           </div>
-          <div className="grid max-w-2xl grid-cols-3 gap-3">
+          <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
             {[
-              { value: SITE_STATS.totalCourses, label: 'Khóa học' },
-              { value: SITE_STATS.totalStudentsNumber, label: 'Học viên' },
-              { value: SITE_STATS.expertInstructors, label: 'Chuyên gia' },
+              { label: 'Biết cần học gì', icon: BookOpen },
+              { label: 'Hiểu từ ai và vì sao', icon: ShieldCheck },
+              { label: 'Lấp đúng phần còn thiếu', icon: Sparkles },
+              { label: 'Theo kịp thay đổi mới', icon: Compass },
             ].map((item) => (
-              <div key={item.label} className="glass-panel rounded-2xl border-white/70 p-4 text-center">
-                <p className="text-2xl font-extrabold text-primary">{item.value}</p>
-                <p className="mt-1 text-xs font-semibold uppercase text-muted-foreground">{item.label}</p>
+              <div key={item.label} className="glass-panel flex items-center gap-3 rounded-2xl border-white/70 p-4">
+                <item.icon className="size-5 shrink-0 text-primary" />
+                <p className="text-sm font-bold">{item.label}</p>
               </div>
             ))}
           </div>
@@ -147,12 +152,11 @@ export default async function Home() {
         <div className="grid gap-6 md:grid-cols-[1fr_auto] md:items-center">
           <div>
             <p className="inline-flex items-center gap-2 text-sm font-semibold text-white/80">
-              <Users className="size-4" />
               Học tập cùng NexEdu
             </p>
             <h2 className="mt-2 text-3xl font-bold">Sẵn sàng xây dựng lộ trình học của bạn?</h2>
             <p className="mt-2 max-w-2xl text-sm font-medium text-white/85">
-              Học theo tiến độ cá nhân cùng {SITE_STATS.totalStudentsFull} học viên trên NexEdu.
+              Chọn một mục tiêu để bắt đầu. NexEdu sẽ giúp bạn biết bước tiếp theo và lý do của nó.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">

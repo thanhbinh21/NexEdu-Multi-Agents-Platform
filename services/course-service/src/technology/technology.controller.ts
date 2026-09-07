@@ -1,0 +1,247 @@
+import crypto from 'node:crypto';
+import { Controller, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { z } from 'zod';
+import type { Request, Response } from '../common/http.js';
+import type { ApiResponse } from '@lms/types';
+import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { handlePrismaError } from '../lib/prisma-errors.js';
+import { fetchCreatorEligibility } from '../lib/auth-client.js';
+
+const httpUrl = z.string().url().refine((value) => {
+  const protocol = new URL(value).protocol;
+  return protocol === 'http:' || protocol === 'https:';
+}, 'URL must use http or https');
+
+const opportunitySchema = z.object({
+  slug: z.string().trim().min(3).max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  title: z.string().trim().min(8).max(180),
+  summary: z.string().trim().min(20).max(4000),
+  sourceName: z.string().trim().min(2).max(120),
+  sourceUrl: httpUrl,
+  publishedAt: z.coerce.date(),
+  technologyKeys: z.array(z.string().trim().min(1)).max(20).default([]),
+  goalKeys: z.array(z.string().trim().min(1)).max(20).default([]),
+  conceptKeys: z.array(z.string().trim().min(1)).max(30).default([]),
+  learningUnitIds: z.array(z.string().uuid()).max(30).default([]),
+  impactSummary: z.string().trim().min(20).max(4000),
+  affectedAudience: z.string().trim().min(8).max(1200),
+  learningNeed: z.string().trim().min(20).max(4000),
+  actionLabel: z.string().trim().min(2).max(120).optional(),
+  actionUrl: httpUrl.optional(),
+  editorialLabel: z.string().trim().max(120).optional(),
+});
+
+const listQuerySchema = z.object({
+  goalKey: z.string().trim().optional(),
+  conceptKey: z.string().trim().optional(),
+  technologyKey: z.string().trim().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(12),
+});
+
+type OpportunityRecord = {
+  id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl: string;
+  publishedAt: Date;
+  technologyKeys: unknown;
+  goalKeys: unknown;
+  conceptKeys: unknown;
+  learningUnitIds: unknown;
+  impactSummary: string;
+  affectedAudience: string;
+  learningNeed: string;
+  actionLabel: string | null;
+  actionUrl: string | null;
+  editorialLabel: string | null;
+  status: string;
+  ownerId: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function jsonStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function present(record: OpportunityRecord, includeOperations = false) {
+  const payload = {
+    id: record.id,
+    slug: record.slug,
+    title: record.title,
+    summary: record.summary,
+    sourceName: record.sourceName,
+    sourceUrl: record.sourceUrl,
+    publishedAt: record.publishedAt,
+    technologyKeys: jsonStringArray(record.technologyKeys),
+    goalKeys: jsonStringArray(record.goalKeys),
+    conceptKeys: jsonStringArray(record.conceptKeys),
+    learningUnitIds: jsonStringArray(record.learningUnitIds),
+    impactSummary: record.impactSummary,
+    affectedAudience: record.affectedAudience,
+    learningNeed: record.learningNeed,
+    actionLabel: record.actionLabel,
+    actionUrl: record.actionUrl,
+    editorialLabel: record.editorialLabel,
+  };
+  return includeOperations
+    ? {
+      ...payload,
+      status: record.status,
+      ownerId: record.ownerId,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+    : payload;
+}
+
+@Controller('api/technology-opportunities')
+export class TechnologyController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get()
+  async list(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const parsed = listQuerySchema.safeParse(req.query);
+    if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId });
+    try {
+      const { goalKey, conceptKey, technologyKey, page, limit } = parsed.data;
+      const where = {
+        status: 'PUBLISHED',
+        ...(goalKey ? { goalKeys: { array_contains: [goalKey] } } : {}),
+        ...(conceptKey ? { conceptKeys: { array_contains: [conceptKey] } } : {}),
+        ...(technologyKey ? { technologyKeys: { array_contains: [technologyKey] } } : {}),
+      } as any;
+      const [rows, total] = await Promise.all([
+        this.prisma.technologyOpportunity.findMany({ where, orderBy: { publishedAt: 'desc' }, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
+        this.prisma.technologyOpportunity.count({ where }),
+      ]);
+      const items = rows.map((row) => present(row));
+      const body: ApiResponse<unknown> = { success: true, code: 200, message: 'Technology opportunities fetched', data: { items, total, page, limit }, trace_id: traceId };
+      return res.status(200).json(body);
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'listTechnologyOpportunities');
+    }
+  }
+
+  @Get('mine')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async mine(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = req.user?.userId || String(req.headers['x-user-id'] || '');
+    const role = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    try {
+      const rows = await this.prisma.technologyOpportunity.findMany({
+        where: role === 'ADMIN' ? {} : { ownerId: actorId },
+        orderBy: { updatedAt: 'desc' },
+      }) as unknown as OpportunityRecord[];
+      return res.status(200).json({ success: true, code: 200, message: 'Creator opportunities fetched', data: rows.map((row) => present(row, true)), trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'listCreatorTechnologyOpportunities');
+    }
+  }
+
+  @Get('authoring-options')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async authoringOptions(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const versions = await this.prisma.goalLearningPackVersion.findMany({
+        where: { status: 'PUBLISHED' },
+        orderBy: { publishedAt: 'desc' },
+        take: 50,
+        include: { pack: { select: { key: true, title: true } }, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, conceptKey: true } } },
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Authoring options fetched', data: versions.map((version) => ({ versionId: version.id, goalKey: version.goalId, packKey: version.pack.key, packTitle: version.pack.title, version: version.version, units: version.units })), trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'listTechnologyAuthoringOptions');
+    }
+  }
+
+  @Get(':slug')
+  async get(@Param('slug') slug: string, @Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const row = await this.prisma.technologyOpportunity.findFirst({ where: { slug, status: 'PUBLISHED' } }) as OpportunityRecord | null;
+      if (!row) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
+      const body: ApiResponse<unknown> = { success: true, code: 200, message: 'Technology opportunity fetched', data: present(row), trace_id: traceId };
+      return res.status(200).json(body);
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'getTechnologyOpportunity');
+    }
+  }
+
+  @Post()
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async create(@Req() req: Request, @Res() res: Response) {
+    return this.save(req, res, false);
+  }
+
+  @Put(':id')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async update(@Req() req: Request, @Res() res: Response) {
+    return this.save(req, res, true);
+  }
+
+  @Post(':id/publish')
+  @Roles('creator', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async publish(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = req.user?.userId || String(req.headers['x-user-id'] || '');
+    const role = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    try {
+      const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } }) as OpportunityRecord | null;
+      if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
+      if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
+      if (role === 'CREATOR') {
+        const eligibility = await fetchCreatorEligibility(actorId, traceId);
+        if (!eligibility?.eligible) return res.status(403).json({ success: false, code: 403, message: 'Creator can duoc duyet ho so truoc khi publish', data: null, trace_id: traceId });
+      }
+      const unitIds = jsonStringArray(existing.learningUnitIds);
+      if (unitIds.length > 0) {
+        const publishedUnits = await this.prisma.learningUnit.count({
+          where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
+        });
+        if (publishedUnits !== unitIds.length) return res.status(422).json({ success: false, code: 422, message: 'Learning unit mapping chua tro den noi dung da publish', data: null, trace_id: traceId });
+      }
+      const duplicateSource = await this.prisma.technologyOpportunity.findFirst({ where: { sourceUrl: existing.sourceUrl, status: 'PUBLISHED', NOT: { id } }, select: { id: true } });
+      if (duplicateSource) return res.status(409).json({ success: false, code: 409, message: 'Nguon nay da co mot learning opportunity dang publish', data: null, trace_id: traceId });
+      const updated = await this.prisma.technologyOpportunity.update({ where: { id }, data: { status: 'PUBLISHED' } });
+      return res.status(200).json({ success: true, code: 200, message: 'Da publish learning opportunity', data: present(updated as unknown as OpportunityRecord, true), trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'publishTechnologyOpportunity');
+    }
+  }
+
+  private async save(req: Request, res: Response, update: boolean) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = req.user?.userId || String(req.headers['x-user-id'] || '');
+    const role = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
+    const parsed = opportunitySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId });
+    try {
+      const data = { ...parsed.data, status: 'DRAFT', ownerId: actorId };
+      if (update) {
+        const id = req.params.id;
+        const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } });
+        if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
+        if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
+        const updated = await this.prisma.technologyOpportunity.update({ where: { id }, data: { ...data, ownerId: existing.ownerId } });
+        return res.status(200).json({ success: true, code: 200, message: 'Da cap nhat learning opportunity', data: present(updated as unknown as OpportunityRecord, true), trace_id: traceId });
+      }
+      const created = await this.prisma.technologyOpportunity.create({ data });
+      return res.status(201).json({ success: true, code: 201, message: 'Da tao learning opportunity', data: present(created as unknown as OpportunityRecord, true), trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, update ? 'updateTechnologyOpportunity' : 'createTechnologyOpportunity');
+    }
+  }
+}

@@ -2,7 +2,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import { BookOpen, ExternalLink, Facebook, Globe, Linkedin, Star, Twitter, UserCircle, Youtube } from 'lucide-react';
+import { BookOpen, ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Star, Twitter, UserCircle, Youtube } from 'lucide-react';
 import { getInstructorBySlugAction } from '@/app/actions/instructor';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
@@ -54,6 +54,12 @@ export default async function InstructorProfilePublicPage({
               className="py-0"
             />
 
+            {profile.creatorCredibility?.status === 'APPROVED' ? (
+              <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                <ShieldCheck className="size-4" /> Hồ sơ Creator đã được duyệt
+              </div>
+            ) : null}
+
             <div className="mt-5 flex flex-wrap justify-center gap-3 md:justify-start">
               <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3">
                 <p className="inline-flex items-center gap-2 text-lg font-extrabold">
@@ -98,6 +104,33 @@ export default async function InstructorProfilePublicPage({
           <h2 className="text-xl font-bold">Giới thiệu</h2>
           <div className="glass-panel rounded-2xl border-white/70 p-5">
             <p className="whitespace-pre-wrap text-sm font-medium leading-relaxed text-muted-foreground">{profile.bio}</p>
+          </div>
+        </section>
+      ) : null}
+
+      {profile.creatorCredibility?.status === 'APPROVED' ? (
+        <section className="space-y-4">
+          <div>
+            <h2 className="text-xl font-bold">Vì sao bạn có thể tham khảo Creator này?</h2>
+            <p className="text-sm font-medium text-muted-foreground">Đây là thông tin Creator đã cung cấp và được xem xét khi duyệt hồ sơ; không phải điểm uy tín tổng hợp.</p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="glass-panel rounded-2xl border-white/70 p-5">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Chuyên môn</p>
+              <p className="mt-2 text-base font-semibold">{profile.creatorCredibility.expertise}</p>
+              {profile.creatorCredibility.specialization ? <p className="mt-1 text-sm text-muted-foreground">{profile.creatorCredibility.specialization}</p> : null}
+              {profile.creatorCredibility.experienceYears > 0 ? <p className="mt-3 text-sm text-muted-foreground">{profile.creatorCredibility.experienceYears} năm kinh nghiệm được khai báo</p> : null}
+            </div>
+            <div className="glass-panel rounded-2xl border-white/70 p-5">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Proof-of-work công khai</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {profile.creatorCredibility.proofOfWork.length > 0 ? profile.creatorCredibility.proofOfWork.map((proof) => (
+                  <a key={`${proof.label}-${proof.url}`} href={proof.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-white/70 px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-primary">
+                    {proof.label}<ExternalLink className="size-3.5" />
+                  </a>
+                )) : <span className="text-sm text-muted-foreground">Creator chưa công khai liên kết proof-of-work.</span>}
+              </div>
+            </div>
           </div>
         </section>
       ) : null}

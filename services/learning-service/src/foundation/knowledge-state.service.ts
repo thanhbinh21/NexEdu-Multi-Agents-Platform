@@ -68,6 +68,20 @@ function explicitCriterionKeys(requirement: KnowledgeRequirement, source: Normal
     .map((criterion) => criterion.key);
 }
 
+function criterionReferences(requirement: KnowledgeRequirement, criterion: KnowledgeRequirement['criteria'][number]): string[] {
+  if (criterion.source === 'OBJECTIVE') return criterion.itemKeys ?? [];
+  if (criterion.source === 'PRACTICAL') return criterion.rubricKeys ?? [];
+  return criterion.retrievalItemIds ?? [];
+}
+
+function rubricCriterionPassed(value: unknown, minScore?: number): boolean {
+  const candidate = record(value);
+  if (candidate.passed === true || candidate.isPassed === true) return true;
+  if (typeof candidate.status === 'string' && ['PASS', 'PASSED'].includes(candidate.status.toUpperCase())) return true;
+  if (typeof candidate.score === 'number') return candidate.score >= (minScore ?? 70);
+  return false;
+}
+
 @Injectable()
 export class KnowledgeStateService {
   constructor(private readonly prisma: PrismaService) {}
@@ -98,17 +112,34 @@ export class KnowledgeStateService {
       const conceptKeys = strings(row.conceptKeys);
       for (const requirement of requirements) {
         if (!matchesRequirement(requirement, skillKeys, conceptKeys, claimKeys)) continue;
-        normalized.push({
-          id: `objective:${row.id}:${requirement.claimKey}`,
-          source: 'OBJECTIVE',
-          claimKeys: [requirement.claimKey],
-          criterionKeys: explicitCriterionKeys(requirement, 'OBJECTIVE', itemResults.flatMap((item: any) => typeof item?.itemKey === 'string' ? [item.itemKey] : [])),
-          passed: itemResults.length > 0 ? itemResults.every((item: any) => item?.isCorrect === true) : false,
-          verified: true,
-          observedAt: dateString(row.createdAt),
-          definitionVersion: version || null,
-          score: row.percentage,
-        });
+        for (const criterion of requirement.criteria.filter((item) => item.source === 'OBJECTIVE')) {
+          const refs = criterionReferences(requirement, criterion);
+          const observedAt = dateString(row.createdAt);
+          if (refs.length === 0) {
+            normalized.push({
+              id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
+              source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false,
+              observedAt, definitionVersion: version || null, provenanceComplete: false, excludedReason: 'MISSING_ITEM_PROVENANCE',
+            });
+            continue;
+          }
+          const matchingResults = itemResults.filter((item: any) => typeof item?.itemKey === 'string' && refs.includes(item.itemKey));
+          if (matchingResults.length === 0) {
+            normalized.push({
+              id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
+              source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false,
+              observedAt, definitionVersion: version || null, provenanceComplete: false, excludedReason: 'MISSING_ITEM_RESULT',
+            });
+            continue;
+          }
+          const scores = matchingResults.map((item: any) => typeof item?.score === 'number' ? item.score : null).filter((item: number | null): item is number => item !== null);
+          normalized.push({
+            id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
+            source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],
+            passed: matchingResults.every((item: any) => item?.isCorrect === true), verified: true,
+            observedAt, definitionVersion: version || null, provenanceComplete: Boolean(version), score: scores.length ? Math.min(...scores) : null,
+          });
+        }
       }
     }
     for (const row of practicalRows as any[]) {
@@ -118,17 +149,28 @@ export class KnowledgeStateService {
       const skillKeys = [row.skillKey, ...strings(evidence.skillKeys)];
       for (const requirement of requirements) {
         if (!matchesRequirement(requirement, skillKeys, [], claimKeys)) continue;
-        normalized.push({
-          id: `practical:${row.id}:${requirement.claimKey}`,
-          source: 'PRACTICAL',
-          claimKeys: [requirement.claimKey],
-          criterionKeys: explicitCriterionKeys(requirement, 'PRACTICAL', Object.keys(rubricResult)),
-          passed: typeof row.score === 'number' ? row.score >= 70 : false,
-          verified: false,
-          observedAt: dateString(row.createdAt),
-          definitionVersion: typeof evidence.taskDefinitionVersion === 'string' ? evidence.taskDefinitionVersion : null,
-          score: row.score,
-        });
+        for (const criterion of requirement.criteria.filter((item) => item.source === 'PRACTICAL')) {
+          const refs = criterionReferences(requirement, criterion);
+          const observedAt = dateString(row.createdAt);
+          const definitionVersion = typeof evidence.taskDefinitionVersion === 'string' ? evidence.taskDefinitionVersion : null;
+          const rubricVersion = typeof evidence.rubricVersion === 'string' ? evidence.rubricVersion : null;
+          if (refs.length === 0) {
+            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_PROVENANCE' });
+            continue;
+          }
+          const matchingResults = refs.map((key) => rubricResult[key]).filter((value) => value !== undefined);
+          if (matchingResults.length === 0) {
+            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_RESULT' });
+            continue;
+          }
+          const scores = matchingResults.map((value) => record(value).score).filter((score): score is number => typeof score === 'number');
+          normalized.push({
+            id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`,
+            source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],
+            passed: matchingResults.every((value) => rubricCriterionPassed(value, criterion.minScore)), verified: false,
+            observedAt, definitionVersion, provenanceComplete: Boolean(definitionVersion && rubricVersion), score: scores.length ? Math.min(...scores) : null,
+          });
+        }
       }
     }
     for (const row of retrievalRows as any[]) {
@@ -138,17 +180,34 @@ export class KnowledgeStateService {
       const sourceId = String(item.sourceId ?? '');
       for (const requirement of requirements) {
         if (!requirement.skillKeys.some((key) => skillKeys.includes(key)) && !requirement.unitKeys.includes(sourceId)) continue;
+        const retrievalCriteria = requirement.criteria.filter((candidate) => candidate.source === 'RETRIEVAL');
+        const criterion = retrievalCriteria.find((candidate) => criterionReferences(requirement, candidate).some((ref) => ref === item.id || ref === sourceId));
+        const definitionVersion = row.itemVersion ?? null;
+        const provenanceComplete = Boolean(definitionVersion && item.itemVersion && definitionVersion === item.itemVersion && (criterion || (retrievalCriteria.length === 0 && requirement.unitKeys.includes(sourceId))));
+        const dueAt = row.dueAt instanceof Date ? row.dueAt.toISOString() : typeof row.dueAt === 'string' ? row.dueAt : null;
+        const reviewedAt = dateString(row.reviewedAt);
+        const delayedDue = purpose === 'DELAYED_RECALL' && Boolean(dueAt) && Date.parse(reviewedAt) >= Date.parse(dueAt as string);
+        const priorTraining = (retrievalRows as any[]).some((candidate) => candidate.itemId === row.itemId && candidate.attemptType === 'TRAINING' && Date.parse(dateString(candidate.reviewedAt)) < Date.parse(reviewedAt));
+        const independence = priorTraining ? 'TRAINING_CONTAMINATED' : 'INDEPENDENT';
+        const verificationEligible = purpose === 'DELAYED_RECALL' && delayedDue && provenanceComplete && independence === 'INDEPENDENT';
+        let excludedReason = purpose === 'TRAINING' ? 'TRAINING_PRACTICE_ONLY' : purpose === 'PERSONAL' ? 'PERSONAL_PRACTICE_ONLY' : purpose === 'OUTCOME' ? 'OUTCOME_HELD_OUT' : undefined;
+        if (purpose === 'DELAYED_RECALL' && !provenanceComplete) excludedReason = 'MISSING_RETRIEVAL_PROVENANCE';
+        else if (purpose === 'DELAYED_RECALL' && !verificationEligible) excludedReason = 'DELAYED_RECALL_NOT_ELIGIBLE';
         normalized.push({
           id: `retrieval:${row.id}:${requirement.claimKey}`,
           source: 'RETRIEVAL',
           claimKeys: [requirement.claimKey],
-          criterionKeys: explicitCriterionKeys(requirement, 'RETRIEVAL', [sourceId]),
+          criterionKeys: explicitCriterionKeys(requirement, 'RETRIEVAL', [sourceId, String(item.id ?? '')]),
           passed: Boolean(row.isCorrect),
-          verified: purpose === 'DELAYED_RECALL',
-          observedAt: dateString(row.reviewedAt),
+          verified: verificationEligible,
+          observedAt: reviewedAt,
           purpose,
-          definitionVersion: item.itemVersion ?? null,
-          excludedReason: purpose === 'TRAINING' ? 'TRAINING_PRACTICE_ONLY' : purpose === 'PERSONAL' ? 'PERSONAL_PRACTICE_ONLY' : purpose === 'OUTCOME' ? 'OUTCOME_HELD_OUT' : undefined,
+          definitionVersion,
+          dueAt,
+          provenanceComplete,
+          verificationEligible,
+          independence,
+          excludedReason,
         });
       }
     }
@@ -157,7 +216,7 @@ export class KnowledgeStateService {
     const projections = projectKnowledgeState(requirements, normalized, computedAt.toISOString());
     const inputFingerprint = hash({
       requirements,
-      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score }) => ({
+      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score, dueAt, provenanceComplete, verificationEligible, independence }) => ({
         id,
         passed,
         observedAt,
@@ -167,6 +226,10 @@ export class KnowledgeStateService {
         verified,
         excludedReason,
         score,
+        dueAt,
+        provenanceComplete,
+        verificationEligible,
+        independence,
       })),
     });
     await db.$transaction(async (tx: any) => {

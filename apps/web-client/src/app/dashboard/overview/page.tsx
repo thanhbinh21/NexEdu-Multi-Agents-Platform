@@ -83,7 +83,7 @@ export default function DashboardOverviewPage() {
           </p>
         </div>
         {canBecomeInstructor && (
-          <Button onClick={() => router.push('/become-instructor')} className="w-full rounded-xl font-bold shadow-sm md:w-auto">
+          <Button onClick={() => router.push('/register/creator')} className="w-full rounded-xl font-bold shadow-sm md:w-auto">
             <Sparkles className="mr-2 size-4" />
             Trở thành Creator
           </Button>

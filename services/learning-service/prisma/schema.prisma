@@ -721,6 +721,7 @@ model SpacedReviewAttempt {
   idempotencyKey   String?  @unique @map("idempotency_key")
   graderVersion    String   @default("deterministic-v1") @map("grader_version")
   serverGraded     Boolean  @default(true) @map("server_graded")
+  dueAt            DateTime? @map("due_at")
   reviewedAt       DateTime @default(now()) @map("reviewed_at")
 
   item SpacedReviewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)

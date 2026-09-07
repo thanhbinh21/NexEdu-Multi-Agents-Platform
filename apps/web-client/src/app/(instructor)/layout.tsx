@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Menu,
   MessageSquare,
+  Compass,
   Settings,
   UserCircle,
   X,
@@ -45,6 +46,7 @@ const navGroups: NavGroup[] = [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
+      { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },
     ],
   },
   {

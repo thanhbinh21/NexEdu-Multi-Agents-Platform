@@ -156,7 +156,7 @@ export class GoalPackController {
 
   @Post('api/goal-packs')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async createPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = createPackSchema.safeParse(req.body);
@@ -234,7 +234,7 @@ export class GoalPackController {
 
   @Get('api/admin/goal-packs')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async listAdminPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -259,7 +259,7 @@ export class GoalPackController {
 
   @Post('api/goal-pack-versions/:versionId/publish')
   @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @Roles('CREATOR', 'ADMIN')
   async publishPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -269,7 +269,7 @@ export class GoalPackController {
       });
       if (!version) return fail(res, trace, 404, 'Goal pack version not found');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Only draft goal pack versions can be published');
-      if (role(req) !== 'ADMIN' && version.pack.ownerId !== actorId(req)) return fail(res, trace, 403, 'Instructor chỉ được publish pack của mình');
+      if (role(req) !== 'ADMIN' && version.pack.ownerId !== actorId(req)) return fail(res, trace, 403, 'Creator chỉ được publish pack của mình');
       if (role(req) === 'CREATOR') {
         const eligibility = await fetchCreatorEligibility(actorId(req), trace);
         if (!eligibility?.eligible) return fail(res, trace, 403, 'Creator cần được duyệt hồ sơ trước khi publish nội dung');

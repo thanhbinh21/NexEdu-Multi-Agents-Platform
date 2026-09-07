@@ -19,6 +19,7 @@ import {
   Receipt,
   Settings2,
   Shapes,
+  Sparkles,
   Star,
   Users,
   X,
@@ -69,7 +70,8 @@ const navGroups: NavGroup[] = [
   {
     label: 'Nội dung học tập',
     links: [
-      { label: 'Nội dung', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
+        { label: 'Nội dung', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
+        { label: 'Cập nhật công nghệ', description: 'Biên tập learning opportunities', href: '/admin/technology', icon: Sparkles },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
       { label: 'Learning foundation', description: 'Taxonomy, path version và freshness', href: '/admin/learning-foundation', icon: GitBranch },

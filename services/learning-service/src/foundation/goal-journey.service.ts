@@ -112,6 +112,7 @@ export class GoalJourneyService {
     const goalSkillKeys = [...new Set(requirements.flatMap((requirement) => requirement.skillKeys ?? []))];
     const goalUnitKeys = [...new Set(requirements.flatMap((requirement) => requirement.unitKeys))];
     const retrievalScope = [...goalSkillKeys.map((skillKey) => ({ skillKey })), ...goalUnitKeys.map((sourceId) => ({ sourceId }))];
+    const practicalScope = goalSkillKeys.map((skillKey) => ({ skillKeys: { array_contains: [skillKey] } }));
     const [state, enrollments, revisionSubmission, dueVerification, dueRetrieval, nextPractice] = await Promise.all([
       this.knowledgeState.getCurrent(userId, plan.id),
       this.prisma.enrollment.findMany({ where: { userId, revokedAt: null }, select: { courseId: true, courseVersionId: true } }),
@@ -123,7 +124,15 @@ export class GoalJourneyService {
         ? this.prisma.spacedReviewItem.findFirst({ where: { userId, purpose: 'TRAINING', dueAt: { lte: new Date() }, OR: retrievalScope }, orderBy: { dueAt: 'asc' }, select: { id: true } })
         : Promise.resolve(null),
       this.prisma.practicalTask?.findFirst
-        ? this.prisma.practicalTask.findFirst({ where: { goalId: plan.goalId, status: 'PUBLISHED' }, orderBy: { updatedAt: 'desc' }, select: { id: true, estimatedMinutes: true } })
+        ? this.prisma.practicalTask.findFirst({
+          where: {
+            goalId: plan.goalId,
+            status: 'PUBLISHED',
+            ...(practicalScope.length > 0 ? { OR: practicalScope } : {}),
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true, estimatedMinutes: true },
+        })
         : Promise.resolve(null),
     ]);
 

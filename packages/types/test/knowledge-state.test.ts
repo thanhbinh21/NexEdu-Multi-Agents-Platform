@@ -44,9 +44,21 @@ describe('projectKnowledgeState', () => {
     const verified = projectKnowledgeState([requirement], [
       evidence(),
       evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
-      evidence({ id: 'e-3', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'] }),
+      evidence({ id: 'e-3', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'], dueAt: '2026-09-04T00:00:00.000Z', observedAt: '2026-09-04T00:00:00.000Z', verificationEligible: true, independence: 'INDEPENDENT' }),
     ], '2026-09-07T00:00:00.000Z');
     expect(verified[0].state).toBe('VERIFIED');
+  });
+
+  it('does not verify delayed recall before its due boundary or without independent provenance', () => {
+    const base = [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
+    ];
+    const early = projectKnowledgeState([requirement], [...base, evidence({ id: 'delayed-early', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', dueAt: '2026-09-08T00:00:00.000Z', observedAt: '2026-09-07T00:00:00.000Z', verificationEligible: true, independence: 'INDEPENDENT' })], '2026-09-07T00:00:00.000Z');
+    expect(early[0].state).toBe('DEMONSTRATED');
+
+    const contaminated = projectKnowledgeState([requirement], [...base, evidence({ id: 'delayed-contaminated', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', dueAt: '2026-09-04T00:00:00.000Z', verificationEligible: true, independence: 'TRAINING_CONTAMINATED' })], '2026-09-07T00:00:00.000Z');
+    expect(contaminated[0].state).toBe('DEMONSTRATED');
   });
 
   it('does not use training, personal or outcome retrieval as mastery proof', () => {

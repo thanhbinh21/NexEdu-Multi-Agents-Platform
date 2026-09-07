@@ -604,8 +604,26 @@ export class FoundationController {
     const trace = traceId(req);
     const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
     try {
+      const activePlan = this.prisma.goalPlan?.findFirst
+        ? await this.prisma.goalPlan.findFirst({
+          where: { userId: userId(req), status: 'ACTIVE' },
+          orderBy: { updatedAt: 'desc' },
+          select: { requirementSnapshot: true },
+        })
+        : null;
+      const snapshot = Array.isArray(activePlan?.requirementSnapshot) ? activePlan.requirementSnapshot : [];
+      const goalSkillKeys = snapshot.flatMap((candidate: unknown) => {
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+        const skillKeys = (candidate as { skillKeys?: unknown }).skillKeys;
+        return Array.isArray(skillKeys) ? skillKeys.filter((value): value is string => typeof value === 'string') : [];
+      });
+      const taskScope = [...new Set(goalSkillKeys)].map((skillKey) => ({ skillKeys: { array_contains: [skillKey] } }));
       const tasks = await this.prisma.practicalTask.findMany({
-        where: { status: 'PUBLISHED', ...(goalId ? { goalId } : {}) },
+        where: {
+          status: 'PUBLISHED',
+          ...(goalId ? { goalId } : {}),
+          ...(activePlan ? (taskScope.length > 0 ? { OR: taskScope } : { id: '__no_active_goal_practical_task__' }) : {}),
+        },
         orderBy: { updatedAt: 'desc' },
         include: { submissions: { where: { userId: userId(req) }, orderBy: { attemptNumber: 'desc' }, take: 1 } },
       });
@@ -798,18 +816,36 @@ export class FoundationController {
     const limit = Number.isInteger(limitRaw) ? Math.min(50, Math.max(1, limitRaw)) : 10;
     try {
       const now = new Date();
+      const activePlan = this.prisma.goalPlan?.findFirst
+        ? await this.prisma.goalPlan.findFirst({
+          where: { userId: userId(req), status: 'ACTIVE' },
+          orderBy: { updatedAt: 'desc' },
+          select: { requirementSnapshot: true },
+        })
+        : null;
+      const snapshot = Array.isArray(activePlan?.requirementSnapshot) ? activePlan.requirementSnapshot : [];
+      const scope = snapshot.flatMap((candidate: unknown) => {
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+        const requirement = candidate as { skillKeys?: unknown; unitKeys?: unknown };
+        const skillKeys = Array.isArray(requirement.skillKeys) ? requirement.skillKeys.filter((value): value is string => typeof value === 'string') : [];
+        const unitKeys = Array.isArray(requirement.unitKeys) ? requirement.unitKeys.filter((value): value is string => typeof value === 'string') : [];
+        return [...skillKeys.map((skillKey) => ({ skillKey })), ...unitKeys.map((sourceId) => ({ sourceId }))];
+      });
       const items = await this.prisma.spacedReviewItem.findMany({
         where: {
           userId: userId(req),
           outcomeItem: false,
           purpose: { not: 'OUTCOME' },
-          OR: [
-            { purpose: { in: ['PERSONAL', 'TRAINING'] }, dueAt: { lte: now } },
-            {
-              purpose: 'DELAYED_RECALL',
-              cohort: { delayedRecallAt: { lte: now } },
-              attempts: { none: { attemptType: 'DELAYED_RECALL' } },
-            },
+          AND: [
+            ...(activePlan ? [scope.length > 0 ? { OR: scope } : { id: '__no_active_goal_retrieval__' }] : []),
+            { OR: [
+              { purpose: { in: ['PERSONAL', 'TRAINING'] }, dueAt: { lte: now } },
+              {
+                purpose: 'DELAYED_RECALL',
+                dueAt: { lte: now },
+                attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+              },
+            ] },
           ],
         },
         orderBy: { dueAt: 'asc' },
@@ -876,7 +912,7 @@ export class FoundationController {
       const schedulerVersion = item.schedulerVersion || FIXED_RETRIEVAL_SCHEDULER_VERSION;
       const next = schedulerVersion === 'fixed-v1' ? nextLegacyReviewState(item, graded.isCorrect, now) : nextFixedRetrievalState(item, graded.isCorrect, now);
       const updated = await this.prisma.$transaction(async (tx) => {
-        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), purpose, itemVersion: item.itemVersion || 'v1', schedulerVersion, attemptType, response: parsed.data.response, isCorrect: graded.isCorrect, serverGraded: graded.serverGraded, graderVersion: graded.graderVersion, idempotencyKey: requestKey } });
+        await tx.spacedReviewAttempt.create({ data: { itemId: item.id, userId: userId(req), purpose, itemVersion: item.itemVersion || 'v1', schedulerVersion, attemptType, response: parsed.data.response, isCorrect: graded.isCorrect, serverGraded: graded.serverGraded, graderVersion: graded.graderVersion, dueAt: item.dueAt, idempotencyKey: requestKey } });
         const itemUpdate = attemptType === 'OUTCOME'
           ? { lastCorrect: graded.isCorrect, lastReviewedAt: now }
           : attemptType === 'DELAYED_RECALL'

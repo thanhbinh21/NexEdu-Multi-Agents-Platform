@@ -77,7 +77,55 @@ export class InternalService {
       select: { id: true, name: true, email: true, username: true, role: true },
       orderBy: { name: 'asc' },
     });
-    return { success: true, code: 200, message: 'OK', data: { users: instructors }, trace_id: traceId } as ApiResponse<any>;
+    const applications = instructors.length > 0
+      ? await this.prisma.instructorRequest.findMany({
+          where: { userId: { in: instructors.map((user) => user.id) }, status: 'approved' },
+          orderBy: { reviewedAt: 'desc' },
+          select: {
+            id: true,
+            userId: true,
+            expertise: true,
+            specialization: true,
+            experienceYears: true,
+            currentJob: true,
+            bio: true,
+            github: true,
+            linkedin: true,
+            website: true,
+            youtube: true,
+            reviewedAt: true,
+          },
+        })
+      : [];
+    const applicationByUser = new Map<string, (typeof applications)[number]>();
+    for (const application of applications) {
+      if (!applicationByUser.has(application.userId)) applicationByUser.set(application.userId, application);
+    }
+    const users = instructors.map((user) => {
+      const application = applicationByUser.get(user.id);
+      return {
+        ...user,
+        creatorCredibility: application
+          ? {
+              status: 'APPROVED',
+              applicationId: application.id,
+              expertise: application.expertise,
+              specialization: application.specialization,
+              experienceYears: application.experienceYears,
+              currentJob: application.currentJob,
+              bio: application.bio,
+              proofOfWork: [
+                application.github ? { label: 'GitHub', url: application.github } : null,
+                application.linkedin ? { label: 'LinkedIn', url: application.linkedin } : null,
+                application.website ? { label: 'Website', url: application.website } : null,
+                application.youtube ? { label: 'Kênh demo', url: application.youtube } : null,
+              ].filter(Boolean),
+              reviewedAt: application.reviewedAt,
+            }
+          : null,
+      };
+    });
+    return { success: true, code: 200, message: 'OK', data: { users }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getAdmins(traceId: string) {

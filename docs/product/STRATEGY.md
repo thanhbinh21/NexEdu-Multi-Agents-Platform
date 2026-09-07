@@ -4,6 +4,8 @@
 **Effective date:** 2026-09-06
 **Supersedes:** the product-direction sections of `docs/discovery/00-strategic-master-plan.md` and `docs/discovery/05-ai-agent-thesis-opportunities.md`.
 
+> **Vocabulary correction (2026-09-08):** `Creator` is the canonical domain term for a person who contributes and monetizes technology knowledge. `Instructor` remains only a historical compatibility alias in source/routes; it is not the current product role. Learner, Creator and Admin are separate account intents; approval of a Creator application grants publishing eligibility and does not switch a Learner account.
+
 ## Product thesis
 
 NexEdu là nền tảng học công nghệ giúp người đã biết code đạt một mục tiêu cụ thể bằng cách xác định phần kiến thức còn thiếu, học lượng nội dung tối thiểu cần thiết, thực hành và kiểm chứng mức hiểu biết.

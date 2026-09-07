@@ -13,6 +13,7 @@ import { LessonModule } from './lesson/lesson.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
+import { TechnologyModule } from './technology/technology.module.js';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { GoalPackModule } from './goal-pack/goal-pack.module.js';
     DlqModule,
     FoundationModule,
     GoalPackModule,
+    TechnologyModule,
   ],
   controllers: [HealthController],
 })
