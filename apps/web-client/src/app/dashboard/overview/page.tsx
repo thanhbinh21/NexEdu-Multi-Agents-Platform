@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Award, BookOpen, Clock3, MessageCircle, Sparkles, Target, TrendingUp } from 'lucide-react';
 import { getDashboardData } from '@/app/actions/dashboard';
@@ -27,6 +27,11 @@ export default function DashboardOverviewPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedGoalId, setSelectedGoalId] = useState<LearningGoalId | undefined>();
+  const [goalRevision, setGoalRevision] = useState(0);
+  const handleGoalChange = useCallback((nextGoalId: LearningGoalId) => {
+    setSelectedGoalId(nextGoalId);
+    setGoalRevision((current) => current + 1);
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -91,8 +96,8 @@ export default function DashboardOverviewPage() {
         </Card>
       )}
 
-      <GoalOnboarding userId={user.id} onGoalChange={setSelectedGoalId} />
-      <LearningFoundationPanel userId={user.id} goalId={selectedGoalId} />
+      <GoalOnboarding userId={user.id} onGoalChange={handleGoalChange} />
+      <LearningFoundationPanel userId={user.id} goalId={selectedGoalId} refreshKey={goalRevision} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[

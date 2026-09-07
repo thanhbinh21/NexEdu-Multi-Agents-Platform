@@ -22,6 +22,10 @@ Phase 11 has produced implementation and controller-test evidence for the F3 app
 
 Phase 12 has produced implementation, policy/controller-test and Neon runtime evidence for the F6 retrieval slice. F6 is `CLOSED` for its technical scope: purpose filtering, server grading, idempotency, fixed scheduler behavior and attempt provenance were exercised through Kong → Learning → Neon. Phase 13 still owns interpretation of retrieval attempts into knowledge state; the temporary runtime fixture has a separate cleanup residual.
 
+Phase 14–15 has produced and technically closed the deterministic goal-unit path and goal-bound next-action baseline. Policy tests cover prerequisite closure, unmapped units, action priority and claim-level goal closure; the Neon dev journey returns a pinned-pack `READY` state with a deterministic path revision. F1/F2/F8 technical scope is implemented, while full entitlement/correction/accessibility and learner/reviewer acceptance remains F9/Phase 16 work. This close does not claim optimal path, mastery validity or learning effectiveness.
+
+The registry keeps F1/F2/F8 open only where that integration residual still exists; Phase 14–15 owns no remaining deterministic path/action implementation defect. Phase 16 may reopen the owning capability when browser evidence identifies a producer or contract defect.
+
 ## Legacy finding disposition
 
 The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](../discovery/04-finding-registry.md). This table is a dated disposition, not a rewrite of their historical state. A legacy finding is not equivalent to F1–F9 unless the relation is explicit.

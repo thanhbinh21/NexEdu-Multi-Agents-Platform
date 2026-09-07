@@ -18,5 +18,9 @@ Phase 1–7 directories contain historical implementation plans, walkthroughs an
 - Phase 13 implementation plan: [`phase-13/PLAN.md`](phase-13/PLAN.md)
 - Phase 13 implementation record: [`phase-13/README.md`](phase-13/README.md)
 - Phase 13 implementation walkthrough: [`phase-13/WALKTHROUGH.md`](phase-13/WALKTHROUGH.md)
+- Phase 14–15 implementation record: [`phase-14-15/README.md`](phase-14-15/README.md)
+- Phase 14–15 walkthrough: [`phase-14-15/WALKTHROUGH.md`](phase-14-15/WALKTHROUGH.md)
+- Phase 14–15 detailed plan: [`phase-14-15/PLAN.md`](phase-14-15/PLAN.md)
+- Phase 16 detailed implementation plan (planning only): [`phase-16/PLAN.md`](phase-16/PLAN.md)
 
 Every future phase gets a scoped record with a problem, goal/outcome, dependency, boundary, exit gate and residual handoff. Historical status is never rewritten into a later PASS.

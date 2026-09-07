@@ -1,0 +1,210 @@
+export type GoalPathUnitStatus = 'KEEP' | 'SKIP' | 'BLOCKED';
+
+export interface GoalJourneyUnitInput {
+  id: string;
+  key: string;
+  title: string;
+  order: number;
+  conceptKey?: string | null;
+  prerequisiteKeys: string[];
+  estimatedMinutes?: number;
+  courseId?: string | null;
+  courseVersionId?: string | null;
+  entitled: boolean;
+  definitionPublished: boolean;
+  lifecycleAllowed: boolean;
+  freshness: 'CURRENT' | 'STALE' | 'UNKNOWN';
+}
+
+export interface GoalJourneyRequirementInput {
+  claimKey: string;
+  unitKeys: string[];
+  conceptKeys?: string[];
+  verification?: { requiresDelayedRecall?: boolean };
+}
+
+export interface GoalJourneyClaimInput {
+  claimKey: string;
+  state: 'UNKNOWN' | 'INSUFFICIENT' | 'DEMONSTRATED' | 'VERIFIED' | 'STALE' | 'CONFLICT';
+  achievement: 'UNOBSERVED' | 'BELOW' | 'ATTAINED';
+  evidenceSufficiency: 'MISSING' | 'SUFFICIENT' | 'CONFLICT';
+  freshness: 'CURRENT' | 'STALE' | 'UNKNOWN';
+  verified: boolean;
+  reasonCodes: string[];
+}
+
+export interface GoalPathUnitDecision extends GoalJourneyUnitInput {
+  status: GoalPathUnitStatus;
+  reasonCodes: string[];
+  coveredClaimKeys: string[];
+}
+
+export interface GoalPathProjection {
+  units: GoalPathUnitDecision[];
+  blockedUnitKeys: string[];
+  policyVersion: string;
+  reasonCodes: string[];
+}
+
+const PROVEN_STATES = new Set(['DEMONSTRATED', 'VERIFIED']);
+
+function stableUnitOrder(left: GoalJourneyUnitInput, right: GoalJourneyUnitInput): number {
+  return left.order - right.order || left.key.localeCompare(right.key) || left.id.localeCompare(right.id);
+}
+
+function topologicalUnits(units: GoalJourneyUnitInput[]): { ordered: GoalJourneyUnitInput[]; cycle: boolean } {
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const indegree = new Map(units.map((unit) => [unit.key, 0]));
+  const outgoing = new Map(units.map((unit) => [unit.key, [] as string[]]));
+  for (const unit of units) {
+    for (const prerequisite of unit.prerequisiteKeys) {
+      if (!byKey.has(prerequisite)) continue;
+      indegree.set(unit.key, (indegree.get(unit.key) ?? 0) + 1);
+      outgoing.get(prerequisite)?.push(unit.key);
+    }
+  }
+  const ready = units.filter((unit) => indegree.get(unit.key) === 0).sort(stableUnitOrder);
+  const ordered: GoalJourneyUnitInput[] = [];
+  while (ready.length > 0) {
+    const current = ready.shift()!;
+    ordered.push(current);
+    for (const dependent of outgoing.get(current.key) ?? []) {
+      const next = (indegree.get(dependent) ?? 0) - 1;
+      indegree.set(dependent, next);
+      if (next === 0) ready.push(byKey.get(dependent)!);
+    }
+    ready.sort(stableUnitOrder);
+  }
+  return { ordered, cycle: ordered.length !== units.length };
+}
+
+/**
+ * Deterministic minimal path for one published pack. It only removes instruction
+ * whose claim coverage is already demonstrated/current; it never infers proof
+ * from course progress or from an empty mapping.
+ */
+export function projectGoalPath(input: {
+  units: GoalJourneyUnitInput[];
+  requirements: GoalJourneyRequirementInput[];
+  claims: GoalJourneyClaimInput[];
+  policyVersion: string;
+}): GoalPathProjection {
+  const claimByKey = new Map(input.claims.map((claim) => [claim.claimKey, claim]));
+  const requirementsByUnit = new Map<string, GoalJourneyRequirementInput[]>();
+  for (const requirement of input.requirements) {
+    for (const unitKey of requirement.unitKeys) requirementsByUnit.set(unitKey, [...(requirementsByUnit.get(unitKey) ?? []), requirement]);
+    if (requirement.conceptKeys?.length) {
+      for (const unit of input.units) {
+        if (unit.conceptKey && requirement.conceptKeys.includes(unit.conceptKey)) requirementsByUnit.set(unit.key, [...(requirementsByUnit.get(unit.key) ?? []), requirement]);
+      }
+    }
+  }
+
+  const { ordered, cycle } = topologicalUnits(input.units);
+  const decisions = new Map<string, GoalPathUnitDecision>();
+  const globalReasons = cycle ? ['UNIT_PREREQUISITE_CYCLE'] : [];
+  for (const unit of ordered) {
+    const requirements = [...new Map((requirementsByUnit.get(unit.key) ?? []).map((item) => [item.claimKey, item])).values()];
+    const coveredClaimKeys = requirements.map((item) => item.claimKey).sort();
+    const reasonCodes: string[] = [];
+    let status: GoalPathUnitStatus = 'KEEP';
+    if (cycle) {
+      status = 'BLOCKED';
+    } else if (!unit.entitled) {
+      status = 'BLOCKED'; reasonCodes.push('NOT_ENTITLED');
+    } else if (!unit.definitionPublished) {
+      status = 'BLOCKED'; reasonCodes.push('DEFINITION_UNPUBLISHED');
+    } else if (!unit.lifecycleAllowed) {
+      status = 'BLOCKED'; reasonCodes.push('LIFECYCLE_BLOCKED');
+    } else if (unit.freshness === 'STALE') {
+      status = 'BLOCKED'; reasonCodes.push('FRESHNESS_BLOCKED');
+    } else if (requirements.length === 0) {
+      reasonCodes.push('NO_CLAIM_MAPPING');
+    } else if (requirements.every((requirement) => {
+      const claim = claimByKey.get(requirement.claimKey);
+      return Boolean(claim && PROVEN_STATES.has(claim.state) && claim.evidenceSufficiency === 'SUFFICIENT' && claim.freshness === 'CURRENT');
+    })) {
+      status = 'SKIP'; reasonCodes.push('CLAIMS_ALREADY_DEMONSTRATED');
+    }
+
+    for (const prerequisiteKey of unit.prerequisiteKeys) {
+      const prerequisite = decisions.get(prerequisiteKey);
+      if (!prerequisite) {
+        status = 'BLOCKED'; reasonCodes.push('PREREQUISITE_NOT_IN_PACK');
+      } else if (prerequisite.status === 'BLOCKED') {
+        status = 'BLOCKED'; reasonCodes.push(`PREREQUISITE_BLOCKED:${prerequisiteKey}`);
+      }
+    }
+    decisions.set(unit.key, { ...unit, status, reasonCodes: [...new Set(reasonCodes)], coveredClaimKeys });
+  }
+
+  if (cycle) {
+    for (const unit of input.units) {
+      const current = decisions.get(unit.key);
+      if (current) decisions.set(unit.key, { ...current, status: 'BLOCKED', reasonCodes: [...new Set([...current.reasonCodes, 'UNIT_PREREQUISITE_CYCLE'])] });
+      else decisions.set(unit.key, { ...unit, status: 'BLOCKED', reasonCodes: ['UNIT_PREREQUISITE_CYCLE'], coveredClaimKeys: [] });
+    }
+  }
+  const finalUnits = input.units.map((unit) => decisions.get(unit.key)!).sort((left, right) => stableUnitOrder(left, right));
+  return {
+    units: finalUnits,
+    blockedUnitKeys: finalUnits.filter((unit) => unit.status === 'BLOCKED').map((unit) => unit.key),
+    policyVersion: input.policyVersion,
+    reasonCodes: globalReasons,
+  };
+}
+
+export type GoalJourneyAction = 'REVISE_PRACTICE' | 'VERIFY_CLAIM' | 'RETRIEVAL_DUE' | 'LEARN_UNIT' | 'WAIT_UNTIL' | 'RESELECT_PACK' | 'GOAL_ACHIEVED' | 'BLOCKED' | 'NO_ACTION';
+
+export interface GoalJourneyActionDto {
+  action: GoalJourneyAction;
+  targetType: string;
+  targetId: string | null;
+  reasonCode: string;
+  estimatedMinutes: number;
+  blockingClaimKeys: string[];
+  generatedAt: string;
+}
+
+/** Resolve the next executable action from the same path and knowledge context. */
+export function resolveGoalNextAction(input: {
+  path: GoalPathProjection;
+  claims: GoalJourneyClaimInput[];
+  requirements: GoalJourneyRequirementInput[];
+  dueVerification?: { id: string; estimatedMinutes?: number };
+  dueRetrieval?: { id: string; estimatedMinutes?: number };
+  revisionSubmission?: { id: string; estimatedMinutes?: number };
+  packReady: boolean;
+  generatedAt?: string;
+}): GoalJourneyActionDto {
+  const generatedAt = input.generatedAt ?? new Date().toISOString();
+  if (!input.packReady) return { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'PACK_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt };
+  if (input.requirements.length === 0) return { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'REQUIREMENTS_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt };
+  const claimByKey = new Map(input.claims.map((claim) => [claim.claimKey, claim]));
+  const missing = input.requirements.filter((requirement) => {
+    const claim = claimByKey.get(requirement.claimKey);
+    return !claim || !['DEMONSTRATED', 'VERIFIED'].includes(claim.state);
+  }).map((requirement) => requirement.claimKey);
+  const achievementReady = input.requirements.every((requirement) => {
+    const claim = claimByKey.get(requirement.claimKey);
+    return Boolean(
+      claim
+      && claim.achievement === 'ATTAINED'
+      && claim.evidenceSufficiency === 'SUFFICIENT'
+      && claim.freshness === 'CURRENT'
+      && (claim.state === 'VERIFIED' || (claim.state === 'DEMONSTRATED' && !requirement.verification?.requiresDelayedRecall)),
+    );
+  });
+  if (achievementReady) return { action: 'GOAL_ACHIEVED', targetType: 'GOAL', targetId: null, reasonCode: 'ALL_REQUIREMENTS_VERIFIED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt };
+  if (input.revisionSubmission) return { action: 'REVISE_PRACTICE', targetType: 'PRACTICAL_SUBMISSION', targetId: input.revisionSubmission.id, reasonCode: 'REVISION_REQUIRED', estimatedMinutes: input.revisionSubmission.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
+  if (input.dueVerification) return { action: 'VERIFY_CLAIM', targetType: 'RETRIEVAL_ITEM', targetId: input.dueVerification.id, reasonCode: 'DELAYED_VERIFICATION_DUE', estimatedMinutes: input.dueVerification.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
+  if (input.dueRetrieval) return { action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: input.dueRetrieval.id, reasonCode: 'RETRIEVAL_DUE', estimatedMinutes: input.dueRetrieval.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
+  const nextUnit = input.path.units.find((unit) => unit.status === 'KEEP');
+  if (nextUnit) return { action: 'LEARN_UNIT', targetType: 'LEARNING_UNIT', targetId: nextUnit.id, reasonCode: nextUnit.reasonCodes.includes('NO_CLAIM_MAPPING') ? 'UNIT_SUPPORTS_PACK' : 'MISSING_CLAIM_KNOWLEDGE', estimatedMinutes: nextUnit.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
+  const waitingClaims = input.requirements.filter((requirement) => {
+    const claim = claimByKey.get(requirement.claimKey);
+    return claim?.state === 'DEMONSTRATED' && requirement.verification?.requiresDelayedRecall;
+  }).map((requirement) => requirement.claimKey);
+  if (waitingClaims.length > 0) return { action: 'WAIT_UNTIL', targetType: 'CLAIM', targetId: waitingClaims[0] ?? null, reasonCode: 'DELAYED_VERIFICATION_NOT_DUE', estimatedMinutes: 0, blockingClaimKeys: waitingClaims, generatedAt };
+  return { action: 'BLOCKED', targetType: 'GOAL', targetId: null, reasonCode: input.path.blockedUnitKeys.length > 0 ? 'PATH_BLOCKED' : 'NO_ELIGIBLE_ACTION', estimatedMinutes: 0, blockingClaimKeys: missing, generatedAt };
+}

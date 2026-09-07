@@ -2,6 +2,8 @@
 
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
+export type { ApiResponse };
+
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 
@@ -350,6 +352,45 @@ export interface NextLearningActionDto {
   goalPlan: GoalPlanDto | null;
 }
 
+export interface GoalJourneyDto {
+  status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED';
+  goalPlanId: string | null;
+  goalId?: string;
+  packVersionId?: string | null;
+  knowledgeStateRevision?: string | null;
+  pathRevision?: string;
+  knowledgeStatePolicyVersion?: string;
+  pathPolicyVersion?: string;
+  actionPolicyVersion?: string;
+  claims?: KnowledgeStateProjectionDto[];
+  path?: {
+    policyVersion: string;
+    blockedUnitKeys: string[];
+    reasonCodes: string[];
+    units: Array<{
+      id: string;
+      key: string;
+      title: string;
+      order: number;
+      status: 'KEEP' | 'SKIP' | 'BLOCKED';
+      reasonCodes: string[];
+      coveredClaimKeys: string[];
+      estimatedMinutes?: number;
+      courseId?: string | null;
+    }>;
+  } | null;
+  nextAction: {
+    action: string;
+    targetType: string;
+    targetId: string | null;
+    reasonCode: string;
+    estimatedMinutes: number;
+    blockingClaimKeys: string[];
+    generatedAt: string;
+  };
+  goalAchievement?: { achieved: boolean; claimKeys: string[] };
+}
+
 export interface GoalLearningUnitSummaryDto {
   id: string;
   key: string;
@@ -533,9 +574,18 @@ export async function getCurrentGoalPlanAction() {
 }
 
 export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'> & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>>) {
+  const { implementationObstacle, implementationAction, ...planInput } = input;
   return callApi<GoalPlanDto>(
     `${LEARNING_API_PREFIX}/goal-plans`,
-    { method: 'POST', body: JSON.stringify(input) },
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...planInput,
+        ...(implementationObstacle && implementationAction
+          ? { implementationIntention: { obstacle: implementationObstacle, action: implementationAction } }
+          : {}),
+      }),
+    },
     true,
   );
 }
@@ -543,6 +593,14 @@ export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'ti
 export async function getNextRecommendationAction() {
   return callApi<NextLearningActionDto>(
     `${LEARNING_API_PREFIX}/recommendations/next`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getCurrentLearningJourneyAction() {
+  return callApi<GoalJourneyDto>(
+    `${LEARNING_API_PREFIX}/learning-journey/current`,
     { method: 'GET' },
     true,
   );
