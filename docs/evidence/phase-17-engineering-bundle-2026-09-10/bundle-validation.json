@@ -1,0 +1,32 @@
+{
+  "bundleFormatVersion": "1.1.0",
+  "manifest": {
+    "runId": "phase17-engineering-fixture-2026-09-10",
+    "environmentAlias": "neon-development",
+    "sourceRevision": "e3f91c0905a0efd3cb825c7606042eb71d45361d+working-tree",
+    "sourceDiffHash": "phase16-r1-r4-working-tree",
+    "contentVersion": "pack:243be4c1-cfcb-407f-96f8-c18e11ac809a:v4",
+    "policyVersion": "knowledge-state:criterion-v3|measurement:v1",
+    "measurementDefinitionVersion": "phase17-v1",
+    "cutoffAt": "2026-09-10T19:55:00.000Z",
+    "createdAt": "2026-09-10T19:55:00.000Z"
+  },
+  "dataDictionaryVersion": "1.1.0",
+  "records": {
+    "goalPlansCount": 1,
+    "evidenceRecordsCount": 7,
+    "effortIntervalsCount": 3,
+    "outcomeObservationsCount": 3
+  },
+  "fileHashes": {
+    "manifest.json": "6b9b437a3271960d8b6f4922c32c3b28fe890c48cce51b7c662e9a6afb696db4",
+    "population.json": "0c2584b9ad7e6b932f4e066a30cc5d64fa9287bde0aa2da6114241ff5bb78e41",
+    "data-dictionary.json": "d77fad3ffdcab55395607f5690cf6519f0bba4f8ea48f2c8588c0aa594dfa591",
+    "evidence-records.jsonl": "f35d389ccd90e71af71979db278cbae1db7800b2e891cea35f605c56fa2323ea",
+    "effort-intervals.jsonl": "2155ee8bf64b179c3e9b8e2d41102d6698298d23d43d5ce4581405c1b62c8364",
+    "journey-events.jsonl": "0b2a62b5dd1b95888dce5aa6e992b3c1fade0e17884ca1bb0bcc59e4155c77e1",
+    "outcome-specifications.json": "133c557c33cf79d7175918e34b094e38616c6bdfa3fb83e0cd5e46066eee7549",
+    "expected-outcome-observations.jsonl": "64957b61093135330464a5087ffb9703c1fed76ca6afbb2f5f150fdc153e14f2"
+  },
+  "overallBundleHash": "2abda3af633d9af30860b3e217343275e5179ffe365dcf4b998bceffd7e81423"
+}

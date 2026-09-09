@@ -389,7 +389,16 @@ export class GoalPackController {
         courseId: unit.courseId,
         courseVersionId: unit.courseVersionId,
         lessonVersionId: unit.lessonVersionId,
-        pack: { key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version, goalId: unit.packVersion.goalId },
+        packVersionId: unit.packVersionId,
+        pack: {
+          id: unit.packVersion.id,
+          key: unit.packVersion.pack.key,
+          title: unit.packVersion.title,
+          version: unit.packVersion.version,
+          goalId: unit.packVersion.goalId,
+          targetClaims: strings(unit.packVersion.targetClaims),
+          requirements: unit.packVersion.requirements,
+        },
         courseVersion: unit.courseVersion,
       });
     } catch (error) {

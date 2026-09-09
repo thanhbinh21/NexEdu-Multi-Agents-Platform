@@ -47,6 +47,19 @@ export async function reconcileEnrollmentAction(input: {
   return result;
 }
 
+export async function revokeEnrollmentAction(input: {
+  userId: string;
+  courseId: string;
+  reason: string;
+  idempotencyKey: string;
+}) {
+  const result = await callApi<unknown>('/learning/api/admin/support/revoke-enrollment', {
+    method: 'POST', body: JSON.stringify(input),
+  }, true);
+  if (result.success) revalidatePath('/admin/support');
+  return result;
+}
+
 export async function reconcileCompletionAction(input: {
   userId: string;
   courseId: string;

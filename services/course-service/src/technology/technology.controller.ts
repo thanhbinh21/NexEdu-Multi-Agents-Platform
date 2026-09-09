@@ -202,7 +202,7 @@ export class TechnologyController {
       const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } }) as OpportunityRecord | null;
       if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
       if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
-      if (role === 'CREATOR') {
+      if (role === 'CREATOR' || role === 'INSTRUCTOR') {
         const eligibility = await fetchCreatorEligibility(actorId, traceId);
         if (!eligibility?.eligible) return res.status(403).json({ success: false, code: 403, message: 'Creator can duoc duyet ho so truoc khi publish', data: null, trace_id: traceId });
       }
@@ -229,15 +229,18 @@ export class TechnologyController {
     const parsed = opportunitySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId });
     try {
-      const data = { ...parsed.data, status: 'DRAFT', ownerId: actorId };
       if (update) {
         const id = req.params.id;
         const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } });
         if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
         if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
-        const updated = await this.prisma.technologyOpportunity.update({ where: { id }, data: { ...data, ownerId: existing.ownerId } });
+        const updated = await this.prisma.technologyOpportunity.update({
+          where: { id },
+          data: { ...parsed.data, status: existing.status, ownerId: existing.ownerId },
+        });
         return res.status(200).json({ success: true, code: 200, message: 'Da cap nhat learning opportunity', data: present(updated as unknown as OpportunityRecord, true), trace_id: traceId });
       }
+      const data = { ...parsed.data, status: 'DRAFT', ownerId: actorId };
       const created = await this.prisma.technologyOpportunity.create({ data });
       return res.status(201).json({ success: true, code: 201, message: 'Da tao learning opportunity', data: present(created as unknown as OpportunityRecord, true), trace_id: traceId });
     } catch (error) {

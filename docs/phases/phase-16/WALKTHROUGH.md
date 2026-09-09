@@ -30,6 +30,22 @@ Browser evidence đã publish một opportunity có nguồn AWS Builders’ Libr
 
 Chưa chạy đủ các scenario UI về network recovery, revoked access/content version change, cross-owner isolation, correction conflict, keyboard/200% zoom và axe/manual focus. Vì vậy walkthrough chứng minh vertical slices, không phải tuyên bố Phase 16 đã đóng.
 
+## 7. R2/R4 implementation slice
+
+R2 now includes a deterministic retry reasoning lab on the retry/idempotency/error-reasoning units. The lab renders a request timeline and side-effect count from a pure shared policy; it does not submit an attempt, change progress, or grant evidence.
+
+R4 adds an idempotent development seed for three additional packs: authentication/session boundaries, SQL query reasoning, and frontend asynchronous recovery. The seed resolves the published free access course by stable slug, pins every unit to one published course version, writes versioned source references, and fails closed when the access container is missing. It creates draft versions only; Creator/Admin publish validation remains the only publication path. The first Neon run created three packs with three units each, and the second run returned `EXISTS` for all three, proving no duplicate creation.
+
+These results establish implementation and seed repeatability only. They do not close Creator publication, authenticated browser acceptance, cross-owner isolation, or Phase 16 final acceptance.
+
 ## 5. Handoff
 
 Sau khi R6 có đủ artifact và không còn defect chặn core journey, Phase 17 mới định nghĩa measurement/export. Formative usability (`17-U`) vẫn tách khỏi effectiveness study; AI/Agent chưa thuộc flow này.
+
+## 6. R0/R1 correction slice
+
+R0 tạo task registry và scenario baseline tại [TASKS](./TASKS.md), đồng thời chốt Phase 19 ở mức engineering evaluation trên fixture development. R1 đã sửa target resolution để một next action `PRACTICAL_SUBMISSION` tìm đúng task chứa submission đó; UI giữ submission tương ứng khi learner cần chỉnh sửa.
+
+Learning Foundation Panel hiện hiển thị lỗi tải và nút thử lại, giữ nội dung khi mutation lỗi, luôn giải phóng trạng thái submitting/reviewing trong `finally`, rồi tải lại journey và knowledge state sau mutation thành công. Learning Service tách liveness khỏi readiness: `readyz` kiểm tra Neon và trả 503 khi database chưa sẵn sàng.
+
+Slice này chưa đóng R1. Cần browser evidence cho mutation thật, retry cùng logical identity, stale goal context và recovery trước khi mở R2.

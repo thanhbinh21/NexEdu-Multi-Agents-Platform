@@ -128,6 +128,12 @@ export class GoalJourneyService {
           where: {
             goalId: plan.goalId,
             status: 'PUBLISHED',
+            submissions: {
+              none: {
+                userId,
+                status: { in: ['SUBMITTED', 'APPROVED', 'UNDER_REVIEW'] },
+              },
+            },
             ...(practicalScope.length > 0 ? { OR: practicalScope } : {}),
           },
           orderBy: { updatedAt: 'desc' },
@@ -138,14 +144,24 @@ export class GoalJourneyService {
 
     const entitledCourses = new Set(enrollments.map((item) => `${item.courseId}:${item.courseVersionId ?? ''}`));
     const claims = state.status === 'READY' ? mapClaims(state.projections) : [];
-    const path = projectGoalPath({ units: mapUnits(pack.units, entitledCourses), requirements, claims, policyVersion: GOAL_PATH_POLICY_VERSION });
+    // 18-C Intervention: Control arm uses fixed curated path (no gap pruning), Treatment uses adaptive gap-based pruning
+    const isControlArm = plan.policyVersion === 'study-control-fixed';
+    const pathMode = isControlArm ? 'FIXED_CURATED' : 'GAP_PRUNED';
+    const effectivePathPolicy = isControlArm ? 'fixed-curated-v1' : GOAL_PATH_POLICY_VERSION;
+    const path = projectGoalPath({
+      units: mapUnits(pack.units, entitledCourses),
+      requirements,
+      claims,
+      policyVersion: effectivePathPolicy,
+      pathMode,
+    });
     const pathRevision = hash({
       goalPlanId: plan.id,
       packVersionId: plan.packVersionId,
       requirementVersion: plan.requirementVersion,
       requirementHash: plan.requirementHash,
       knowledgeStateRevision: state.revision,
-      policyVersion: GOAL_PATH_POLICY_VERSION,
+      policyVersion: effectivePathPolicy,
       units: path.units.map((unit) => ({ key: unit.key, status: unit.status, reasonCodes: unit.reasonCodes, coveredClaimKeys: unit.coveredClaimKeys, entitled: unit.entitled, lifecycleAllowed: unit.lifecycleAllowed, freshness: unit.freshness })),
     });
     const nextAction = resolveGoalNextAction({

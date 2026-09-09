@@ -17,7 +17,6 @@ export interface LessonProgressDto {
   updatedAt: string;
   source?: 'LEGACY' | 'VERSIONED_RESUME' | 'VERSIONED_EVIDENCE';
 }
-
 export interface LearnLessonDto {
   id: string;
   lessonVersionId?: string;
@@ -435,7 +434,16 @@ export interface GoalLearningUnitDto {
   courseId: string | null;
   courseVersionId: string | null;
   lessonVersionId: string | null;
-  pack: { key: string; title: string; version: number; goalId: string };
+  packVersionId?: string | null;
+  pack: {
+    key: string;
+    title: string;
+    version: number;
+    goalId: string;
+    id?: string;
+    targetClaims?: string[];
+    requirements?: Array<{ claimKey: string; description: string; unitKeys: string[] }>;
+  };
   courseVersion: { id: string; courseId: string; versionNumber: number; status: string; title: string } | null;
 }
 
@@ -691,10 +699,10 @@ export async function getPracticalTasksAction(goalId?: string) {
   );
 }
 
-export async function submitPracticalTaskAction(taskId: string, input: { textContent?: string; linkUrl?: string }) {
+export async function submitPracticalTaskAction(taskId: string, input: { textContent?: string; linkUrl?: string }, idempotencyKey = `practical:${taskId}:${crypto.randomUUID()}`) {
   return callApi<PracticalSubmissionDto>(
     `${LEARNING_API_PREFIX}/practical-tasks/${encodeURIComponent(taskId)}/submissions`,
-    { method: 'POST', body: JSON.stringify(input) },
+    { method: 'POST', headers: { 'x-idempotency-key': idempotencyKey }, body: JSON.stringify(input) },
     true,
   );
 }
@@ -765,5 +773,50 @@ export async function getCertificateByIdAction(certificateNumber: string): Promi
     `/learning/public/certificates/${encodeURIComponent(certificateNumber)}/verify`,
     { method: 'GET' },
     false,
+  );
+}
+
+// ─── Observation & Effort Instrumentation (18-A2, M17-03, M17-08) ─────────────
+
+export interface ObservationHeartbeatInput {
+  targetType: 'UNIT' | 'PRACTICAL_TASK' | 'RETRIEVAL' | 'PRACTICAL_REVIEW';
+  targetId: string;
+  goalPlanId?: string;
+  activeSeconds: number;
+  visible: boolean;
+  interacted: boolean;
+  clientTimestamp?: string;
+  clientSessionId?: string;
+  clientOperationId?: string;
+}
+
+export interface ObservationExposureInput {
+  targetType: 'UNIT' | 'PRACTICAL_TASK' | 'RETRIEVAL';
+  targetId: string;
+  goalPlanId?: string;
+  packVersionId?: string;
+  unitKey?: string;
+  renderedAt?: string;
+}
+
+export async function recordHeartbeatAction(input: ObservationHeartbeatInput) {
+  return callApi<{ recorded: boolean; reason?: string; eventId?: string; activeSeconds?: number }>(
+    `${LEARNING_API_PREFIX}/observations/heartbeat`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    true,
+  );
+}
+
+export async function recordExposureAction(input: ObservationExposureInput) {
+  return callApi<{ recorded: boolean; eventId?: string; targetType: string; targetId: string }>(
+    `${LEARNING_API_PREFIX}/observations/exposure`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    true,
   );
 }

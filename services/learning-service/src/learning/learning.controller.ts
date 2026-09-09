@@ -999,6 +999,20 @@ export class LearningController {
     return this.internalReconcileEnrollment(req);
   }
 
+  /**
+   * Bounded development/operations command used when an entitlement must be
+   * withdrawn. The command is deliberately separate from learner routes:
+   * access is revoked by an authenticated Admin, recorded with a reason and
+   * made idempotent through SupportActionAudit.
+   */
+  @Post('api/admin/support/revoke-enrollment')
+  @UseGuards(AdminGuard)
+  async adminRevokeEnrollment(@Req() req: Request) {
+    const actorId = (req as Request & { userId?: string }).userId || req.user?.userId || '';
+    req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
+    return this.internalRevokeEnrollment(req);
+  }
+
   @Post('api/admin/support/reconcile-completion')
   @UseGuards(AdminGuard)
   async adminReconcileCompletion(@Req() req: Request) {
@@ -1074,6 +1088,83 @@ export class LearningController {
         data: null,
         trace_id: traceId,
       });
+    }
+  }
+
+  @Post('internal/support/revoke-enrollment')
+  @UseGuards(InternalGuard)
+  async internalRevokeEnrollment(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { userId, courseId, reason, actorId, idempotencyKey } = (req.body ?? {}) as {
+      userId?: string;
+      courseId?: string;
+      reason?: string;
+      actorId?: string;
+      idempotencyKey?: string;
+    };
+
+    if (!userId || !courseId || !actorId || !idempotencyKey || !reason || reason.trim().length < 5) {
+      return res.status(400).json({
+        success: false,
+        code: 400,
+        message: 'userId, courseId, actorId, idempotencyKey and reason are required',
+        data: null,
+        trace_id: traceId,
+      });
+    }
+
+    try {
+      const priorAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey } });
+      if (priorAudit) {
+        return res.status(200).json({ success: true, code: 200, message: 'Command already applied', data: priorAudit.result, trace_id: traceId });
+      }
+
+      const current = await this.prisma.enrollment.findUnique({
+        where: { userId_courseId: { userId, courseId } },
+        select: { id: true, userId: true, courseId: true, courseVersionId: true, revokedAt: true, revocationReason: true },
+      });
+      if (!current) {
+        return res.status(404).json({ success: false, code: 404, message: 'Enrollment not found', data: null, trace_id: traceId });
+      }
+
+      const revokedAt = current.revokedAt ?? new Date();
+      const result = {
+        enrollmentId: current.id,
+        userId: current.userId,
+        courseId: current.courseId,
+        courseVersionId: current.courseVersionId,
+        outcome: current.revokedAt ? 'ALREADY_REVOKED' : 'REVOKED',
+        revokedAt: revokedAt.toISOString(),
+      };
+
+      await this.prisma.$transaction(async (tx) => {
+        if (!current.revokedAt) {
+          await tx.enrollment.update({
+            where: { id: current.id },
+            data: { revokedAt, revocationReason: reason.trim() },
+          });
+        }
+        await tx.supportActionAudit.create({
+          data: {
+            actorId,
+            action: 'REVOKE_ENROLLMENT',
+            resourceType: 'ENROLLMENT',
+            resourceId: current.id,
+            reason: reason.trim(),
+            idempotencyKey,
+            traceId,
+            request: { userId, courseId },
+            result,
+          },
+        });
+      });
+
+      logger.info({ userId, courseId, actorId, traceId, outcome: result.outcome }, 'Support: Enrollment access revoked');
+      return res.status(200).json({ success: true, code: 200, message: 'Enrollment access revoked', data: result, trace_id: traceId });
+    } catch (err) {
+      logger.error({ err, userId, courseId, actorId, traceId }, 'Support revoke enrollment failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }
 

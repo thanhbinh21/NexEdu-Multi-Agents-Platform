@@ -1,0 +1,127 @@
+{
+  "manifest": {
+    "runId": "phase17-engineering-fixture-2026-09-10",
+    "environmentAlias": "neon-development",
+    "sourceRevision": "e3f91c0905a0efd3cb825c7606042eb71d45361d+working-tree",
+    "sourceDiffHash": "phase16-r1-r4-working-tree",
+    "contentVersion": "pack:243be4c1-cfcb-407f-96f8-c18e11ac809a:v4",
+    "policyVersion": "knowledge-state:criterion-v3|measurement:v1",
+    "measurementDefinitionVersion": "phase17-v1",
+    "cutoffAt": "2026-09-10T19:55:00.000Z",
+    "createdAt": "2026-09-10T19:55:00.000Z"
+  },
+  "populationClass": "FIXTURE",
+  "metrics": [
+    {
+      "key": "METRIC_JOURNEY_COVERAGE",
+      "name": "Goal Journey Full-Loop Coverage",
+      "definitionVersion": "phase17-v1",
+      "status": "AVAILABLE",
+      "value": 0,
+      "numerator": 0,
+      "denominator": 1,
+      "excludedCount": 0,
+      "missingCount": 1,
+      "missingBreakdown": {
+        "OBSERVED_VALID": 0,
+        "WINDOW_NOT_OPEN": 0,
+        "WINDOW_INCOMPLETE": 1,
+        "MISSING_AFTER_WINDOW": 0,
+        "INVALID_PROVENANCE": 0,
+        "CONTAMINATED": 0,
+        "NOT_INSTRUMENTED": 0
+      },
+      "unit": "PERCENT",
+      "interpretationBoundary": "Measures proportion of analysis units progressing through goal, practice, and verification stages. Does not imply mastery depth."
+    },
+    {
+      "key": "METRIC_LEARNING_WORKLOAD",
+      "name": "Estimated Active Learner Effort (Mean Minutes)",
+      "definitionVersion": "phase17-v1",
+      "status": "AVAILABLE",
+      "value": 1.5,
+      "numerator": 1.5,
+      "denominator": 1,
+      "excludedCount": 0,
+      "missingCount": 0,
+      "missingBreakdown": {
+        "OBSERVED_VALID": 1,
+        "WINDOW_NOT_OPEN": 0,
+        "WINDOW_INCOMPLETE": 0,
+        "MISSING_AFTER_WINDOW": 0,
+        "INVALID_PROVENANCE": 0,
+        "CONTAMINATED": 0,
+        "NOT_INSTRUMENTED": 0
+      },
+      "unit": "MINUTES",
+      "interpretationBoundary": "Bounded by verified active heartbeats (max 30s intervals). Does not equal raw tab-open duration."
+    },
+    {
+      "key": "METRIC_VERIFICATION_RATE",
+      "name": "Delayed Verification Pass Rate",
+      "definitionVersion": "phase17-v1",
+      "status": "NOT_AVAILABLE",
+      "value": null,
+      "numerator": 0,
+      "denominator": 0,
+      "excludedCount": 0,
+      "missingCount": 1,
+      "missingBreakdown": {
+        "OBSERVED_VALID": 0,
+        "WINDOW_NOT_OPEN": 0,
+        "WINDOW_INCOMPLETE": 1,
+        "MISSING_AFTER_WINDOW": 0,
+        "INVALID_PROVENANCE": 0,
+        "CONTAMINATED": 0,
+        "NOT_INSTRUMENTED": 0
+      },
+      "unit": "PERCENT",
+      "interpretationBoundary": "Reflects first server-graded delayed recall observations strictly within scheduled due window. Positive lift is NOT an effectiveness proof."
+    },
+    {
+      "key": "METRIC_HELDOUT_TRANSFER",
+      "name": "Held-out Transfer Mean Score",
+      "definitionVersion": "phase17-v1",
+      "status": "NOT_AVAILABLE",
+      "value": null,
+      "numerator": 0,
+      "denominator": 0,
+      "excludedCount": 0,
+      "missingCount": 2,
+      "missingBreakdown": {
+        "OBSERVED_VALID": 0,
+        "WINDOW_NOT_OPEN": 0,
+        "WINDOW_INCOMPLETE": 0,
+        "MISSING_AFTER_WINDOW": 2,
+        "INVALID_PROVENANCE": 0,
+        "CONTAMINATED": 0,
+        "NOT_INSTRUMENTED": 0
+      },
+      "unit": "SCORE_POINTS",
+      "interpretationBoundary": "Assesses held-out task transfer. Training scores are strictly segregated and never substituted."
+    },
+    {
+      "key": "METRIC_REVIEWER_EFFORT",
+      "name": "Mean Reviewer Effort per Submission (Minutes)",
+      "definitionVersion": "phase17-v1",
+      "status": "NOT_INSTRUMENTED",
+      "value": 0,
+      "numerator": 0,
+      "denominator": 2,
+      "excludedCount": 0,
+      "missingCount": 0,
+      "missingBreakdown": {
+        "OBSERVED_VALID": 0,
+        "WINDOW_NOT_OPEN": 0,
+        "WINDOW_INCOMPLETE": 0,
+        "MISSING_AFTER_WINDOW": 0,
+        "INVALID_PROVENANCE": 0,
+        "CONTAMINATED": 0,
+        "NOT_INSTRUMENTED": 0
+      },
+      "unit": "MINUTES",
+      "interpretationBoundary": "Mean active reviewer grading time per practical submission. Does not include queue idle latency."
+    }
+  ],
+  "generatedAt": "2026-09-10T19:55:00.000Z"
+}

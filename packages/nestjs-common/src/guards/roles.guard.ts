@@ -15,7 +15,8 @@ export const ROLES_METADATA_KEY = 'roles';
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_METADATA_KEY, roles);
 
 /** Canonical account vocabulary with legacy aliases during the role migration. */
-export function canonicalRole(role: string): string {
+export function canonicalRole(role?: string | null): string {
+  if (!role || typeof role !== 'string') return '';
   const normalized = role.trim().toLowerCase();
   if (normalized === 'student' || normalized === 'learner') return 'learner';
   if (normalized === 'instructor' || normalized === 'creator') return 'creator';

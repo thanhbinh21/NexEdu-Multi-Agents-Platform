@@ -21,6 +21,7 @@ import type { ApiResponse } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { LearningGoalId } from './goal-onboarding';
+import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
 
@@ -31,20 +32,31 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const [reviewAttemptKey, setReviewAttemptKey] = useState('');
   const [selectedTask, setSelectedTask] = useState<PracticalTaskDto | null>(null);
   const [submission, setSubmission] = useState('');
+  const [submissionAttemptKey, setSubmissionAttemptKey] = useState('');
   const [reviewResponse, setReviewResponse] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [topicKey, setTopicKey] = useState('');
   const [knowledgeState, setKnowledgeState] = useState<KnowledgeStateDto | null>(null);
   const [journey, setJourney] = useState<GoalJourneyDto | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
     if (!LEARNING_FOUNDATION_ENABLED) return () => { active = false; };
     const load = <T,>(request: Promise<ApiResponse<T>>, apply: (value: T) => void) => {
       void request.then((result) => {
-        if (active && result.success && result.data) apply(result.data);
-      }).catch(() => undefined);
+        if (!active) return;
+        if (result.success && result.data) {
+          apply(result.data);
+          setLoadError(null);
+          return;
+        }
+        setLoadError(result.message || 'Không thể tải đầy đủ hành trình học.');
+      }).catch(() => {
+        if (active) setLoadError('Không thể kết nối tới dịch vụ học tập.');
+      });
     };
     load(getCurrentLearningJourneyAction(), setJourney);
     load(getLearningPathsAction(goalId), setPaths);
@@ -58,7 +70,48 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
     });
     load(getCurrentKnowledgeStateAction(), setKnowledgeState);
     return () => { active = false; };
-  }, [goalId, refreshKey, userId]);
+  }, [goalId, refreshKey, reloadKey, userId]);
+
+  const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
+  const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
+  const targetPracticeId = journey?.nextAction.targetType === 'PRACTICAL_TASK'
+    ? journey.nextAction.targetId
+    : null;
+  const targetSubmissionId = journey?.nextAction.targetType === 'PRACTICAL_SUBMISSION'
+    ? journey.nextAction.targetId
+    : null;
+  const targetTask = targetSubmissionId
+    ? tasks.find((task) => task.submissions?.some((candidate) => candidate.id === targetSubmissionId))
+    : targetPracticeId
+      ? tasks.find((task) => task.id === targetPracticeId)
+      : null;
+  const activeTask = targetTask ?? selectedTask;
+
+  // Active effort instrumentation on current learning activity (Finding 5)
+  // Only attribute to PRACTICAL_TASK if journey is actively on practice or user is actively typing submission
+  const isPracticing = Boolean(targetPracticeId || (submission.trim().length > 0 && selectedTask));
+  const isRetrieving = Boolean(!isPracticing && firstReview && journey?.nextAction.targetType === 'RETRIEVAL_ITEM');
+  const isStudyingUnit = Boolean(!isPracticing && !isRetrieving && journey?.nextAction.targetType === 'LEARN_UNIT');
+
+  const currentTargetType: 'PRACTICAL_TASK' | 'RETRIEVAL' | 'UNIT' = isPracticing
+    ? 'PRACTICAL_TASK'
+    : isRetrieving
+      ? 'RETRIEVAL'
+      : 'UNIT';
+  const currentTargetId = isPracticing
+    ? (targetPracticeId ? activeTask?.id ?? '' : selectedTask?.id ?? '')
+    : isRetrieving
+      ? (firstReview?.id ?? '')
+      : isStudyingUnit
+        ? (journey?.nextAction.targetId ?? '')
+        : '';
+
+  useObservationHeartbeat({
+    targetType: currentTargetType,
+    targetId: currentTargetId,
+    goalPlanId: journey?.goalPlanId ?? undefined,
+    enabled: Boolean(currentTargetId),
+  });
 
   if (!LEARNING_FOUNDATION_ENABLED) return null;
 
@@ -66,12 +119,6 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const selectedTopicKey = topics.some(([key]) => key === topicKey) ? topicKey : '';
   const visiblePaths = selectedTopicKey ? paths.filter((path) => path.topicKey === selectedTopicKey) : paths;
   const firstPath = visiblePaths[0];
-  const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
-  const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
-  const targetPracticeId = journey?.nextAction.targetType === 'PRACTICAL_TASK' || journey?.nextAction.targetType === 'PRACTICAL_SUBMISSION'
-    ? journey.nextAction.targetId
-    : null;
-  const activeTask = targetPracticeId ? tasks.find((task) => task.id === targetPracticeId) : selectedTask;
   const journeyStateCopy = journey?.nextAction.action === 'GOAL_ACHIEVED'
     ? 'Bạn đã đạt mục tiêu này theo các phần đã kiểm chứng.'
     : journey?.nextAction.action === 'WAIT_UNTIL'
@@ -83,62 +130,80 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           : journey?.nextAction.action === 'RETRIEVAL_DUE' || journey?.nextAction.action === 'VERIFY_CLAIM'
             ? 'Ôn lại phần này để xác nhận bạn còn nhớ và hiểu đúng.'
             : 'Bước tiếp theo được chọn theo mục tiêu và những gì bạn đã biết.';
-  const latestSubmission = activeTask?.submissions?.[0] ?? null;
+  const latestSubmission = (targetSubmissionId
+    ? activeTask?.submissions?.find((candidate) => candidate.id === targetSubmissionId)
+    : activeTask?.submissions?.[0]) ?? null;
   const canSubmit = Boolean(activeTask && submission.trim().length >= 10 && !busy);
 
   const submit = async () => {
     if (!activeTask || !canSubmit) return;
     setBusy(true);
-    const result = await submitPracticalTaskAction(activeTask.id, { textContent: submission.trim() });
-    setMessage(result.success ? 'Đã gửi bài thực hành; kết quả sẽ xuất hiện sau khi được phản hồi.' : result.message);
-    if (result.success) {
-      setSubmission('');
-      if (result.data) {
-        setTasks((current) => current.map((task) => task.id === activeTask.id ? { ...task, submissions: [result.data!, ...(task.submissions ?? []).slice(0, 4)] } : task));
-        setSelectedTask((current) => current ? { ...current, submissions: [result.data!, ...(current.submissions ?? []).slice(0, 4)] } : current);
+    try {
+      const logicalKey = submissionAttemptKey || `practical:${activeTask.id}:${crypto.randomUUID()}`;
+      if (!submissionAttemptKey) setSubmissionAttemptKey(logicalKey);
+      const result = await submitPracticalTaskAction(activeTask.id, { textContent: submission.trim() }, logicalKey);
+      setMessage(result.success ? 'Đã gửi bài thực hành; kết quả sẽ xuất hiện sau khi được phản hồi.' : result.message);
+      if (result.success) {
+        setSubmission('');
+        setSubmissionAttemptKey('');
+        if (result.data) {
+          setTasks((current) => current.map((task) => task.id === activeTask.id ? { ...task, submissions: [result.data!, ...(task.submissions ?? []).slice(0, 4)] } : task));
+          setSelectedTask((current) => current ? { ...current, submissions: [result.data!, ...(current.submissions ?? []).slice(0, 4)] } : current);
+        }
+        const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
+        if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
+        if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
       }
-      const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
-      if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
-      if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
+    } catch {
+      setMessage('Không thể gửi bài lúc này. Nội dung của bạn vẫn được giữ lại để thử lại.');
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const answerReview = async () => {
     if (!firstReview || !reviewResponse.trim() || !reviewAttemptKey || busy) return;
     setBusy(true);
-    const result = await answerSpacedReviewAction(firstReview.id, reviewResponse.trim(), reviewAttemptKey);
-    if (result.success) {
-      const remaining = reviews.filter((review) => review.id !== firstReview.id);
-      setReviews(remaining);
-      setReviewAttemptKey(remaining[0] ? `review:${remaining[0].id}:${crypto.randomUUID()}` : '');
-      setReviewResponse('');
-      const grading = result.data?.grading;
-      setMessage(grading
-        ? grading.serverGraded
-          ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${new Date(grading.nextDueAt).toLocaleString()}` : 'đã ghi nhận kết quả'}`
-          : 'Câu trả lời đã được ghi nhận; phần này sẽ được kiểm tra lại khi có đủ thông tin.'
-        : 'Đã cập nhật lịch ôn tập.');
+    try {
+      const result = await answerSpacedReviewAction(firstReview.id, reviewResponse.trim(), reviewAttemptKey);
+      if (result.success) {
+        const remaining = reviews.filter((review) => review.id !== firstReview.id);
+        setReviews(remaining);
+        setReviewAttemptKey(remaining[0] ? `review:${remaining[0].id}:${crypto.randomUUID()}` : '');
+        setReviewResponse('');
+        const grading = result.data?.grading;
+        setMessage(grading
+          ? grading.serverGraded
+            ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${new Date(grading.nextDueAt).toLocaleString()}` : 'đã ghi nhận kết quả'}`
+            : 'Câu trả lời đã được ghi nhận; phần này sẽ được kiểm tra lại khi có đủ thông tin.'
+          : 'Đã cập nhật lịch ôn tập.');
+        const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
+        if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
+        if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
+      } else {
+        setMessage(result.message);
+      }
+    } catch {
+      setMessage('Không thể ghi nhận câu trả lời lúc này. Câu trả lời vẫn được giữ lại để thử lại.');
+    } finally {
+      setBusy(false);
     }
-    if (result.success) {
-      const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
-      if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
-      if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
-    }
-    if (!result.success) setMessage(result.message);
-    setBusy(false);
   };
 
   return (
-    <Card className="rounded-2xl border-slate-200 bg-white/80 shadow-sm">
+    <Card className="rounded-3xl border-slate-200 bg-white shadow-sm">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-primary"><Sparkles className="size-5" /><CardTitle className="text-lg">Lộ trình học của bạn</CardTitle></div>
-            <CardDescription className="mt-1">Học đúng phần cần thiết, luyện tập và biết mình đã sẵn sàng đến đâu.</CardDescription>
+            <div className="flex items-center gap-2 text-primary"><Sparkles className="size-5" /><CardTitle className="text-lg">Mục tiêu hiện tại</CardTitle></div>
+            <CardDescription className="mt-1">Biết mình đang hướng tới đâu, còn thiếu gì và bước tiếp theo nên làm.</CardDescription>
           </div>
         </div>
       </CardHeader>
+      {loadError && <div className="mx-6 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+        <span>{loadError}</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>Thử lại</Button>
+      </div>}
       <CardContent className="grid gap-4 lg:grid-cols-3">
         {journey && <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4 lg:col-span-3" data-testid="goal-journey">
           <div className="flex flex-wrap items-start justify-between gap-3">

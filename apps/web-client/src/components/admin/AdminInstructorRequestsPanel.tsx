@@ -79,28 +79,35 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   async function loadList() {
     setLoadingList(true);
     setError('');
-    const [statsRes, listRes] = await Promise.all([
-      getInstructorRequestStatsAction(),
-      listInstructorRequestsAdminAction(),
-    ]);
+    try {
+      const [statsRes, listRes] = await Promise.all([
+        getInstructorRequestStatsAction(),
+        listInstructorRequestsAdminAction(),
+      ]);
 
-    if (!statsRes.success || !statsRes.stats) {
-      setError(statsRes.message || 'Không tải được thống kê đơn đăng ký Creator.');
-      setStats(null);
-    } else {
-      setStats(statsRes.stats);
-    }
+      if (!statsRes.success || !statsRes.stats) {
+        setError(statsRes.message || 'Không tải được thống kê đơn đăng ký Creator.');
+        setStats(null);
+      } else {
+        setStats(statsRes.stats);
+      }
 
-    if (!listRes.success) {
-      setError((prev) => {
-        const listError = listRes.message || 'Không tải được danh sách đơn.';
-        return prev ? `${prev} ${listError}` : listError;
-      });
+      if (!listRes.success) {
+        setError((prev) => {
+          const listError = listRes.message || 'Không tải được danh sách đơn.';
+          return prev ? `${prev} ${listError}` : listError;
+        });
+        setRequests([]);
+      } else {
+        setRequests(listRes.requests);
+      }
+    } catch {
+      setError('Không thể kết nối tới dịch vụ quản trị Creator.');
       setRequests([]);
-    } else {
-      setRequests(listRes.requests);
+      setStats(null);
+    } finally {
+      setLoadingList(false);
     }
-    setLoadingList(false);
   }
 
   useEffect(() => {
@@ -112,16 +119,24 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     async function loadDetail() {
       setLoadingDetail(true);
       setDetailError('');
-      const result = await getInstructorRequestByIdAdminAction(requestId as string);
-      if (cancelled) return;
-      if (!result.success || !result.request) {
-        setDetailError(result.message || 'Không tìm thấy đơn đăng ký.');
-        setDetail(null);
-      } else {
-        setDetail(result.request);
-        setRejectReason(result.request.rejectionReason || '');
+      try {
+        const result = await getInstructorRequestByIdAdminAction(requestId as string);
+        if (cancelled) return;
+        if (!result.success || !result.request) {
+          setDetailError(result.message || 'Không tìm thấy đơn đăng ký.');
+          setDetail(null);
+        } else {
+          setDetail(result.request);
+          setRejectReason(result.request.rejectionReason || '');
+        }
+      } catch {
+        if (!cancelled) {
+          setDetailError('Không thể kết nối để tải hồ sơ Creator.');
+          setDetail(null);
+        }
+      } finally {
+        if (!cancelled) setLoadingDetail(false);
       }
-      setLoadingDetail(false);
     }
     const cancelScheduled = scheduleTask(() => {
       if (!requestId) {
@@ -144,16 +159,21 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
     if (!requestId || !detail || !canReview) return;
     setActionLoading(true);
     setDetailError('');
-    const result = await approveInstructorRequestAction(requestId);
-    setActionLoading(false);
-    if (!result.success) {
-      const message = result.message || 'Duyệt đơn thất bại.';
-      setDetailError(message);
-      toast('error', 'Duyệt thất bại', message);
-      return;
+    try {
+      const result = await approveInstructorRequestAction(requestId);
+      if (!result.success) {
+        const message = result.message || 'Duyệt đơn thất bại.';
+        setDetailError(message);
+        toast('error', 'Duyệt thất bại', message);
+        return;
+      }
+      toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành Creator.`);
+      onBackToList();
+    } catch {
+      setDetailError('Không thể kết nối để duyệt hồ sơ Creator.');
+    } finally {
+      setActionLoading(false);
     }
-    toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành Creator.`);
-    onBackToList();
   };
 
   const handleReject = async () => {
@@ -168,16 +188,21 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
     setActionLoading(true);
     setDetailError('');
-    const result = await rejectInstructorRequestAction(requestId, reason);
-    setActionLoading(false);
-    if (!result.success) {
-      const message = result.message || 'Từ chối đơn thất bại.';
-      setDetailError(message);
-      toast('error', 'Từ chối thất bại', message);
-      return;
+    try {
+      const result = await rejectInstructorRequestAction(requestId, reason);
+      if (!result.success) {
+        const message = result.message || 'Từ chối đơn thất bại.';
+        setDetailError(message);
+        toast('error', 'Từ chối thất bại', message);
+        return;
+      }
+      toast('info', 'Đã từ chối đơn', `${detail.fullName} đã được thông báo.`);
+      onBackToList();
+    } catch {
+      setDetailError('Không thể kết nối để cập nhật hồ sơ Creator.');
+    } finally {
+      setActionLoading(false);
     }
-    toast('info', 'Đã từ chối đơn', `${detail.fullName} đã được thông báo.`);
-    onBackToList();
   };
 
   const openRejectConfirm = () => {

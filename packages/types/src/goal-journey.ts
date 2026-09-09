@@ -89,6 +89,7 @@ export function projectGoalPath(input: {
   requirements: GoalJourneyRequirementInput[];
   claims: GoalJourneyClaimInput[];
   policyVersion: string;
+  pathMode?: 'GAP_PRUNED' | 'FIXED_CURATED';
 }): GoalPathProjection {
   const claimByKey = new Map(input.claims.map((claim) => [claim.claimKey, claim]));
   const requirementsByUnit = new Map<string, GoalJourneyRequirementInput[]>();
@@ -121,10 +122,13 @@ export function projectGoalPath(input: {
       status = 'BLOCKED'; reasonCodes.push('FRESHNESS_BLOCKED');
     } else if (requirements.length === 0) {
       reasonCodes.push('NO_CLAIM_MAPPING');
-    } else if (requirements.every((requirement) => {
-      const claim = claimByKey.get(requirement.claimKey);
-      return Boolean(claim && PROVEN_STATES.has(claim.state) && claim.evidenceSufficiency === 'SUFFICIENT' && claim.freshness === 'CURRENT');
-    })) {
+    } else if (
+      input.pathMode !== 'FIXED_CURATED' &&
+      requirements.every((requirement) => {
+        const claim = claimByKey.get(requirement.claimKey);
+        return Boolean(claim && PROVEN_STATES.has(claim.state) && claim.evidenceSufficiency === 'SUFFICIENT' && claim.freshness === 'CURRENT');
+      })
+    ) {
       status = 'SKIP'; reasonCodes.push('CLAIMS_ALREADY_DEMONSTRATED');
     }
 

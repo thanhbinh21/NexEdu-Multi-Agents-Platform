@@ -7,7 +7,9 @@ import { ArrowLeft, CheckCircle2, Clock3, ExternalLink, Loader2, ShieldCheck } f
 import { getLearningUnitAction, type GoalLearningUnitDto } from '@/app/actions/learning';
 import { listKnowledgeChecksAction, type KnowledgeCheckSummary } from '@/app/actions/assessment';
 import { AssessmentPanel } from '@/components/learning/assessment-panel';
+import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
 import { Button } from '@/components/ui/button';
+import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 
 const contentSections = [
   ['Mental model', 'mentalModel'],
@@ -24,6 +26,15 @@ export default function LearningUnitPage() {
   const [unit, setUnit] = useState<GoalLearningUnitDto | null>(null);
   const [knowledgeChecks, setKnowledgeChecks] = useState<KnowledgeCheckSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  // At-source effort and exposure observation instrumentation (18-A2, M17-08, Finding 10)
+  useObservationHeartbeat({
+    targetType: 'UNIT',
+    targetId: unitId,
+    unitKey: unit?.key,
+    packVersionId: unit?.packVersionId ?? undefined,
+    enabled: Boolean(unit),
+  });
 
   useEffect(() => {
     let active = true;
@@ -47,6 +58,21 @@ export default function LearningUnitPage() {
   if (error) return <UnitState message={error} />;
   if (!unit) return <UnitState loading />;
 
+  const mappedClaims = unit.pack.requirements
+    ?.filter((requirement) => requirement.unitKeys.includes(unit.key))
+    .map((requirement) => requirement.description)
+    .filter(Boolean);
+  const verificationClaims = mappedClaims && mappedClaims.length > 0
+    ? mappedClaims
+    : (unit.assessmentBlueprint.claims || []).filter((claim) => !claim.includes('.'));
+  const presentLearnerText = (value: string) => {
+    if (value.startsWith('Inspect a concrete ')) return `Xem một tình huống thực tế về ${unit.title.toLowerCase()}.`;
+    if (value.startsWith('Apply a shortcut that ignores ')) return 'Phân tích một cách làm tắt bỏ qua bằng chứng của phần này.';
+    if (value.startsWith('A passing request or query automatically proves ')) return 'Một request chạy thành công chưa đủ chứng minh bạn đã hiểu phần này.';
+    if (value.startsWith('Name the signal, expected result and stopping rule for ')) return 'Nêu tín hiệu, kết quả mong đợi và điều kiện dừng khi kiểm chứng phần này.';
+    return value.replaceAll(unit.key, unit.title).replaceAll(unit.conceptKey, unit.title);
+  };
+
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <article className="mx-auto max-w-4xl space-y-6">
@@ -60,15 +86,16 @@ export default function LearningUnitPage() {
           <h2 id="mental-model-title" className="text-base font-bold text-slate-900">Mental model</h2>
           <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700">{unit.mentalModel}</p>
         </section>
+        {['RETRY_MENTAL_MODEL', 'IDEMPOTENCY_BOUNDARY', 'ERROR_REASONING'].includes(unit.key) && <RetryReasoningLab />}
         <div className="grid gap-4 md:grid-cols-2">
           {contentSections.slice(1).map(([label, key]) => {
-            const values = unit[key] as string[];
+            const values = (unit[key] as string[]).map(presentLearnerText);
             return <section key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">{label}</h2><ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-700">{values.map((value) => <li key={value}>{value}</li>)}</ul></section>;
           })}
         </div>
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="verification-title">
           <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-emerald-600" /><h2 id="verification-title" className="text-base font-bold text-slate-900">Bạn sẽ kiểm tra được gì</h2></div>
-          <ul className="mt-3 space-y-2 text-sm text-slate-700">{(unit.assessmentBlueprint.claims || []).map((claim) => <li key={claim} className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />{claim}</li>)}</ul>
+          <ul className="mt-3 space-y-2 text-sm text-slate-700">{verificationClaims.map((claim) => <li key={claim} className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />{claim}</li>)}</ul>
           <p className="mt-4 text-xs text-slate-500">Các ý này giúp bạn biết mình cần hiểu và kiểm chứng điều gì sau khi học.</p>
         </section>
         {unit.courseId && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="knowledge-check-title">

@@ -1,0 +1,6 @@
+metric_key,metric_name,status,value,unit,numerator,denominator,excluded_count,missing_count,definition_version,interpretation_boundary
+METRIC_JOURNEY_COVERAGE,Goal Journey Full-Loop Coverage,AVAILABLE,0,PERCENT,0,1,0,1,phase17-v1,"Measures proportion of analysis units progressing through goal, practice, and verification stages. Does not imply mastery depth."
+METRIC_LEARNING_WORKLOAD,Estimated Active Learner Effort (Mean Minutes),AVAILABLE,1.5,MINUTES,1.5,1,0,0,phase17-v1,Bounded by verified active heartbeats (max 30s intervals). Does not equal raw tab-open duration.
+METRIC_VERIFICATION_RATE,Delayed Verification Pass Rate,NOT_AVAILABLE,,PERCENT,0,0,0,1,phase17-v1,Reflects first server-graded delayed recall observations strictly within scheduled due window. Positive lift is NOT an effectiveness proof.
+METRIC_HELDOUT_TRANSFER,Held-out Transfer Mean Score,NOT_AVAILABLE,,SCORE_POINTS,0,0,0,2,phase17-v1,Assesses held-out task transfer. Training scores are strictly segregated and never substituted.
+METRIC_REVIEWER_EFFORT,Mean Reviewer Effort per Submission (Minutes),NOT_INSTRUMENTED,0,MINUTES,0,2,0,0,phase17-v1,Mean active reviewer grading time per practical submission. Does not include queue idle latency.

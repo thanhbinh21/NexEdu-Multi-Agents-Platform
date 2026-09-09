@@ -1,0 +1,11 @@
+{
+  "runId": "phase17-engineering-fixture-2026-09-10",
+  "environmentAlias": "neon-development",
+  "sourceRevision": "e3f91c0905a0efd3cb825c7606042eb71d45361d+working-tree",
+  "sourceDiffHash": "phase16-r1-r4-working-tree",
+  "contentVersion": "pack:243be4c1-cfcb-407f-96f8-c18e11ac809a:v4",
+  "policyVersion": "knowledge-state:criterion-v3|measurement:v1",
+  "measurementDefinitionVersion": "phase17-v1",
+  "cutoffAt": "2026-09-10T19:55:00.000Z",
+  "createdAt": "2026-09-10T19:55:00.000Z"
+}

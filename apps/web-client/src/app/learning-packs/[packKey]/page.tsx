@@ -26,6 +26,9 @@ export default function LearningPackPage() {
   if (error) return <PackState message={error} />;
   if (!pack) return <PackState loading />;
 
+  const learnerClaims = pack.requirements?.map((requirement) => requirement.description).filter(Boolean);
+  const displayedClaims = learnerClaims && learnerClaims.length > 0 ? learnerClaims : pack.targetClaims.filter((claim) => !claim.includes('.'));
+
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -35,7 +38,7 @@ export default function LearningPackPage() {
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Một gói kiến thức tập trung vào những phần cần cho mục tiêu hiện tại.'}</p>
           <div className="mt-6 grid gap-3 md:grid-cols-2">
-            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Sau khi học, bạn sẽ làm được</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.targetClaims.map((claim) => <li key={claim}>{claim}</li>)}</ul></div>
+            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Sau khi học, bạn sẽ làm được</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{displayedClaims.map((claim) => <li key={claim}>{claim}</li>)}</ul></div>
             <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Nên biết trước</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.prerequisites.length ? pack.prerequisites.map((item) => <li key={item}>{item}</li>) : <li>Không yêu cầu thêm.</li>}</ul></div>
           </div>
         </header>

@@ -9,6 +9,7 @@ import {
 } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 
 function initialRubric(item: PracticalReviewQueueItemDto) {
   return Object.fromEntries(item.task.rubric.map((criterion) => [criterion.key, { score: 0, note: '' }]));
@@ -23,6 +24,13 @@ export function InstructorPracticalReviewQueue() {
   const [message, setMessage] = useState<string | null>(null);
 
   const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+
+  // Track active reviewer effort on currently selected submission (18-A2, M17-03, M17-08)
+  useObservationHeartbeat({
+    targetType: 'PRACTICAL_REVIEW',
+    targetId: selected?.id || '',
+    enabled: Boolean(selected?.id),
+  });
   const aggregateScore = useMemo(() => {
     if (!selected || selected.task.rubric.length === 0) return 0;
     const weighted = selected.task.rubric.reduce((sum, criterion) => sum + (rubricResult[criterion.key]?.score ?? 0) * criterion.weight, 0);
