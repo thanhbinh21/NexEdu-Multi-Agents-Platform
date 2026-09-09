@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Award, BookOpen, Clock3, MessageCircle, Sparkles, Target, TrendingUp } from 'lucide-react';
+import { Award, BookOpen, Clock3, Compass, MessageCircle, Target, TrendingUp } from 'lucide-react';
 import { getDashboardData } from '@/app/actions/dashboard';
 import type { MyCourseSummary } from '@/app/actions/learning';
 import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
@@ -67,8 +67,6 @@ export default function DashboardOverviewPage() {
   const nextCourses = [...myCourses]
     .sort((a, b) => new Date(b.lastAccessedAt || b.enrolledAt).getTime() - new Date(a.lastAccessedAt || a.enrolledAt).getTime())
     .slice(0, 3);
-  const canBecomeInstructor = isAuthenticated && (user.role || '').toUpperCase() === 'STUDENT';
-
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -79,15 +77,9 @@ export default function DashboardOverviewPage() {
           </div>
           <h1 className="workspace-page-title">Xin chào, {user.name}</h1>
           <p className="workspace-page-description">
-            Theo dõi tiến độ học tập, tiếp tục khóa học gần đây và truy cập nhanh các tác vụ quan trọng.
+            Chọn điều bạn muốn làm, xem phần kiến thức còn thiếu và bắt đầu từ bước có ích nhất hôm nay.
           </p>
         </div>
-        {canBecomeInstructor && (
-          <Button onClick={() => router.push('/register/creator')} className="w-full rounded-xl font-bold shadow-sm md:w-auto">
-            <Sparkles className="mr-2 size-4" />
-            Trở thành Creator
-          </Button>
-        )}
       </div>
 
       {errorMessage && (
@@ -101,11 +93,11 @@ export default function DashboardOverviewPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[
-          { label: 'Đã ghi danh', value: enrolledCount, hint: 'Tổng khóa học của bạn', icon: BookOpen },
-          { label: 'Đang học', value: inProgressCount, hint: 'Chưa hoàn thành 100%', icon: Clock3 },
-          { label: 'Hoàn thành', value: completedCount, hint: 'Đủ điều kiện nhận chứng chỉ', icon: Award },
+          { label: 'Trong thư viện', value: enrolledCount, hint: 'Nội dung bạn có thể tiếp tục', icon: BookOpen },
+          { label: 'Đang theo đuổi', value: inProgressCount, hint: 'Mục tiêu chưa hoàn tất', icon: Clock3 },
+          { label: 'Đã hoàn tất', value: completedCount, hint: 'Kết quả trong thư viện', icon: Award },
         ].map((stat) => (
-          <Card key={stat.label} className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
+          <Card key={stat.label} className="rounded-2xl border-slate-200 bg-white shadow-sm">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardDescription className="text-[11px] font-bold uppercase tracking-[0.15em]">{stat.label}</CardDescription>
               <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -122,15 +114,16 @@ export default function DashboardOverviewPage() {
 
       <div className="grid gap-4 md:grid-cols-3">
         {[
-          { title: 'Khóa học của tôi', description: 'Xem tiến độ và tiếp tục học', href: '/dashboard/courses', icon: BookOpen },
-          { title: 'Gói kiến thức', description: 'Học đúng phần cốt lõi cho mục tiêu', href: '/learning-packs', icon: Target },
+          { title: 'Gói kiến thức', description: 'Chọn mục tiêu và học đúng phần cốt lõi', href: '/learning-packs', icon: Target },
+          { title: 'Khám phá công nghệ', description: 'Tìm thay đổi mới gắn với kiến thức cần học', href: '/technology', icon: Compass },
+          { title: 'Khóa học của tôi', description: 'Mở lại nội dung đã lưu trong thư viện', href: '/dashboard/courses', icon: BookOpen },
           { title: 'Chứng chỉ', description: 'Xem chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
           { title: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
         ].map((item) => (
           <button
             key={item.href}
             type="button"
-            className="rounded-2xl border border-white/60 bg-white/50 p-5 text-left shadow-sm backdrop-blur-md transition-colors hover:border-primary/30 hover:bg-white/80"
+            className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/[0.03]"
             onClick={() => router.push(item.href)}
           >
             <item.icon className="mb-3 size-8 text-primary" />
@@ -140,11 +133,11 @@ export default function DashboardOverviewPage() {
         ))}
       </div>
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
+      <Card className="rounded-2xl border-slate-200 bg-white shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between gap-3">
           <div>
-            <CardTitle className="text-base">Tiếp tục học</CardTitle>
-            <CardDescription className="text-xs">Các khóa học được sắp xếp theo lần học gần nhất.</CardDescription>
+            <CardTitle className="text-base">Thư viện của bạn</CardTitle>
+            <CardDescription className="text-xs">Các nội dung bạn đã có quyền truy cập, sắp xếp theo lần mở gần nhất.</CardDescription>
           </div>
           <Button variant="ghost" size="sm" className="rounded-xl text-xs font-semibold" onClick={() => router.push('/dashboard/courses')}>
             Xem tất cả

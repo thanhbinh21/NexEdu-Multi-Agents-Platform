@@ -1,6 +1,6 @@
 # NexEdu roadmap — Phase 8–19
 
-**Status:** `CANONICAL EXECUTION ROADMAP — Phase 16-A…G capability slices implemented; final runtime/UI acceptance pending`
+**Status:** `CANONICAL EXECUTION ROADMAP — Phase 17/18 corrective implementation in progress; Phase 16 final runtime/UI acceptance pending`
 **Effective date:** 2026-09-07
 **Predecessor:** Phase 7.1/7.2 implementation with blocked or partial exit evidence.
 
@@ -33,7 +33,8 @@ Course remains a content/commercial container. Product foundation comes before e
 | 16-G | Creator/Admin operations are fragmented | 16-A, 16-C, 16-E | Correct approval, archive, review, revenue and curated discovery operations |
 | 16 | Full loop lacks runtime/UI proof | 16-A…16-G + 9–15 | Stable Web → Kong → service learning loop across all product pillars |
 | 17 | Metrics mix instrumentation and outcome claims | 16 | Reproducible learning-outcome data |
-| 18 | Study protocol/recruitment not ready | 16, 17 | Frozen feasible research protocol |
+| 17-U | Formative usability & friction detection | 17 | Observed learner/reviewer friction and owner defect reports |
+| 18 | Study protocol/recruitment not ready | 17, 17-U | Frozen feasible research protocol |
 | 19 | Thesis effectiveness not evaluated | 18 | Auditable study readout and bounded conclusion |
 
 ## Dependency graph
@@ -44,7 +45,7 @@ Course remains a content/commercial container. Product foundation comes before e
           └→ 12
 9 + 10 + 11 + 12 → 13
 13 → 14–15
-14–15 → 16-A → 16-B → 16-C → 16-D → 16-E → 16-F → 16-G → 16 → 17 → 18 → 19
+14–15 → 16-A → 16-B → 16-C → 16-D → 16-E → 16-F → 16-G → 16 → 17 → 17-U → 18 → 19
 
 ```
 
@@ -52,7 +53,7 @@ The roadmap is executed one phase at a time. The graph expresses required eviden
 
 ## Execution grouping after Phase 12
 
-Phase 14–15 technical exit has passed with deterministic policy/service/UI slices and explicit account-boundary handoff. Phase 16-A through 16-G now have scoped capability records; full Phase 16 remains the final Web → Kong → owner-service runtime/accessibility gate.
+Phase 14–15 technical exit has passed with deterministic policy/service/UI slices and explicit account-boundary handoff. Phase 16-A through 16-G have scoped capability records; full Phase 16 remains the final Web → Kong → owner-service runtime/accessibility gate. Phase 17/18 corrective work now has explicit task records, but it cannot close the runtime gates without the real Neon and Web processes.
 Phase 13 remains a separate contract gate because knowledge interpretation must be stable before content pruning or recommendation. Phases 14 and 15 share one implementation/verification cycle: checkpoint 14 closes unit path selection, then checkpoint 15 closes next action and goal closure using the same active-goal context, path revision and invalidation rules. Phases 16–19 stay separate because runtime acceptance, measurement, protocol feasibility and thesis evaluation have independent evidence gates.
 
 ## Phase contracts
@@ -169,15 +170,15 @@ The projection must not use one total score, a lone `verifiedAt` timestamp or co
 
 **Exit gate:** Research question, control/treatment, rubric, assignment, sample rationale, missing-data handling, analysis, consent, participant/reviewer capacity, held-out tasks and version freeze are complete; treatment differs only in the intervention under study; a pilot validates procedure and measurement; the decision is effectiveness study, protocol revision or feasibility-only thesis. No fixed participant count or superiority threshold is inherited from old plans.
 
-### Phase 19 — Controlled thesis evaluation
+### Phase 19 — Engineering evaluation and thesis handoff
 
-**Problem:** The thesis contribution needs auditable evidence from the chosen study design.
+**Problem:** The current development system needs an auditable, reproducible engineering readout before any future human study.
 
-**Goal/outcome:** The project produces a bounded study readout, including negative or inconclusive results.
+**Goal/outcome:** The project produces a bounded engineering evaluation over frozen development fixtures, including negative or inconclusive results.
 
-**Dependency:** Phase 18 gate for the selected study type.
+**Dependency:** Phase 18 engineering rehearsal and freeze gate. Human recruitment is not a dependency for this phase.
 
-**Exit gate:** Run the frozen protocol; trace data and analysis; separate participant data from fixtures; report primary/secondary outcomes, uncertainty, missingness, deviations and limitations; align claims to design and sample; make a product decision (`promote`, `hold` or `revise`). Do not change path policy, open Agent work or add career features on the frozen cohort.
+**Exit gate:** Run the frozen scenario matrix; trace source/content/policy versions and artifacts; separate fixture data from any formative data; report missingness, deviations, limitations and performance; align claims to engineering evidence; make a product decision (`PROMOTE_DEV_BASELINE`, `HOLD` or `REVISE`). Human learning effectiveness remains `NOT_EVALUATED`; do not change path policy or open Agent/career work inside the frozen run.
 
 ## Interface and contract ownership
 

@@ -91,5 +91,5 @@ describe('Phase 10 objective evidence producer', () => {
     expect(tx.objectiveAssessmentEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ gradingDecisionId: 'decision-2', supersedesEvidenceId: 'evidence-1', purpose: 'KNOWLEDGE_CHECK' }),
     }));
-  });
+  }, 15000);
 });

@@ -1,0 +1,49 @@
+{
+  "version": "1.1.0",
+  "description": "Data dictionary for NexEdu Phase 17/18 Learning Outcome Measurement Bundle",
+  "entities": {
+    "evidenceRecords": {
+      "description": "Normalized objective, practical, and retrieval observations with goal and requirement version context",
+      "fields": [
+        "evidenceId",
+        "subjectId",
+        "goalPlanId",
+        "requirementVersion",
+        "producer",
+        "purpose",
+        "claimOrCriterionKey",
+        "definitionVersion",
+        "observedAt",
+        "scoreEarned",
+        "isPassed",
+        "provenance"
+      ]
+    },
+    "effortIntervals": {
+      "description": "Bounded active effort observations based on verified client visibility & interaction",
+      "fields": [
+        "intervalId",
+        "subjectId",
+        "actorRole",
+        "targetType",
+        "targetId",
+        "startTime",
+        "endTime",
+        "estimatedActiveSeconds"
+      ]
+    },
+    "journeyEvents": {
+      "description": "Discrete lifecycle events along the goal learning journey with sanitized metadata",
+      "fields": [
+        "eventId",
+        "subjectId",
+        "goalPlanId",
+        "eventType",
+        "entityType",
+        "entityId",
+        "occurredAt",
+        "metadata"
+      ]
+    }
+  }
+}

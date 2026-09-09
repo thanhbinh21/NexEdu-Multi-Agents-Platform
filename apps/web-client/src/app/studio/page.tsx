@@ -17,7 +17,7 @@ export default function StudioEntryPage() {
       if (!active) return;
       const next = result.request?.status?.toLowerCase() || 'not_submitted';
       if (next === 'approved') {
-        router.replace('/instructor');
+        router.replace('/creator');
         return;
       }
       setStatus(next);

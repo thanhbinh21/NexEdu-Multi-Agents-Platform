@@ -47,4 +47,21 @@ describe('KnowledgeStateService', () => {
     expect(result.projections[0].reasonCodes).toContain('FAILED_CRITERION');
     expect(upsert).toHaveBeenCalled();
   });
+
+  it('does not let an aggregate passed flag bypass a published criterion score', async () => {
+    const upsert = vi.fn();
+    const db: any = {
+      goalPlan: { findFirst: vi.fn().mockResolvedValue({ id: 'goal-pass-condition', requirementSnapshot: [{ claimKey: 'claim', description: 'Claim', conceptKeys: [], skillKeys: ['skill'], unitKeys: ['unit'], criteria: [{ key: 'practical-a', source: 'PRACTICAL', rubricKeys: ['criterion-a'], minScore: 80 }] }], updatedAt: new Date() }) },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'practical-conflicting', sourceType: 'PRACTICAL_TASK', skillKey: 'skill', createdAt: new Date(), evidence: { taskDefinitionVersion: 'v1', rubricVersion: 'v1', rubricResult: { 'criterion-a': { passed: true, score: 70 } } } }]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+
+    expect(result.projections[0]).toMatchObject({ state: 'INSUFFICIENT', achievement: 'BELOW' });
+    expect(result.projections[0].reasonCodes).toContain('FAILED_CRITERION');
+    expect(upsert).toHaveBeenCalled();
+  });
 });

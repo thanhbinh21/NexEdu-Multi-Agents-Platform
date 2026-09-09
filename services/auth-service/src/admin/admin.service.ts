@@ -173,7 +173,8 @@ export class AdminService {
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
     const legacyInstructorOverride = role === 'INSTRUCTOR' && String(existing.role) === 'STUDENT';
-    if (canonical(role) !== canonical(String(existing.role)) && !legacyInstructorOverride) {
+    const isPromotingToAdmin = role === 'ADMIN';
+    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role)) && !legacyInstructorOverride) {
       throw new HttpException({ success: false, code: 409, message: 'Account type cannot be switched. Use a separate Creator account and Creator application.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
     if (legacyInstructorOverride && reason.length < 5) {

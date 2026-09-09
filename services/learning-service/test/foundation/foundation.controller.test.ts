@@ -183,6 +183,19 @@ describe('FoundationController', () => {
     expect(prisma.learningJourneyEvent.create).toHaveBeenCalledTimes(1);
   });
 
+  it('replays a practical submission for the same idempotency key without creating a second attempt', async () => {
+    const prior = { id: 'submission-1', taskId: 'task-1', userId: 'student-1', attemptNumber: 1 };
+    prisma.practicalTask.findUnique.mockResolvedValue({ id: 'task-1', status: 'PUBLISHED' });
+    prisma.practicalSubmission.findUnique.mockResolvedValue(prior);
+
+    const res = response();
+    await controller.submitTask(request({ textContent: 'The same logical submission is retried safely.' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual(prior);
+    expect(prisma.practicalSubmission.create).not.toHaveBeenCalled();
+  });
+
   it('pins task and rubric snapshots when a learner submits practical work', async () => {
     prisma.practicalTask.findUnique.mockResolvedValue({
       id: 'task-1',

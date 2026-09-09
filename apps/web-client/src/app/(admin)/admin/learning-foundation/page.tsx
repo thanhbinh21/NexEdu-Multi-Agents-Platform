@@ -12,6 +12,12 @@ export default function AdminLearningFoundationPage() {
   const [packs, setPacks] = useState<AdminGoalPackDto[]>([]);
   const [message, setMessage] = useState<string | null>(null);
 
+  async function refreshPacks() {
+    const result = await getAdminGoalPacksAction();
+    if (result.success && result.data) setPacks(result.data);
+    else if (!result.success) setMessage(result.message);
+  }
+
   useEffect(() => {
     let active = true;
     void Promise.allSettled([getAdminSkillFrameworkAction(), getAdminPathVersionsAction(), getAdminGoalPacksAction()]).then(([frameworkOutcome, pathOutcome, packOutcome]) => {
@@ -71,7 +77,10 @@ export default function AdminLearningFoundationPage() {
                   <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
                     <p className="text-xs font-semibold">v{version.version} · {version.goalId} · {version.unitCount} units · {version.status}</p>
                     {version.status === 'DRAFT' && (
-                      <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void publishGoalPackVersionAction(version.id).then((result) => setMessage(result.success ? `Đã publish ${pack.key} v${version.version}.` : result.message))}>
+                      <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void publishGoalPackVersionAction(version.id).then(async (result) => {
+                        setMessage(result.success ? `Đã publish ${pack.key} v${version.version}.` : result.message);
+                        if (result.success) await refreshPacks();
+                      })}>
                         <Send className="size-3.5" /> Publish
                       </Button>
                     )}

@@ -132,4 +132,7 @@ export * from './phase2.js';
 export * from './learning-foundation.js';
 export * from './knowledge-state.js';
 export * from './goal-journey.js';
+export * from './measurement.js';
+export * from './retry-lab.js';
+export * from './engineering-evaluation.js';
 

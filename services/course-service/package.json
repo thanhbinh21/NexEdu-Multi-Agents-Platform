@@ -17,6 +17,7 @@
     "backfill:phase2": "tsx src/scripts/backfill-phase2-course-versions.ts",
     "seed:phase9": "tsx src/scripts/seed-phase9-goal-pack.ts",
     "seed:phase16": "tsx src/scripts/seed-phase16-foundation.ts",
+    "seed:phase16:multi-domain": "tsx src/scripts/seed-phase16-multi-domain.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",

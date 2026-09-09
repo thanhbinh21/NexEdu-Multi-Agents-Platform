@@ -1,315 +1,254 @@
-# NexEdu sau Phase 7 — kế hoạch tái định hướng và nguyên tắc AI/Agent dài hạn
+# NexEdu — Hoàn thiện Phase 17–18 và xác lập gate mở Phase 19
 
-> **HISTORICAL AUDIT SNAPSHOT — 2026-09-06:** This document captures the earlier review narrative. The implemented Phase 8 baseline and current authority are [`docs/README.md`](docs/README.md), [`docs/roadmap/ROADMAP.md`](docs/roadmap/ROADMAP.md), [`docs/product/STRATEGY.md`](docs/product/STRATEGY.md) and [`docs/research/CHARTER.md`](docs/research/CHARTER.md). Do not use this file as a competing roadmap.
+## 1. Kết luận review
 
-Bản này thay thế bản kế hoạch trước, giữ hướng learning foundation và bổ sung **AI/Agent là một định hướng sản phẩm có chủ đích sau khi foundation đủ tốt**, không mở thêm phase riêng.
+**Chưa nên mở Phase 19. Bước tiếp theo là hoàn thiện các phần còn thiếu của 18-A/B/C trên implementation hiện có.**
 
-## 1. Current Project Verdict
+Review ban đầu dựa trên source tại `e3f91c0` và working tree hiện tại. Phần implementation corrective đã được thực hiện theo plan này; runtime Neon và authenticated browser acceptance vẫn là residual.
 
-**Pivot trọng tâm product/thesis sang học theo goal, knowledge gap và verified understanding; giữ phần lớn technical foundation hiện có.**
+Những cải thiện nên giữ:
 
-NexEdu đã có nhiều nền tảng hữu ích: versioned content, enrollment pinning, assessment, completion decisions, entitlement, practical review và các learning projections. Tuy nhiên, learning journey vẫn chủ yếu gắn với course; chuỗi evidence → gap → minimal path → mastery → next action chưa khép kín.
+- CLI bắt buộc cung cấp manifest và population.
+- Có Zod validation và tách báo cáo theo population class.
+- Public population đã bỏ `userId` và `notes`.
+- Heartbeat dùng time bucket từ server; observation cũ không bị update khi replay.
+- Đã có Web hook, hợp nhất các khoảng effort chồng lặp và kiểm tra hash payload.
 
-Không thể kết luận toàn bộ Phase 1–7 đều CLOSED: documentation đang dùng nhiều hệ đánh số và scope khác nhau. Trạng thái phải tách thành:
+Tuy nhiên, một số sửa chữa mới chỉ đạt một phần; claim `TECHNICAL READY` hiện vượt quá evidence.
 
-- Implementation.
-- Runtime acceptance.
-- Product validation.
-- Research evidence.
+| ID | Finding còn lại | Ảnh hưởng và owner |
+|---|---|---|
+| **R18-01** | `product-readiness-rehearsal.test.ts` dựng events/evidence trong bộ nhớ; `study-rehearsal.test.ts` đưa điểm fixture vào metrics. `cli-e2e.test.ts` gọi functions với mock Prisma, không chạy CLI thật. | Chưa chứng minh Web journey, Neon extraction hoặc hai path policy. Owner **18-B/C**, kế thừa gate Phase 16. |
+| **R18-02** | CLI report không truyền `outcomeSpecifications`. Held-out metrics vẫn lấy mọi record `OUTCOME` có điểm; chưa áp dụng expected ledger, first eligible attempt, window và independence. | Main execution path chưa dùng đúng outcome contract. Owner **17**, thực hiện tại **18-A**. |
+| **R18-03** | Analysis unit thiếu requirement version; record không có goal được phép khớp nhiều goal. Capture còn fallback vào goal duy nhất và version `v1`. Reviewer metric chưa lọc theo population class. | Có thể trộn context, population và mẫu số. Owner **17/18-A**. |
+| **R18-04** | Objective extraction lọc trạng thái `ACTIVE` hiện tại; practical lấy `standingReviews[0]`, dùng tổng điểm `>=70`, luôn ghi purpose `TRAINING`. | Correction sau cutoff có thể làm mất historical evidence; disagreement bị bỏ qua; practical held-out chưa đi qua capture đúng nghĩa. Owner **17**, phối hợp producer **10/11**. |
+| **R18-05** | Exposure chưa kiểm tra ownership/context; heartbeat UNIT/PRACTICAL chưa kiểm tra đầy đủ target/access; reviewer chỉ được kiểm tra role và không tự chấm. Hook ngừng gửi vĩnh viễn sau ba lỗi. Unit page còn dùng course-version ID thay pack-version ID. | Telemetry có thể sai nguồn hoặc mất dữ liệu sau lỗi mạng. Owner observation/Web trong **18-A**. |
+| **R18-06** | Journey coverage chấp nhận mọi producer `RETRIEVAL`. Một learner có heartbeat khiến mọi learner được đánh dấu observed. Reviewer effort đếm toàn bộ practical records. | Coverage, effort và missingness vẫn có thể báo tốt hơn thực tế. Owner **17/18-A**. |
+| **R18-07** | Capture chưa chỉ định isolation level; reviewer query vẫn lấy mọi review heartbeat. Chưa có staging thật; kiểm tra tồn tại rồi ghi file vẫn có race. Integrity verifier tin danh sách hash đầu vào. CLI còn log bundle chứa private population. | Chưa bảo đảm snapshot, phạm vi extraction, publication nguyên vẹn và privacy của logs. Owner **17/18-A**. |
+| **R18-08** | Chưa có phase records 17–18; Phase 16 vẫn ghi R6 open. `PROTOCOL.md` và `PROTOCOL-18.md` chưa thống nhất authority. Protocol mô tả intervention chỉ đổi thứ tự, chưa phản ánh pruning theo gap. | Người thực hiện vẫn phải tự phân xử trạng thái và research direction. Owner documentation/**18-C**. |
 
-Audit dựa trên source, schema, UI, tests, configuration và documentation; kết quả runtime cũ chỉ là bằng chứng lịch sử. Lượt này không sửa file hoặc chạy hệ thống.
+Source chính: [capture.ts](/F:/khoaluan_final/nexedu/services/learning-service/src/measurement/capture.ts:180), [metrics.ts](/F:/khoaluan_final/nexedu/services/learning-service/src/measurement/metrics.ts:102), [CLI](/F:/khoaluan_final/nexedu/services/learning-service/src/scripts/metrics-learning.ts:104), [observation controller](/F:/khoaluan_final/nexedu/services/learning-service/src/foundation/observation.controller.ts:245), [product rehearsal](/F:/khoaluan_final/nexedu/services/learning-service/test/measurement/product-readiness-rehearsal.test.ts:1).
 
-| Phase | Quyết định |
-|---|---|
-| **1 — Containment/product truth** | Giữ authorization, entitlement, media protection và nguyên tắc không quảng bá capability chưa có. |
-| **2 — Versioned learning foundation** | Giữ definitions/evidence/versioning; mở rộng semantics xuống concept và learning unit. |
-| **3 — Golden journeys** | Tái sử dụng authoring, player, assessment, Q&A và support; đổi hero journey sang đạt goal có evidence. |
-| **4 — Ops/evidence** | Giữ invariant, correlation và bounded commands; optional operations boundary, không mở rộng vì thesis cũ. |
-| **5 — Research readiness cũ** | Giữ nguyên tắc reproducibility/provenance; incident benchmark không còn trên critical path. |
-| **6 — Agent research cũ** | Lưu research assets; không coi là treatment đã hoàn tất hoặc mặc định khôi phục. |
-| **7.1 — Role-complete pilot** | Giữ các flow hỗ trợ learner, curator/reviewer và support cho pilot mới. |
-| **7.2 — Learning foundation** | Giữ hướng; sửa semantic/integration gaps trước khi nghiên cứu effectiveness. |
-| **7.3 — Career expansion đã có plan** | Defer subsystem riêng; interview vẫn có thể là một learning goal. |
+**Disposition:** giữ các kết quả unit tests đã ghi như historical evidence; bổ sung correction cho gate 18-A/B/C. Không gọi các lỗi trên là lỗi mới của Phase 19.
 
-## 2. Phase 7 / 7.1 / 7.2 Deep Review
-
-**Phase 7 đúng về định hướng nhưng đang đánh giá technical completion quá cao.** Role completeness phải phục vụ learning loop cụ thể, không trở thành yêu cầu hoàn thiện toàn bộ LMS marketplace.
-
-**Phase 7.1** có giá trị ở journey continuity, Instructor attention/review và contextual support. Activation, enrollment hoặc start assessment vẫn chỉ là engagement proxy; không thay thế understanding outcome.
-
-**Phase 7.2** cần xử lý chín finding trước khi mở rộng:
-
-| Finding | Current gap và hướng xử lý |
-|---|---|
-| **F1 — Minimal path** | Path item vẫn tham chiếu course/version; chưa biểu diễn unit nhỏ và loại phần đã đủ evidence. Nối prerequisite closure, freshness và budget vào runtime selection. |
-| **F2 — Learner UI** | Legacy/versioned paths cùng tồn tại; topic link về course; next action chưa luôn actionable; thiếu gap journey qua UI. Hợp nhất thành một Today learning flow. |
-| **F3 — Evidence immutability** | Review/mastery evidence có thể được cập nhật qua `upsert`. Cần correction/supersession có lịch sử thay vì thay evidence cũ. |
-| **F4 — Confidence/mastery policy** | Gap và mastery dùng confidence/threshold chưa thống nhất; có `requiredLevel: 3` hard-code. Chuẩn achievement phải theo published definition và evidence policy. |
-| **F5 — Evidence chain** | Chưa thấy production flow ghi assessment/delayed retrieval vào mastery ledger đầy đủ. Nối lại trước khi claim VERIFIED. |
-| **F6 — Retrieval** | Đang có exact-string grading và scheduler riêng, khác plan reuse assessment/fixed policy. Personal flashcard không được tự trở thành assessed evidence. |
-| **F7 — Research measurement** | Training/outcome separation và collector chưa nhất quán; lift dương với mẫu rất nhỏ không chứng minh effectiveness. |
-| **F8 — Recommendation context** | Có truy vấn theo user thay vì active goal; enrollment mới nhất có thể được ưu tiên không đúng mục tiêu; nhiều eligibility flags được gán `true`. |
-| **F9 — E2E claim** | Journey test chủ yếu gọi API qua Kong sau login; chưa chứng minh toàn bộ journey bằng thao tác UI. |
-
-Evidence chính: [foundation controller](/F:/khoaluan_final/nexedu/services/learning-service/src/foundation/foundation.controller.ts), [learning policies](/F:/khoaluan_final/nexedu/packages/types/src/learning-foundation.ts), [browser suite](/F:/khoaluan_final/nexedu/tests/e2e/phase72.spec.ts).
-
-**Verdict 7.2: partial learning loop, còn semantic và integration gaps ngoài các pilot gates.** Không dùng AI để che hoặc suy diễn thay những phần này.
-
-## 3. Thesis Direction Review
-
-**Tên đề tài đề xuất:**
-
-> Thiết kế và đánh giá nền tảng học công nghệ theo mục tiêu và khoảng trống kiến thức, với bằng chứng hiểu biết trong bối cảnh phát triển phần mềm có AI hỗ trợ.
-
-Đã xác nhận:
-
-- AI/Multi-Agent không bắt buộc làm trung tâm thesis.
-- Pilot ưu tiên sinh viên cuối khóa/junior đã biết code.
-- Timeline, recruitment và reviewer capacity chưa chốt.
-
-Research problem là giúp learner học đúng phần còn thiếu và chứng minh khả năng giải thích, áp dụng, debug; thay vì dùng course completion làm đại diện cho năng lực.
-
-Contribution gồm:
-
-- Mô hình Goal → Knowledge Claim → Evidence → Gap → Learning Unit → Verification.
-- Prototype có version/provenance và quyết định giải thích được.
-- Content pack, rubric, held-out tasks và protocol tái sử dụng được.
-- Đánh giá feasibility và effectiveness trong phạm vi dữ liệu thực sự cho phép.
-
-Không claim novelty chỉ vì sử dụng DAG, microservices, retrieval hoặc Agent.
-
-**Evaluation chính:** so sánh curated path cố định với path dựa trên evidence gap, cùng goal/content pool, assessment standard và điều kiện hỗ trợ.
-
-- Primary: held-out explanation/transfer/debugging score.
-- Secondary: thời gian đạt ngưỡng, học lại nội dung đã biết, delayed retention, false-ready và reviewer workload.
-- Rubric được khóa trước exposure; reviewer không biết arm.
-- Cỡ mẫu và analysis được quyết định trước thu thập dữ liệu.
-- Nếu recruitment không khả thi, giới hạn kết luận ở design/engineering/feasibility.
-- Một kết quả âm vẫn có giá trị nghiên cứu; không đồng nghĩa được promote product.
-
-AI là bối cảnh quan trọng: nghiên cứu thực nghiệm năm 2026 cho thấy trong một nhiệm vụ học thư viện lập trình mới, AI assistance có thể làm giảm conceptual understanding và debugging; vì vậy đo “hoàn thành nhanh” là chưa đủ. Kết quả đó không chứng minh mọi hình thức AI hỗ trợ đều gây hại. [Shen & Tamkin, 2026](https://arxiv.org/abs/2601.20245)
-
-**Định hướng Agent dài hạn không làm Agent trở lại thành điều kiện tốt nghiệp hoặc research contribution bắt buộc.**
-
-## 4. Product và architecture foundation
-
-| Track | Trách nhiệm |
-|---|---|
-| **Product** | Learning loop dùng được, giải quyết goal cụ thể; Instructor/Admin hỗ trợ đúng điểm cần thiết. |
-| **Thesis/Research** | Research question, protocol, validity, evidence và giới hạn kết luận. |
-| **Technical Foundation** | Correctness, ownership, provenance, compatibility, runtime acceptance. |
-| **Experimental/AI** | Chứng minh incremental value của AI/Agent so với giải pháp đơn giản hơn. |
-
-Giữ topology hiện có:
-
-- **Course Service:** concept/skill definitions, content, units, prerequisite và curated templates.
-- **Learning Service:** goal, assessment/review, learner evidence, gap/mastery/path projections, retrieval và next action.
-- **Auth/Payment/Media/Notification:** domain foundation hiện hữu.
-- **Ops Evidence:** optional; không làm dependency của learning journey.
-- Giữ Web → Kong → owner services, internal authorization và database ownership.
-
-Thay đổi interface tối thiểu cho learning direction:
-
-- Path hỗ trợ unit/`LessonVersion`, giữ course reference cho entitlement.
-- Target requirements lấy từ published definitions.
-- Assessment dùng purpose và concept/skill mapping.
-- Evidence gắn task/rubric/definition/policy version và correction provenance.
-- Goal, gap, mastery, path và recommendation dùng context nhất quán.
-- Giữ `ApiResponse<T>` và compatibility cho enrollment/completion/certificate.
-
-Không tạo sẵn Agent service, vector database, generic tool platform hoặc orchestration layer để “chuẩn bị tương lai”.
-
-## 5. Capability decisions và nguyên tắc AI/Agent dài hạn
-
-### Capability disposition
-
-- **Giữ:** goal, concept/skill model, evidence, assessment/practice, retrieval, actionable next step và các integrity boundaries.
-- **Sửa:** course-based path, confidence/mastery semantics, evidence correction, UI continuity và measurement.
-- **Đơn giản hóa:** một domain pilot, một active goal, một canonical path representation, một assessment engine.
-- **Giữ hỗ trợ:** authoring, contextual Q&A, human review, support và in-app notification.
-- **Defer:** career subsystem, portfolio, payout expansion, broad analytics và full ops platform.
-- **Ngoài critical path:** incident-agent benchmark cũ, MCP, multi-agent topology, generic autonomous operations và infrastructure chưa có nhu cầu.
-
-### Nguyên tắc dài hạn được bổ sung
-
-> Khi product foundation, learning flow, data quality, goal/skill/mastery model và core journeys đã đạt acceptance phù hợp, NexEdu chủ động tìm kiếm và thử nghiệm AI/Agent tại những điểm có giá trị thực tế. Agent chỉ được triển khai khi problem, expected outcome và lợi ích so với deterministic logic hoặc workflow đơn giản hơn đã được chứng minh ở mức phù hợp.
-
-“Foundation trước” không có nghĩa chờ toàn bộ sản phẩm hoàn hảo. Gate áp dụng cho **journey, dữ liệu và capability mà use case phụ thuộc**, kèm core integrity gates chung.
-
-Lựa chọn kỹ thuật theo độ phức tạp cần thiết:
-
-1. Rule/query/workflow thông thường.
-2. Một LLM call hoặc workflow cố định nếu chỉ cần xử lý ngôn ngữ.
-3. Một bounded Agent nếu cần chọn bước/công cụ tiếp theo theo evidence mới.
-4. Multi-agent chỉ khi đã chứng minh giá trị tăng thêm so với single-agent.
-
-Workflow nhiều bước chưa tự tạo lý do dùng Agent. Phân biệt này phù hợp với hướng dẫn thiết kế Agent của Anthropic; phần tooling cụ thể vẫn phải nghiên cứu lại khi implementation. [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
-
-### Các hướng có cơ sở từ source để khảo sát sau foundation
-
-Đây là **candidate hypotheses**, chưa phải capability đã được chứng minh hữu ích.
-
-**A. Learner goal/gap coach, gồm hỗ trợ next-best action**
-
-- **Problem/user:** learner không giải thích được chỗ mình mắc kẹt hoặc goal tự nhiên chưa khớp các lựa chọn cố định.
-- **Vì sao có thể cần Agent:** cần hỏi bổ sung, đọc evidence liên quan, kiểm tra một giả thuyết về misconception rồi chọn bước hỗ trợ tiếp. Việc tính prerequisite, eligibility và next action cơ bản vẫn deterministic.
-- **Context:** active goal, target claims, gap/evidence có version, unit catalog, learner constraints và candidate actions hợp lệ.
-- **Boundary:** không tự xác nhận mastery, hạ target level, bỏ prerequisite hoặc thay goal/path im lặng; thiếu evidence phải nêu uncertainty.
-- **Đo giá trị:** thời gian thoát bế tắc, downstream transfer score, recommendation relevance, false-ready và learner override; so với rule-based flow và fixed conversational workflow.
-- **Entry gate:** F1/F2/F4/F8 được xử lý; có evidence về friction thật và bộ tình huống được chuyên gia đánh giá. Agent chỉ được chọn nếu hội thoại/tool use thích ứng tốt hơn workflow cố định.
-
-**B. Practice/debugging coach và hỗ trợ review**
-
-- **Problem/user:** learner có code chạy được nhưng không hiểu; reviewer mất thời gian tìm misconception trong lời giải tự do.
-- **Vì sao có thể cần Agent:** phải đọc câu trả lời, chọn câu hỏi gợi mở hoặc evidence cần kiểm tra tiếp theo. Nếu chỉ viết lại feedback, một LLM call là đủ.
-- **Context:** task/rubric đã publish, submission, hints được phép, code/test output đã có nguồn rõ và learning evidence.
-- **Boundary:** ưu tiên gợi ý và yêu cầu learner giải thích; không làm hộ toàn bộ task, lộ held-out answers hoặc cấp mastery. Không chạy code/link tùy ý; MVP không cần sandbox mới.
-- **Đo giá trị:** khả năng debug/transfer độc lập sau hỗ trợ, số lỗi hiểu sai còn lại, reviewer time và correction rate; không lấy submission pass rate làm primary.
-- **Entry gate:** evidence chain và rubric đáng tin; training/outcome tách biệt; có benchmark misconception và giải pháp human/fixed-hint làm baseline.
-
-**C. Instructor learner-attention assistant**
-
-- **Problem/user:** Instructor thấy nhiều learner cần attention nhưng phải đọc nhiều attempts, Q&A và reviews để hiểu nguyên nhân.
-- **Vì sao có thể cần Agent:** điều tra nguyên nhân dựa trên nhiều evidence không đồng nhất và đề xuất intervention phù hợp. Phát hiện `stalled` hay thiếu assessment không cần Agent; source đã có rule cho việc này. [Learner report](/F:/khoaluan_final/nexedu/services/learning-service/src/learning/learner-report.ts)
-- **Context:** authorized cohort, activity, attempts, misconceptions, review history và Q&A có liên quan.
-- **Boundary:** không suy diễn đặc điểm cá nhân/động cơ; không tự gửi tin hoặc gán nhãn năng lực; Instructor review đề xuất.
-- **Đo giá trị:** thời gian đến intervention đúng, precision của attention recommendations, false alarms và kết quả learner sau intervention.
-- **Entry gate:** cohort data đủ chất lượng; Instructor có bottleneck thật; attention rules và report thường đã được đo làm baseline.
-
-**D. Instructor content-quality/freshness assistant**
-
-- **Problem/user:** curator khó xác định nội dung, ví dụ hoặc rubric nào bị ảnh hưởng bởi thay đổi công nghệ hay lỗi học lặp lại.
-- **Vì sao có thể cần Agent:** cần tìm nguồn chính thức, đối chiếu nhiều unit, truy vết ảnh hưởng và tạo đề xuất sửa. Nhắc `lastReviewedAt` quá hạn vẫn dùng rule.
-- **Context:** versioned content, concept mappings, freshness metadata, official references và learner errors đã tổng hợp.
-- **Boundary:** chỉ tạo draft có nguồn; không auto-publish hoặc đổi rubric đang dùng. Nguồn bên ngoài là dữ liệu không đáng tin về mặt instruction.
-- **Đo giá trị:** phát hiện đúng lỗi/staleness, thời gian review tiết kiệm sau khi tính công sửa draft, citation correctness và regression sau cập nhật.
-- **Entry gate:** content owner/version rõ; có reference corpus và backlog review thật. `Lesson AI Context` có thể hỗ trợ nhưng phải lọc theo chất lượng/provenance, không mặc định mọi context đều approved. [Context resolver](/F:/khoaluan_final/nexedu/services/course-service/src/lib/lesson-ai-context.ts)
-
-**E. Admin/support evidence assistant**
-
-- **Problem/user:** Admin phải tổng hợp ticket, enrollment, payment, completion và event history để xử lý một case.
-- **Vì sao có thể cần Agent:** case mơ hồ đòi hỏi chọn nguồn cần đọc tiếp, đối chiếu mâu thuẫn và tạo proposal. Case có nguyên nhân/repair xác định vẫn dùng workflow.
-- **Context:** ticket scope, authorized owner reads, timeline, freshness, invariant results và command preconditions.
-- **Boundary:** khởi đầu read-only/proposal; không SQL, tự refund, regrade, cấp quyền hoặc replay. Các command nhạy cảm vẫn đi qua owner validation, quyền operator, preview và audit.
-- **Đo giá trị:** time-to-correct-resolution, evidence completeness, unsupported claims, reopen rate và tổng chi phí xử lý.
-- **Entry gate:** support workload chứng minh nhu cầu; owner APIs và audit ổn định; có case set thực đã khử định danh. Research read-tools hiện là boundary trên captured observation, cần đánh giá riêng trước khi nối runtime; không coi là production integration có sẵn. [Research read-tools](/F:/khoaluan_final/nexedu/services/ops-evidence-service/src/research/research-read-tools-v2.ts)
-
-### Gate chung cho mọi Agent candidate
-
-Mỗi proposal phải có đủ bảy nội dung: **problem, target user, lý do cần Agent, data/context, risk/boundary, measurement và entry conditions**.
-
-Chỉ mở implementation khi:
-
-- Journey nền và dữ liệu liên quan có current acceptance evidence.
-- Có pain point thực cùng baseline deterministic/human/fixed workflow.
-- Có test set và hypothesis, success/stop criteria được định nghĩa trước.
-- Spike/shadow evaluation được cho phép riêng và cho thấy đủ tiềm năng để làm product pilot.
-- Tool access, context scope, privacy, timeout/cost budget, audit và fallback được thiết kế.
-- Có owner chịu trách nhiệm đánh giá output và xử lý incident.
-- Có quyết định go/no-go cụ thể; roadmap không tự cấp quyền implementation.
-
-Sau implementation, chỉ promote khi controlled pilot chứng minh giá trị thực. Dừng hoặc quay về giải pháp đơn giản hơn nếu lợi ích không đủ bù latency, cost, reviewer burden hoặc quality loss.
-
-Không mặc định:
-
-- **RAG:** chỉ khi task cần truy xuất corpus và cách lấy context hiện có không đủ.
-- **MCP:** chỉ khi interoperability/tool reuse có nhu cầu cụ thể.
-- **Multi-agent:** chỉ sau so sánh công bằng với single-agent.
-- **Framework:** chỉ khi giảm chi phí vận hành/bảo trì thực tế.
-
-## 6. Documentation Rewrite Plan
-
-Cấu trúc canonical giữ như đề xuất trước:
+## 2. Thứ tự thực hiện và documentation bắt buộc
 
 ```text
-README.md
-docs/
-  README.md
-  product/STRATEGY.md
-  product/LEARNING-MODEL.md
-  architecture/SYSTEM.md
-  research/CHARTER.md
-  research/PROTOCOL.md
-  roadmap/ROADMAP.md
-  status/CAPABILITIES.md
-  status/FINDINGS.md
-  runbooks/
-  evidence/
-  decisions/
-  archive/
+Chuẩn hóa records và tạo tasks
+        ↓
+18-A: Hoàn thiện measurement — owner Phase 17
+        ↓
+18-B: Full product/runtime acceptance — owner Phase 16
+        ↓
+18-C: Study mechanism và technical rehearsal thật
+        ↓
+TECHNICAL READY
+        ↓
+17-U: Formative usability với người tham gia
+        ↓
+18: Feasibility, analysis plan và freeze
+        ↓
+RESEARCH READY → 19: Evaluation
 ```
 
-| Tài liệu hiện có | Disposition |
+Không renumber lịch sử. Không yêu cầu người tham gia thật để hoàn thành 18-A/B/C.
+
+### Task đầu tiên: chuẩn hóa phase records
+
+Khi implementation bắt đầu:
+
+- Bổ sung `docs/phases/phase-17/` và `docs/phases/phase-18/`.
+- Mỗi phase có `PLAN.md`, `TASKS.md`, `README.md`, `WALKTHROUGH.md`.
+- Phase 18 dùng một plan và một task list, chia checkpoint A/B/C; không tạo thêm registry cạnh tranh.
+- Phase 16 tiếp tục dùng record và acceptance matrix hiện có.
+- Đưa nội dung nghiên cứu hiện hành về `docs/research/PROTOCOL.md`; `PROTOCOL-18.md` trở thành pointer có supersession notice.
+- Root `PLAN.md` là entry point tới phase đang thực hiện; canonical roadmap giữ authority về thứ tự/dependency.
+
+### Quy tắc task và walkthrough từ đây trở đi
+
+**Trước implementation mỗi phase:** tạo task list có ID, outcome, owner, dependency, acceptance, planned verification và evidence cần thu thập.
+
+**Sau mỗi task:** cập nhật trạng thái và evidence thực tế. Test pass không tự chuyển task có UI gate sang done.
+
+**Sau mỗi phase hoặc khi bàn giao giữa chừng:** cập nhật walkthrough gồm:
+
+1. Behavior đã thay đổi và lý do.
+2. Cách đi qua flow bằng tài khoản development.
+3. Kiểm chứng đã chạy và artifact.
+4. Implementation, runtime acceptance, product validation, research evidence.
+5. Residual, owner và bước tiếp theo.
+
+Walkthrough Phase 17–18 được bổ sung từ source/evidence hiện có; không dựng retrospective tasks rồi đánh dấu tất cả đã hoàn thành. Phase chưa đạt gate vẫn có walkthrough, ghi rõ `PARTIAL`.
+
+## 3. Detailed plan 18-A — Measurement đủ tin cậy
+
+### A1 — Khóa analysis context và outcome contract
+
+**Outcome:** capture và report dùng cùng một định nghĩa đo lường.
+
+- Chuẩn hóa analysis key thành `subjectId × goalPlanId × requirementVersion`.
+- Validate từng quan hệ subject–goal bằng dữ liệu owner; phát hiện goal thiếu, sai owner và duplicate.
+- Bỏ fallback goal duy nhất, version `v1` và việc cho evidence không goal khớp mọi goal.
+- Thêm outcome specifications và expected outcome observations vào bundle; CLI report phải đọc chúng.
+- Expected observation có specification, analysis key, anchor, window, source/version references và eligibility.
+- Chưa cấu hình outcome thì report `NOT_AVAILABLE` với lý do; không tự quay lại denominator dựa trên attempts.
+
+**Gate:** cùng learner có hai goals hoặc hai requirement versions không dùng chéo evidence; learner không submit vẫn có expected observation khi đủ eligibility.
+
+### A2 — Observation có authorization và recovery
+
+**Outcome:** measurement phản ánh đúng actor, target và context đang sử dụng.
+
+- Dùng chung resolver cho heartbeat/exposure: kiểm tra goal ownership, target mapping, published version và access qua owner contracts.
+- Reviewer effort dùng cùng authorization boundary với action review, không chỉ kiểm tra role.
+- Creator preview không tạo learner effort; không dùng legacy Creator goal plan làm lý do tự mở lại learner journey.
+- Resolve pack-version ID từ published pack; không thay bằng course-version ID hoặc chuỗi tự ghép.
+- Dùng `clientOperationId` ổn định cho retry, được scope theo actor; server bucket và interval union tiếp tục chống double counting.
+- Hook chỉ ghi khoảng hoạt động đã quan sát; reset khi đổi context, hidden/resume và unmount.
+- Sau lỗi mạng, retry có giới hạn và phục hồi khi online; không ngừng instrumentation vĩnh viễn.
+- Visibility/interaction tiếp tục được gọi là **client-reported signals**, không phải server xác minh người dùng thực sự học.
+
+**Gate:** forged target/context bị từ chối; retry không tăng effort; đổi tab/goal không gán thời gian cho context sai; mạng phục hồi thì observation tiếp tục.
+
+### A3 — Capture đúng cutoff và producer lineage
+
+**Outcome:** correction hoặc thay đổi sau cutoff không làm sai trạng thái tại cutoff.
+
+- Objective: resolve correction chain theo thời điểm; xuất item/criterion results và pinned mapping. Không lọc chỉ bằng trạng thái `ACTIVE` hiện tại.
+- Practical: giữ các effective review cùng tồn tại; thể hiện conflict; áp dụng published criterion pass conditions thay ngưỡng tổng cố định.
+- Retrieval: dùng attempt snapshots, source provenance, due time và purpose đã pin; thiếu dữ liệu phải có exclusion.
+- Context từ producer/event phải có liên kết chính xác tới submission/attempt và requirement snapshot; không suy ra bằng “event cuối của entity”.
+- Practical held-out cần purpose/specification context do server pin khi tạo submission. Dùng cùng submit/review flow; không để collector tự gắn `OUTCOME` theo tên task.
+- Bổ sung provenance vào owner schema bằng migration additive nếu nguồn hiện tại chưa lưu được; legacy thiếu provenance được ghi nhận rõ, không backfill bằng suy đoán.
+
+Capture dùng `RepeatableRead` cho các truy vấn Learning trong cùng snapshot; gọi service khác ngoài transaction. Prisma hỗ trợ isolation này; `$transaction` không tự đảm bảo mọi query thấy cùng snapshot khi dùng mặc định PostgreSQL. [Prisma transactions](https://www.prisma.io/docs/orm/v6/prisma-client/queries/transactions).
+
+**Gate:** correction sau cutoff không đổi historical result; review disagreement không bị mất; practical outcome thực sự xuất hiện từ production producer.
+
+### A4 — Tính metrics từ expected observation ledger
+
+**Outcome:** numerator, denominator và missingness có thể giải thích từng dòng.
+
+- Delayed và held-out dùng chung eligibility resolver: đúng goal/requirement, specification, item/rubric version, window, independence và cutoff.
+- `requiresDemonstratedPrior` phải có demonstrated event hợp lệ; không thay bằng goal activation hoặc thời gian tạo report.
+- Chọn attempt hợp lệ đầu tiên theo protocol; correction của attempt đó cập nhật quyết định effective, không chọn retry điểm cao nhất.
+- Tách `expectedCount`, `observedValidCount`, `passedCount` và missing breakdown.
+- Pass rate trên observed và coverage trên expected là hai metric riêng; missing không tự thành failed.
+- Held-out mean dùng cùng rubric/scale đã khóa, một outcome hợp lệ cho mỗi expected observation.
+- Journey coverage có stage definition rõ; TRAINING/PERSONAL không thay delayed verification.
+- Effort tính missingness theo từng analysis unit. Không có observation hợp lệ trả `null/NOT_INSTRUMENTED`, không coi là zero effort.
+- Reviewer metric lọc population, goal và submissions trước khi tính; đếm submission duy nhất, không đếm criterion records thành nhiều bài.
+
+**Gate:** missing, contaminated, invalid và incomplete không biến thành observed; thêm fixture thuộc class khác không thay report hiện tại.
+
+### A5 — Bundle reproducible, publication an toàn
+
+**Outcome:** report chạy offline từ bundle hoàn chỉnh, có kiểm tra integrity và không lộ private mapping.
+
+- Tách private capture input khỏi public return/log; CLI chỉ log run ID, counts, artifact path và hashes.
+- Validate public population và mọi payload khi report.
+- Hash manifest phải có danh sách file bắt buộc cố định; kiểm tra overall hash, format version và tên file hợp lệ.
+- Dùng exclusive run reservation, staging directory và publish sau khi ghi đủ payload. Reader từ chối bundle chưa finalized.
+- Không ghi đè bundle/report cũ; concurrent capture cùng run identity chỉ một tiến trình được publish.
+- Sort bằng stable identifiers để output và reviewer pseudonyms không phụ thuộc thứ tự query tình cờ.
+- Query reviewer events theo submission IDs trong scope ngay tại database.
+
+Dùng `node:fs`/`node:crypto` hiện có; exclusive file creation bằng `wx` đã được Node hỗ trợ. Hash trong cùng bundle xác minh tính nhất quán, không được mô tả như chữ ký chống người có quyền thay toàn bộ bundle. [Node filesystem](https://nodejs.org/api/fs.html).
+
+**Gate:** sửa/xóa payload hoặc hash entry bị phát hiện; hai capture cùng đích không ghi đè nhau; CLI logs không chứa user mapping/notes.
+
+### A6 — Verification và walkthrough Phase 17
+
+- Viết regression tái hiện R18-02…07 trước khi sửa từng behavior.
+- Chạy CLI thật trên Neon development qua package script hiện có.
+- Fixture chuẩn bị preconditions; attempts/reviews cần kiểm chứng được tạo qua production flows.
+- Chạy capture → verify → report, rồi chạy report offline lần nữa và đối chiếu kết quả.
+- Cập nhật Phase 17 tasks, closeout và walkthrough; Phase 18-A chỉ đóng khi production extraction/report path đạt gate.
+
+## 4. Detailed plan 18-B/C và các tối ưu phù hợp
+
+### 18-B — Full product acceptance
+
+**Problem:** helper tests chưa chứng minh người dùng hoàn thành task trên website.
+
+**Thực hiện:**
+
+1. Đối chiếu UI01–UI15 trong Phase 16; giữ evidence còn phù hợp revision, chạy các scenario thiếu hoặc bị thay đổi bởi telemetry.
+2. Dùng Playwright MCP qua Web → Kong → owner services → Neon cho learner/reviewer, correction, goal switch, retry, revoked access và version change.
+3. Chạy tiếp Creator application → approved self-publish → learner access, cùng owner isolation và preview boundaries.
+4. Kiểm tra network recovery đồng thời ở product mutation và observation.
+5. Kế thừa keyboard/mobile/zoom/accessibility gate hiện có; sửa đúng owner capability.
+6. Đưa các regression lặp lại được vào `tests/e2e` bằng config hiện có và một worker.
+
+**Gate:** mỗi scenario có expected/actual, revision, content/policy references và artifact. Không dùng events tự dựng để thay UI acceptance.
+
+**Closeout:** cập nhật Phase 16 README/TASKS/WALKTHROUGH; ghi rõ phần acceptance mới hỗ trợ 18-B. Không gọi technical acceptance là validation với learner thật.
+
+### 18-C — Hai intervention thực sự chạy và rehearsal tái tạo
+
+**Problem:** hai population fixture có điểm khác nhau chưa chứng minh control/treatment được triển khai.
+
+**Thực hiện:**
+
+1. Khóa mô tả intervention: control học fixed curated units; treatment chọn/bỏ units theo knowledge gap và giữ prerequisite. Không mô tả chỉ là đổi thứ tự.
+2. Pin server-owned study assignment theo analysis context: arm, content, requirement và path-policy version. Browser không được tự chọn arm.
+3. Reuse path service; chỉ thêm deterministic fixed-path branch cho study cohort. Product ngoài study giữ flow hiện hành.
+4. Giữ cùng content pool, check, rubric, retrieval policy và mức hỗ trợ; ghi path/exposure thực tế của mỗi arm.
+5. Cung cấp held-out task qua task/review flow hiện có với purpose và specification được pin. Không đưa nó vào training/recommendation/pruning.
+6. Rehearsal bằng test users đi qua cả hai path thật, nộp outcome, nhận review, capture và report.
+7. Thêm scenario result bằng nhau, treatment thấp hơn, thiếu outcome, contamination và protocol deviation.
+
+**Protocol:** một primary outcome held-out transfer; effort là secondary. Không dùng câu “tương đương hoặc vượt trội với thời gian tối ưu hơn” làm claim mặc định. Non-inferiority, superiority, sample rationale và công cụ statistical inference chỉ được khóa tại feasibility gate tương ứng.
+
+**Gate:** artifact truy được từ assignment → actual path/exposure → outcome → report; có thể kết luận pipeline hoạt động dù fixture treatment thấp hơn control.
+
+**Closeout:** viết walkthrough Phase 18, tách `TECHNICAL READY` khỏi `RESEARCH READY`.
+
+### Tối ưu nên thực hiện trong scope
+
+| Tối ưu | Lý do |
 |---|---|
-| Root README, web README, Auth README | Viết lại/cập nhật current product và runtime truth. |
-| `docs/discovery/00-strategic-master-plan.md` | Supersede bằng strategy mới. |
-| Discovery `01`–`03` | Archive baseline; chuyển invariant/residual còn đúng sang architecture/status. |
-| Discovery `04-finding-registry.md` | Rebaseline, giữ finding IDs và provenance. |
-| Discovery `05`, `06`, README | Archive thesis/roadmap cũ; sửa pointers. |
-| Phase 1–4 plans/walkthroughs | Giữ lịch sử; chuyển residual cần thiết, không sửa quá khứ thành PASS. |
-| Phase 5 plan/status/reproducibility, Phase 6 plan | Archive research direction cũ; tái sử dụng nguyên tắc và assets phù hợp. |
-| Phase 7 master, 7.1, 7.2 plan/walkthrough | Sửa authority/status/claim; đối chiếu F1–F9; chuyển residual vào roadmap mới. |
-| Phase 7.3 career plan | Defer/supersede; không tự động mở tiếp. |
-| `ideas/*`, `plan/*` | Historical research/planning references, không còn authority cạnh tranh. |
-| `tasks/*` | Execution queue/pointer hoặc evidence lịch sử với mapping numbering. |
-| ADRs | Giữ provenance; bổ sung supersession/applicability khi cần; cập nhật index. |
-| Scripts/E2E README | Giữ runbook, sửa commands và phạm vi evidence claims. |
-| `AGENTS.md`, `CLAUDE.md` | Đồng bộ working context và pointers; không chứa roadmap cạnh tranh. |
+| Typed Prisma payloads thay `any` ở capture boundary | Bắt sai tên field/context và giảm việc mock che lỗi query. |
+| Index bằng `Map` theo analysis key/specification | Tránh lặp `.filter()` toàn dataset cho mỗi learner/goal; đồng thời làm scope rõ hơn. |
+| Lọc reviewer/submission tại DB; select đúng columns | Giảm dữ liệu nạp và phạm vi có thể bị lẫn. |
+| Một outcome resolver dùng cho cả report và tests | Ngăn helper tests dùng nhánh khác CLI thật. |
+| Một observation authorization/context resolver | Ngăn heartbeat đã sửa nhưng exposure còn bỏ sót. |
 
-Bổ sung nguyên tắc Agent vào:
+Chưa cần Redis, streaming platform, queue, AI hoặc analytics infrastructure. Chỉ thêm pagination/index DB khi số liệu query/capture thực tế chứng minh cần; không tối ưu dựa trên giả định tải lớn.
 
-- **STRATEGY:** chủ đích đưa AI/Agent vào sản phẩm sau foundation.
-- **ROADMAP:** một hướng dài hạn có gate, không tạo phase mới.
-- **CHARTER:** AI là experimental extension, không bắt buộc thesis core.
-- **SYSTEM:** business truth thuộc owner services; Agent không là nguồn authority.
-- **CAPABILITIES:** candidate Agent, maturity, dependency và evidence.
-- **PROTOCOL/phase proposal sau này:** bảy câu hỏi và baseline cho use case được chọn.
+## 5. Verification, exit gates và handoff
 
-Chưa cần tài liệu Agent architecture riêng. Chỉ tạo proposal/ADR khi một use case đủ điều kiện.
+### Verification bắt buộc
 
-## 7. Post-Phase-7 Roadmap và verification
+- Regression cutoff trước/sau correction; mixed criterion pass/fail; reviewer conflict.
+- Cùng learner nhiều goals/requirement versions; FORMATIVE/FIXTURE không tác động MAIN_STUDY report.
+- Outcome không submit, ngoài window, thiếu due/provenance, contaminated, retries và correction.
+- Không heartbeat so với heartbeat hợp lệ; overlap nhiều tab; context switch; offline → online.
+- Bundle thiếu file/hash entry, corrupted payload, concurrent capture, private data trong stdout.
+- CLI thật → owner Neon extraction → offline report.
+- UI acceptance và hai intervention qua website thật.
 
-| Mốc | Goal/problem | Dependency | Value | Exit gate |
-|---|---|---|---|---|
-| **Phase 8 — Rebaseline và learning contract** | Thống nhất strategy/status, goal/concept/evidence semantics và pilot domain. | Các scope decisions được approve. | Ngăn implementation tiếp trên assumptions sai. | Canonical docs, capability matrix, content/rubric blueprint và residual disposition hoàn tất. |
-| **Phase 9 — Một learning loop hoàn chỉnh** | Sửa F1–F9 liên quan, tạo journey sử dụng được qua UI. | Phase 8. | Product thể hiện đúng đề tài. | Goal → knowledge check → gap → units → practice/review → evidence → next action/goal; không cần API/DB intervention. |
-| **Phase 10 — Feasibility và thesis evaluation** | Kiểm chứng usability, content/rubric và effectiveness nếu khả thi. | Phase 9 acceptance; recruitment/reviewer gate. | Có evidence thật và kết luận có giới hạn. | Protocol/readout và promote/hold/revise decision; không bắt buộc kết quả tích cực. |
-| **Phase 11 — Goal/path và mastery personalization** | Giảm học thừa, false-ready, prerequisite friction và retrieval burden. | Foundation/evaluation evidence. | Tối ưu theo problem đã quan sát. | Policy thay đổi vượt baseline trên outcome đã chọn, giữ integrity và learner agency. |
-| **Định hướng dài hạn AI/Agent — chưa đánh số phase** | Chủ động khai thác các candidate A–E khi có unmet need. | Relevant foundation và Agent entry gates. | Learning/support/content outcomes tốt hơn giải pháp thông thường. | Mỗi use case có proposal, evaluation và promotion riêng; không mở đồng loạt. |
+Chạy focused tests trước, sau đó build/typecheck/lint đúng package bị sửa. Schema đổi mới chạy validate/generate và migration trên đúng owner Neon development. Không chạy toàn workspace hoặc dựng test stack mới theo mặc định.
 
-Pilot ban đầu giữ phạm vi: learner đã biết code, một goal về backend command retry/idempotency/error reasoning, content units ngắn và practice thiên về explanation/debugging/verification.
+### Gate cuối
 
-Verification implementation sau này phải bao gồm:
+| Gate | Điều kiện |
+|---|---|
+| **18-A / Phase 17 technical closure** | Context, lineage, expected outcomes, metrics và bundle được kiểm chứng trên production path. |
+| **18-B / Phase 16 acceptance** | Matrix UI hiện hành đủ artifact; không còn defect chặn core tasks hoặc integrity/access. |
+| **18-C / TECHNICAL READY** | Hai intervention và outcome pipeline chạy thực bằng synthetic/test users; protocol có authority duy nhất. |
+| **RESEARCH READY** | Formative round, participant/reviewer capacity, consent, feasibility, analysis và freeze hoàn tất. |
+| **Phase 19** | Thực hiện study theo gate đã chọn; kết luận phù hợp dữ liệu, kể cả kết quả âm. |
 
-- Goal targets, confidence, correction và mastery policy nhất quán.
-- Path closure/pruning, freshness, entitlement và đổi goal.
-- Assessment/practical/retrieval ghi evidence đúng version.
-- Training và held-out outcomes độc lập.
-- Learner/reviewer hoàn thành flow bằng UI qua Kong.
-- Accessibility, compatibility, migrations và service tests phù hợp scope.
-- Research assignment/exposure, missing outcomes và blind rubric review.
-- Với Agent: thêm missing/stale/contradictory context, prompt injection, unauthorized tool requests, answer leakage, unsupported claims, timeout/budget và deterministic fallback.
+**Defaults:** giữ stack hiện hữu và Neon; không commit tự động; không thay dữ liệu production/shared. Dev fixtures được tạo/cleanup theo phạm vi đã cho phép, nhưng không seed trực tiếp measurement result hoặc achievement để làm gate pass.
 
-Agent learner, Instructor hay Admin được ưu tiên theo evidence về nhu cầu và giá trị; không mặc định role nào cũng phải có Agent.
+Đợt implementation tiếp theo thực hiện **tasks/documentation → 18-A → 18-B → 18-C**. Người tham gia thật không chặn đợt này; Phase 19 nghiên cứu vẫn cần research gate riêng.
 
-## 8. Decisions và assumptions
+## Execution update — 2026-09-09
 
-**Đã xác nhận trong hội thoại:**
-
-- AI/Multi-Agent không bắt buộc làm trung tâm thesis.
-- Pilot ưu tiên learner đã biết code.
-- Product foundation trước, Agent sau.
-- AI/Agent là hướng phát triển dài hạn có chủ đích, chưa cần phase mới.
-- Không dùng Agent chỉ để thể hiện công nghệ.
-
-**Vẫn cần approve trước implementation:**
-
-1. Thesis/product pivot sang goal-oriented learning và verified understanding.
-2. Concept/unit quyết định learning journey; course giữ content/commercial role.
-3. Pilot domain backend retry/idempotency/error reasoning.
-4. Rebaseline status và technical claims Phase 7 theo source.
-5. Phase 8 → 9 → 10 là critical path; defer career subsystem và incident-agent benchmark cũ.
-6. Canonical documentation structure và supersession mapping.
-7. Mức cam kết thực nghiệm sau khi xác nhận timeline, participant và reviewer capacity.
-
-Các candidate Agent chưa phải quyết định chọn giải pháp. Bước được cam kết dài hạn là **chủ động tìm problem, thử giải pháp đơn giản nhất, đo giá trị tăng thêm và chỉ triển khai Agent khi có bằng chứng phù hợp**.
+- Phase 17 task records và Phase 18 task records đã được tạo trước implementation.
+- Measurement/context corrective slice đã được implement; practical capture theo rubric criterion đã được bổ sung; focused measurement/observation tests đạt `58 passed`.
+- Shared types đạt `31 passed`; Learning Service build và Web Client typecheck đạt.
+- Full Learning Service run đạt `45 files, 188 tests passed` khi cho phép child processes; CLI process tests đạt `2/2`.
+- Playwright MCP smoke render của home/login đạt. Auth/Kong không chạy nên authenticated journey chưa được nghiệm thu.
+- Phase 17/18 vẫn giữ trạng thái `PARTIAL`; chưa mở Phase 19 và chưa claim `TECHNICAL READY` mới.

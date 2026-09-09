@@ -12,10 +12,11 @@ import {
   reconcileCompletionAction,
   reconcileEnrollmentAction,
   regradeAssessmentAttemptAction,
+  revokeEnrollmentAction,
   type SupportEvidenceDto,
 } from '@/app/actions/support-ops';
 
-type CommandKind = 'RECONCILE_ENROLLMENT' | 'RECONCILE_COMPLETION' | 'REGRADE_ATTEMPT';
+type CommandKind = 'RECONCILE_ENROLLMENT' | 'RECONCILE_COMPLETION' | 'REGRADE_ATTEMPT' | 'REVOKE_ENROLLMENT';
 interface PendingCommand {
   kind: CommandKind;
   idempotencyKey: string;
@@ -96,7 +97,9 @@ export function SupportEvidencePanel({
       ? await reconcileEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, orderId: pendingCommand.orderId, courseVersionId: pendingCommand.courseVersionId, reason: pendingCommand.reason, idempotencyKey })
       : kind === 'RECONCILE_COMPLETION'
         ? await reconcileCompletionAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey })
-        : await regradeAssessmentAttemptAction({ attemptId: pendingCommand.attemptId, reason: pendingCommand.reason, idempotencyKey });
+        : kind === 'REGRADE_ATTEMPT'
+          ? await regradeAssessmentAttemptAction({ attemptId: pendingCommand.attemptId, reason: pendingCommand.reason, idempotencyKey })
+          : await revokeEnrollmentAction({ userId: pendingCommand.userId, courseId: pendingCommand.courseId, reason: pendingCommand.reason, idempotencyKey });
     setLoading(false);
     if (result.success) setPendingCommand(null);
     setMessage({
@@ -141,6 +144,7 @@ export function SupportEvidencePanel({
           <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_ENROLLMENT')}>Preview paid → enrollment</Button>
           <Button size="sm" variant="outline" onClick={() => preview('RECONCILE_COMPLETION')}>Preview completion → certificate</Button>
           <Button size="sm" variant="outline" onClick={() => preview('REGRADE_ATTEMPT')}>Preview regrade</Button>
+          <Button size="sm" variant="outline" onClick={() => preview('REVOKE_ENROLLMENT')}>Preview thu hồi quyền học</Button>
           {orderId && <Button asChild size="sm" variant="ghost"><Link href={`/admin/orders/${encodeURIComponent(orderId)}`}>Mở payment evidence</Link></Button>}
         </div>
 

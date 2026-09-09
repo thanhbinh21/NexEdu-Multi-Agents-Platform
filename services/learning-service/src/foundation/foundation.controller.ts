@@ -667,8 +667,15 @@ export class FoundationController {
     const parsed = submissionSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Submission không hợp lệ');
     try {
+      const requestKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'] : undefined;
+      if (!requestKey || !/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) return fail(res, trace, 400, 'x-idempotency-key khÃ´ng há»£p lá»‡ hoáº·c bá»‹ thiáº¿u');
       const task = await this.prisma.practicalTask.findUnique({ where: { id: req.params.taskId }, select: { id: true, status: true, goalId: true, definitionVersion: true, rubricVersion: true, skillKeys: true, rubric: true } });
       if (!task || task.status !== 'PUBLISHED') return fail(res, trace, 404, 'Practical task chưa published');
+      const prior = await this.prisma.practicalSubmission.findUnique({ where: { submissionIdempotencyKey: requestKey } });
+      if (prior) {
+        if (prior.taskId !== task.id || prior.userId !== userId(req)) return fail(res, trace, 409, 'Idempotency key Ä‘Ã£ Ä‘Æ°á»£c dÃ¹ng cho submission khÃ¡c');
+        return ok(res, trace, prior, 'Submission Ä‘Ã£ Ä‘Æ°á»£c ghi nháº­n trÆ°á»›c Ä‘Ã³');
+      }
       const latest = await this.prisma.practicalSubmission.findFirst({ where: { taskId: task.id, userId: userId(req) }, orderBy: { attemptNumber: 'desc' }, select: { attemptNumber: true } });
       const submission = await this.prisma.$transaction(async (tx) => {
         const item = await tx.practicalSubmission.create({ data: {
@@ -679,9 +686,10 @@ export class FoundationController {
           rubricVersion: task.rubricVersion,
           skillKeysSnapshot: (task.skillKeys ?? []) as any,
           rubricSnapshot: (task.rubric ?? []) as any,
+          submissionIdempotencyKey: requestKey,
           ...parsed.data,
         } });
-        const plan = await tx.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, select: { id: true } });
+        const plan = await tx.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE' }, select: { id: true, packVersionId: true, pathVersionId: true } });
         const previousPractice = await tx.learningJourneyEvent.findFirst({
           where: {
             userId: userId(req),
@@ -691,7 +699,21 @@ export class FoundationController {
           select: { id: true },
         });
         if (!previousPractice) {
-          await tx.learningJourneyEvent.create({ data: { userId: userId(req), goalPlanId: plan?.id ?? null, eventType: 'FIRST_PRACTICE_SUBMITTED', entityType: 'PRACTICAL_TASK', entityId: task.id, dedupeKey: `${item.id}:FIRST_PRACTICE_SUBMITTED`, metadata: { submissionId: item.id } } });
+          await tx.learningJourneyEvent.create({ data: {
+            userId: userId(req),
+            goalPlanId: plan?.id ?? null,
+            eventType: 'FIRST_PRACTICE_SUBMITTED',
+            entityType: 'PRACTICAL_TASK',
+            entityId: task.id,
+            dedupeKey: `${item.id}:FIRST_PRACTICE_SUBMITTED`,
+            metadata: {
+              submissionId: item.id,
+              packVersionId: plan?.packVersionId ?? null,
+              pathVersionId: plan?.pathVersionId ?? null,
+              taskDefinitionVersion: task.definitionVersion,
+              rubricVersion: task.rubricVersion,
+            },
+          } });
         }
         return item;
       });
