@@ -64,4 +64,55 @@ describe('KnowledgeStateService', () => {
     expect(result.projections[0].reasonCodes).toContain('FAILED_CRITERION');
     expect(upsert).toHaveBeenCalled();
   });
+
+  it('does not mark an objective criterion passed when one pinned item result is missing', async () => {
+    const upsert = vi.fn();
+    const db: any = {
+      goalPlan: { findFirst: vi.fn().mockResolvedValue({ id: 'goal-item-coverage', requirementSnapshot: [{ claimKey: 'claim', description: 'Claim', conceptKeys: [], skillKeys: ['skill'], unitKeys: ['unit'], criteria: [{ key: 'objective', source: 'OBJECTIVE', itemKeys: ['Q1', 'Q2'] }] }], updatedAt: new Date() }) },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'objective-partial', skillKeys: ['skill'], definitionVersion: 'v1', createdAt: new Date(), provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true }] } }]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+
+    expect(result.projections[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED' });
+    expect(result.excludedEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'INCOMPLETE_ITEM_RESULTS' })]));
+  });
+
+  it('does not mark a practical criterion passed when one pinned rubric result is missing', async () => {
+    const upsert = vi.fn();
+    const db: any = {
+      goalPlan: { findFirst: vi.fn().mockResolvedValue({ id: 'goal-rubric-coverage', requirementSnapshot: [{ claimKey: 'claim', description: 'Claim', conceptKeys: [], skillKeys: ['skill'], unitKeys: ['unit'], criteria: [{ key: 'practical', source: 'PRACTICAL', rubricKeys: ['R1', 'R2'] }] }], updatedAt: new Date() }) },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'practical-partial', sourceType: 'PRACTICAL_TASK', skillKey: 'skill', createdAt: new Date(), evidence: { taskDefinitionVersion: 'v1', rubricVersion: 'v1', rubricResult: { R1: { passed: true, score: 90 } } } }]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+
+    expect(result.projections[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED' });
+    expect(result.excludedEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'INCOMPLETE_RUBRIC_RESULTS' })]));
+  });
+
+  it('normalizes binary delayed retrieval grading for a published minScore criterion', async () => {
+    const upsert = vi.fn();
+    const dueAt = new Date('2026-09-01T00:00:00.000Z');
+    const db: any = {
+      goalPlan: { findFirst: vi.fn().mockResolvedValue({ id: 'goal-retrieval-score', requirementSnapshot: [{ claimKey: 'claim', description: 'Claim', conceptKeys: [], skillKeys: ['skill'], unitKeys: ['unit'], criteria: [{ key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['review-1'], minScore: 70 }], verification: { requiresDelayedRecall: true } }], updatedAt: new Date() }) },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([{ id: 'attempt-1', itemId: 'review-1', purpose: 'DELAYED_RECALL', attemptType: 'DELAYED_RECALL', isCorrect: true, serverGraded: true, itemVersion: 'v1', dueAt, reviewedAt: new Date('2026-09-03T00:00:00.000Z'), item: { id: 'review-1', sourceId: 'unit', skillKey: 'skill', itemVersion: 'v1', purpose: 'DELAYED_RECALL' } }]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+
+    expect(result.projections[0]).toMatchObject({ state: 'VERIFIED', achievement: 'ATTAINED' });
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ evidenceRefs: ['retrieval:attempt-1:claim'] }),
+    }));
+  });
 });

@@ -76,10 +76,20 @@ function criterionReferences(requirement: KnowledgeRequirement, criterion: Knowl
 
 function rubricCriterionPassed(value: unknown, minScore?: number): boolean {
   const candidate = record(value);
-  if (candidate.passed === true || candidate.isPassed === true) return true;
-  if (typeof candidate.status === 'string' && ['PASS', 'PASSED'].includes(candidate.status.toUpperCase())) return true;
-  if (typeof candidate.score === 'number') return candidate.score >= (minScore ?? 70);
-  return false;
+  const explicitPass = candidate.passed === true || candidate.isPassed === true
+    || (typeof candidate.status === 'string' && ['PASS', 'PASSED', 'APPROVED'].includes(candidate.status.toUpperCase()));
+  const explicitFail = candidate.passed === false || candidate.isPassed === false
+    || (typeof candidate.status === 'string' && ['FAIL', 'FAILED', 'REJECTED'].includes(candidate.status.toUpperCase()));
+
+  // A published criterion score is a hard boundary. A reviewer-provided
+  // boolean or APPROVED aggregate cannot bypass it, and a missing score is
+  // insufficient when the requirement explicitly asks for one.
+  if (minScore !== undefined) {
+    return !explicitFail && typeof candidate.score === 'number' && candidate.score >= minScore;
+  }
+  if (explicitFail) return false;
+  if (explicitPass) return true;
+  return typeof candidate.score === 'number' && candidate.score >= 70;
 }
 
 @Injectable()
@@ -119,7 +129,7 @@ export class KnowledgeStateService {
             normalized.push({
               id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
               source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false,
-              observedAt, definitionVersion: version || null, provenanceComplete: false, excludedReason: 'MISSING_ITEM_PROVENANCE',
+              observedAt, definitionVersion: version || null, provenanceComplete: false, replacesEvidenceId: row.supersedesEvidenceId ? `objective:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null, excludedReason: 'MISSING_ITEM_PROVENANCE',
             });
             continue;
           }
@@ -128,7 +138,17 @@ export class KnowledgeStateService {
             normalized.push({
               id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
               source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false,
-              observedAt, definitionVersion: version || null, provenanceComplete: false, excludedReason: 'MISSING_ITEM_RESULT',
+              observedAt, definitionVersion: version || null, provenanceComplete: false, replacesEvidenceId: row.supersedesEvidenceId ? `objective:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null, excludedReason: 'MISSING_ITEM_RESULT',
+            });
+            continue;
+          }
+          if (new Set(matchingResults.map((item: any) => item.itemKey)).size < new Set(refs).size) {
+            normalized.push({
+              id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
+              source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false,
+              observedAt, definitionVersion: version || null, provenanceComplete: false,
+              replacesEvidenceId: row.supersedesEvidenceId ? `objective:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null,
+              excludedReason: 'INCOMPLETE_ITEM_RESULTS',
             });
             continue;
           }
@@ -138,6 +158,7 @@ export class KnowledgeStateService {
             source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],
             passed: matchingResults.every((item: any) => item?.isCorrect === true), verified: true,
             observedAt, definitionVersion: version || null, provenanceComplete: Boolean(version), score: scores.length ? Math.min(...scores) : null,
+            replacesEvidenceId: row.supersedesEvidenceId ? `objective:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null,
           });
         }
       }
@@ -155,12 +176,16 @@ export class KnowledgeStateService {
           const definitionVersion = typeof evidence.taskDefinitionVersion === 'string' ? evidence.taskDefinitionVersion : null;
           const rubricVersion = typeof evidence.rubricVersion === 'string' ? evidence.rubricVersion : null;
           if (refs.length === 0) {
-            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_PROVENANCE' });
+            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, replacesEvidenceId: row.supersedesEvidenceId ? `practical:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_PROVENANCE' });
             continue;
           }
           const matchingResults = refs.map((key) => rubricResult[key]).filter((value) => value !== undefined);
           if (matchingResults.length === 0) {
-            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_RESULT' });
+            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, replacesEvidenceId: row.supersedesEvidenceId ? `practical:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null, provenanceComplete: false, excludedReason: 'MISSING_RUBRIC_RESULT' });
+            continue;
+          }
+          if (matchingResults.length < new Set(refs).size) {
+            normalized.push({ id: `practical:${row.id}:${requirement.claimKey}:${criterion.key}`, source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key], passed: false, verified: false, observedAt, definitionVersion, replacesEvidenceId: row.supersedesEvidenceId ? `practical:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null, provenanceComplete: false, excludedReason: 'INCOMPLETE_RUBRIC_RESULTS' });
             continue;
           }
           const scores = matchingResults.map((value) => record(value).score).filter((score): score is number => typeof score === 'number');
@@ -169,6 +194,7 @@ export class KnowledgeStateService {
             source: 'PRACTICAL', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],
             passed: matchingResults.every((value) => rubricCriterionPassed(value, criterion.minScore)), verified: false,
             observedAt, definitionVersion, provenanceComplete: Boolean(definitionVersion && rubricVersion), score: scores.length ? Math.min(...scores) : null,
+            replacesEvidenceId: row.supersedesEvidenceId ? `practical:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null,
           });
         }
       }
@@ -204,9 +230,15 @@ export class KnowledgeStateService {
           purpose,
           definitionVersion,
           dueAt,
+          // Retrieval grading is binary. Expose a normalized 0/100 score so a
+          // published retrieval criterion with a minScore can use the same
+          // pass-condition contract without pretending the scheduler produced
+          // a continuous assessment score.
+          score: row.isCorrect ? 100 : 0,
           provenanceComplete,
           verificationEligible,
           independence,
+          replacesEvidenceId: typeof row.supersedesAttemptId === 'string' ? `retrieval:${row.supersedesAttemptId}:${requirement.claimKey}` : null,
           excludedReason,
         });
       }
@@ -216,7 +248,8 @@ export class KnowledgeStateService {
     const projections = projectKnowledgeState(requirements, normalized, computedAt.toISOString());
     const inputFingerprint = hash({
       requirements,
-      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score, dueAt, provenanceComplete, verificationEligible, independence }) => ({
+      evaluatedOn: computedAt.toISOString().slice(0, 10),
+      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score, dueAt, provenanceComplete, verificationEligible, independence, replacesEvidenceId }) => ({
         id,
         passed,
         observedAt,
@@ -230,27 +263,16 @@ export class KnowledgeStateService {
         provenanceComplete,
         verificationEligible,
         independence,
+        replacesEvidenceId,
       })),
     });
     await db.$transaction(async (tx: any) => {
       for (const projection of projections) {
         await tx.knowledgeStateProjection.upsert({
           where: { goalPlanId_claimKey_policyVersion_inputFingerprint: { goalPlanId: plan.id, claimKey: projection.claimKey, policyVersion: KNOWLEDGE_STATE_POLICY_VERSION, inputFingerprint } },
-          update: {
-            claimDescription: projection.description,
-            achievement: projection.achievement,
-            evidenceSufficiency: projection.evidenceSufficiency,
-            freshness: projection.freshness,
-            state: projection.state,
-            confidence: projection.confidence,
-            evidenceRefs: projection.evidenceRefs,
-            excludedEvidence: projection.excludedEvidence,
-            reasonCodes: projection.reasonCodes,
-            missingCriteria: projection.missingCriteria,
-            verified: projection.verified,
-            inputFingerprint,
-            computedAt,
-          },
+          // The fingerprint is the immutable decision identity. Re-reading the
+          // same inputs must not rewrite the historical computedAt timestamp.
+          update: {},
           create: {
             goalPlanId: plan.id,
             userId,

@@ -18,6 +18,7 @@
     "seed:phase9": "tsx src/scripts/seed-phase9-goal-pack.ts",
     "seed:phase16": "tsx src/scripts/seed-phase16-foundation.ts",
     "seed:phase16:multi-domain": "tsx src/scripts/seed-phase16-multi-domain.ts",
+    "verify:phase20:content": "tsx src/scripts/verify-phase20-content-readiness.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",

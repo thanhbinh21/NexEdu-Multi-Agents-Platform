@@ -29,6 +29,27 @@ function evidence(overrides: Partial<NormalizedKnowledgeEvidence> = {}): Normali
 }
 
 describe('projectKnowledgeState', () => {
+  it('demonstrates direct criteria before delayed retrieval verification', () => {
+    const requirements: KnowledgeRequirement[] = [{
+      claimKey: 'retry', description: 'Retry reasoning', conceptKeys: [], skillKeys: [], unitKeys: ['unit-1'],
+      criteria: [
+        { key: 'objective', source: 'OBJECTIVE', itemKeys: ['q1'], minScore: 70 },
+        { key: 'practical', source: 'PRACTICAL', rubricKeys: ['r1'], minScore: 70 },
+        { key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['item-1'], minScore: 70 },
+      ],
+      verification: { requiresDelayedRecall: true },
+    }];
+    const evidence: NormalizedKnowledgeEvidence[] = [
+      { id: 'objective-1', source: 'OBJECTIVE', claimKeys: ['retry'], criterionKeys: ['objective'], passed: true, verified: true, observedAt: '2026-09-01T00:00:00.000Z', provenanceComplete: true, score: 100 },
+      { id: 'practical-1', source: 'PRACTICAL', claimKeys: ['retry'], criterionKeys: ['practical'], passed: true, verified: false, observedAt: '2026-09-01T00:00:00.000Z', provenanceComplete: true, score: 90 },
+    ];
+    const [projection] = projectKnowledgeState(requirements, evidence, '2026-09-02T00:00:00.000Z');
+    expect(projection.state).toBe('DEMONSTRATED');
+    expect(projection.verified).toBe(false);
+    expect(projection.reasonCodes).toContain('DELAYED_VERIFICATION_REQUIRED');
+    expect(projection.missingCriteria).toEqual([]);
+  });
+
   it('keeps a claim unknown when only self-report exists', () => {
     const result = projectKnowledgeState([requirement], [{ ...evidence(), source: 'SELF_REPORT', passed: true, verified: false }], '2026-09-07T00:00:00.000Z');
     expect(result[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED', evidenceSufficiency: 'MISSING' });
@@ -76,6 +97,27 @@ describe('projectKnowledgeState', () => {
       evidence({ id: 'e-2', passed: false, observedAt: '2026-09-06T00:00:00.000Z' }),
     ], '2026-09-07T00:00:00.000Z');
     expect(result[0]).toMatchObject({ state: 'CONFLICT', evidenceSufficiency: 'CONFLICT', achievement: 'BELOW' });
+  });
+
+  it('uses an explicitly replacing decision to resolve an earlier conflicting result', () => {
+    const result = projectKnowledgeState([requirement], [
+      evidence({ id: 'e-1', passed: false, observedAt: '2026-09-01T00:00:00.000Z' }),
+      evidence({ id: 'e-2', passed: true, replacesEvidenceId: 'e-1', observedAt: '2026-09-06T00:00:00.000Z' }),
+      evidence({ id: 'e-3', source: 'PRACTICAL', criterionKeys: ['practical-review'], replacesEvidenceId: 'practical-old' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0].state).toBe('DEMONSTRATED');
+    expect(result[0].evidenceSufficiency).toBe('SUFFICIENT');
+    expect(result[0].evidenceRefs).toContain('e-2');
+  });
+
+  it('keeps a current decision usable when an older decision is stale', () => {
+    const staleRequirement = { ...requirement, freshnessWindowDays: 7 };
+    const result = projectKnowledgeState([staleRequirement], [
+      evidence({ id: 'old', observedAt: '2026-08-01T00:00:00.000Z' }),
+      evidence({ id: 'current', observedAt: '2026-09-06T00:00:00.000Z' }),
+      evidence({ id: 'practical-current', source: 'PRACTICAL', criterionKeys: ['practical-review'], observedAt: '2026-09-06T00:00:00.000Z' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ state: 'DEMONSTRATED', freshness: 'CURRENT' });
   });
 
   it('marks evidence stale only when the published requirement has a freshness window', () => {

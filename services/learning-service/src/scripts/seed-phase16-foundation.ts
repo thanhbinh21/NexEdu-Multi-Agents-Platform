@@ -3,7 +3,11 @@ import { PrismaClient } from '../generated/prisma/index.js';
 
 const prisma = new PrismaClient();
 const CREATOR_ID = process.env.PHASE16_CREATOR_ID || 'phase7-pilot-instructor';
-const PACK_VERSION = 'pack-v4';
+// The content container is pack v5, while producer definitions remain v1.
+// These are separate version axes: changing the container must not make a
+// compatible rubric/item look stale to the knowledge-state policy.
+const PACK_VERSION = 5;
+const PRODUCER_DEFINITION_VERSION = 'v1';
 
 const taskSeeds = [
   {
@@ -43,8 +47,8 @@ async function main(): Promise<void> {
         skillKeys: [seed.skillKey],
         rubric: [{ key: seed.rubricKey, label: seed.label, skillKey: seed.skillKey, weight: 100, description: `Criterion published cho ${seed.label.toLowerCase()}.` }],
         evidenceMapping: [`claim:${seed.rubricKey}`, 'PRACTICAL_REVIEW'],
-        definitionVersion: PACK_VERSION,
-        rubricVersion: PACK_VERSION,
+        definitionVersion: PRODUCER_DEFINITION_VERSION,
+        rubricVersion: PRODUCER_DEFINITION_VERSION,
         estimatedMinutes: 25,
         status: 'PUBLISHED',
         createdBy: CREATOR_ID,
@@ -57,8 +61,8 @@ async function main(): Promise<void> {
         skillKeys: [seed.skillKey],
         rubric: [{ key: seed.rubricKey, label: seed.label, skillKey: seed.skillKey, weight: 100, description: `Criterion published cho ${seed.label.toLowerCase()}.` }],
         evidenceMapping: [`claim:${seed.rubricKey}`, 'PRACTICAL_REVIEW'],
-        definitionVersion: PACK_VERSION,
-        rubricVersion: PACK_VERSION,
+        definitionVersion: PRODUCER_DEFINITION_VERSION,
+        rubricVersion: PRODUCER_DEFINITION_VERSION,
         estimatedMinutes: 25,
         status: 'PUBLISHED',
         createdBy: CREATOR_ID,
@@ -77,7 +81,7 @@ async function main(): Promise<void> {
           skillKey: seed.skillKey,
           prompt: seed.title,
           expectedAnswer: 'Giải thích được boundary, evidence và điều kiện retry dựa trên claim.',
-          itemVersion: PACK_VERSION,
+          itemVersion: PRODUCER_DEFINITION_VERSION,
           schedulerVersion: 'fixed-v2',
           gradingPolicyVersion: 'deterministic-v1',
           purpose: 'DELAYED_RECALL',
@@ -91,7 +95,7 @@ async function main(): Promise<void> {
           expectedAnswer: 'Giải thích được boundary, evidence và điều kiện retry dựa trên claim.',
           sourceType: 'ASSESSMENT',
           sourceId,
-          itemVersion: PACK_VERSION,
+          itemVersion: PRODUCER_DEFINITION_VERSION,
           schedulerVersion: 'fixed-v2',
           gradingPolicyVersion: 'deterministic-v1',
           purpose: 'DELAYED_RECALL',
@@ -102,7 +106,7 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log(JSON.stringify({ practicalTasks: taskSeeds.length, delayedRecallItems: learners.length * taskSeeds.length, learnerCount: learners.length, packVersion: PACK_VERSION }));
+  console.log(JSON.stringify({ practicalTasks: taskSeeds.length, delayedRecallItems: learners.length * taskSeeds.length, learnerCount: learners.length, packVersion: `v${PACK_VERSION}`, producerDefinitionVersion: PRODUCER_DEFINITION_VERSION }));
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

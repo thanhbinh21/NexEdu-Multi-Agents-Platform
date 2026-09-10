@@ -9,7 +9,7 @@
 | [Product strategy](product/STRATEGY.md) | Product problem, audience, tracks, non-goals và nguyên tắc AI/Agent |
 | [Learning model](product/LEARNING-MODEL.md) | Goal, knowledge, evidence, gap, mastery và next action semantics |
 | [System architecture](architecture/SYSTEM.md) | Service ownership, boundaries và compatibility rules |
-| [Roadmap](roadmap/ROADMAP.md) | Phase 8–19 order, dependency, scope và exit gates |
+| [Roadmap](roadmap/ROADMAP.md) | Phase 20–24 order, dependency, scope và exit gates; Phase 8–19 là historical reference |
 | [Capability status](status/CAPABILITIES.md) | Current implementation/runtime/product/research status |
 | [Finding registry](status/FINDINGS.md) | F1–F9 ownership và close evidence |
 | [Research charter](research/CHARTER.md) | Thesis problem, contribution và claim boundaries |
@@ -30,7 +30,7 @@
 | `docs/decisions/` | Accepted decisions plus historical rationale | ADR applicability and supersession |
 | `docs/phases/phase-08/` | Current phase plan and closeout | Phase 8 documentation gate |
 | `docs/discovery/` | Historical audit and source snapshots | Provenance; no new implementation authority |
-| `docs/phases/phase-01`–`phase-07/` | Historical implementation records | Residuals are re-owned by Phase 8–19 roadmap |
+| `docs/phases/phase-01`–`phase-19/` | Historical implementation/evaluation records | Residuals are re-owned by Phase 20–24 roadmap |
 | `ideas/` and `plan/` | Historical thesis/planning material | Current thesis/roadmap pointers only |
 | `docs/evidence/` and `docs/runbooks/` | Evidence and operations containers | Add artifacts only when a phase owns the outcome |
 | Root and service READMEs | Onboarding/runtime references | Must point to the canonical docs and source behavior |

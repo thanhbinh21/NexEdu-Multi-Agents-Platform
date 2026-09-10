@@ -163,8 +163,8 @@ export default function AdminDashboardPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
           <CardHeader>
-            <CardTitle className="text-lg">Người dùng theo vai trò</CardTitle>
-            <CardDescription>Phân bổ vai trò trong hệ thống</CardDescription>
+            <CardTitle className="text-lg">Tài khoản theo loại</CardTitle>
+            <CardDescription>Phân bổ Learner, Creator và Admin</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -176,7 +176,7 @@ export default function AdminDashboardPage() {
             ) : (
               <div className="space-y-3">
                 {[
-                  { role: 'STUDENT', count: userStats?.studentCount ?? 0 },
+                  { role: 'LEARNER', count: userStats?.studentCount ?? 0 },
                   { role: 'CREATOR', count: userStats?.instructorCount ?? 0 },
                   { role: 'ADMIN', count: userStats?.adminCount ?? 0 },
                 ].map((item) => (

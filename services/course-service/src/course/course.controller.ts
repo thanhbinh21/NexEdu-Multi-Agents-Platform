@@ -10,7 +10,7 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, canonicalRole, RoleGuard, Roles } from '@lms/nestjs-common';
 import { CoursePromiseSchema } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
 import { fetchCreatorEligibility } from '../lib/auth-client.js';
@@ -1529,20 +1529,6 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
-      if (String(userRole).toUpperCase() === 'CREATOR') {
-        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
-        if (!eligibility?.eligible) {
-          const forbidden: ApiResponse<null> = {
-            success: false,
-            code: 403,
-            message: 'Creator cần được duyệt hồ sơ trước khi publish nội dung',
-            data: null,
-            trace_id: traceId,
-          };
-          return res.status(403).json(forbidden);
-        }
-      }
-
       if (expectedRevision !== undefined && course.draftRevision !== expectedRevision) {
         const conflict: ApiResponse<unknown> = {
           success: false,
@@ -1648,7 +1634,7 @@ export class CourseController {
       // approved, but every publish command must enforce the same eligibility
       // boundary as the generic course update path. Admin remains the
       // operational bypass for moderation/recovery workflows.
-      if (String(userRole).toUpperCase() === 'CREATOR') {
+      if (canonicalRole(userRole) === 'creator') {
         const eligibility = await fetchCreatorEligibility(instructorId, traceId);
         if (!eligibility?.eligible) {
           const forbidden: ApiResponse<null> = {

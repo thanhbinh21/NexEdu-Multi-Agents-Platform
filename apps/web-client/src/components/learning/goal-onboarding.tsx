@@ -151,20 +151,28 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
     setSaving(true);
     setSyncMessage(null);
     try {
-      window.localStorage.setItem(storageKey(userId), JSON.stringify(nextSelection));
+      // The server is authoritative. Persist to local storage only after the
+      // goal plan mutation succeeds, otherwise a failed request would make a
+      // new goal appear active on the next render.
+      const result = await saveGoalPlanAction(nextSelection);
+      if (result.success) {
+        try {
+          window.localStorage.setItem(storageKey(userId), JSON.stringify(nextSelection));
+        } catch {
+          // Private browsing or storage quotas must not block the current session.
+        }
+        setServerSelection(nextSelection);
+        setSelectionOverride(nextSelection);
+        onGoalChange?.(nextSelection.goalId);
+        setSyncMessage('Đã đồng bộ với tài khoản của bạn.');
+      } else {
+        setSyncMessage('Không thể đồng bộ lúc này; mục tiêu chưa được thay đổi.');
+      }
     } catch {
-      // Private browsing or storage quotas must not block the current session.
+      setSyncMessage('Không thể kết nối tới dịch vụ học tập; mục tiêu chưa được thay đổi.');
+    } finally {
+      setSaving(false);
     }
-    const result = await saveGoalPlanAction(nextSelection);
-    if (result.success) {
-      setServerSelection(nextSelection);
-      setSelectionOverride(nextSelection);
-      onGoalChange?.(nextSelection.goalId);
-      setSyncMessage('Đã đồng bộ với tài khoản của bạn.');
-    } else {
-      setSyncMessage('Không thể đồng bộ lúc này; lựa chọn vẫn được giữ trên thiết bị.');
-    }
-    setSaving(false);
   };
 
   if (selection && selectedGoal) {

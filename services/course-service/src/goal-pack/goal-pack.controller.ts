@@ -3,7 +3,7 @@ import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import type { Request, Response } from '../common/http.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, canonicalRole, RoleGuard, Roles } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
@@ -108,6 +108,90 @@ function fail(res: Response, trace: string, code: number, message: string): Resp
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+type StructuredRequirement = {
+  claimKey?: unknown;
+  unitKeys?: unknown;
+  criteria?: unknown;
+};
+
+/**
+ * Validate the part of a published requirement contract that Course Service
+ * can prove locally. Producer records live in Learning Service, so this does
+ * not pretend to verify an assessment or rubric row across databases; it
+ * ensures every claim/criterion is structurally pinned and unambiguous before
+ * that owner-specific check is consumed.
+ */
+export function validateStructuredRequirements(
+  requirements: unknown[],
+  unitKeys: Set<string>,
+  targetClaims: Set<string>,
+): string | null {
+  const claimKeys = requirements.map((item) => {
+    const claim = item && typeof item === 'object' ? (item as StructuredRequirement).claimKey : undefined;
+    return typeof claim === 'string' ? claim : '';
+  });
+  if (claimKeys.some((key) => !key) || new Set(claimKeys).size !== claimKeys.length) return 'Structured requirement claimKey phải unique và hợp lệ';
+  if (claimKeys.some((key) => !targetClaims.has(key))) return 'Mỗi structured requirement phải thuộc target claim đã publish';
+
+  for (const item of requirements) {
+    if (!item || typeof item !== 'object') return 'Structured requirement không hợp lệ';
+    const value = item as StructuredRequirement;
+    const mappedUnits = strings(value.unitKeys);
+    if (mappedUnits.length === 0 || mappedUnits.some((key) => key.trim().length === 0) || new Set(mappedUnits).size !== mappedUnits.length || mappedUnits.some((key) => !unitKeys.has(key))) {
+      return 'Structured requirement phải pin unit duy nhất tồn tại trong pack';
+    }
+    const criteria = Array.isArray(value.criteria) ? value.criteria : [];
+    const criterionKeys = criteria.map((criterion) => criterion && typeof criterion === 'object' && typeof (criterion as { key?: unknown }).key === 'string' ? (criterion as { key: string }).key : '');
+    if (criteria.length === 0 || criterionKeys.some((key) => !key) || new Set(criterionKeys).size !== criterionKeys.length) return 'Structured requirement criterion phải unique và hợp lệ';
+    for (const criterion of criteria) {
+      if (!criterion || typeof criterion !== 'object') return 'Structured requirement criterion không hợp lệ';
+      const entry = criterion as { source?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
+      if (entry.source !== 'OBJECTIVE' && entry.source !== 'PRACTICAL' && entry.source !== 'RETRIEVAL') return 'Structured requirement criterion source không hợp lệ';
+      const refs = entry.source === 'OBJECTIVE' ? entry.itemKeys : entry.source === 'PRACTICAL' ? entry.rubricKeys : entry.retrievalItemIds;
+      const referenceKeys = strings(refs);
+      if (referenceKeys.length === 0 || referenceKeys.some((key) => key.trim().length === 0) || new Set(referenceKeys).size !== referenceKeys.length) return 'Mỗi criterion phải có reference producer duy nhất';
+    }
+  }
+  return null;
+}
+
+type GoalPackReadinessInput = {
+  targetClaims: unknown;
+  requirements: unknown;
+  units: Array<{ key: string; assessmentBlueprint?: unknown; sourceReferences?: unknown }>;
+};
+
+/**
+ * Validate the local, publish-time readiness contract for a goal pack.
+ *
+ * This deliberately stops at facts Course Service owns: every target claim
+ * must have a structured requirement, a unit blueprint and a versioned source
+ * reference. Assessment, practical and retrieval producer rows belong to
+ * Learning Service and are verified by the runtime readiness scenarios; this
+ * helper must never claim to have inspected that other database.
+ */
+export function validateGoalPackReadiness(input: GoalPackReadinessInput): string | null {
+  const targetClaims = strings(input.targetClaims);
+  const targetClaimSet = new Set(targetClaims);
+  if (targetClaims.length === 0 || targetClaims.some((claim) => claim.trim().length === 0) || targetClaimSet.size !== targetClaims.length) return 'Goal pack phải có target claim duy nhất';
+
+  const unitsByClaim = new Map<string, number>();
+  for (const unit of input.units) {
+    const blueprint = unit.assessmentBlueprint && typeof unit.assessmentBlueprint === 'object' ? unit.assessmentBlueprint as { claims?: unknown[]; rubric?: unknown[] } : {};
+    for (const claim of strings(blueprint.claims)) unitsByClaim.set(claim, (unitsByClaim.get(claim) ?? 0) + 1);
+    const references = Array.isArray(unit.sourceReferences) ? unit.sourceReferences : [];
+    if (references.length === 0 || references.some((reference) => {
+      const value = reference && typeof reference === 'object' ? reference as { version?: unknown; uri?: unknown } : {};
+      return typeof value.version !== 'string' || value.version.trim().length === 0 || typeof value.uri !== 'string' || value.uri.trim().length === 0;
+    })) return 'Mỗi learning unit phải có source reference có version và URI';
+  }
+  if (targetClaims.some((claim) => !unitsByClaim.has(claim))) return 'Mỗi target claim phải có assessment/rubric blueprint';
+
+  const requirements = Array.isArray(input.requirements) ? input.requirements : [];
+  if (requirements.length !== targetClaimSet.size) return 'Mỗi target claim phải có structured requirement';
+  return validateStructuredRequirements(requirements, new Set(input.units.map((unit) => unit.key)), targetClaimSet);
 }
 
 export function hasPrerequisiteCycle(units: Array<{ key: string; prerequisiteKeys: unknown }>): boolean {
@@ -224,7 +308,7 @@ export class GoalPackController {
       });
       return created(res, trace, { id: result.pack.id, versionId: result.packVersion.id, version: result.packVersion.version }, 'Goal pack draft created');
     } catch (error) {
-      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Instructor chỉ được chỉnh sửa pack của mình');
+      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
       if (error instanceof Error && error.message === 'PACK_VERSION_NOT_INCREMENTAL') return fail(res, trace, 409, 'Pack version phải tăng dần');
       if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
       if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
@@ -270,7 +354,7 @@ export class GoalPackController {
       if (!version) return fail(res, trace, 404, 'Goal pack version not found');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Only draft goal pack versions can be published');
       if (role(req) !== 'ADMIN' && version.pack.ownerId !== actorId(req)) return fail(res, trace, 403, 'Creator chỉ được publish pack của mình');
-      if (role(req) === 'CREATOR') {
+      if (canonicalRole(role(req)) === 'creator') {
         const eligibility = await fetchCreatorEligibility(actorId(req), trace);
         if (!eligibility?.eligible) return fail(res, trace, 403, 'Creator cần được duyệt hồ sơ trước khi publish nội dung');
       }
@@ -278,26 +362,10 @@ export class GoalPackController {
       const unitKeys = new Set(version.units.map((unit) => unit.key));
       if (version.units.some((unit) => strings(unit.prerequisiteKeys).some((key) => !unitKeys.has(key)))) return fail(res, trace, 400, 'Prerequisite tham chiếu learning unit không tồn tại');
       if (hasPrerequisiteCycle(version.units)) return fail(res, trace, 400, 'Learning unit prerequisite chứa cycle');
-      const claims = new Set(version.units.flatMap((unit) => strings((unit.assessmentBlueprint as { claims?: unknown[] })?.claims)));
-      if (strings(version.targetClaims).some((claim) => !claims.has(claim))) return fail(res, trace, 400, 'Mỗi target claim phải có assessment/rubric blueprint');
       const requirements = Array.isArray(version.requirements) ? version.requirements : [];
-      if (requirements.length > 0) {
-        const requirementKeys = requirements.map((item) => typeof item === 'object' && item !== null && typeof (item as { claimKey?: unknown }).claimKey === 'string' ? (item as { claimKey: string }).claimKey : '');
-        if (new Set(requirementKeys).size !== requirementKeys.length || requirementKeys.some((key) => !key)) return fail(res, trace, 400, 'Structured requirement claimKey phải unique và hợp lệ');
-        if (requirements.some((item) => {
-          if (!item || typeof item !== 'object') return true;
-          const value = item as { unitKeys?: unknown; criteria?: unknown };
-          if (!Array.isArray(value.unitKeys) || value.unitKeys.some((key) => !unitKeys.has(key)) || !Array.isArray(value.criteria) || value.criteria.length === 0) return true;
-          return value.criteria.some((criterion) => {
-            if (!criterion || typeof criterion !== 'object') return true;
-            const entry = criterion as { source?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
-            const refs = entry.source === 'OBJECTIVE' ? entry.itemKeys : entry.source === 'PRACTICAL' ? entry.rubricKeys : entry.retrievalItemIds;
-            return !Array.isArray(refs) || refs.length === 0 || refs.some((ref) => typeof ref !== 'string' || !ref.trim());
-          });
-        })) return fail(res, trace, 400, 'Structured requirement phải pin unit và criterion tồn tại');
-      }
+      const readinessError = validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements, units: version.units });
+      if (readinessError) return fail(res, trace, 400, readinessError);
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');
-      if (version.units.some((unit) => !Array.isArray(unit.sourceReferences) || unit.sourceReferences.length === 0 || (unit.sourceReferences as Array<{ version?: unknown }>).some((ref) => typeof ref.version !== 'string' || !ref.version.trim()))) return fail(res, trace, 400, 'Mỗi learning unit phải có source reference có version');
       const published = await this.prisma.$transaction(async (tx) => {
         await tx.goalLearningPackVersion.updateMany({ where: { packId: version.packId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
         return tx.goalLearningPackVersion.update({ where: { id: version.id }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
@@ -359,13 +427,16 @@ export class GoalPackController {
   @Get('api/learning-units/:unitId')
   @UseGuards(AuthGuard)
   async getLearningUnit(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const trace = traceId(req);
+      const trace = traceId(req);
     try {
       const unit = await this.prisma.learningUnit.findFirst({
-        where: { id: req.params.unitId, packVersion: { status: 'PUBLISHED' } },
+        // A pinned learner may finish a retired pack version. Retired units
+        // stay hidden from discovery; entitlement is still checked below so
+        // they are not made public by this compatibility path.
+        where: { id: req.params.unitId, packVersion: { status: { in: ['PUBLISHED', 'RETIRED'] } } },
         include: { packVersion: { include: { pack: true } }, courseVersion: { select: { id: true, courseId: true, versionNumber: true, status: true, title: true } } },
       });
-      if (!unit) return fail(res, trace, 404, 'Published learning unit not found');
+      if (!unit) return fail(res, trace, 404, 'Available learning unit not found');
       const userId = actorId(req);
       if (unit.courseId && !(await isEnrolled(userId, unit.courseId, trace))) return fail(res, trace, 403, 'Bạn cần ghi danh course để mở learning unit này');
       return ok(res, trace, {

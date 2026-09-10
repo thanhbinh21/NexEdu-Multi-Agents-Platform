@@ -105,8 +105,19 @@ export class DeterministicGradingService {
       });
 
       if (attempt.assessmentVersion.purpose === 'KNOWLEDGE_CHECK') {
+        // A learner's next knowledge-check attempt is a new decision about
+        // the same published definition. Keep the old evidence for audit,
+        // but link the new decision to the currently effective one even when
+        // it belongs to a different attempt. Without this chain a normal
+        // retry can leave an old PASS and a new FAIL both active, producing a
+        // misleading conflict in the learning state.
         const priorEvidence = await tx.objectiveAssessmentEvidence.findFirst({
-          where: { attemptId, status: 'ACTIVE' },
+          where: {
+            userId: attempt.enrollment.userId,
+            assessmentVersionId: attempt.assessmentVersion.id,
+            purpose: attempt.assessmentVersion.purpose,
+            status: 'ACTIVE',
+          },
           orderBy: { createdAt: 'desc' },
           select: { id: true },
         });

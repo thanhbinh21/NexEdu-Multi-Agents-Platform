@@ -33,7 +33,7 @@ const units = [
     tradeoffs: ['Retry có thể tăng success rate nhưng làm tăng latency và downstream load.', 'Backoff giảm thundering herd nhưng kéo dài thời gian hoàn tất.'],
     verificationCues: ['Xác định failure class và retry budget.', 'Kiểm tra operation có side effect và có idempotency boundary hay chưa.'],
     prerequisiteKeys: [],
-    assessmentBlueprint: { claims: ['Learner phân loại được failure có thể retry và failure không nên retry.'], rubric: [{ criterion: 'Failure classification', evidence: 'Giải thích được signal, budget và side effect.' }] },
+    assessmentBlueprint: { claims: ['retry-classification'], rubric: [{ criterion: 'Failure classification', evidence: 'Giải thích được signal, budget và side effect.' }] },
     estimatedMinutes: 20,
   },
   {
@@ -49,7 +49,7 @@ const units = [
     tradeoffs: ['Lưu kết quả giúp retry deterministic nhưng cần retention và xử lý conflict.', 'Boundary hẹp giảm storage nhưng có thể không bao phủ toàn workflow.'],
     verificationCues: ['Kiểm tra cùng key trả cùng decision hoặc conflict rõ ràng.', 'Kiểm tra unique constraint và behavior khi payload khác với key cũ.'],
     prerequisiteKeys: ['RETRY_MENTAL_MODEL'],
-    assessmentBlueprint: { claims: ['Learner giải thích được idempotency boundary và conflict behavior.'], rubric: [{ criterion: 'Boundary design', evidence: 'Vẽ được request, key, persisted decision và retry path.' }] },
+    assessmentBlueprint: { claims: ['idempotency-boundary'], rubric: [{ criterion: 'Boundary design', evidence: 'Vẽ được request, key, persisted decision và retry path.' }] },
     estimatedMinutes: 25,
   },
   {
@@ -65,7 +65,7 @@ const units = [
     tradeoffs: ['Structured evidence tăng khả năng debug nhưng cần kỷ luật logging.', 'Circuit breaker bảo vệ downstream nhưng có thể tạm thời từ chối traffic hợp lệ.'],
     verificationCues: ['Trace được request qua retry attempts và decision reason.', 'Dùng failure injection hoặc replay để kiểm tra deadline, backoff và terminal error.'],
     prerequisiteKeys: ['IDEMPOTENCY_BOUNDARY'],
-    assessmentBlueprint: { claims: ['Learner lập được verification plan cho retry và terminal failure.'], rubric: [{ criterion: 'Verification plan', evidence: 'Có scenario, expected signal, stopping rule và evidence source.' }] },
+    assessmentBlueprint: { claims: ['error-verification-plan'], rubric: [{ criterion: 'Verification plan', evidence: 'Có scenario, expected signal, stopping rule và evidence source.' }] },
     estimatedMinutes: 25,
   },
 ];
@@ -127,9 +127,17 @@ async function main(): Promise<void> {
   });
   if (!courseVersion) throw new Error(`No published free access course found for slug ${accessCourseSlug}; seed is intentionally fail-closed.`);
 
-  const existing = await prisma.goalLearningPack.findUnique({ where: { key: 'GOAL_BACKEND_RETRY_REASONING' }, include: { versions: { include: { units: { select: { courseId: true } } } } } });
+  const existing = await prisma.goalLearningPack.findUnique({ where: { key: 'GOAL_BACKEND_RETRY_REASONING' }, include: { versions: { include: { units: { select: { courseId: true, assessmentBlueprint: true } } } } } });
   const latestExisting = existing?.versions.slice().sort((a, b) => b.version - a.version)[0];
-  const hasStructuredRequirements = Boolean(latestExisting && latestExisting.units.every((unit) => unit.courseId === courseVersion.courseId) && Array.isArray(latestExisting.requirements) && (latestExisting.requirements as Array<{ criteria?: Array<{ itemKeys?: string[]; rubricKeys?: string[]; retrievalItemIds?: string[] }> }>).every((requirement) => Array.isArray(requirement.criteria) && requirement.criteria.every((criterion) => Boolean(criterion.itemKeys?.length || criterion.rubricKeys?.length || criterion.retrievalItemIds?.length))));
+  const expectedClaimKeys = requirements.map((requirement) => requirement.claimKey);
+  const hasStructuredRequirements = Boolean(
+    latestExisting
+      && latestExisting.units.every((unit) => unit.courseId === courseVersion.courseId)
+      && JSON.stringify(latestExisting.targetClaims) === JSON.stringify(expectedClaimKeys)
+      && latestExisting.units.every((unit) => expectedClaimKeys.some((claimKey) => (unit.assessmentBlueprint as { claims?: unknown[] })?.claims?.includes(claimKey)))
+      && Array.isArray(latestExisting.requirements)
+      && (latestExisting.requirements as Array<{ claimKey?: string; criteria?: Array<{ itemKeys?: string[]; rubricKeys?: string[]; retrievalItemIds?: string[] }> }>).every((requirement) => expectedClaimKeys.includes(requirement.claimKey || '') && Array.isArray(requirement.criteria) && requirement.criteria.every((criterion) => Boolean(criterion.itemKeys?.length || criterion.rubricKeys?.length || criterion.retrievalItemIds?.length))),
+  );
   if (existing && hasStructuredRequirements) {
     console.log(JSON.stringify({ status: 'EXISTS', packId: existing.id, versions: existing.versions.map((version) => version.version) }));
     return;
@@ -145,7 +153,7 @@ async function main(): Promise<void> {
         goalId: 'FOUNDATION',
         title: 'Backend retry, idempotency and error reasoning',
         description: 'Key knowledge pack for backend reliability reasoning.',
-        targetClaims: units.flatMap((unit) => unit.assessmentBlueprint.claims),
+        targetClaims: expectedClaimKeys,
         requirements,
         prerequisites: ['HTTP request/response and basic backend code knowledge.'],
         sourceReferences,
@@ -168,7 +176,7 @@ async function main(): Promise<void> {
           goalId: 'FOUNDATION',
           title: 'Backend retry, idempotency và error reasoning',
           description: 'Key knowledge pack cho backend reliability reasoning.',
-          targetClaims: units.flatMap((unit) => unit.assessmentBlueprint.claims),
+          targetClaims: expectedClaimKeys,
           requirements,
           prerequisites: ['Đã biết HTTP request/response và đọc code backend cơ bản.'],
           sourceReferences,

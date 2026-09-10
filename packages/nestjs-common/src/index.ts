@@ -18,6 +18,7 @@ export {
   Roles,
   RolesGuard,
   ROLES_METADATA_KEY,
+  canonicalRole,
 } from './guards/roles.guard';
 /** Alias used by course/learning controllers during migration. */
 export { RolesGuard as RoleGuard } from './guards/roles.guard';

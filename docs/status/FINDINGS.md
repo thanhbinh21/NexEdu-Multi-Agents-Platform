@@ -1,6 +1,6 @@
 # NexEdu finding registry — F1–F9
 
-**Status:** `CANONICAL ACTIVE REGISTER`
+**Status:** `CANONICAL ACTIVE REGISTER — Phase 20 implementation in progress`
 
 | ID | Finding | Primary phase | Close evidence |
 |---|---|---|---|
@@ -44,6 +44,13 @@ The 38 IDs below remain preserved in [`docs/discovery/04-finding-registry.md`](.
 ## F1–F9 handoff rule
 
 F1–F9 are the current learning-foundation findings. Their owner phase must produce the close evidence in the roadmap. Legacy findings may provide context or regression constraints, but they cannot be used to claim an F1–F9 close without the current close evidence.
+
+## Phase 20 residual disposition (2026-09-11)
+
+- **F4/F5:** policy and producer-coverage hardening đã có focused tests; content readiness bốn pack đã `READY`, nhưng runtime criterion fixtures và correction/conflict evidence còn thiếu.
+- **F8:** knowledge-check target và pinned-pack context đã được nối ở Goal Journey; full stale-response và goal-switch browser evidence còn thiếu.
+- **F9:** chưa đóng. Web/Kong runtime, revoked/withdrawn recovery, responsive/accessibility và UI mutation evidence vẫn cần chạy qua browser thật.
+- **Phase 19 residuals:** giữ nguyên `HOLD`; không chuyển thành PASS nhờ các policy changes này.
 ## Phase 16 correction (2026-09-08)
 
 Phase 16-A–G implementation is present, but the implementation label is not a final acceptance claim. R1–R5 add the missing content, producer-interpretation, Creator/Discovery and learner-journey checks; R6 remains open until the full Web → Kong → owner services → Neon scenario matrix produces fresh artifacts. F4/F5 remain open until criterion-level objective, practical and delayed-recall fixtures are exercised. F9 remains open until browser, recovery, authorization and accessibility evidence is recorded. No measurement or effectiveness claim is made here.
