@@ -148,7 +148,7 @@ interface ApiResponse<T> {
 
 ## Skill Policy
 
-Skills live in `.claude/skills/`. Claude Code discovers them automatically.
+Engineering skills are provided globally via the native `agent-skills` plugin (`addyosmani/agent-skills`) and project-specific skills live in `.claude/skills/`. Claude Code discovers and registers them automatically.
 
 For **every task**, load `resource-constrained-execution` first and keep it active alongside any domain skill. It controls process count, command scope, resource usage, artifact location, cleanup, and approval boundaries.
 
@@ -156,14 +156,19 @@ For **every task**, load `resource-constrained-execution` first and keep it acti
 
 | Command | What it does |
 |---------|--------------|
+| `/spec` | Create a specification before coding (uses `spec-driven-development`) |
 | `/plan` | Break task into ordered vertical slices → `tasks/plan.md` + `tasks/todo.md` |
-| `/build` | Implement next unchecked task from `tasks/todo.md` (TDD cycle) |
-| `/test` | Write tests for current feature or reproduce a bug as a failing test |
-| `/review` | Five-axis code review (Critical / Required / Optional / Nit) |
+| `/build` | Implement next task incrementally via TDD (`/build auto` for full plan) |
+| `/test` | Run TDD cycle or reproduce a bug with a failing test before fixing |
+| `/review` | Five-axis code review (Correctness, Readability, Architecture, Security, Perf) |
+| `/constraints` | Establish project quality bar and ratchets in `CONSTRAINTS.md` |
+| `/code-simplify` | Simplify code for clarity without changing behavior |
+| `/ship` | Pre-launch production readiness checklist and verification |
+| `/webperf` | Audit web performance, Core Web Vitals, and bundle sizes |
 
 ### Auto-Triggered Skills
 
-These activate **without explicit invocation** when the task matches:
+Whenever a task matches a trigger below, automatically invoke the corresponding skill via the `Skill` tool before writing code, running commands, or proceeding:
 
 | Context / Trigger | Skill |
 |---|---|
@@ -174,6 +179,8 @@ These activate **without explicit invocation** when the task matches:
 | Kong, Kafka, outbox, DLQ, cross-service | `api-and-interface-design` |
 | Security audit, authorization, IDOR, secrets | `security-and-hardening` |
 | Tests, CI quality gate, smoke/load test | `test-driven-development` |
+| Quality bar, standards, thresholds, ratchets | `constraint-driven-development` |
+| Refactoring, simplifying complex code | `code-simplification` |
 | Documentation, README, ADR, runbook | `documentation-and-adrs` |
 | Designing a new API or module boundary | `api-and-interface-design` |
 | New feature or unclear requirements | `spec-driven-development` |
@@ -184,6 +191,13 @@ These activate **without explicit invocation** when the task matches:
 | Performance / Core Web Vitals issues | `performance-optimization` |
 | Git workflow, branching, releases | `git-workflow-and-versioning` |
 | Deploying to production, launch checklist | `shipping-and-launch` |
+
+### Specialized Subagents (via Agent tool)
+
+- `code-reviewer`: Reviews diffs across correctness, architecture, security, performance.
+- `security-auditor`: Deep security analysis against OWASP Top 10, auth, injection, and secrets.
+- `test-engineer`: Analyzes test coverage, designs test suites, implements unit/integration tests.
+- `web-performance-auditor`: Profiles rendering, bundle size, Core Web Vitals, and network waterfall.
 
 ### Default Stack for Any Non-Trivial Implementation Task (> 1–2 files)
 
@@ -202,12 +216,13 @@ Apply in this order only after implementation is authorized. For planning-only w
 ```
 api-and-interface-design      browser-testing-with-devtools
 ci-cd-and-automation          code-review-and-quality
-code-simplification           context-engineering
-debugging-and-error-recovery  deprecation-and-migration
-documentation-and-adrs        doubt-driven-development
-frontend-ui-engineering       git-workflow-and-versioning
-idea-refine                   incremental-implementation
-interview-me                  observability-and-instrumentation
+code-simplification           constraint-driven-development
+context-engineering           debugging-and-error-recovery
+deprecation-and-migration     documentation-and-adrs
+doubt-driven-development      frontend-ui-engineering
+git-workflow-and-versioning   idea-refine
+incremental-implementation    interview-me
+observability-and-instrumentation
 performance-optimization      planning-and-task-breakdown
 resource-constrained-execution
 security-and-hardening        shipping-and-launch
