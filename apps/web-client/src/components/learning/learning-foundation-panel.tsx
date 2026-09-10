@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { LearningGoalId } from './goal-onboarding';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
+import { AssessmentPanel } from './assessment-panel';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
 
@@ -75,6 +76,9 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
   const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
   const targetPracticeId = journey?.nextAction.targetType === 'PRACTICAL_TASK'
+    ? journey.nextAction.targetId
+    : null;
+  const targetKnowledgeCheckId = journey?.nextAction.action === 'TAKE_KNOWLEDGE_CHECK'
     ? journey.nextAction.targetId
     : null;
   const targetSubmissionId = journey?.nextAction.targetType === 'PRACTICAL_SUBMISSION'
@@ -211,6 +215,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
             {journey.nextAction.targetId && journey.nextAction.action === 'LEARN_UNIT' && <Link href={`/learn/unit/${journey.nextAction.targetId}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở bước tiếp theo <ArrowRight className="size-3" /></Link>}
             {(journey.nextAction.action === 'VERIFY_CLAIM' || journey.nextAction.action === 'RETRIEVAL_DUE') && firstReview && <a href={`#retrieval-practice-${firstReview.id}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở ôn tập <ArrowRight className="size-3" /></a>}
             {(journey.nextAction.action === 'START_PRACTICE' || journey.nextAction.action === 'REVISE_PRACTICE') && activeTask && <a href={`#practical-task-${activeTask.id}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở bài thực hành <ArrowRight className="size-3" /></a>}
+            {targetKnowledgeCheckId && <a href={`#knowledge-check-${targetKnowledgeCheckId}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Làm bài kiểm tra ngắn <ArrowRight className="size-3" /></a>}
           </div>
         {journey.path && <div className="mt-4 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{journey.path.units.map((unit) => { const statusLabel = unit.status === 'SKIP' ? 'Đã nắm' : unit.status === 'BLOCKED' ? 'Chưa thể mở' : 'Nên học'; const statusReason = unit.status === 'SKIP' ? 'Phần này đã được tính vào những gì bạn biết.' : unit.status === 'BLOCKED' ? 'Hoàn thành phần trước để mở nội dung này.' : 'Đây là phần phù hợp với mục tiêu hiện tại.'; return <div key={unit.key} className={`rounded-lg border p-3 ${unit.status === 'SKIP' ? 'border-emerald-200 bg-emerald-50/70' : unit.status === 'BLOCKED' ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'}`}><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{unit.title}</p><span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{statusLabel}</span></div><p className="mt-1 text-[11px] text-slate-600">{statusReason}</p>{unit.status === 'KEEP' && <Link href={`/learn/unit/${unit.id}`} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">Mở phần học <ArrowRight className="size-3" /></Link>}</div>; })}</div>}
         </div>}
@@ -237,6 +242,10 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           <div className="flex items-center gap-2"><BrainCircuit className="size-4 text-primary" /><p className="text-sm font-bold">Ôn tập để nhớ lâu</p></div>
         {firstReview ? <div className="mt-3"><p className="text-sm font-semibold text-slate-800">{firstReview.prompt}</p><p className="mt-1 text-xs text-muted-foreground">Ôn lại phần này để nhớ lâu hơn.</p><label className="mt-3 block text-xs font-semibold text-slate-600" htmlFor="retrieval-response">Câu trả lời của bạn</label><textarea id="retrieval-response" value={reviewResponse} onChange={(event) => setReviewResponse(event.target.value)} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /><Button size="sm" className="mt-3" disabled={busy || !reviewResponse.trim()} onClick={() => void answerReview()}><CheckCircle2 className="size-4" /> Gửi câu trả lời</Button></div> : <p className="mt-3 text-sm text-muted-foreground">Hôm nay chưa có phần nào cần ôn lại.</p>}
         </div>
+
+        {targetKnowledgeCheckId && <div id={`knowledge-check-${targetKnowledgeCheckId}`} className="rounded-xl border border-slate-200 p-4 lg:col-span-3">
+          <AssessmentPanel assessmentVersionId={targetKnowledgeCheckId} onCompleted={() => setReloadKey((current) => current + 1)} />
+        </div>}
 
         <div id={activeTask ? `practical-task-${activeTask.id}` : 'practical-task'} className="rounded-xl border border-slate-200 p-4 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><Send className="size-4 text-primary" /><p className="text-sm font-bold">Bài thực hành</p></div>{tasks.length > 1 && <select className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs" value={selectedTask?.id ?? ''} onChange={(event) => setSelectedTask(tasks.find((task) => task.id === event.target.value) ?? null)}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select>}</div>

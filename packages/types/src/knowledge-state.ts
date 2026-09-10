@@ -42,6 +42,8 @@ export interface NormalizedKnowledgeEvidence {
   independence?: 'INDEPENDENT' | 'TRAINING_CONTAMINATED' | 'UNKNOWN';
   score?: number | null;
   excludedReason?: string;
+  /** Explicit lineage for a newer decision that replaces an earlier one. */
+  replacesEvidenceId?: string | null;
 }
 
 export type KnowledgeAchievement = 'UNOBSERVED' | 'BELOW' | 'ATTAINED';
@@ -88,6 +90,15 @@ function isStale(evidence: NormalizedKnowledgeEvidence, requirement: KnowledgeRe
   return evaluatedAt - observedAt > requirement.freshnessWindowDays * 86_400_000;
 }
 
+function effectiveEvidence(evidence: NormalizedKnowledgeEvidence[]): NormalizedKnowledgeEvidence[] {
+  const replaced = new Set(
+    evidence
+      .map((item) => item.replacesEvidenceId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  );
+  return evidence.filter((item) => !replaced.has(item.id));
+}
+
 /**
  * Deterministic claim-level policy used by gap and mastery consumers.
  * It deliberately ignores learner self-report and training retrieval as proof.
@@ -107,20 +118,29 @@ export function projectKnowledgeState(
     const criterionResults = requirement.criteria.map((criterion) => {
       const matching = evidence.filter((item) => isCriterionEvidence(item, requirement, criterion));
       const current = matching.filter((item) => !isStale(item, requirement, at));
-      const passed = current.filter((item) => item.passed && (criterion.minScore === undefined || (typeof item.score === 'number' && item.score >= criterion.minScore)));
-      const failed = current.filter((item) => !item.passed || (criterion.minScore !== undefined && (typeof item.score !== 'number' || item.score < criterion.minScore)));
-      return { criterion, matching: current, allMatching: matching, passed, failed };
+      const effective = effectiveEvidence(current);
+      const passed = effective.filter((item) => item.passed && (criterion.minScore === undefined || (typeof item.score === 'number' && item.score >= criterion.minScore)));
+      const failed = effective.filter((item) => !item.passed || (criterion.minScore !== undefined && (typeof item.score !== 'number' || item.score < criterion.minScore)));
+      return { criterion, matching: effective, allMatching: matching, passed, failed };
     });
 
     const allMatchingEvidence = criterionResults.flatMap((item) => item.allMatching);
     const evidenceRefs = [...new Set(allMatchingEvidence.map((item) => item.id))];
-    const missingCriteria = criterionResults.filter((item) => item.matching.length === 0).map((item) => item.criterion.key);
-    const hasConflict = criterionResults.some((item) => item.passed.length > 0 && item.failed.length > 0);
-    const hasFailure = criterionResults.some((item) => item.failed.length > 0);
-    const allPassed = requirement.criteria.length > 0 && criterionResults.every((item) => item.passed.length > 0 && item.failed.length === 0);
+    // Retrieval is a delayed verification gate, not a prerequisite for the
+    // learner to demonstrate the knowledge in the first place. This keeps the
+    // two product states meaningful: objective/practical criteria can produce
+    // DEMONSTRATED, while a due independent recall can promote it to VERIFIED.
+    const demonstrationResults = criterionResults.filter((item) => item.criterion.source !== 'RETRIEVAL');
+    const missingCriteria = demonstrationResults.filter((item) => item.matching.length === 0).map((item) => item.criterion.key);
+    const hasConflict = demonstrationResults.some((item) => item.passed.length > 0 && item.failed.length > 0);
+    const hasFailure = demonstrationResults.some((item) => item.failed.length > 0);
+    const allPassed = demonstrationResults.length > 0 && demonstrationResults.every((item) => item.passed.length > 0 && item.failed.length === 0);
     const achievement: KnowledgeAchievement = allPassed ? 'ATTAINED' : hasFailure ? 'BELOW' : 'UNOBSERVED';
     const evidenceSufficiency: KnowledgeEvidenceSufficiency = hasConflict ? 'CONFLICT' : missingCriteria.length > 0 ? 'MISSING' : 'SUFFICIENT';
-    const stale = allMatchingEvidence.length > 0 && allMatchingEvidence.some((item) => isStale(item, requirement, at));
+    // A stale result matters only when it is the only usable result for its
+    // criterion. A current decision keeps that criterion current, while a
+    // criterion with no current result remains stale and blocks readiness.
+    const stale = allMatchingEvidence.length > 0 && criterionResults.some((item) => item.matching.length === 0 && item.allMatching.some((evidenceItem) => isStale(evidenceItem, requirement, at)));
     const freshness: KnowledgeFreshness = stale ? 'STALE' : allMatchingEvidence.length === 0 ? 'UNKNOWN' : 'CURRENT';
     const delayedRecallPassed = evidence.some((item) => {
       if (!item.claimKeys.includes(requirement.claimKey) || item.source !== 'RETRIEVAL' || item.purpose !== 'DELAYED_RECALL') return false;

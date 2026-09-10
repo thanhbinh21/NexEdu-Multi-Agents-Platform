@@ -18,39 +18,68 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
 
   const start = async () => {
     setBusy(true);
-    const result = await startAssessmentAttemptAction(assessmentVersionId);
-    setBusy(false);
-    setMessage(result.message);
-    if (result.success && result.data) {
-      setView(result.data);
-      setAnswers(Object.fromEntries((result.data.answers || []).map((answer) => [
-        answer.itemKey,
-        { selectedKey: answer.selectedKey, revision: answer.revision },
-      ])));
+    try {
+      const result = await startAssessmentAttemptAction(assessmentVersionId);
+      setMessage(result.message);
+      if (result.success && result.data) {
+        setView(result.data);
+        setAnswers(Object.fromEntries((result.data.answers || []).map((answer) => [
+          answer.itemKey,
+          { selectedKey: answer.selectedKey, revision: answer.revision },
+        ])));
+      }
+    } catch {
+      setMessage('Không thể mở bài kiểm tra lúc này. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
     }
   };
 
   const choose = async (itemKey: string, selectedKey: string) => {
     if (!view) return;
-    const revision = answers[itemKey]?.revision ?? 0;
+    const previous = answers[itemKey];
+    const revision = previous?.revision ?? 0;
     setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision } }));
-    const result = await saveAssessmentAnswerAction(view.attempt.id, itemKey, selectedKey, revision);
-    if (result.success && result.data) {
-      setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision: result.data!.revision } }));
-    } else {
-      setMessage(result.message);
+    try {
+      const result = await saveAssessmentAnswerAction(view.attempt.id, itemKey, selectedKey, revision);
+      if (result.success && result.data) {
+        setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision: result.data!.revision } }));
+      } else {
+        setAnswers((current) => {
+          const next = { ...current };
+          if (previous) next[itemKey] = previous;
+          else delete next[itemKey];
+          return next;
+        });
+        setMessage(result.message);
+      }
+    } catch {
+      setAnswers((current) => {
+        const next = { ...current };
+        if (previous) next[itemKey] = previous;
+        else delete next[itemKey];
+        return next;
+      });
+      setMessage('Không thể lưu lựa chọn. Câu trả lời chưa được ghi nhận.');
     }
   };
 
   const submit = async () => {
     if (!view) return;
     setBusy(true);
-    const result = await submitAssessmentAttemptAction(view.attempt.id);
-    setBusy(false);
-    setMessage(result.message);
-    if (result.success && result.data) {
-      setView(result.data);
-      if (result.data.attempt.isPassed) onCompleted();
+    try {
+      const result = await submitAssessmentAttemptAction(view.attempt.id);
+      setMessage(result.message);
+      if (result.success && result.data) {
+        setView(result.data);
+        // A failed check is still new evidence. Refreshing on every successful
+        // submission keeps gap/path/next-action in the same server context.
+        onCompleted();
+      }
+    } catch {
+      setMessage('Không thể nộp bài lúc này. Các lựa chọn của bạn vẫn được giữ lại.');
+    } finally {
+      setBusy(false);
     }
   };
 

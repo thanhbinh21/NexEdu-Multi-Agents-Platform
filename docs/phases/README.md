@@ -1,6 +1,6 @@
 # Phase records
 
-Phase 1–7 directories contain historical implementation plans, walkthroughs and evidence snapshots. They are preserved for provenance and do not override the current execution roadmap.
+Phase 1–19 directories contain historical implementation plans, walkthroughs and evidence snapshots. They are preserved for provenance and do not override the current Phase 20–24 execution roadmap.
 
 - Current roadmap: [`../roadmap/ROADMAP.md`](../roadmap/ROADMAP.md)
 - Current capability status: [`../status/CAPABILITIES.md`](../status/CAPABILITIES.md)
@@ -42,3 +42,8 @@ Every future phase gets a scoped record with a problem, goal/outcome, dependency
 - Phase 16-F detailed plan: [`phase-16-f/PLAN.md`](phase-16-f/PLAN.md)
 - Phase 16-G Creator/Admin operations record: [`phase-16-g/README.md`](phase-16-g/README.md)
 - Phase 16-G detailed plan: [`phase-16-g/PLAN.md`](phase-16-g/PLAN.md)
+
+- Phase 20 learning correctness plan: [`phase-20/PLAN.md`](phase-20/PLAN.md)
+- Phase 20 task registry: [`phase-20/TASKS.md`](phase-20/TASKS.md)
+- Phase 20 implementation record: [`phase-20/README.md`](phase-20/README.md)
+- Phase 20 walkthrough: [`phase-20/WALKTHROUGH.md`](phase-20/WALKTHROUGH.md)

@@ -24,6 +24,9 @@ type FormState = typeof defaults;
 
 export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience: 'creator' | 'admin'; drafts?: TechnologyOpportunityDto[] }) {
   const [selectedId, setSelectedId] = useState('new');
+  // `null` means no local mutation has happened yet, so refreshed props remain
+  // authoritative without a state-sync effect (and without cascading renders).
+  const [localDraftList, setLocalDraftList] = useState<TechnologyOpportunityDto[] | null>(null);
   const [form, setForm] = useState<FormState>(defaults);
   const [options, setOptions] = useState<TechnologyAuthoringOption[]>([]);
   const [status, setStatus] = useState('');
@@ -36,14 +39,15 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
     });
   }, []);
 
-  const selectedDraft = useMemo(() => drafts.find((draft) => draft.id === selectedId), [drafts, selectedId]);
+  const draftList = localDraftList ?? drafts;
+  const selectedDraft = useMemo(() => draftList.find((draft) => draft.id === selectedId), [draftList, selectedId]);
   const selectedOption = options.find((option) => option.versionId === form.packVersionId);
   const selectedUnit = selectedOption?.units.find((unit) => unit.id === form.unitId);
   const set = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
   const chooseDraft = (id: string) => {
     setSelectedId(id);
-    const draft = drafts.find((item) => item.id === id);
+    const draft = draftList.find((item) => item.id === id);
     if (!draft) { setForm(defaults); return; }
     const option = options.find((item) => item.units.some((unit) => draft.learningUnitIds.includes(unit.id)));
     setForm({
@@ -68,47 +72,60 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
   const submit = async (publish: boolean) => {
     setSaving(true);
     setStatus('');
-    const payload = {
-      slug: form.slug,
-      title: form.title,
-      summary: form.summary,
-      sourceName: form.sourceName,
-      sourceUrl: form.sourceUrl,
-      publishedAt: selectedDraft?.publishedAt || new Date().toISOString(),
-      technologyKeys: split(form.technologyKeys),
-      goalKeys: selectedOption ? [selectedOption.goalKey] : [],
-      conceptKeys: selectedUnit ? [selectedUnit.conceptKey] : [],
-      learningUnitIds: selectedUnit ? [selectedUnit.id] : [],
-      impactSummary: form.impactSummary,
-      affectedAudience: form.affectedAudience,
-      learningNeed: form.learningNeed,
-      actionLabel: form.actionLabel || undefined,
-      actionUrl: form.actionUrl || undefined,
-      editorialLabel: form.editorialLabel || undefined,
-    };
-    const result = selectedDraft
-      ? await updateTechnologyOpportunityAction(selectedDraft.id, payload)
-      : await createTechnologyOpportunityAction(payload);
-    if (!result.success || !result.data) {
-      setStatus(result.message || 'Không thể lưu opportunity.');
-      setSaving(false);
-      return;
-    }
-    setSelectedId(result.data.id);
-    if (!publish) {
-      setStatus('Đã lưu bản nháp. Bạn có thể sửa và publish sau khi sẵn sàng.');
-    } else {
+    try {
+      const payload = {
+        slug: form.slug,
+        title: form.title,
+        summary: form.summary,
+        sourceName: form.sourceName,
+        sourceUrl: form.sourceUrl,
+        publishedAt: selectedDraft?.publishedAt || new Date().toISOString(),
+        technologyKeys: split(form.technologyKeys),
+        goalKeys: selectedOption ? [selectedOption.goalKey] : [],
+        conceptKeys: selectedUnit ? [selectedUnit.conceptKey] : [],
+        learningUnitIds: selectedUnit ? [selectedUnit.id] : [],
+        impactSummary: form.impactSummary,
+        affectedAudience: form.affectedAudience,
+        learningNeed: form.learningNeed,
+        actionLabel: form.actionLabel || undefined,
+        actionUrl: form.actionUrl || undefined,
+        editorialLabel: form.editorialLabel || undefined,
+      };
+      const result = selectedDraft
+        ? await updateTechnologyOpportunityAction(selectedDraft.id, payload)
+        : await createTechnologyOpportunityAction(payload);
+      if (!result.success || !result.data) {
+        setStatus(result.message || 'Không thể lưu opportunity.');
+        return;
+      }
+      setSelectedId(result.data.id);
+      setLocalDraftList((current) => {
+        const base = current ?? drafts;
+        const withoutCurrent = base.filter((draft) => draft.id !== result.data!.id);
+        return [result.data!, ...withoutCurrent];
+      });
+      if (!publish) {
+        setStatus('Đã lưu bản nháp. Bạn có thể sửa và publish sau khi sẵn sàng.');
+        return;
+      }
       const published = await publishTechnologyOpportunityAction(result.data.id);
       setStatus(published.success ? 'Đã publish learning opportunity.' : published.message || 'Đã lưu bản nháp; chưa publish được.');
-      if (published.success) { setForm(defaults); setSelectedId('new'); }
+      if (published.success) {
+        setLocalDraftList((current) => (current ?? drafts).filter((draft) => draft.id !== result.data!.id));
+        setForm(defaults);
+        setSelectedId('new');
+      }
+    } catch {
+      setStatus('Không thể kết nối lúc này. Bản nháp hiện tại vẫn được giữ để thử lại.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   return (
     <div className="space-y-5 rounded-3xl border border-border/70 bg-card/80 p-6 shadow-sm">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{audience === 'admin' ? 'Biên tập discovery' : 'Creator discovery'}</p><h2 className="mt-2 text-xl font-bold">Biến một thay đổi thành cơ hội học</h2><p className="mt-1 text-sm text-muted-foreground">Cần nguồn thật, tác động rõ và mapping tới một goal pack đã publish.</p></div>
-      {drafts.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedId} onChange={(event) => chooseDraft(event.target.value)}><option value="new">Tạo opportunity mới</option>{drafts.map((draft) => <option key={draft.id} value={draft.id}>{draft.title} · {draft.status}</option>)}</select></label> : null}
+      {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedId} onChange={(event) => chooseDraft(event.target.value)}><option value="new">Tạo opportunity mới</option>{draftList.map((draft) => <option key={draft.id} value={draft.id}>{draft.title} · {draft.status}</option>)}</select></label> : null}
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Slug" value={form.slug} onChange={(value) => set('slug', value)} placeholder="retry-idempotency-update" />
         <Field label="Tiêu đề" value={form.title} onChange={(value) => set('title', value)} />

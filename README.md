@@ -19,7 +19,7 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
 
 - Product direction hiện hành là goal-oriented learning: `Goal → Knowledge Gap → Key Knowledge → Minimal Learning → Practice/Verification → Mastery → Next Action`.
 - Course vẫn là content/commercial container; course version và entitlement tiếp tục là access authority.
-- Phase 7 learning foundation có nhiều technical capability nhưng learning loop, evidence semantics và UI runtime acceptance vẫn partial. Xem [capability register](docs/status/CAPABILITIES.md) và [roadmap](docs/roadmap/ROADMAP.md).
+- Phase 19 engineering evaluation vẫn `HOLD`; Phase 20 đang sửa learning correctness, evidence lineage, pinned content lifecycle và exact action context trước khi mở rộng UX/content/AI. Xem [capability register](docs/status/CAPABILITIES.md) và [roadmap](docs/roadmap/ROADMAP.md).
 - Certificate/completion, payment, media và support vẫn thuộc các owner contracts hiện có; payout creation mặc định safe-off (`PAYOUT_CREATION_ENABLED=false`).
 - AI/Agent là hướng dài hạn sau foundation, không phải runtime capability mặc định. Xem [product strategy](docs/product/STRATEGY.md).
 

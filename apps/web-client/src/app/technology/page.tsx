@@ -4,9 +4,23 @@ import { listTechnologyOpportunitiesAction } from '@/app/actions/technology';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 
-export default async function TechnologyPage() {
-  const result = await listTechnologyOpportunitiesAction({ limit: 18 });
+export default async function TechnologyPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const params = await searchParams;
+  const page = Math.max(1, Number(params.page) || 1);
+  const goalKey = params.goalKey || undefined;
+  const technologyKey = params.technologyKey || undefined;
+  const result = await listTechnologyOpportunitiesAction({ page, goalKey, technologyKey, limit: 12 });
   const items = result.success && result.data ? result.data.items : [];
+  const total = result.success && result.data ? result.data.total : 0;
+  const hasPrevious = page > 1;
+  const hasNext = page * 12 < total;
+  const pageHref = (nextPage: number) => {
+    const query = new URLSearchParams();
+    query.set('page', String(nextPage));
+    if (goalKey) query.set('goalKey', goalKey);
+    if (technologyKey) query.set('technologyKey', technologyKey);
+    return `/technology?${query.toString()}`;
+  };
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-10">
@@ -15,6 +29,15 @@ export default async function TechnologyPage() {
         title={<><span className="text-primary">Cập nhật công nghệ</span> gắn với việc bạn muốn làm</>}
         description="Mỗi cập nhật đều có nguồn, tác động và gợi ý phần kiến thức nên hiểu. Đây là điểm bắt đầu cho một cơ hội học tập, không phải một feed headline vô tận."
       />
+
+      {result.success && total > 0 ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-white/70 px-4 py-3 text-sm">
+        <p className="text-muted-foreground">{total} cơ hội học tập có nguồn</p>
+        <div className="flex items-center gap-2">
+          {hasPrevious ? <Button asChild size="sm" variant="outline"><Link href={pageHref(page - 1)}>Trang trước</Link></Button> : null}
+          <span className="px-2 text-xs font-semibold text-muted-foreground">Trang {page}</span>
+          {hasNext ? <Button asChild size="sm" variant="outline"><Link href={pageHref(page + 1)}>Trang sau</Link></Button> : null}
+        </div>
+      </div> : null}
 
       {!result.success ? (
         <PublicState
@@ -50,7 +73,7 @@ export default async function TechnologyPage() {
                 {item.technologyKeys.slice(0, 3).map((key) => <span key={key} className="rounded-full border border-border/70 px-2.5 py-1 text-xs font-medium text-muted-foreground">{key}</span>)}
               </div>
               <div className="mt-5 flex flex-wrap gap-2">
-                {item.learningUnitIds[0] ? <Button asChild className="gap-2"><Link href={`/learn/unit/${item.learningUnitIds[0]}`}><BookOpen className="size-4" />Học phần liên quan</Link></Button> : null}
+                {item.learningUnitIds.slice(0, 2).map((unitId, index) => <Button key={unitId} asChild className="gap-2"><Link href={`/learn/unit/${unitId}`}><BookOpen className="size-4" />{index === 0 ? 'Học phần liên quan' : 'Xem phần tiếp theo'}</Link></Button>)}
                 {item.actionUrl ? <Button asChild variant="outline" className="gap-2"><a href={item.actionUrl} target="_blank" rel="noreferrer">{item.actionLabel || 'Đọc nguồn'}<ArrowUpRight className="size-4" /></a></Button> : null}
               </div>
               <p className="mt-4 text-xs text-muted-foreground">Nguồn: <a className="font-semibold underline underline-offset-2" href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceName}</a></p>

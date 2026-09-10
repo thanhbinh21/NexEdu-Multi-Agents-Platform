@@ -87,6 +87,9 @@ describe('Phase 10 objective evidence producer', () => {
 
     await service.gradeAttempt('attempt-1', [{ itemKey: 'Q1', selectedKey: 'A' }], 'INSTRUCTOR_REGRADE');
 
+    expect(tx.objectiveAssessmentEvidence.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 'user-1', assessmentVersionId: 'version-1', status: 'ACTIVE' }),
+    }));
     expect(tx.objectiveAssessmentEvidence.update).toHaveBeenCalledWith({ where: { id: 'evidence-1' }, data: { status: 'SUPERSEDED' } });
     expect(tx.objectiveAssessmentEvidence.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ gradingDecisionId: 'decision-2', supersedesEvidenceId: 'evidence-1', purpose: 'KNOWLEDGE_CHECK' }),

@@ -229,8 +229,12 @@ export class InternalController {
           units: { orderBy: { order: 'asc' } },
         },
       });
-      if (!version || version.status !== 'PUBLISHED') {
-        return res.status(404).json({ success: false, code: 404, message: 'Published goal pack version not found', data: null, trace_id: traceId });
+      // Learning goals pin a pack version at activation time. A newer publish
+      // retires the old version for discovery, but learners already on it must
+      // still be able to finish. Explicit withdrawal is represented by a
+      // missing/unsupported status and remains fail-closed.
+      if (!version || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Available goal pack version not found', data: null, trace_id: traceId });
       }
       return res.status(200).json({
         success: true,

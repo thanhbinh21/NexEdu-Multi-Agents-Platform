@@ -1,8 +1,8 @@
-# NexEdu roadmap — Phase 8–19
+# NexEdu roadmap — Phase 20–24
 
-**Status:** `CANONICAL EXECUTION ROADMAP — Phase 17/18 corrective implementation in progress; Phase 16 final runtime/UI acceptance pending`
-**Effective date:** 2026-09-07
-**Predecessor:** Phase 7.1/7.2 implementation with blocked or partial exit evidence.
+**Status:** `CANONICAL EXECUTION ROADMAP — Phase 20 implementation in progress; Phase 19 remains historical engineering evidence`
+**Effective date:** 2026-09-11
+**Predecessor:** Phase 19 engineering evaluation (`HOLD`); residuals are assigned to Phase 20–24 owners below.
 
 ## Product chain
 
@@ -12,6 +12,29 @@ Goal → Knowledge Gap → Key Knowledge → Minimal Learning
 ```
 
 Course remains a content/commercial container. Product foundation comes before evaluation, personalization, career expansion and AI/Agent.
+
+## Current execution order
+
+The roadmap below supersedes the former Phase 20–24 master plan while preserving all Phase 19 records. It does not rewrite historical PASS/HOLD claims.
+
+| Phase | Primary problem | Depends on | Exit outcome |
+|---|---|---|---|
+| 20 | Learning truth, evidence lineage and journey context can disagree | Phase 19 residuals and existing producers | One flagship goal journey with correct state, recovery and version handling |
+| 21 | Correct capability is fragmented across technical dashboard surfaces | 20 | Goal-first learner workspace and role shells with usable recovery/accessibility |
+| 22 | Creator/content/Discovery workflows still depend on technical setup or weak references | 20, 21 | Four source-backed packs, Creator self-publish and useful Discovery |
+| 23 | Creator content production has repetitive work after the manual baseline is stable | 22 | Measured AI draft feasibility with human apply/publish control |
+| 24 | The product lacks one reproducible final acceptance and pilot handoff | 20–22, 23 disposition | Development baseline accepted, held or revised with auditable evidence |
+
+Phase 23 is conditional for implementation and never blocks the non-AI core path from 22 to 24. No Agent, Multi-Agent, MCP or autonomous tool execution is in scope.
+
+## Current dependency graph
+
+```text
+Phase 19 residuals → 20 → 21 → 22 ─────→ 24
+                              └→ 23 ────→ 24 (promoted actions only)
+```
+
+The remainder of this file retains the Phase 8–19 contracts as historical reference. Their status and evidence are not changed by the Phase 20–24 execution roadmap.
 
 ## Phase order
 

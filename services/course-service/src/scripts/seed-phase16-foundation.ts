@@ -2,7 +2,10 @@ import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
 
 const prisma = new PrismaClient();
-const CANONICAL_PACK_VERSION = 4;
+// The flagship pack is pinned to the published v5 contract after Phase 20
+// readiness. Older versions remain historical and are never selected by this
+// development seed.
+const CANONICAL_PACK_VERSION = 5;
 
 async function main() {
   const publishedPack = await prisma.goalLearningPackVersion.findFirst({

@@ -120,7 +120,14 @@ export interface GoalPackRequirementSnapshot {
   conceptKeys: string[];
   skillKeys: string[];
   unitKeys: string[];
-  criteria: Array<{ key: string; source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; minScore?: number }>;
+  criteria: Array<{
+    key: string;
+    source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL';
+    minScore?: number;
+    itemKeys?: string[];
+    rubricKeys?: string[];
+    retrievalItemIds?: string[];
+  }>;
   verification?: { requiresDelayedRecall?: boolean };
   freshnessWindowDays?: number | null;
   definitionVersion?: string;

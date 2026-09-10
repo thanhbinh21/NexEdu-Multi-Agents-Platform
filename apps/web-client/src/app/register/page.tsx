@@ -2,7 +2,6 @@ import Image from 'next/image';
 import Link from 'next/link';
 import RegisterForm from '@/components/auth/RegisterForm';
 import { ScrollReveal } from '@/components/ui/scroll-reveal';
-import { SITE_STATS } from '@/config/site-stats';
 
 export default function RegisterPage() {
   return (
@@ -20,21 +19,21 @@ export default function RegisterPage() {
           </Link>
           
           <div className="space-y-4">
-            <h3 className="text-xl font-bold mb-1 text-primary">{SITE_STATS.totalCourses}+ khóa học</h3>
+            <h3 className="text-xl font-bold mb-1 text-primary">Học theo mục tiêu</h3>
             <h1 className="text-5xl font-bold leading-tight drop-shadow-sm text-balance">
               Khởi Đầu Mới Cho <br /><span className="text-primary">Sự Nghiệp</span> Của Bạn
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg pb-4">
-              Tạo tài khoản học viên để truy cập {SITE_STATS.totalCourses}+ khóa học và theo dõi tiến độ học tập của bạn.
+              Tạo tài khoản Learner để chọn điều bạn muốn làm được, học đúng phần còn thiếu và kiểm chứng hiểu biết của mình.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-6 pt-2">
             {[
-              { title: "Lộ Trình Rõ Ràng", desc: "Theo dõi các bài học đã hoàn thành trong từng khóa học." },
-              { title: "Giảng Viên Top 1%", desc: "100+ Chuyên gia đến từ các tập đoàn lớn." },
-              { title: "Lịch Sử Học Tập", desc: "Xem lại các khóa học và chứng chỉ đã được cấp." },
-              { title: "Hỗ Trợ Khi Cần", desc: "Gửi ticket đến đội ngũ hỗ trợ từ tài khoản của bạn." },
+              { title: "Mục tiêu rõ ràng", desc: "Biết kết quả cần đạt trước khi bắt đầu học." },
+              { title: "Kiến thức có nguồn", desc: "Học qua mental model, ví dụ và cách kiểm chứng." },
+              { title: "Practice đúng lúc", desc: "Nhận phản hồi và bước tiếp theo theo ngữ cảnh." },
+              { title: "Creator đáng tin", desc: "Xem hồ sơ, nguồn tham khảo và nội dung phù hợp." },
             ].map((item, idx) => (
               <div key={idx} className="flex flex-col gap-1 border-l-2 border-primary/30 pl-4">
                 <span className="font-bold text-foreground">{item.title}</span>

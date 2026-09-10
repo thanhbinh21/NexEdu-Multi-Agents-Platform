@@ -1,7 +1,7 @@
 # NexEdu capability status
 
 **Status:** `CANONICAL CURRENT-STATE REGISTER`
-**As of:** 2026-09-09
+**As of:** 2026-09-11
 **Evidence rule:** source/schema evidence, runtime acceptance, product validation and research evidence are separate claims.
 
 ## Status vocabulary
@@ -53,6 +53,12 @@
 | Canonical documentation baseline / Product + Research | Implemented | Not applicable | Phase 8 documentation gate closed | Not applicable | [`Phase 8 plan`](../phases/phase-08/PLAN.md), [`Phase 8 closeout`](../phases/phase-08/README.md); later phase evidence remains open | Phase 9 onward |
 | Technology Discovery / Course + Web | Implemented | Partial — Neon migration/seed and public list route verified; full Creator/Admin browser acceptance pending | Opportunity value not validated | Not available | [`TechnologyOpportunity model`](../../services/course-service/prisma/schema.prisma), [`technology controller`](../../services/course-service/src/technology/technology.controller.ts), [`Phase 16-F record`](../phases/phase-16-f/README.md); deterministic explicit mappings only, no trending/effectiveness claim | Phase 16 final / 17 |
 ## Reading rules
+
+## Phase 20 correction (2026-09-11)
+
+Phase 20 đã triển khai các lát policy/service/UI ban đầu nhưng chưa đạt runtime exit gate. Knowledge-state hiện loại decision bị explicit replacement, kiểm tra đủ item/rubric provenance, áp dụng `minScore` như hard boundary và giữ projection identity bất biến khi đọc lại cùng fingerprint. Knowledge-check retry xuyên attempt của cùng learner + assessment version tạo supersession chain; pinned pack `RETIRED` vẫn được learner đang học sử dụng.
+
+Các thay đổi này là implementation và focused verification, không phải product validation hoặc research evidence. Content readiness của bốn canonical packs đã được kiểm tra lại sau publish qua Admin UI; Web → Kong → Neon mutation, practical/retrieval fixtures và full recovery/accessibility matrix vẫn thuộc residual Phase 20.
 
 ## Phase 16 correction (2026-09-08)
 
