@@ -1,254 +1,400 @@
-# NexEdu — Hoàn thiện Phase 17–18 và xác lập gate mở Phase 19
+# NexEdu — Master improvement plan sau rà soát trạng thái hiện tại
 
-## 1. Kết luận review
+## 1. Kết luận: ưu tiên chất lượng learning loop trước mở rộng tính năng
 
-**Chưa nên mở Phase 19. Bước tiếp theo là hoàn thiện các phần còn thiếu của 18-A/B/C trên implementation hiện có.**
+**NexEdu đã có nhiều thành phần đúng hướng, nhưng chưa đủ căn cứ để coi sản phẩm đã hoàn thiện đến Phase 19.** Vấn đề chính hiện nay là tính nhất quán giữa content, evidence, knowledge state và hành động learner thực sự có thể làm.
 
-Review ban đầu dựa trên source tại `e3f91c0` và working tree hiện tại. Phần implementation corrective đã được thực hiện theo plan này; runtime Neon và authenticated browser acceptance vẫn là residual.
+Rà soát này dựa trên source tại `HEAD 2fad2bf`, tài liệu và artifact hiện có. Working tree sạch tại thời điểm kiểm tra. Không chạy runtime, test, build hoặc browser; vì vậy các nhận xét UI dưới đây là phân tích cấu trúc và behavior trong source, chưa phải đánh giá thị giác trên website đang chạy.
 
-Những cải thiện nên giữ:
+Theo lựa chọn **Learning value**, hướng cải thiện chính là:
 
-- CLI bắt buộc cung cấp manifest và population.
-- Có Zod validation và tách báo cáo theo population class.
-- Public population đã bỏ `userId` và `notes`.
-- Heartbeat dùng time bucket từ server; observation cũ không bị update khi replay.
-- Đã có Web hook, hợp nhất các khoảng effort chồng lặp và kiểm tra hash payload.
+> **Giúp người đã biết code hiểu đúng một vấn đề công nghệ, học đúng phần cần thiết, kiểm chứng được cách suy luận và áp dụng lại khi gặp tình huống khác.**
 
-Tuy nhiên, một số sửa chữa mới chỉ đạt một phần; claim `TECHNICAL READY` hiện vượt quá evidence.
+Giữ bốn trụ sản phẩm. **Phase 19 tiếp tục là phase cuối của roadmap hiện tại.** Các nhóm cải tiến bên dưới là workstream/backlog, không phải phase mới.
 
-| ID | Finding còn lại | Ảnh hưởng và owner |
+### Những gì nên giữ
+
+- Published goal pack, learning unit và requirement pinning.
+- Shared deterministic policies cho knowledge state, path và next action.
+- Assessment, practical review và retrieval đã có producer riêng.
+- Measurement có cutoff, provenance, missingness và sanitized bundles.
+- Separate Learner/Creator/Admin accounts.
+- Creator approval một lần; approved Creator tự publish.
+- Discovery đã có owner workflow, filters và database pagination.
+- Interactive retry lab và transcript pipeline hiện có.
+- Topology, Kong và database ownership hiện tại.
+
+### Các vấn đề cần xử lý
+
+| Ưu tiên | Finding từ source hiện tại | Hệ quả |
 |---|---|---|
-| **R18-01** | `product-readiness-rehearsal.test.ts` dựng events/evidence trong bộ nhớ; `study-rehearsal.test.ts` đưa điểm fixture vào metrics. `cli-e2e.test.ts` gọi functions với mock Prisma, không chạy CLI thật. | Chưa chứng minh Web journey, Neon extraction hoặc hai path policy. Owner **18-B/C**, kế thừa gate Phase 16. |
-| **R18-02** | CLI report không truyền `outcomeSpecifications`. Held-out metrics vẫn lấy mọi record `OUTCOME` có điểm; chưa áp dụng expected ledger, first eligible attempt, window và independence. | Main execution path chưa dùng đúng outcome contract. Owner **17**, thực hiện tại **18-A**. |
-| **R18-03** | Analysis unit thiếu requirement version; record không có goal được phép khớp nhiều goal. Capture còn fallback vào goal duy nhất và version `v1`. Reviewer metric chưa lọc theo population class. | Có thể trộn context, population và mẫu số. Owner **17/18-A**. |
-| **R18-04** | Objective extraction lọc trạng thái `ACTIVE` hiện tại; practical lấy `standingReviews[0]`, dùng tổng điểm `>=70`, luôn ghi purpose `TRAINING`. | Correction sau cutoff có thể làm mất historical evidence; disagreement bị bỏ qua; practical held-out chưa đi qua capture đúng nghĩa. Owner **17**, phối hợp producer **10/11**. |
-| **R18-05** | Exposure chưa kiểm tra ownership/context; heartbeat UNIT/PRACTICAL chưa kiểm tra đầy đủ target/access; reviewer chỉ được kiểm tra role và không tự chấm. Hook ngừng gửi vĩnh viễn sau ba lỗi. Unit page còn dùng course-version ID thay pack-version ID. | Telemetry có thể sai nguồn hoặc mất dữ liệu sau lỗi mạng. Owner observation/Web trong **18-A**. |
-| **R18-06** | Journey coverage chấp nhận mọi producer `RETRIEVAL`. Một learner có heartbeat khiến mọi learner được đánh dấu observed. Reviewer effort đếm toàn bộ practical records. | Coverage, effort và missingness vẫn có thể báo tốt hơn thực tế. Owner **17/18-A**. |
-| **R18-07** | Capture chưa chỉ định isolation level; reviewer query vẫn lấy mọi review heartbeat. Chưa có staging thật; kiểm tra tồn tại rồi ghi file vẫn có race. Integrity verifier tin danh sách hash đầu vào. CLI còn log bundle chứa private population. | Chưa bảo đảm snapshot, phạm vi extraction, publication nguyên vẹn và privacy của logs. Owner **17/18-A**. |
-| **R18-08** | Chưa có phase records 17–18; Phase 16 vẫn ghi R6 open. `PROTOCOL.md` và `PROTOCOL-18.md` chưa thống nhất authority. Protocol mô tả intervention chỉ đổi thứ tự, chưa phản ánh pruning theo gap. | Người thực hiện vẫn phải tự phân xử trạng thái và research direction. Owner documentation/**18-C**. |
+| **P0** | Knowledge policy coi đồng thời có kết quả pass và fail là conflict; bất kỳ evidence stale nào cũng có thể làm claim stale. | Learner đã sửa sai hoặc kiểm chứng lại vẫn có thể bị giữ ở trạng thái không đạt. |
+| **P0** | `allPassed` xét toàn bộ criteria, gồm retrieval; adapter retrieval không cung cấp numeric score nhưng pack seed đặt `minScore` cho retrieval. | Một số requirement có nguy cơ không bao giờ đạt dù learner trả lời đúng; demonstration và delayed verification bị trộn. |
+| **P0** | Projection dùng fingerprint không bao gồm thay đổi do thời gian, rồi `upsert` cập nhật record cũ. | Freshness có thể đổi kết quả mà revision không đổi; chưa bảo đảm lịch sử quyết định như tài liệu mô tả. |
+| **P0** | Publish validation kiểm tra reference có chuỗi, chưa chứng minh item/rubric/retrieval definition thực sự tồn tại. | Pack có thể publish nhưng thiếu hoạt động để learner đạt goal. |
+| **P0** | Revision task được tìm theo goal category; `nextKnowledgeCheck` có trong resolver nhưng chưa được cấp từ journey service. | Action có thể thiếu bước check hoặc kéo task thuộc pack khác cùng category. |
+| **P0** | Creator eligibility đang được kiểm tra cả trong generic course update. | Pending Creator có thể bị chặn sửa draft, trái product rule. |
+| **P0** | Publish pack mới retire bản cũ; snapshot API chỉ trả bản `PUBLISHED`. | Learner pin bản cũ có thể mất journey chỉ vì Creator cập nhật nội dung. |
+| **P1** | Onboarding ưu tiên category và nhiều input; learner navigation vẫn ưu tiên course/certificate; unit check completion chưa nối sang next action tại chỗ. | Goal-oriented capability tồn tại nhưng learner vẫn phải tự ghép hành trình. |
+| **P1** | Ba pack mở rộng dùng nhiều câu mẫu chung và assessment references dạng blueprint. UI dịch các placeholder thành câu dễ đọc hơn. | Content nhìn hoàn chỉnh hơn khả năng giảng giải và kiểm chứng thực tế. |
+| **P0** | Phase 19 evaluator chỉ so boolean và kiểm tra `artifactRef` khác rỗng; một số E2E chấp nhận cả success và forbidden hoặc chỉ kiểm tra `body` hiển thị. | `8/9` chưa phải thước đo đáng tin cho mức hoàn thiện sản phẩm. |
 
-Source chính: [capture.ts](/F:/khoaluan_final/nexedu/services/learning-service/src/measurement/capture.ts:180), [metrics.ts](/F:/khoaluan_final/nexedu/services/learning-service/src/measurement/metrics.ts:102), [CLI](/F:/khoaluan_final/nexedu/services/learning-service/src/scripts/metrics-learning.ts:104), [observation controller](/F:/khoaluan_final/nexedu/services/learning-service/src/foundation/observation.controller.ts:245), [product rehearsal](/F:/khoaluan_final/nexedu/services/learning-service/test/measurement/product-readiness-rehearsal.test.ts:1).
+Các điểm domain chính nằm trong [knowledge policy](F:/khoaluan_final/nexedu/packages/types/src/knowledge-state.ts:103), [knowledge-state service](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/knowledge-state.service.ts:184), [journey service](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/goal-journey.service.ts:116) và [pack publish validation](F:/khoaluan_final/nexedu/services/course-service/src/goal-pack/goal-pack.controller.ts:280).
 
-**Disposition:** giữ các kết quả unit tests đã ghi như historical evidence; bổ sung correction cho gate 18-A/B/C. Không gọi các lỗi trên là lỗi mới của Phase 19.
+Các giới hạn acceptance thấy trực tiếp trong [engineering evaluator](F:/khoaluan_final/nexedu/packages/types/src/engineering-evaluation.ts:33) và [browser suite](F:/khoaluan_final/nexedu/tests/e2e/phase18-acceptance.spec.ts).
 
-## 2. Thứ tự thực hiện và documentation bắt buộc
+**Không kế thừa nguyên xi finding cũ:** objective adapter hiện đã map item theo criterion; shared policy đã kiểm tra `minScore`. Không nên tiếp tục mô tả hệ thống chỉ dùng tổng điểm. Phần còn thiếu là coverage đầy đủ, temporal semantics và producer compatibility.
+
+---
+
+## 2. Research direction và lựa chọn kỹ thuật
+
+### Những pattern đáng học, có chọn lọc
+
+| Pattern/research | Áp dụng cho NexEdu | Không mặc định kế thừa |
+|---|---|---|
+| **Assessment → targeted learning**, như Pluralsight liên kết skill gap tới video clips cụ thể. | Chẩn đoán ngắn rồi mở đúng unit hoặc đoạn nội dung. | Percentile, “Skill IQ” hoặc proficiency score khi chưa có item calibration và population phù hợp. |
+| **Interactive, contextual learning**, như Brilliant. | Dự đoán → thao tác → quan sát → giải thích, feedback ngay tại activity. | Mọi unit phải có animation hoặc simulator. |
+| **Evidence-Centered Design** của ETS. | Thiết kế claim → evidence cần quan sát → task/rubric → nội dung hỗ trợ. | Đếm đủ trường metadata là content có chất lượng. |
+| **Retrieval practice** trong nghiên cứu học tập. | Khuyến khích learner tự nhớ lại, giải thích và suy luận trước khi xem phản hồi. | Exact string matching đại diện cho hiểu biết khái niệm. |
+
+Nguồn: [Pluralsight Focused Learning](https://help.pluralsight.com/hc/en-us/articles/24420144243604-Taking-a-Skill-IQ), [Brilliant learning model](https://brilliant.org/faq/), [ETS Evidence-Centered Design for Learning](https://www.ets.org/research/policy_research_reports/publications/report/2011/imbu.html), [Karpicke & Blunt](https://pubmed.ncbi.nlm.nih.gov/21252317/). Đây là căn cứ chọn pattern; không phải bằng chứng NexEdu đã đạt hiệu quả tương đương.
+
+### Các lựa chọn công nghệ chính thức
+
+| Capability | Chọn cho baseline | Chỉ xem xét khi có evidence |
+|---|---|---|
+| Knowledge state | Pure TypeScript policy + producer adapters + explicit version compatibility. | BKT/IRT/knowledge tracing khi có item bank, lịch sử và dữ liệu calibration. |
+| Diagnostic | Branching theo criterion coverage; quyền chọn “chưa biết”; stopping rule được curate. | Computerized adaptive testing khi đo được uncertainty và chất lượng item. |
+| Minimal path | Prerequisite closure, topological ordering, deterministic pruning. | Optimization khi có nhiều unit thay thế cùng claim và baseline tạo học thừa thực sự. |
+| Next action | Eligibility trước, pedagogical priority sau; đúng target và context. | Learned ranking khi có outcome labels đáng tin. |
+| Retrieval | Fixed scheduler hiện có, sửa grading/purpose trước. | `ts-fsrs` cho training schedule sau khi có review history và đối chiếu baseline. |
+| Search | Metadata filters + PostgreSQL full-text ranking; xử lý thuật ngữ Anh/Việt. | Embeddings/hybrid retrieval nếu tập query thực chứng minh lexical search thiếu recall. |
+| Web | Server Components cho initial reads, client islands cho interaction, Server Actions cho mutations. | Thêm state/cache framework chỉ khi stack hiện có không giải quyết được vấn đề cụ thể. |
+| AI/LLM | Bounded contextual hint/feedback, structured output, offline evaluation. | RAG khi context đã curate không còn đủ nhỏ hoặc lookup có vấn đề được đo. |
+
+`ts-fsrs` là lựa chọn thư viện có sẵn, nhưng scheduling và mastery là hai bài toán riêng. PostgreSQL đã có text ranking; Next.js có pattern rõ cho reads và mutations. Không cần tự xây infrastructure tương đương. [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs), [PostgreSQL text search](https://www.postgresql.org/docs/current/textsearch.html), [Next.js fetching](https://nextjs.org/docs/app/getting-started/fetching-data), [Next.js mutations](https://nextjs.org/docs/app/getting-started/mutating-data).
+
+---
+
+## 3. Master improvement backlog
+
+**P0:** correctness hoặc acceptance đang cản trở baseline đáng tin.  
+**P1:** cải thiện trực tiếp learning value và khả năng vận hành.  
+**P2:** mở theo evidence; không chặn Phase 19.
+
+### A. Knowledge state phản ánh được quá trình học — P0
+
+**Problem/current gap:** hệ thống lưu evidence nhưng chưa phân biệt tốt “từng làm sai”, “đang có mâu thuẫn”, “đã sửa sai” và “cần kiểm chứng lại”.
+
+**User value:** learner thấy tiến bộ thật; không bị giữ lại bởi lịch sử lỗi đã giải quyết, cũng không được công nhận từ evidence thiếu.
+
+**Proposed direction:**
+
+- Tách criterion phục vụ **demonstration** khỏi criterion phục vụ **verification**.
+- Requirement xác định rõ loại evidence và pass condition; không bắt mọi claim dùng cùng một bộ ba producer.
+- Resolve correction chain trước; sau đó diễn giải các assessment occasions theo thời gian.
+- Phân biệt disagreement trên cùng submission với kết quả thay đổi sau học và làm lại.
+- Một lần pass mới không tự xóa mọi failure; phải là evidence thay thế hợp lệ theo requirement.
+- Kiểm tra đủ **toàn bộ references bắt buộc**, không chỉ subset có result.
+- Freshness áp dụng trên evidence đang được dùng cho quyết định hiện hành; historical stale evidence vẫn giữ trong history.
+- Thay đổi state do correction hoặc freshness phải có decision revision truy vết được.
+- Retrieval dùng pinned attempt/definition provenance; kiểm tra độc lập cả item family và exposure, không chỉ cùng `itemId`.
+
+**Dependency:** published requirements và producer lineage hiện có; bổ sung contract tại owner khi thiếu, không tạo evidence database song song.
+
+**Expected outcome/acceptance:**
+
+- Sai → học lại → evidence hợp lệ mới có thể phục hồi state.
+- Disagreement chưa giải quyết vẫn được thể hiện.
+- Objective/practical đạt nhưng chưa tới delayed check vẫn có trạng thái demonstration đúng.
+- Correction, stale và version change tạo quyết định giải thích được.
+- Không false-ready và không false-gap trên bảng tình huống chuẩn đã khóa trước execution.
+
+**Risk:** policy quá bảo thủ làm learner mắc kẹt; policy quá dễ tạo false-ready. Giảm bằng case ledger do curator/reviewer xác định, không dùng output của engine làm expected result.
+
+### B. Content và assessment đủ để hoàn thành goal — P0/P1
+
+**Problem/current gap:** pack structure hiện tốt hơn content depth; references có thể tồn tại trên giấy nhưng chưa có activity tương ứng.
+
+**User value:** mỗi unit giúp learner giải quyết một vấn đề cụ thể và có cách kiểm tra mình hiểu đúng.
+
+**Proposed direction:**
+
+- Giữ bốn domain đã chọn; hoàn thiện backend flagship trước, dùng ba pack còn lại để chứng minh khả năng tái sử dụng.
+- Mỗi unit gồm: tình huống → mental model → worked example → phản ví dụ → tự giải thích/kiểm chứng.
+- Viết ví dụ thật, output thật hoặc trace có chủ đích; bỏ placeholder và logic frontend “làm đẹp” nội dung thiếu.
+- Blueprint được chuyển thành objective items, practical criteria và delayed definitions thực sự.
+- Publish validation resolve references qua owner contracts; thiếu definition thì báo đúng vị trí.
+- Tách “bài viết/unit có thể đọc độc lập” khỏi “goal pack đủ điều kiện kích hoạt hành trình kiểm chứng”.
+- Dùng stable manifest identity và content digest để seed phát hiện drift; không chỉ kiểm tra số unit.
+- Tận dụng transcript/captions hiện có: Creator chỉnh, duyệt transcript; deep link đoạn cần học khi nội dung video phù hợp.
+
+**Dependency:** A cho interpretation contract; Creator authoring hiện có.
+
+**Expected outcome/acceptance:**
+
+- Mọi claim của bốn pack truy được tới nội dung và activity thực thi được.
+- Không goal nào thiếu cách tạo evidence bắt buộc.
+- Curator review nội dung theo rubric chất lượng, không chỉ schema validation.
+- Setup tái tạo được; fixture history tách system content; không seed achievement.
+
+**Risk:** mở rộng bốn domain làm loãng chất lượng. Giữ nguyên engine, nhưng chỉ quảng bá pack đã đạt content-readiness; không tăng số pack trong backlog này.
+
+### C. Goal-first learner workspace và diagnostic có ích — P0 cho lỗi flow, P1 cho trải nghiệm
+
+**Problem/current gap:** learner chọn category trước outcome; learning, practice và feedback còn phân tán; nhiều reads độc lập có thể tạo context không nhất quán.
+
+**User value:** biết mình đang muốn làm được gì, cần học phần nào và có thể tiếp tục ngay.
+
+**Proposed direction:**
+
+- Onboarding bắt đầu bằng outcome cụ thể, ví dụ: **“Thiết kế retry mà không tạo giao dịch trùng.”**
+- Hiển thị prerequisite, nội dung sẽ kiểm chứng và workload ước lượng trước activation.
+- Diagnostic là tùy chọn: learner có thể kiểm tra kiến thức hiện tại hoặc bắt đầu học; self-report chỉ hỗ trợ placement.
+- Chọn câu hỏi tiếp theo bằng uncovered criteria và prerequisite relevance; dừng khi đã đủ thông tin hoặc hết workload cho phép. Phần chưa biết giữ `UNKNOWN`.
+- Một learner workspace gồm mục tiêu, primary next action, activity hiện tại, feedback và phần đã chứng minh.
+- Sau check/practice/review, refresh canonical journey; phân biệt save thành công với refresh thất bại.
+- Bỏ legacy path reads khỏi canonical flow; response cũ không được ghi vào goal mới.
+- Sửa action selection theo pack/requirement, có target chính xác cho check, task, submission và retrieval.
+- Giữ course/orders/certificates trong thư viện hoặc tài khoản.
+- Mobile drawer dùng focus trap hiện có; chuẩn hóa keyboard, loading, error, retry và reduced motion.
+
+**Dependency:** A và một pack đạt B. Sửa target/context bugs có thể bắt đầu ngay.
+
+**Expected outcome/acceptance:**
+
+- Learner hoàn thành learn → check/practice → feedback → next action tại một flow.
+- Hai trạng thái knowledge khác nhau dẫn tới phần học khác nhau có lý do.
+- Unknown không bị diễn đạt thành “bạn yếu”.
+- Không yêu cầu nhập ID; không dùng policy/revision/reason code trong learner copy.
+- Verify keyboard, reflow, focus, contrast và video alternatives theo [WCAG 2.2](https://www.w3.org/WAI/WCAG22/quickref/).
+
+**Risk:** diagnostic thành bài thi dài; redesign chỉ đổi màu mà không giảm friction. Giới hạn câu hỏi theo goal và đo task completion, unnecessary steps, recovery success.
+
+### D. Practice tạo năng lực suy luận và kiểm chứng — P1
+
+**Problem/current gap:** text submission và exact-match retrieval chưa đủ biểu đạt explanation, debugging và trade-off.
+
+**User value:** hiểu và kiểm tra được code, đặc biệt code do AI tạo ra.
+
+**Proposed direction:**
+
+- Tổ chức practice theo chuỗi **Predict → Explain → Observe → Debug → Transfer**.
+- Phát triển retry lab hiện có thành hoạt động dự đoán timeline và side effects, rồi giải thích sai khác.
+- Thêm task đọc code, tìm invariant bị phá, chọn tín hiệu debug và thiết kế cách kiểm chứng.
+- Feedback nêu criterion nào chưa đạt, dẫn đúng đoạn nội dung và cho phép revise.
+- Exact matching chỉ dùng cho câu trả lời đóng phù hợp; thêm accepted variants được curate khi cần.
+- Câu trả lời mở dùng rubric/human review. AI feedback nếu có thuộc F bên dưới.
+- Training retrieval có feedback; independent verification và held-out tasks có exposure policy riêng.
+- Personal flashcards vẫn hữu ích cho học tập nhưng không là mastery proof.
+
+**Dependency:** A, B, C và reviewer flow.
+
+**Expected outcome/acceptance:**
+
+- Mỗi pack có task đòi hỏi suy luận, không chỉ nhớ tên khái niệm.
+- Learner có thể đi từ feedback tới revision đúng submission.
+- Có task transfer khác bối cảnh training.
+- Lab interaction hoặc hint usage không tự cấp mastery.
+
+**Risk:** chi phí review tăng. Dùng rubric theo criterion và feedback templates; chỉ mở reviewer assistance khi đo được workload thực.
+
+### E. Creator credibility và vòng cải thiện nội dung — P0 cho boundary, P1 cho vận hành
+
+**Problem/current gap:** draft eligibility sai ở một số command; credibility và content quality chưa thành vòng phản hồi rõ ràng.
+
+**User value:** Creator tạo và duy trì nội dung thuận tiện; learner biết cơ sở để tin và cách báo lỗi.
+
+**Proposed direction:**
+
+- Pending Creator tạo/sửa/preview draft; approved Creator tự publish qua validation.
+- Admin duyệt hồ sơ lần đầu, xử lý restriction/report; không duyệt từng nội dung.
+- Phân biệt hồ sơ đã xét, proof-of-work do Creator cung cấp và chất lượng của một content cụ thể.
+- Không dùng GitHub stars, followers hoặc account approval làm “điểm chuyên môn”.
+- Studio hiển thị coverage còn thiếu, lỗi publish đúng field, resume draft và thay đổi giữa versions.
+- Tách **superseded** khỏi **withdrawn/unsafe**: bản cũ hợp lệ vẫn phục vụ learner đã pin; bản bị thu hồi có recovery rõ.
+- Tận dụng Q&A/support cho report gắn unit/criterion; Creator xử lý → publish correction → thông báo learner bị ảnh hưởng.
+- Attention list dựa vào bài chờ review, unresolved revision và lỗi criterion lặp lại; luôn kèm denominator.
+- Revenue tiếp tục theo Payment records, không suy từ lượt xem/preview.
+
+**Dependency:** B và owner authorization hiện có; version continuity phối hợp A/C.
+
+**Expected outcome/acceptance:** pending edit được, approved publish được, other-owner bị chặn; sửa nội dung không âm thầm đổi requirement của learner; report có vòng xử lý kết thúc.
+
+**Risk:** credibility bị trình bày như bảo chứng. UI phải phân biệt thông tin đã kiểm tra và thông tin tự khai; giữ audit correction.
+
+### F. AI/LLM hỗ trợ đúng lúc — P2, có gate riêng
+
+**Problem/current gap:** learner có thể mắc ở một cách hiểu cụ thể; hints cố định không bao phủ mọi cách diễn đạt.
+
+**User value:** nhận gợi mở phù hợp với bài đang làm, không phải mở chatbot và giải thích lại toàn bộ ngữ cảnh.
+
+**Candidate được đề xuất trước:** **contextual practice hint**, trong một pack.
+
+- Input từ server: published unit/task, allowed hint material, learner attempt và context được phép.
+- Một LLM request tạo hint hoặc câu hỏi gợi mở; learner chủ động yêu cầu.
+- Structured output gồm feedback ngắn, reference hợp lệ và trạng thái không đủ ngữ cảnh.
+- Server kiểm tra references và purpose; không đưa answer keys của verification/held-out vào context.
+- Không tự chấm, đổi mastery, đổi goal, publish hoặc thực hiện action khác.
+- Khi lỗi/timeout, trở về curated hint hoặc reviewer support.
+- Log model/prompt/content version, hint exposure, latency và cost; tránh lưu submission nhạy cảm không cần thiết.
+
+Structured output giúp giữ shape nhưng không bảo đảm nội dung đúng. Cần evaluation riêng với cases bình thường, misconception, thiếu context, yêu cầu làm hộ và prompt injection. [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [evaluation practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+
+**Dependency:** A–D ổn định; có curated baseline và measurement phân biệt assisted/unassisted attempts.
+
+**Expected outcome/acceptance:**
+
+- Expert review đối chiếu hint với rubric và nguồn.
+- Không có leakage/false mastery trên bộ critical cases.
+- Đo helpfulness, unsupported claims, answer leakage, cost và latency.
+- Chỉ claim cải thiện học tập khi có independent task sau hỗ trợ; offline evaluation chỉ mở gate thử nghiệm giới hạn.
+
+**Risk:** learner hoàn thành bài nhờ AI nhưng không tự làm được. Nghiên cứu về AI tutoring cho thấy kết quả phụ thuộc thiết kế và bối cảnh: có RCT ghi nhận lợi ích, nhưng cũng có nghiên cứu cho thấy hỗ trợ không có guardrail làm suy giảm kết quả khi bỏ AI. Không ngoại suy trực tiếp sang học lập trình. [Kestin và cộng sự](https://doi.org/10.1038/s41598-025-97652-6), [Bastani và cộng sự](https://doi.org/10.1073/pnas.2422633122).
+
+**Candidate tiếp theo:** Creator drafting feedback/hints từ nội dung đã có, luôn review trước publish. Chưa mở đồng thời với learner hint experiment.
+
+**Không đưa Agent, MCP, tool integration, autonomous workflow, fine-tuning hoặc vector infrastructure vào backlog này.**
+
+### G. Technology Discovery dẫn tới learning opportunity — P2
+
+**Problem/current gap:** Discovery hiện chủ yếu lọc metadata và sắp theo ngày; chưa chứng minh relevance theo nhu cầu learner.
+
+**User value:** biết thay đổi nào đáng quan tâm và cần bổ sung đúng kiến thức nào.
+
+**Proposed direction:**
+
+- Opportunity phải trả lời: thay đổi gì, ảnh hưởng ai, prerequisite nào, học/kiểm tra phần nào.
+- Phân biệt news/update với evergreen note; nguồn và ngày nguồn tách ngày publish NexEdu.
+- Search kết hợp goal, concept, technology, level và Creator; lexical ranking trước semantic search.
+- Ranking ưu tiên mapping tới active goal và content khả dụng, sau đó source freshness phù hợp.
+- Thêm lưu để học sau; chuyển goal luôn là hành động có chủ đích.
+- Content bị thu hồi không tiếp tục được trình bày như activity khả dụng.
+- Trending chỉ mở khi có activity thật và quy tắc chống fixture/self-traffic.
+
+**Dependency:** B, C, E và measurement đủ nghĩa.
+
+**Expected outcome/acceptance:** query set có relevance labels; đo top-result relevance và tỷ lệ opportunity mở đúng activity, không chỉ click-through.
+
+**Risk:** freshness lấn át kiến thức nền, popularity lấn át chất lượng. Baseline dùng rule giải thích được; chưa ML ranking.
+
+### H. Acceptance, measurement và performance đáng tin — P0 cho closure
+
+**Problem/current gap:** có artifact nhưng gate chưa xác minh artifact đúng scenario, đúng revision và đúng cấp bằng chứng.
+
+**User value:** các cải thiện được kiểm chứng; đội phát triển không mất thời gian tối ưu điều chưa đo đúng.
+
+**Proposed direction:**
+
+- Tách expected ledger khỏi observed results; observed được thu từ runner/owner response thực.
+- Evaluator kiểm tra artifact tồn tại, digest, source/content/policy identity và coverage bắt buộc.
+- Manual inspection có reviewer, rubric và evidence riêng; không giả thành automated observation.
+- Không tăng mẫu số bằng các scenario nhỏ để làm tỷ lệ PASS đẹp hơn.
+- E2E assert chính xác outcome; trường hợp chưa setup phải blocked/fail rõ, không chấp nhận đồng thời `200/403`.
+- Fixture isolation theo identity; không revoke tài khoản demo chung hoặc fallback sang course đầu tiên.
+- Kế thừa measurement CLI, bổ sung successful delayed/held-out/reviewer observations và các negative cases.
+- Benchmark cùng dataset/environment; đo query fan-out trước khi thêm index/cache.
+- Loại duplicate journey reads; scope evidence query theo requirements; tránh quét lịch sử retrieval lồng nhau.
+- Giữ owner services và Neon; chưa cần analytics stack hoặc distributed cache.
+
+**Dependency:** bắt đầu sửa evidence contract ngay; final acceptance sau A–E và scope Discovery hiện hữu.
+
+**Expected outcome/acceptance:** tái tạo được report; artifact tampering/missing/version mismatch bị phát hiện; full learner/reviewer/Creator/Admin journey có evidence tương ứng; không còn critical integrity/authorization defect.
+
+**Risk:** chỉ tối ưu để test pass. Expected cases phải được xác định trước, bao gồm tình huống bất lợi; automation không thay manual accessibility hoặc human learning evaluation.
+
+---
+
+## 4. Thứ tự thực hiện và ranh giới Phase 19
 
 ```text
-Chuẩn hóa records và tạo tasks
-        ↓
-18-A: Hoàn thiện measurement — owner Phase 17
-        ↓
-18-B: Full product/runtime acceptance — owner Phase 16
-        ↓
-18-C: Study mechanism và technical rehearsal thật
-        ↓
-TECHNICAL READY
-        ↓
-17-U: Formative usability với người tham gia
-        ↓
-18: Feasibility, analysis plan và freeze
-        ↓
-RESEARCH READY → 19: Evaluation
+Chốt baseline và expected ledger
+             ↓
+A: Knowledge correctness
+             ↓
+B: Flagship content + producer completeness
+             ↓
+C: Journey/workspace + D: Practice/revision
+             ↓
+E: Creator/version continuity + hoàn thiện ba pack còn lại
+             ↓
+H: Full acceptance + measurement + engineering evaluation
+             ↓
+Đóng Phase 19 theo scope đã khóa
 ```
 
-Không renumber lịch sử. Không yêu cầu người tham gia thật để hoàn thành 18-A/B/C.
+Các nhánh cải tiến có điều kiện:
 
-### Task đầu tiên: chuẩn hóa phase records
+```text
+Content + learner flow + measurement ổn định
+       ├─ G: Discovery relevance/search
+       └─ F: Một contextual LLM hypothesis
+```
 
-Khi implementation bắt đầu:
+Đây là dependency, không yêu cầu chạy song song.
 
-- Bổ sung `docs/phases/phase-17/` và `docs/phases/phase-18/`.
-- Mỗi phase có `PLAN.md`, `TASKS.md`, `README.md`, `WALKTHROUGH.md`.
-- Phase 18 dùng một plan và một task list, chia checkpoint A/B/C; không tạo thêm registry cạnh tranh.
-- Phase 16 tiếp tục dùng record và acceptance matrix hiện có.
-- Đưa nội dung nghiên cứu hiện hành về `docs/research/PROTOCOL.md`; `PROTOCOL-18.md` trở thành pointer có supersession notice.
-- Root `PLAN.md` là entry point tới phase đang thực hiện; canonical roadmap giữ authority về thứ tự/dependency.
+### Bắt buộc để hoàn thiện roadmap hiện tại
 
-### Quy tắc task và walkthrough từ đây trở đi
+- Correctness của evidence, knowledge state, path/action và access/version.
+- Bốn pack có activities thực thi được theo scope đã chốt.
+- Core learner/reviewer/Creator/Admin UI journey.
+- Measurement và engineering evaluation tái lập.
+- Current documentation thống nhất với evidence.
 
-**Trước implementation mỗi phase:** tạo task list có ID, outcome, owner, dependency, acceptance, planned verification và evidence cần thu thập.
+### Không được biến thành điều kiện mới để trì hoãn đóng Phase 19
 
-**Sau mỗi task:** cập nhật trạng thái và evidence thực tế. Test pass không tự chuyển task có UI gate sang done.
+- AI hint.
+- FSRS, knowledge tracing, learned recommendation.
+- Semantic search nâng cao.
+- Marketplace/career/community expansion.
+- Human effectiveness study.
 
-**Sau mỗi phase hoặc khi bàn giao giữa chừng:** cập nhật walkthrough gồm:
+Phase 19 vẫn kết thúc bằng **engineering evaluation**. Human usability và learning effectiveness tiếp tục ghi đúng trạng thái chưa được đánh giá nếu chưa có người tham gia.
 
-1. Behavior đã thay đổi và lý do.
-2. Cách đi qua flow bằng tài khoản development.
-3. Kiểm chứng đã chạy và artifact.
-4. Implementation, runtime acceptance, product validation, research evidence.
-5. Residual, owner và bước tiếp theo.
+### Interface direction
 
-Walkthrough Phase 17–18 được bổ sung từ source/evidence hiện có; không dựng retrospective tasks rồi đánh dấu tất cả đã hoàn thành. Phase chưa đạt gate vẫn có walkthrough, ghi rõ `PARTIAL`.
+- Shared discriminated contracts cho action/target; Web không tự tạo biến thể tên target.
+- Requirement phân biệt demonstration/verification và producer references.
+- Knowledge decision có context, effective evidence và revision/history đúng nghĩa.
+- Publish-readiness phân biệt schema hợp lệ với learning pack thực thi được.
+- Lifecycle phân biệt phiên bản được thay thế với nội dung bị thu hồi.
+- AI feedback là advisory output riêng, không đi vào assessed evidence.
+- Measurement gắn assistance/exposure với outcome; không gọi engagement estimate là thời gian học chính xác.
 
-## 3. Detailed plan 18-A — Measurement đủ tin cậy
+Giữ `ApiResponse<T>`, Kong, internal authentication và database ownership. Schema/API cụ thể được lập detailed plan tại workstream sở hữu trước implementation.
 
-### A1 — Khóa analysis context và outcome contract
+---
 
-**Outcome:** capture và report dùng cùng một định nghĩa đo lường.
+## 5. Cách mở việc tiếp theo và quản lý “done”
 
-- Chuẩn hóa analysis key thành `subjectId × goalPlanId × requirementVersion`.
-- Validate từng quan hệ subject–goal bằng dữ liệu owner; phát hiện goal thiếu, sai owner và duplicate.
-- Bỏ fallback goal duy nhất, version `v1` và việc cho evidence không goal khớp mọi goal.
-- Thêm outcome specifications và expected outcome observations vào bundle; CLI report phải đọc chúng.
-- Expected observation có specification, analysis key, anchor, window, source/version references và eligibility.
-- Chưa cấu hình outcome thì report `NOT_AVAILABLE` với lý do; không tự quay lại denominator dựa trên attempts.
+**Bước tiếp theo nên mở: baseline/evidence contract + knowledge progression correctness.** Chưa mở đồng thời redesign lớn, FSRS và AI.
 
-**Gate:** cùng learner có hai goals hoặc hai requirement versions không dùng chéo evidence; learner không submit vẫn có expected observation khi đủ eligibility.
+Trong lượt implementation sau, tạo tasks theo thứ tự:
 
-### A2 — Observation có authorization và recovery
+1. **Khóa finding và scenario ledger:** mỗi finding có owner, expected behavior và artifact cần có.
+2. **Sửa requirement/evidence interpretation:** coverage, demonstration/verification, correction và temporal semantics.
+3. **Sửa projection/context consistency:** freshness revision, goal isolation, action targets và knowledge-check selection.
+4. **Hoàn thiện backend flagship:** references thực, nội dung thật, practical/retrieval hoạt động được.
+5. **Verify capability rồi mới mở workstream kế tiếp.**
 
-**Outcome:** measurement phản ánh đúng actor, target và context đang sử dụng.
+Mỗi workstream dùng tài liệu owner hiện có:
 
-- Dùng chung resolver cho heartbeat/exposure: kiểm tra goal ownership, target mapping, published version và access qua owner contracts.
-- Reviewer effort dùng cùng authorization boundary với action review, không chỉ kiểm tra role.
-- Creator preview không tạo learner effort; không dùng legacy Creator goal plan làm lý do tự mở lại learner journey.
-- Resolve pack-version ID từ published pack; không thay bằng course-version ID hoặc chuỗi tự ghép.
-- Dùng `clientOperationId` ổn định cho retry, được scope theo actor; server bucket và interval union tiếp tục chống double counting.
-- Hook chỉ ghi khoảng hoạt động đã quan sát; reset khi đổi context, hidden/resume và unmount.
-- Sau lỗi mạng, retry có giới hạn và phục hồi khi online; không ngừng instrumentation vĩnh viễn.
-- Visibility/interaction tiếp tục được gọi là **client-reported signals**, không phải server xác minh người dùng thực sự học.
+- `PLAN`: problem, technical approach, dependency, non-scope và gate.
+- `TASKS`: owner, expected behavior, verification và artifact.
+- `WALKTHROUGH`: thay đổi, thao tác thực tế, kết quả và limitation.
+- `README`: current status trên bốn trục implementation/runtime/product/research.
 
-**Gate:** forged target/context bị từ chối; retry không tăng effort; đổi tab/goal không gán thời gian cho context sai; mạng phục hồi thì observation tiếp tục.
+Canonical roadmap chỉ giữ thứ tự và dependency. Finding/capability register giữ trạng thái hiện hành. Historical records được bảo toàn nhưng không dùng các correction nối dài để thay cho một bảng current status rõ ràng.
 
-### A3 — Capture đúng cutoff và producer lineage
+**Điều kiện đóng công việc:** capability đạt outcome đã chốt và có evidence đúng cấp. Test pass, UI render, content publish, usability và learning effectiveness là các kết luận khác nhau.
 
-**Outcome:** correction hoặc thay đổi sau cutoff không làm sai trạng thái tại cutoff.
+**Defaults của master plan:**
 
-- Objective: resolve correction chain theo thời điểm; xuất item/criterion results và pinned mapping. Không lọc chỉ bằng trạng thái `ACTIVE` hiện tại.
-- Practical: giữ các effective review cùng tồn tại; thể hiện conflict; áp dụng published criterion pass conditions thay ngưỡng tổng cố định.
-- Retrieval: dùng attempt snapshots, source provenance, due time và purpose đã pin; thiếu dữ liệu phải có exclusion.
-- Context từ producer/event phải có liên kết chính xác tới submission/attempt và requirement snapshot; không suy ra bằng “event cuối của entity”.
-- Practical held-out cần purpose/specification context do server pin khi tạo submission. Dùng cùng submit/review flow; không để collector tự gắn `OUTCOME` theo tên task.
-- Bổ sung provenance vào owner schema bằng migration additive nếu nguồn hiện tại chưa lưu được; legacy thiếu provenance được ghi nhận rõ, không backfill bằng suy đoán.
-
-Capture dùng `RepeatableRead` cho các truy vấn Learning trong cùng snapshot; gọi service khác ngoài transaction. Prisma hỗ trợ isolation này; `$transaction` không tự đảm bảo mọi query thấy cùng snapshot khi dùng mặc định PostgreSQL. [Prisma transactions](https://www.prisma.io/docs/orm/v6/prisma-client/queries/transactions).
-
-**Gate:** correction sau cutoff không đổi historical result; review disagreement không bị mất; practical outcome thực sự xuất hiện từ production producer.
-
-### A4 — Tính metrics từ expected observation ledger
-
-**Outcome:** numerator, denominator và missingness có thể giải thích từng dòng.
-
-- Delayed và held-out dùng chung eligibility resolver: đúng goal/requirement, specification, item/rubric version, window, independence và cutoff.
-- `requiresDemonstratedPrior` phải có demonstrated event hợp lệ; không thay bằng goal activation hoặc thời gian tạo report.
-- Chọn attempt hợp lệ đầu tiên theo protocol; correction của attempt đó cập nhật quyết định effective, không chọn retry điểm cao nhất.
-- Tách `expectedCount`, `observedValidCount`, `passedCount` và missing breakdown.
-- Pass rate trên observed và coverage trên expected là hai metric riêng; missing không tự thành failed.
-- Held-out mean dùng cùng rubric/scale đã khóa, một outcome hợp lệ cho mỗi expected observation.
-- Journey coverage có stage definition rõ; TRAINING/PERSONAL không thay delayed verification.
-- Effort tính missingness theo từng analysis unit. Không có observation hợp lệ trả `null/NOT_INSTRUMENTED`, không coi là zero effort.
-- Reviewer metric lọc population, goal và submissions trước khi tính; đếm submission duy nhất, không đếm criterion records thành nhiều bài.
-
-**Gate:** missing, contaminated, invalid và incomplete không biến thành observed; thêm fixture thuộc class khác không thay report hiện tại.
-
-### A5 — Bundle reproducible, publication an toàn
-
-**Outcome:** report chạy offline từ bundle hoàn chỉnh, có kiểm tra integrity và không lộ private mapping.
-
-- Tách private capture input khỏi public return/log; CLI chỉ log run ID, counts, artifact path và hashes.
-- Validate public population và mọi payload khi report.
-- Hash manifest phải có danh sách file bắt buộc cố định; kiểm tra overall hash, format version và tên file hợp lệ.
-- Dùng exclusive run reservation, staging directory và publish sau khi ghi đủ payload. Reader từ chối bundle chưa finalized.
-- Không ghi đè bundle/report cũ; concurrent capture cùng run identity chỉ một tiến trình được publish.
-- Sort bằng stable identifiers để output và reviewer pseudonyms không phụ thuộc thứ tự query tình cờ.
-- Query reviewer events theo submission IDs trong scope ngay tại database.
-
-Dùng `node:fs`/`node:crypto` hiện có; exclusive file creation bằng `wx` đã được Node hỗ trợ. Hash trong cùng bundle xác minh tính nhất quán, không được mô tả như chữ ký chống người có quyền thay toàn bộ bundle. [Node filesystem](https://nodejs.org/api/fs.html).
-
-**Gate:** sửa/xóa payload hoặc hash entry bị phát hiện; hai capture cùng đích không ghi đè nhau; CLI logs không chứa user mapping/notes.
-
-### A6 — Verification và walkthrough Phase 17
-
-- Viết regression tái hiện R18-02…07 trước khi sửa từng behavior.
-- Chạy CLI thật trên Neon development qua package script hiện có.
-- Fixture chuẩn bị preconditions; attempts/reviews cần kiểm chứng được tạo qua production flows.
-- Chạy capture → verify → report, rồi chạy report offline lần nữa và đối chiếu kết quả.
-- Cập nhật Phase 17 tasks, closeout và walkthrough; Phase 18-A chỉ đóng khi production extraction/report path đạt gate.
-
-## 4. Detailed plan 18-B/C và các tối ưu phù hợp
-
-### 18-B — Full product acceptance
-
-**Problem:** helper tests chưa chứng minh người dùng hoàn thành task trên website.
-
-**Thực hiện:**
-
-1. Đối chiếu UI01–UI15 trong Phase 16; giữ evidence còn phù hợp revision, chạy các scenario thiếu hoặc bị thay đổi bởi telemetry.
-2. Dùng Playwright MCP qua Web → Kong → owner services → Neon cho learner/reviewer, correction, goal switch, retry, revoked access và version change.
-3. Chạy tiếp Creator application → approved self-publish → learner access, cùng owner isolation và preview boundaries.
-4. Kiểm tra network recovery đồng thời ở product mutation và observation.
-5. Kế thừa keyboard/mobile/zoom/accessibility gate hiện có; sửa đúng owner capability.
-6. Đưa các regression lặp lại được vào `tests/e2e` bằng config hiện có và một worker.
-
-**Gate:** mỗi scenario có expected/actual, revision, content/policy references và artifact. Không dùng events tự dựng để thay UI acceptance.
-
-**Closeout:** cập nhật Phase 16 README/TASKS/WALKTHROUGH; ghi rõ phần acceptance mới hỗ trợ 18-B. Không gọi technical acceptance là validation với learner thật.
-
-### 18-C — Hai intervention thực sự chạy và rehearsal tái tạo
-
-**Problem:** hai population fixture có điểm khác nhau chưa chứng minh control/treatment được triển khai.
-
-**Thực hiện:**
-
-1. Khóa mô tả intervention: control học fixed curated units; treatment chọn/bỏ units theo knowledge gap và giữ prerequisite. Không mô tả chỉ là đổi thứ tự.
-2. Pin server-owned study assignment theo analysis context: arm, content, requirement và path-policy version. Browser không được tự chọn arm.
-3. Reuse path service; chỉ thêm deterministic fixed-path branch cho study cohort. Product ngoài study giữ flow hiện hành.
-4. Giữ cùng content pool, check, rubric, retrieval policy và mức hỗ trợ; ghi path/exposure thực tế của mỗi arm.
-5. Cung cấp held-out task qua task/review flow hiện có với purpose và specification được pin. Không đưa nó vào training/recommendation/pruning.
-6. Rehearsal bằng test users đi qua cả hai path thật, nộp outcome, nhận review, capture và report.
-7. Thêm scenario result bằng nhau, treatment thấp hơn, thiếu outcome, contamination và protocol deviation.
-
-**Protocol:** một primary outcome held-out transfer; effort là secondary. Không dùng câu “tương đương hoặc vượt trội với thời gian tối ưu hơn” làm claim mặc định. Non-inferiority, superiority, sample rationale và công cụ statistical inference chỉ được khóa tại feasibility gate tương ứng.
-
-**Gate:** artifact truy được từ assignment → actual path/exposure → outcome → report; có thể kết luận pipeline hoạt động dù fixture treatment thấp hơn control.
-
-**Closeout:** viết walkthrough Phase 18, tách `TECHNICAL READY` khỏi `RESEARCH READY`.
-
-### Tối ưu nên thực hiện trong scope
-
-| Tối ưu | Lý do |
-|---|---|
-| Typed Prisma payloads thay `any` ở capture boundary | Bắt sai tên field/context và giảm việc mock che lỗi query. |
-| Index bằng `Map` theo analysis key/specification | Tránh lặp `.filter()` toàn dataset cho mỗi learner/goal; đồng thời làm scope rõ hơn. |
-| Lọc reviewer/submission tại DB; select đúng columns | Giảm dữ liệu nạp và phạm vi có thể bị lẫn. |
-| Một outcome resolver dùng cho cả report và tests | Ngăn helper tests dùng nhánh khác CLI thật. |
-| Một observation authorization/context resolver | Ngăn heartbeat đã sửa nhưng exposure còn bỏ sót. |
-
-Chưa cần Redis, streaming platform, queue, AI hoặc analytics infrastructure. Chỉ thêm pagination/index DB khi số liệu query/capture thực tế chứng minh cần; không tối ưu dựa trên giả định tải lớn.
-
-## 5. Verification, exit gates và handoff
-
-### Verification bắt buộc
-
-- Regression cutoff trước/sau correction; mixed criterion pass/fail; reviewer conflict.
-- Cùng learner nhiều goals/requirement versions; FORMATIVE/FIXTURE không tác động MAIN_STUDY report.
-- Outcome không submit, ngoài window, thiếu due/provenance, contaminated, retries và correction.
-- Không heartbeat so với heartbeat hợp lệ; overlap nhiều tab; context switch; offline → online.
-- Bundle thiếu file/hash entry, corrupted payload, concurrent capture, private data trong stdout.
-- CLI thật → owner Neon extraction → offline report.
-- UI acceptance và hai intervention qua website thật.
-
-Chạy focused tests trước, sau đó build/typecheck/lint đúng package bị sửa. Schema đổi mới chạy validate/generate và migration trên đúng owner Neon development. Không chạy toàn workspace hoặc dựng test stack mới theo mặc định.
-
-### Gate cuối
-
-| Gate | Điều kiện |
-|---|---|
-| **18-A / Phase 17 technical closure** | Context, lineage, expected outcomes, metrics và bundle được kiểm chứng trên production path. |
-| **18-B / Phase 16 acceptance** | Matrix UI hiện hành đủ artifact; không còn defect chặn core tasks hoặc integrity/access. |
-| **18-C / TECHNICAL READY** | Hai intervention và outcome pipeline chạy thực bằng synthetic/test users; protocol có authority duy nhất. |
-| **RESEARCH READY** | Formative round, participant/reviewer capacity, consent, feasibility, analysis và freeze hoàn tất. |
-| **Phase 19** | Thực hiện study theo gate đã chọn; kết luận phù hợp dữ liệu, kể cả kết quả âm. |
-
-**Defaults:** giữ stack hiện hữu và Neon; không commit tự động; không thay dữ liệu production/shared. Dev fixtures được tạo/cleanup theo phạm vi đã cho phép, nhưng không seed trực tiếp measurement result hoặc achievement để làm gate pass.
-
-Đợt implementation tiếp theo thực hiện **tasks/documentation → 18-A → 18-B → 18-C**. Người tham gia thật không chặn đợt này; Phase 19 nghiên cứu vẫn cần research gate riêng.
-
-## Execution update — 2026-09-09
-
-- Phase 17 task records và Phase 18 task records đã được tạo trước implementation.
-- Measurement/context corrective slice đã được implement; practical capture theo rubric criterion đã được bổ sung; focused measurement/observation tests đạt `58 passed`.
-- Shared types đạt `31 passed`; Learning Service build và Web Client typecheck đạt.
-- Full Learning Service run đạt `45 files, 188 tests passed` khi cho phép child processes; CLI process tests đạt `2/2`.
-- Playwright MCP smoke render của home/login đạt. Auth/Kong không chạy nên authenticated journey chưa được nghiệm thu.
-- Phase 17/18 vẫn giữ trạng thái `PARTIAL`; chưa mở Phase 19 và chưa claim `TECHNICAL READY` mới.
+- Ưu tiên Learning value cho người đã biết code.
+- Hoàn thiện bốn pack hiện có; không mở thêm domain.
+- Course tiếp tục là content/commercial container.
+- Creator approval một lần, không per-content Admin approval.
+- AI/LLM là nhánh thử nghiệm có ích và có giới hạn; không là điều kiện tốt nghiệp Phase 19.
+- Không tạo phase mới, service mới hoặc infrastructure mới trong đề xuất baseline.
+- Lượt này chỉ research và lập plan; chưa thay đổi repository hoặc chạy kiểm chứng runtime.

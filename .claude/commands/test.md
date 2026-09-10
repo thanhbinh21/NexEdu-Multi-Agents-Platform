@@ -1,4 +1,19 @@
 ---
-description: Write tests for the current feature or reproduce a bug with a failing test before fixing it.
+description: Run TDD workflow — write failing tests, implement, verify. For bugs, use the Prove-It pattern.
 ---
-Read .claude/skills/test-driven-development/SKILL.md then write comprehensive tests for the current feature or bug. For bug fixes, use the Prove-It Pattern: write a failing reproduction test first that confirms the bug exists, then implement the fix, then confirm the test passes. Run pnpm test and report which tests pass, which fail, and why. Do not mark work done until pnpm test exits clean.
+
+Invoke the agent-skills:test-driven-development skill.
+
+For new features:
+1. Write tests that describe the expected behavior (they should FAIL)
+2. Implement the code to make them pass
+3. Refactor while keeping tests green
+
+For bug fixes (Prove-It pattern):
+1. Write a test that reproduces the bug (must FAIL)
+2. Confirm the test fails
+3. Implement the fix
+4. Confirm the test passes
+5. Run the full test suite for regressions
+
+For browser-related issues, also invoke agent-skills:browser-testing-with-devtools to verify with Chrome DevTools MCP.

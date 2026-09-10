@@ -1,4 +1,16 @@
 ---
-description: Five-axis code review of recent changes before merge. Rates findings Critical / Required / Optional / Nit.
+description: Conduct a five-axis code review — correctness, readability, architecture, security, performance
 ---
-Read .claude/skills/code-review-and-quality/SKILL.md then conduct a five-axis review of the staged or recently changed code: (1) Correctness — does it match requirements and handle edge cases? (2) Readability — is naming clear, is complexity justified? (3) Architecture — does it fit existing patterns, any leaking abstractions? (4) Security — input validation, auth checks, secrets handling. (5) Performance — N+1 queries, unbounded fetches, unnecessary re-renders. Label every finding with its severity: Critical / Required / Optional / Nit / FYI. Lead with the highest-severity finding. End with a one-line verdict: Approve / Approve with comments / Request changes.
+
+Invoke the agent-skills:code-review-and-quality skill.
+
+Review the current changes (staged or recent commits) across all five axes:
+
+1. **Correctness** — Does it match the spec? Edge cases handled? Tests adequate?
+2. **Readability** — Clear names? Straightforward logic? Well-organized?
+3. **Architecture** — Follows existing patterns? Clean boundaries? Right abstraction level?
+4. **Security** — Input validated? Secrets safe? Auth checked? (Use security-and-hardening skill)
+5. **Performance** — No N+1 queries? No unbounded ops? (Use performance-optimization skill)
+
+Categorize findings as Critical, Important, or Suggestion.
+Output a structured review with specific file:line references and fix recommendations.

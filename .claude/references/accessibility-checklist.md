@@ -140,7 +140,7 @@ npx pa11y             # CLI accessibility checker
 ## Quick Reference: ARIA Live Regions
 
 | Value | Behavior | Use For |
-|-------|----------|---------| 
+|-------|----------|---------|
 | `aria-live="polite"` | Announced at next pause | Status updates, saved confirmations |
 | `aria-live="assertive"` | Announced immediately | Errors, time-sensitive alerts |
 | `role="status"` | Same as `polite` | Status messages |
