@@ -19,7 +19,7 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
-export default function RegisterForm() {
+export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?: 'LEARNER' | 'CREATOR' }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
@@ -33,6 +33,7 @@ export default function RegisterForm() {
       email: '',
       password: '',
       confirmPassword: '',
+      accountType,
     },
   });
 
@@ -41,7 +42,7 @@ export default function RegisterForm() {
     setError('');
 
     try {
-      const result = await registerAction(data);
+      const result = await registerAction({ ...data, accountType });
 
       if (result.success && result.user && result.accessToken) {
         const user = result.user;
@@ -69,7 +70,7 @@ export default function RegisterForm() {
       <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
         <CardTitle className="text-3xl font-bold tracking-tight">Tạo Tài Khoản</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
-          Mở khóa toàn bộ 500+ Khóa học chuyên sâu
+          Bắt đầu với một mục tiêu học tập cụ thể
         </CardDescription>
       </CardHeader>
 

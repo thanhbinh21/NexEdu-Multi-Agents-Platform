@@ -1,12 +1,14 @@
 # Bản đồ tham chiếu các giai đoạn khóa luận NexEdu
 
-> **REFERENCE, không phải execution plan (2026-08-19):** dependency roadmap canonical và phase gates hiện nằm tại [`docs/discovery/06-master-roadmap.md`](../docs/discovery/06-master-roadmap.md).
+> **HISTORICAL REFERENCE — 2026-09-06:** Đây không phải execution plan. Dependency và phase gates hiện hành nằm tại [`../docs/roadmap/ROADMAP.md`](../docs/roadmap/ROADMAP.md); thesis authority nằm tại [`../docs/research/CHARTER.md`](../docs/research/CHARTER.md).
 
-> **Post-Phase-4 correction — 2026-08-25:** numbering Giai đoạn 1–8 bên dưới chỉ còn là artifact/reference map. Execution roadmap hiện hành là Phase 5 foundation closure → Phase 6 constrained AI/Agent treatments → Phase 7 controlled experiment/handoff; không ánh xạ số phase cũ sang task mới nếu chưa qua canonical roadmap.
+> **Historical reference note:** The roadmap link below was canonical only at the historical date of this document. Current dependency and phase gates are [`../docs/roadmap/ROADMAP.md`](../docs/roadmap/ROADMAP.md).
+
+> **Historical reference note — 2026-09-06:** The Phase 5–7 sequence below is superseded by the Phase 8–19 roadmap. Keep this file only for research-artifact provenance.
 
 > Vai trò: roadmap tham chiếu cấp cao cho toàn bộ quá trình phân tích và thực hiện khóa luận.
 > Định hướng đề tài: [DETAI_reliable_assessment_and_incident_mas_thesis.md](./DETAI_reliable_assessment_and_incident_mas_thesis.md).
-> Nguyên tắc xuyên suốt: **NexEdu-first, Reliability-first, Agent-second**.  
+> Nguyên tắc xuyên suốt: **NexEdu-first, Reliability-first, Agent-second**.
 > Tài liệu này mô tả `vấn đề → phân tích → quyết định → kết quả`; không phải implementation plan, task list hay bằng chứng rằng một giai đoạn đã hoàn thành.
 
 ## 1. Định hướng trung tâm của đề tài

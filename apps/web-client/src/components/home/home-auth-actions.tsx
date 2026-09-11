@@ -18,9 +18,10 @@ export function HomeAuthActions({ context }: HomeAuthActionsProps) {
   const showRoleAware = mounted && !isLoading && isAuthenticated && user;
 
   const normalizedRole = (user?.role || '').toUpperCase();
-  const workspaceHref = normalizedRole === 'ADMIN' ? '/admin' : normalizedRole === 'INSTRUCTOR' ? '/instructor' : '/dashboard';
-  const workspaceLabel = normalizedRole === 'INSTRUCTOR' ? 'Vào Studio' : normalizedRole === 'ADMIN' ? 'Vào Admin' : 'Vào Dashboard';
-  const WorkspaceIcon = normalizedRole === 'INSTRUCTOR' ? Clapperboard : LayoutDashboard;
+  const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
+  const workspaceHref = normalizedRole === 'ADMIN' ? '/admin' : isCreator ? '/studio' : '/dashboard';
+  const workspaceLabel = isCreator ? 'Vào Creator Studio' : normalizedRole === 'ADMIN' ? 'Vào Admin' : 'Vào Dashboard';
+  const WorkspaceIcon = isCreator ? Clapperboard : LayoutDashboard;
 
   if (!showRoleAware) {
     return (

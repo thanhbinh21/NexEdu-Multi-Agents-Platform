@@ -35,9 +35,22 @@ const AssessmentItemSchema = z.object({
   points: z.number().int().min(1).max(1000).default(1),
 });
 
+const AssessmentSourceReferenceSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  uri: z.string().trim().url().max(2000),
+  version: z.string().trim().min(1).max(100),
+  reviewedAt: z.string().datetime().optional(),
+});
+
 export const CreateAssessmentSchema = z.object({
   courseId: z.string().trim().min(1),
   scope: z.enum(['LESSON', 'FINAL_COURSE']).default('FINAL_COURSE'),
+  purpose: z.enum(['COURSE_COMPLETION', 'KNOWLEDGE_CHECK']).default('COURSE_COMPLETION'),
+  contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/).optional(),
+  conceptKeys: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
+  skillKeys: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
+  definitionVersion: z.string().trim().min(1).max(100).default('v1'),
+  sourceReferences: z.array(AssessmentSourceReferenceSchema).max(100).default([]),
   lessonId: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).max(300),
   description: z.string().trim().max(5000).optional(),
@@ -50,6 +63,17 @@ export const CreateAssessmentSchema = z.object({
 }).superRefine((value, context) => {
   if (value.scope === 'LESSON' && !value.lessonId) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['lessonId'], message: 'lessonId is required for LESSON scope' });
+  }
+  if (value.purpose === 'KNOWLEDGE_CHECK') {
+    if (!value.contentUnitKey) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['contentUnitKey'], message: 'contentUnitKey is required for KNOWLEDGE_CHECK' });
+    }
+    if (value.conceptKeys.length === 0 && value.skillKeys.length === 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['conceptKeys'], message: 'At least one conceptKey or skillKey is required for KNOWLEDGE_CHECK' });
+    }
+    if (value.sourceReferences.length === 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceReferences'], message: 'Versioned sourceReferences are required for KNOWLEDGE_CHECK' });
+    }
   }
   const itemKeys = new Set<string>();
   value.items.forEach((item, index) => {
@@ -69,6 +93,11 @@ export const CreateAssessmentSchema = z.object({
 
 export const StartAssessmentAttemptSchema = z.object({
   assessmentVersionId: z.string().trim().min(1),
+});
+
+export const KnowledgeCheckQuerySchema = z.object({
+  courseId: z.string().trim().min(1),
+  contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/),
 });
 
 export const SaveAssessmentAnswerSchema = z.object({

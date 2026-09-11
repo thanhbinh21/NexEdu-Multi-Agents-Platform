@@ -21,6 +21,7 @@ import {
 // ─── Schemas ────────────────────────────────────────────────────────────────────
 
 const registerSchema = z.object({
+  accountType: z.enum(['LEARNER', 'CREATOR']).default('LEARNER'),
   email: z.string().email('Email không hợp lệ'),
   password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự'),
   name: z.string().min(2, 'Tên tối thiểu 2 ký tự'),
@@ -62,7 +63,7 @@ type OAuthUser = {
   email: string;
   name: string;
   username: string | null;
-  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
   status: string;
 };
 
@@ -95,7 +96,7 @@ export class AuthService {
     const user = await withRetry(() => this.prisma.user.create({
       data: {
         email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
-        username, role: 'STUDENT', sourceType: 'CREDENTIALS',
+        username, role: parsed.data.accountType as any, sourceType: 'CREDENTIALS',
       },
       select: { id: true, email: true, name: true, username: true, role: true, createdAt: true },
     }));

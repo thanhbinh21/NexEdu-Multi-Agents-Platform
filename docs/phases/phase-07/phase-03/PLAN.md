@@ -1,5 +1,7 @@
 # Phase 7.3 — Conditional Career Expansion
 
+> **SUPERSEDED — 2026-09-06:** Career expansion is deferred and is not on the current critical path. Keep this plan as a candidate/reference only; use [`../../../roadmap/ROADMAP.md`](../../../roadmap/ROADMAP.md) for the demand gate.
+
 ## Trạng thái
 
 - **Status:** `PLANNED — NOT IMPLEMENTED`

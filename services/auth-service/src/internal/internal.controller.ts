@@ -12,6 +12,11 @@ export class InternalController {
     return this.internalService.getUser(id, traceId);
   }
 
+  @Get('creators/:id/eligibility')
+  async getCreatorEligibility(@Param('id') id: string, @TraceId() traceId: string) {
+    return this.internalService.getCreatorEligibility(id, traceId);
+  }
+
   @Post('users/batch')
   @HttpCode(200)
   async getBatch(@Body() body: any, @TraceId() traceId: string) {

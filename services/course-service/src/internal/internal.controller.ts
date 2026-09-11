@@ -217,6 +217,51 @@ export class InternalController {
     }
   }
 
+  @Get('internal/goal-pack-versions/:id/snapshot')
+  @UseGuards(InternalGuard)
+  async getGoalPackVersionSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.id },
+        include: {
+          pack: { select: { key: true, title: true } },
+          units: { orderBy: { order: 'asc' } },
+        },
+      });
+      // Learning goals pin a pack version at activation time. A newer publish
+      // retires the old version for discovery, but learners already on it must
+      // still be able to finish. Explicit withdrawal is represented by a
+      // missing/unsupported status and remains fail-closed.
+      if (!version || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Available goal pack version not found', data: null, trace_id: traceId });
+      }
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'OK',
+        data: {
+          id: version.id,
+          packKey: version.pack.key,
+          title: version.title,
+          description: version.description,
+          goalId: version.goalId,
+          version: version.version,
+          status: version.status,
+          publishedAt: version.publishedAt,
+          targetClaims: version.targetClaims,
+          requirements: version.requirements,
+          prerequisites: version.prerequisites,
+          sourceReferences: version.sourceReferences,
+          units: version.units,
+        },
+        trace_id: traceId,
+      });
+    } catch {
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
+  }
+
   /**
    * GET /internal/courses/:id/curriculum
    */

@@ -1,5 +1,7 @@
 # Product Thesis, AI/Agent Opportunities & Research Re-evaluation
 
+> **SUPERSEDED — 2026-09-06:** This is a historical thesis/Agent re-evaluation snapshot. Current thesis direction is [`../research/CHARTER.md`](../research/CHARTER.md), current product strategy is [`../product/STRATEGY.md`](../product/STRATEGY.md), and current phase order is [`../roadmap/ROADMAP.md`](../roadmap/ROADMAP.md). Candidate Agent ideas remain research input only.
+
 ## 1. Product thesis đề xuất
 
 > **NexEdu là nền tảng khóa học bất đồng bộ đặt độ tin cậy của learning outcome làm lõi: mọi enrollment, progress, assessment, completion và certificate đều có evidence có thể giải thích, replay và reconcile. AI hỗ trợ con người tạo nội dung và điều tra sự cố bằng proposal có provenance; AI không thay thế authorization, grading rule, payment fact hay credential decision.**

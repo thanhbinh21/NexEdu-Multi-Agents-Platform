@@ -74,7 +74,7 @@ export default function AdminUsersPage() {
 
   const summary = useMemo(() => {
     const active = users.filter((user) => user.status === 'ACTIVE').length;
-    const instructors = users.filter((user) => user.role === 'INSTRUCTOR').length;
+    const instructors = users.filter((user) => user.role === 'INSTRUCTOR' || user.role === 'CREATOR').length;
     const banned = users.filter((user) => user.status === 'BANNED').length;
     return { active, instructors, banned };
   }, [users]);
@@ -185,7 +185,7 @@ export default function AdminUsersPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStatCard label="Tổng kết quả" value={pagination?.total ?? users.length} hint="Theo bộ lọc hiện tại" />
         <AdminStatCard label="Đang hoạt động" value={loading ? '...' : summary.active} hint="Trong trang hiện tại" tone="success" />
-        <AdminStatCard label="Giảng viên" value={loading ? '...' : summary.instructors} hint="Trong trang hiện tại" />
+        <AdminStatCard label="Creator" value={loading ? '...' : summary.instructors} hint="Trong trang hiện tại" />
         <AdminStatCard label="Bị cấm" value={loading ? '...' : summary.banned} hint="Cần theo dõi" tone={summary.banned > 0 ? 'danger' : 'default'} />
       </div>
 
@@ -203,7 +203,7 @@ export default function AdminUsersPage() {
             <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
               <option value="">Tất cả vai trò</option>
               <option value="STUDENT">Học viên</option>
-              <option value="INSTRUCTOR">Giảng viên</option>
+              <option value="CREATOR">Creator</option>
               <option value="ADMIN">Admin</option>
             </select>
             <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
@@ -254,8 +254,8 @@ export default function AdminUsersPage() {
                             onChange={(event) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, event.target.value))}
                             disabled={user.role === 'ADMIN' || actionLoading}
                           >
-                            <option value="STUDENT">Học viên</option>
-                            {user.role === 'INSTRUCTOR' && <option value="INSTRUCTOR">Giảng viên</option>}
+                            <option value={user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER'}>Học viên</option>
+                            {(user.role === 'INSTRUCTOR' || user.role === 'CREATOR') && <option value={user.role === 'INSTRUCTOR' ? 'INSTRUCTOR' : 'CREATOR'}>Creator</option>}
                             <option value="ADMIN">Admin</option>
                           </select>
                           <Button

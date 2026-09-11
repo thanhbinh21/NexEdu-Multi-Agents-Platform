@@ -1,0 +1,16 @@
+{
+  "status": "HOLD",
+  "humanLearningEffectiveness": "NOT_EVALUATED",
+  "sourceRevision": "e3f91c0905a0efd3cb825c7606042eb71d45361d+working-tree",
+  "contentFingerprint": "phase16-multi-domain:AUTH-v1|SQL-v1|FRONTEND-v1|BACKEND-v4",
+  "policyVersion": "knowledge-state:criterion-v3|path:deterministic-v2|action:goal-context-v2",
+  "total": 9,
+  "passed": 8,
+  "failed": 1,
+  "missingArtifacts": [
+    "r5-authenticated-recovery-access-version-matrix"
+  ],
+  "mismatches": [
+    "r5-authenticated-recovery-access-version-matrix: expected true but observed false"
+  ]
+}

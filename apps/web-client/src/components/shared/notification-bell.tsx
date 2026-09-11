@@ -23,7 +23,7 @@ import { toast } from '@/components/ui/toast';
 
 function fallbackRouteByRole(role?: string) {
   if (role === 'ADMIN') return '/admin';
-  if (role === 'INSTRUCTOR') return '/instructor';
+  if (role === 'INSTRUCTOR' || role === 'CREATOR') return '/studio';
   return '/dashboard';
 }
 

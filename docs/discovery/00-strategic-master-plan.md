@@ -1,4 +1,6 @@
-# NexEdu Product Acceptance, Discovery & Evidence-Gated Roadmap
+# NexEdu Product Acceptance, Discovery & Evidence-Gated Roadmap (superseded)
+
+> **Current authority — 2026-09-06:** This historical strategic plan is superseded by [`../product/STRATEGY.md`](../product/STRATEGY.md), [`../product/LEARNING-MODEL.md`](../product/LEARNING-MODEL.md), [`../architecture/SYSTEM.md`](../architecture/SYSTEM.md), [`../roadmap/ROADMAP.md`](../roadmap/ROADMAP.md), [`../status/CAPABILITIES.md`](../status/CAPABILITIES.md) and [`../research/CHARTER.md`](../research/CHARTER.md). Keep this file for provenance; do not use it as current roadmap authority.
 
 **Trạng thái:** `CANONICAL STRATEGIC MASTER PLAN`
 **Ngày xác nhận authority:** 2026-08-30

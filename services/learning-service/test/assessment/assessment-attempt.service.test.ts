@@ -16,6 +16,7 @@ describe('AssessmentAttemptService', () => {
   let service: InstanceType<typeof AssessmentAttemptService>;
 
   beforeEach(() => {
+    getCourseVersionById.mockClear();
     prisma = {
       enrollment: { findUnique: vi.fn() },
       assessmentVersion: { findUnique: vi.fn() },
@@ -23,6 +24,7 @@ describe('AssessmentAttemptService', () => {
         count: vi.fn().mockResolvedValue(0),
         findFirst: vi.fn().mockResolvedValue(null),
         findUnique: vi.fn(),
+        updateMany: vi.fn(),
         create: vi.fn(),
       },
     };
@@ -83,5 +85,59 @@ describe('AssessmentAttemptService', () => {
     expect(result.answers).toEqual([{ itemKey: 'Q1', selectedKey: 'A', revision: 1 }]);
     expect(result.items?.[0]).not.toHaveProperty('correctKey');
     expect(prisma.assessmentAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it('starts a knowledge check from enrollment without requiring completion-policy binding', async () => {
+    prisma.assessmentVersion.findUnique.mockResolvedValue({
+      id: 'knowledge-version-1', status: 'PUBLISHED', purpose: 'KNOWLEDGE_CHECK',
+      attemptLimit: 3, retryDelaySec: 0, timeLimitSec: null,
+      assessment: { courseId: 'course-1' },
+      contentUnitKey: 'retry-basics', conceptKeys: ['retry-semantics'], skillKeys: ['backend-reasoning'],
+      definitionVersion: 'pack-v1', items: [{ itemKey: 'Q1', prompt: 'What is idempotency?', choices: [{ key: 'A', text: 'Same effect on retry' }], correctKey: 'A', rationale: 'Server rationale', points: 1, order: 0 }],
+    });
+    prisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', userId: 'user-1', courseId: 'course-1', courseVersionId: null });
+    prisma.assessmentAttempt.create.mockImplementation(async ({ data }: any) => ({ id: 'attempt-knowledge-1', ...data }));
+
+    const result = await service.startAttempt('user-1', 'knowledge-version-1');
+
+    expect(result.assessment.purpose).toBe('KNOWLEDGE_CHECK');
+    expect(result.items[0]).not.toHaveProperty('correctKey');
+    expect(getCourseVersionById).not.toHaveBeenCalled();
+  });
+
+  it('does not reconcile course completion when a knowledge check is submitted', async () => {
+    const item = { itemKey: 'Q1', prompt: 'What is idempotency?', choices: [{ key: 'A', text: 'Same effect on retry' }], correctKey: 'A', rationale: 'Server rationale', points: 1, order: 0 };
+    const initial = {
+      id: 'attempt-knowledge-1', enrollmentId: 'enrollment-1', assessmentVersionId: 'knowledge-version-1', attemptNumber: 1,
+      status: 'IN_PROGRESS', submittedAt: null, expiresAt: null,
+      enrollment: { userId: 'user-1', courseId: 'course-1', revokedAt: null },
+      assessmentVersion: { id: 'knowledge-version-1', assessmentId: 'assessment-1', versionNumber: 1, purpose: 'KNOWLEDGE_CHECK', title: 'Retry check', description: null, feedbackPolicy: 'ON_SUBMIT', contentUnitKey: 'retry-basics', conceptKeys: ['retry-semantics'], skillKeys: [], definitionVersion: 'pack-v1', items: [item] },
+      answers: [{ itemKey: 'Q1', selectedKey: 'A' }], gradingDecisions: [],
+    };
+    const graded = { ...initial, status: 'GRADED', percentage: 100, isPassed: true, submittedAt: new Date(), gradingDecisions: [{ itemResults: [{ itemKey: 'Q1', selectedKey: 'A', isCorrect: true, pointsEarned: 1, rationale: 'Server rationale' }] }] };
+    prisma.assessmentAttempt.findUnique.mockResolvedValueOnce(initial).mockResolvedValueOnce(graded);
+    prisma.assessmentAttempt.updateMany.mockResolvedValue({ count: 1 });
+    grader.gradeAttempt.mockResolvedValue({ id: 'decision-1', percentage: 100, isPassed: true });
+
+    await service.submitAttempt('user-1', 'attempt-knowledge-1', 'trace-1');
+
+    expect(grader.gradeAttempt).toHaveBeenCalledWith('attempt-knowledge-1', [{ itemKey: 'Q1', selectedKey: 'A' }]);
+    expect(completion.reconcileEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('does not expose item-level evidence before an AFTER_PASS feedback gate', async () => {
+    prisma.assessmentAttempt.findUnique.mockResolvedValue({
+      id: 'attempt-knowledge-2', status: 'GRADED', percentage: 40, isPassed: false,
+      assessmentVersionId: 'knowledge-version-1',
+      enrollment: { userId: 'user-1', revokedAt: null }, answers: [],
+      assessmentVersion: { title: 'Retry check', feedbackPolicy: 'AFTER_PASS', purpose: 'KNOWLEDGE_CHECK', items: [], conceptKeys: [], skillKeys: [], definitionVersion: 'pack-v1' },
+      gradingDecisions: [{ itemResults: [{ itemKey: 'Q1', isCorrect: false }] }],
+      objectiveEvidence: [{ id: 'evidence-1', status: 'ACTIVE', gradingDecisionId: 'decision-1', assessmentVersionId: 'knowledge-version-1', purpose: 'KNOWLEDGE_CHECK', conceptKeys: [], skillKeys: [], definitionVersion: 'pack-v1', provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: false }] }, createdAt: new Date() }],
+    });
+
+    const result = await service.getAttempt('user-1', 'attempt-knowledge-2');
+
+    expect(result.review).toBeNull();
+    expect(result.evidence.provenance).not.toHaveProperty('itemResults');
   });
 });

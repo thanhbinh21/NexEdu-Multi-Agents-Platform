@@ -25,7 +25,7 @@ export function InstructorRequestFlash() {
     <div className="relative z-30 mx-auto w-full max-w-6xl px-4 pt-4 md:px-6">
       <StatusMessage
         type="success"
-        message="Đã gửi hồ sơ đăng ký giảng viên thành công. Ban quản trị sẽ xem xét và phản hồi sớm nhất có thể."
+        message="Đã gửi hồ sơ đăng ký Creator thành công. Ban quản trị sẽ xem xét và phản hồi sớm nhất có thể."
       />
     </div>
   );

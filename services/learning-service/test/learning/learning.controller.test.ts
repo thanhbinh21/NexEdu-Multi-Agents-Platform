@@ -40,6 +40,11 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]) },
       enrollment: {
         findUnique: vi.fn(),
+        update: vi.fn(),
+      },
+      supportActionAudit: {
+        findUnique: vi.fn(),
+        create: vi.fn(),
       },
       question: {
         create: vi.fn(),
@@ -330,6 +335,47 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(internal).toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining({ actorId: 'admin-from-gateway' }),
     }));
+  });
+
+  it('revokes enrollment through an audited, idempotent Admin command', async () => {
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1',
+      userId: 'learner-1',
+      courseId: 'course-1',
+      courseVersionId: 'version-1',
+      revokedAt: null,
+      revocationReason: null,
+    });
+
+    const result = await controller.adminRevokeEnrollment({
+      headers: { 'x-trace-id': 'trace-revoke' }, params: {}, query: {}, method: 'POST', url: '/api/admin/support/revoke-enrollment',
+      userId: 'admin-1',
+      body: { userId: 'learner-1', courseId: 'course-1', reason: 'Access recovery fixture', idempotencyKey: 'revoke:key-1' },
+    } as any);
+
+    expect(result).toMatchObject({ success: true, code: 200, data: { outcome: 'REVOKED', enrollmentId: 'enrollment-1' } });
+    expect(mockPrisma.enrollment.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'enrollment-1' },
+      data: expect.objectContaining({ revocationReason: 'Access recovery fixture' }),
+    }));
+    expect(mockPrisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ actorId: 'admin-1', action: 'REVOKE_ENROLLMENT', idempotencyKey: 'revoke:key-1' }),
+    }));
+  });
+
+  it('replays a prior revoke command without updating enrollment again', async () => {
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue({ result: { enrollmentId: 'enrollment-1', outcome: 'REVOKED' } });
+
+    const result = await controller.adminRevokeEnrollment({
+      headers: { 'x-trace-id': 'trace-revoke-replay' }, params: {}, query: {}, method: 'POST', url: '/api/admin/support/revoke-enrollment',
+      userId: 'admin-1',
+      body: { userId: 'learner-1', courseId: 'course-1', reason: 'Access recovery fixture', idempotencyKey: 'revoke:key-1' },
+    } as any);
+
+    expect(result).toMatchObject({ success: true, code: 200, data: { enrollmentId: 'enrollment-1', outcome: 'REVOKED' } });
+    expect(mockPrisma.enrollment.update).not.toHaveBeenCalled();
+    expect(mockPrisma.supportActionAudit.create).not.toHaveBeenCalled();
   });
 
   it('creates a question and its instructor notification fact in one transaction', async () => {

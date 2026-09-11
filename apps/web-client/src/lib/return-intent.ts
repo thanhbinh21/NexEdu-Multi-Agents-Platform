@@ -19,7 +19,7 @@ export function normalizeReturnIntent(value: string | null | undefined): string 
 
 export function loginDestination(role: string | undefined, returnTo: string | null | undefined): string {
   if (role?.toUpperCase() === 'ADMIN') return '/admin';
-  if (role?.toUpperCase() === 'INSTRUCTOR') return '/instructor';
+  if (role?.toUpperCase() === 'INSTRUCTOR' || role?.toUpperCase() === 'CREATOR') return '/studio';
   return normalizeReturnIntent(returnTo) || '/dashboard';
 }
 

@@ -1,0 +1,79 @@
+{
+  "sourceRevision": "e3f91c0905a0efd3cb825c7606042eb71d45361d+working-tree",
+  "contentFingerprint": "phase16-multi-domain:AUTH-v1|SQL-v1|FRONTEND-v1|BACKEND-v4",
+  "policyVersion": "knowledge-state:criterion-v3|path:deterministic-v2|action:goal-context-v2",
+  "scenarios": [
+    {
+      "id": "r4-multi-domain-seed-idempotent",
+      "category": "DOMAIN_CORRECTNESS",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-16-r2-r4-browser-2026-09-10.md",
+      "note": "Three additional packs returned CREATED_DRAFT on first run and EXISTS on the second run."
+    },
+    {
+      "id": "r4-learner-pack-outcomes-readable",
+      "category": "DOMAIN_CORRECTNESS",
+      "expected": true,
+      "actual": true,
+      "artifactRef": ".playwright-mcp/page-2026-09-09T19-02-57-994Z.yml",
+      "note": "Published AUTH pack exposes learner-facing outcomes and direct unit links."
+    },
+    {
+      "id": "r2-unit-hides-internal-keys",
+      "category": "DOMAIN_CORRECTNESS",
+      "expected": true,
+      "actual": true,
+      "artifactRef": ".playwright-mcp/page-2026-09-09T19-07-39-290Z.yml",
+      "note": "Learner unit verification and examples do not expose claim/unit keys after presentation sanitization."
+    },
+    {
+      "id": "r1-readiness-separates-liveness",
+      "category": "RECOVERY",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-16-r1-practical-submit-2026-09-10.md",
+      "note": "Practical target and one successful authenticated mutation are recorded; full recovery/access matrix is still separate."
+    },
+    {
+      "id": "r3-creator-publish-full-content",
+      "category": "ROLE_ISOLATION",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-16-r3-creator-publish-2026-09-10.md",
+      "note": "Approved Creator completed draft edit, lesson/content authoring, assessment publish, preview and full course publish through Creator Studio; public learner course rendered afterward."
+    },
+    {
+      "id": "r5-authenticated-recovery-access-version-matrix",
+      "category": "RECOVERY",
+      "expected": true,
+      "actual": false,
+      "artifactRef": "",
+      "note": "Current full Web matrix for retry, revoked access, stale context and published-version change is open."
+    },
+    {
+      "id": "r5-revoked-access-recovery",
+      "category": "RECOVERY",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-18-authenticated-access-recovery-2026-09-10.md",
+      "note": "Admin bounded revoke command is idempotent and audited; learner UI refuses the revoked enrollment through Web → Kong → Learning → Neon."
+    },
+    {
+      "id": "p17-neon-capture-replay-with-outcomes",
+      "category": "MEASUREMENT",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-17-neon-engineering-2026-09-10.md",
+      "note": "Neon development capture/report completed for the declared FIXTURE population with three expected-outcome observations, bundle hash verification and explicit missingness. This is engineering evidence only; human effectiveness remains NOT_EVALUATED."
+    },
+    {
+      "id": "p18-frozen-engineering-rehearsal",
+      "category": "PERFORMANCE",
+      "expected": true,
+      "actual": true,
+      "artifactRef": "docs/evidence/phase-18-frozen-rehearsal-2026-09-10.md",
+      "note": "Frozen fixture rehearsal passed server-owned assignment, balanced control/treatment arms, prerequisite-aware path distinction and held-out separation. Human effectiveness remains NOT_EVALUATED."
+    }
+  ]
+}

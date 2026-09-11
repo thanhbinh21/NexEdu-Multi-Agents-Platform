@@ -24,6 +24,7 @@ export class DeterministicGradingService {
     const attempt = await this.prisma.assessmentAttempt.findUnique({
       where: { id: attemptId },
       include: {
+        enrollment: { select: { userId: true } },
         assessmentVersion: {
           include: {
             items: true,
@@ -102,6 +103,58 @@ export class DeterministicGradingService {
           submittedAt: attempt.submittedAt ?? new Date(),
         },
       });
+
+      if (attempt.assessmentVersion.purpose === 'KNOWLEDGE_CHECK') {
+        // A learner's next knowledge-check attempt is a new decision about
+        // the same published definition. Keep the old evidence for audit,
+        // but link the new decision to the currently effective one even when
+        // it belongs to a different attempt. Without this chain a normal
+        // retry can leave an old PASS and a new FAIL both active, producing a
+        // misleading conflict in the learning state.
+        const priorEvidence = await tx.objectiveAssessmentEvidence.findFirst({
+          where: {
+            userId: attempt.enrollment.userId,
+            assessmentVersionId: attempt.assessmentVersion.id,
+            purpose: attempt.assessmentVersion.purpose,
+            status: 'ACTIVE',
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        });
+        if (priorEvidence) {
+          await tx.objectiveAssessmentEvidence.update({
+            where: { id: priorEvidence.id },
+            data: { status: 'SUPERSEDED' },
+          });
+        }
+        await tx.objectiveAssessmentEvidence.create({
+          data: {
+            userId: attempt.enrollment.userId,
+            attemptId,
+            assessmentVersionId: attempt.assessmentVersion.id,
+            gradingDecisionId: decision.id,
+            purpose: attempt.assessmentVersion.purpose,
+            status: 'ACTIVE',
+            conceptKeys: (attempt.assessmentVersion.conceptKeys ?? []) as any,
+            skillKeys: (attempt.assessmentVersion.skillKeys ?? []) as any,
+            definitionVersion: attempt.assessmentVersion.definitionVersion,
+            scoreEarned,
+            totalPoints,
+            percentage,
+            isPassed,
+            provenance: {
+              assessmentId: attempt.assessmentVersion.assessmentId,
+              assessmentVersionId: attempt.assessmentVersion.id,
+              assessmentVersionNumber: attempt.assessmentVersion.versionNumber,
+              gradingDecisionId: decision.id,
+              itemResults,
+              sourceReferences: attempt.assessmentVersion.sourceReferences,
+              supersedesEvidenceId: priorEvidence?.id ?? null,
+            } as any,
+            supersedesEvidenceId: priorEvidence?.id ?? null,
+          },
+        });
+      }
 
       return decision;
     });

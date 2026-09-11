@@ -22,6 +22,7 @@ Allowed local operations include:
 
 - Start, stop, and restart existing repository servers, services, containers, and processes.
 - Run existing tests, builds, lint, typecheck, validation, smoke, integration, E2E, browser, and API test commands.
+- For browser inspection and UI runtime verification, prioritize Playwright MCP configured for the project (`.codex/config.toml`). Do not create ad-hoc temporary browser runner scripts (e.g. `tmp-*.mjs` or custom `node` scripts with direct `chromium.launch()`) when Playwright MCP is available. Keep `@playwright/test` strictly for standard, deterministic E2E/regression test suites (e.g., `tests/e2e/`).
 - Run migration status or apply migrations, seed data, and reset test fixtures when the exact target is verified as local development, disposable, or test-only.
 - Edit `.env` / `.env.local` for local testing while preserving existing credentials and never printing or committing secret values.
 - Create, update, and delete test data or disposable local test resources used by the current task when the existing environment cannot provide the required isolation, clean-state, or reproducibility.
@@ -146,6 +147,7 @@ If validation cannot be run, explain why and provide manual validation steps.
 - Create a disposable environment or resource only when the test explicitly requires isolation, clean-state, or reproducibility and the existing environment cannot provide sufficient evidence. Before doing so, state why the existing environment is insufficient and keep the disposable scope and cleanup explicit.
 - Do not create phase-specific test directories, Docker stacks, servers, databases, migrations, package installations, command runners, or toolchains for ordinary tests when the repository already provides the capability.
 - Start the existing server when runtime evidence is required. Apply the existing migration flow only to a verified local development or disposable database. Never edit migration history or delete `_prisma_migrations` records to make a check pass.
+- For UI/browser validation, inspection, and user journey checks, the agent must prioritize Playwright MCP rather than writing ad-hoc disposable scripts (`tmp-*.mjs`) that launch headless browsers via Node.js. Persistent E2E suites remain under `tests/e2e/` powered by `@playwright/test`.
 - Run the narrowest relevant test or build first. Expand to service-level or workspace-level gates only when change risk or failure evidence justifies it. Avoid repeated generate/build/test commands and parallel processes that do not add new evidence.
 - Prefer real integration or runtime evidence over tests that only inspect source text, migration SQL strings, mocks, or a harness's own behavior. Test doubles belong in `test/` and should be limited to external boundaries that cannot be exercised locally.
 - Do not modify machine-level environment, install a separate runtime, or commit generated/dependency artifacts to work around a repository workflow that already runs.

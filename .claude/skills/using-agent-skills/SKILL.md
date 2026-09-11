@@ -1,6 +1,6 @@
 ---
 name: using-agent-skills
-description: Discovers and invokes agent skills. Use when starting a session or when you need to discover which skill applies to the current task. This is the meta-skill that governs how all other skills are discovered and invoked.
+description: Discovers and invokes agent skills. Use when starting a session, or when you need to decide which skill or workflow applies to the piece of work at hand. This is the meta-skill that governs how all other skills are discovered and invoked.
 ---
 
 # Using Agent Skills
@@ -11,15 +11,6 @@ Agent Skills is a collection of engineering workflow skills organized by develop
 
 ## Skill Discovery
 
-Load `resource-constrained-execution` before selecting any phase or domain skill, and keep it active until the task is handed off.
-
-First classify the request:
-
-- `PLANNING/RESEARCH`: inspect source, clarify the problem, research current authoritative approaches, compare trade-offs, choose a direction, and define acceptance criteria, dependencies, risks, and later verification. Do not change application code or automatically continue into implementation.
-- `IMPLEMENTATION/VERIFICATION`: modify or execute only when the user requested it or approved proceeding. Use build, test, browser, runtime, and review skills proportionately.
-
-Domain skills may be used read-only to inform a plan. Their implementation or verification sections do not override the planning boundary.
-
 When a task arrives, identify the development phase and apply the corresponding skill:
 
 ```
@@ -28,6 +19,7 @@ Task arrives
     ├── Don't know what you want yet? ──────→ interview-me
     ├── Have a rough concept, need variants? → idea-refine
     ├── New project/feature/change? ──→ spec-driven-development
+    ├── No quality bar written down? ──→ constraint-driven-development
     ├── Have a spec, need tasks? ──────→ planning-and-task-breakdown
     ├── Implementing code? ────────────→ incremental-implementation
     │   ├── UI work? ─────────────────→ frontend-ui-engineering
@@ -53,10 +45,6 @@ Task arrives
 ## Core Operating Behaviors
 
 These behaviors apply at all times, across all skills. They are non-negotiable.
-
-### 0. Protect Machine Stability
-
-Follow `resource-constrained-execution` throughout the task: stay inside the repository, work sequentially, use the narrowest command or test, reuse known-safe existing processes, keep artifacts in-project, clean up task-started processes, and ask before any operation with substantial CPU, RAM, disk, process-count, or out-of-project impact.
 
 ### 1. Surface Assumptions
 
@@ -119,11 +107,11 @@ Do NOT:
 
 Your job is surgical precision, not unsolicited renovation.
 
-### 6. Verify Claims at the Correct Phase
+### 6. Verify, Don't Assume
 
-For implementation/verification, a completion claim requires fresh proportionate evidence; "seems right" is insufficient. For planning/research, verify source facts, citations, assumptions, trade-offs, and internal consistency, but do not execute the future build/test/runtime plan by default.
+Every skill includes a verification step. A task is not complete until verification passes. "Seems right" is never sufficient — there must be evidence (passing tests, build output, runtime data).
 
-The project-wide Definition of Done applies after changes are implemented, not as a requirement to create a plan. See `../../references/definition-of-done.md`.
+Per-skill verification is the local check. The project-wide bar that applies to *every* change, regardless of which skill is active, is the Definition of Done: tests pass, no regressions, behavior verified at runtime, docs updated. See `../../references/definition-of-done.md`. It complements each task's acceptance criteria rather than replacing them.
 
 ## Failure Modes to Avoid
 
@@ -142,9 +130,9 @@ These are the subtle errors that look like productivity but create problems:
 
 ## Skill Rules
 
-1. **Load `resource-constrained-execution` for every task, then check for applicable domain skills.** The base skill remains active for the whole task.
+1. **Check for an applicable skill before starting work.** Skills encode processes that prevent common mistakes.
 
-2. **Skills are workflows, not suggestions.** Follow the applicable phase steps in order. Planning verification reviews the plan and its evidence; it does not run implementation verification.
+2. **Skills are workflows, not suggestions.** Follow the steps in order. Don't skip verification steps.
 
 3. **Multiple skills can apply.** A feature implementation might involve `idea-refine` → `spec-driven-development` → `planning-and-task-breakdown` → `incremental-implementation` → `test-driven-development` → `code-review-and-quality` → `code-simplification` → `shipping-and-launch` in sequence.
 
@@ -153,8 +141,6 @@ These are the subtle errors that look like productivity but create problems:
 ## Lifecycle Sequence
 
 For a complete feature, the typical skill sequence is:
-
-`resource-constrained-execution` is step 0 and remains active throughout the sequence below.
 
 ```
 1.  interview-me                → Extract what the user actually wants
@@ -180,8 +166,7 @@ Not every task needs every skill. A bug fix might only need: `debugging-and-erro
 ## Quick Reference
 
 | Phase | Skill | One-Line Summary |
-|-------|-------|-----------------| 
-| Always | resource-constrained-execution | Sequential, targeted, in-project execution with cleanup and approval boundaries |
+|-------|-------|-----------------|
 | Define | interview-me | Surface what the user actually wants before any plan, spec, or code exists |
 | Define | idea-refine | Refine ideas through structured divergent and convergent thinking |
 | Define | spec-driven-development | Requirements and acceptance criteria before code |

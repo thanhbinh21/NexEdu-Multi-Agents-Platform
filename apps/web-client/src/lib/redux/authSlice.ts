@@ -6,7 +6,7 @@ interface User {
   name: string;
   username: string | null;
   avatar?: string | null;
-  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN';
+  role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
 }
 
 interface AuthState {

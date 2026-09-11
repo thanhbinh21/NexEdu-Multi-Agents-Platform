@@ -1,0 +1,3 @@
+{"subjectId":"fixture-learner-phase7-free","goalPlanId":"ccfcd1a2-57af-452d-900e-f43957a8e72b","claimKey":"retry-classification","specificationId":"fixture-retry-classification-delayed","status":"WINDOW_INCOMPLETE","isPassed":null,"score":null}
+{"subjectId":"fixture-learner-phase7-free","goalPlanId":"ccfcd1a2-57af-452d-900e-f43957a8e72b","claimKey":"idempotency-boundary","specificationId":"fixture-idempotency-boundary-outcome","status":"WINDOW_INCOMPLETE","isPassed":null,"score":null}
+{"subjectId":"fixture-learner-phase7-free","goalPlanId":"ccfcd1a2-57af-452d-900e-f43957a8e72b","claimKey":"error-verification-plan","specificationId":"fixture-error-verification-outcome","status":"WINDOW_INCOMPLETE","isPassed":null,"score":null}

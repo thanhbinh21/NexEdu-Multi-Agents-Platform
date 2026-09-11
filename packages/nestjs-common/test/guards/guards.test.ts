@@ -2,6 +2,7 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthGuard } from '../../src/guards/auth.guard';
 import { InternalGuard } from '../../src/guards/internal.guard';
+import { canonicalRole } from '../../src/guards/roles.guard';
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -74,6 +75,16 @@ describe('AuthGuard', () => {
     expect(guard.canActivate(context)).toBe(true);
     expect(req.userId).toBe('jwt-user');
     expect(req.userRole).toBe('instructor');
+  });
+});
+
+describe('canonical account roles', () => {
+  it('maps legacy student/instructor vocabulary to learner/creator', () => {
+    expect(canonicalRole('STUDENT')).toBe('learner');
+    expect(canonicalRole('LEARNER')).toBe('learner');
+    expect(canonicalRole('INSTRUCTOR')).toBe('creator');
+    expect(canonicalRole('CREATOR')).toBe('creator');
+    expect(canonicalRole('ADMIN')).toBe('admin');
   });
 });
 

@@ -1,9 +1,11 @@
-# Phase 3 — End-to-end golden journeys
+# Phase 3 — End-to-end golden journeys (historical)
+
+> **HISTORICAL — 2026-09-06:** This Phase 3 record is retained for provenance. Current phase authority is [`../../roadmap/ROADMAP.md`](../../roadmap/ROADMAP.md).
 
 > **Status:** `IMPLEMENTED — Phase 2 dependency and Phase 3 Exit Gates open`
 > **Planning baseline:** 2026-08-19 · `HEAD 0f40953` · branch `binhdevk4`
 > **Predecessor gate:** [Phase 2](../phase-02/README.md) phải `CLOSED` trước Phase 3 closeout/production rollout
-> **Canonical source:** [Master roadmap § Phase 3](../../discovery/06-master-roadmap.md)
+> **Historical canonical source:** [Master roadmap § Phase 3](../../discovery/06-master-roadmap.md)
 > **Implementation checkpoint:** 2026-08-20 · Core recovery/versioned learning/assessment/certificate/Q&A, canonical Q&A notifications, autosave conflict recovery và operator evidence UI đã hiện diện; migrated browser/a11y/SLO proof vẫn mở. See [WALKTHROUGH.md](./WALKTHROUGH.md).
 > **Post-Phase-4 review — 2026-08-25:** giữ trạng thái `IMPLEMENTED — EXIT GATES OPEN`. Phase 5 chỉ close/re-scope browser, actor/redaction, accessibility và timing evidence cho Product Core demo cùng hai hero incidents; broad product polish được defer.
 
