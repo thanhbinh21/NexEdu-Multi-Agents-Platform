@@ -18,39 +18,68 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
 
   const start = async () => {
     setBusy(true);
-    const result = await startAssessmentAttemptAction(assessmentVersionId);
-    setBusy(false);
-    setMessage(result.message);
-    if (result.success && result.data) {
-      setView(result.data);
-      setAnswers(Object.fromEntries((result.data.answers || []).map((answer) => [
-        answer.itemKey,
-        { selectedKey: answer.selectedKey, revision: answer.revision },
-      ])));
+    try {
+      const result = await startAssessmentAttemptAction(assessmentVersionId);
+      setMessage(result.message);
+      if (result.success && result.data) {
+        setView(result.data);
+        setAnswers(Object.fromEntries((result.data.answers || []).map((answer) => [
+          answer.itemKey,
+          { selectedKey: answer.selectedKey, revision: answer.revision },
+        ])));
+      }
+    } catch {
+      setMessage('Không thể mở bài kiểm tra lúc này. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
     }
   };
 
   const choose = async (itemKey: string, selectedKey: string) => {
     if (!view) return;
-    const revision = answers[itemKey]?.revision ?? 0;
+    const previous = answers[itemKey];
+    const revision = previous?.revision ?? 0;
     setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision } }));
-    const result = await saveAssessmentAnswerAction(view.attempt.id, itemKey, selectedKey, revision);
-    if (result.success && result.data) {
-      setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision: result.data!.revision } }));
-    } else {
-      setMessage(result.message);
+    try {
+      const result = await saveAssessmentAnswerAction(view.attempt.id, itemKey, selectedKey, revision);
+      if (result.success && result.data) {
+        setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision: result.data!.revision } }));
+      } else {
+        setAnswers((current) => {
+          const next = { ...current };
+          if (previous) next[itemKey] = previous;
+          else delete next[itemKey];
+          return next;
+        });
+        setMessage(result.message);
+      }
+    } catch {
+      setAnswers((current) => {
+        const next = { ...current };
+        if (previous) next[itemKey] = previous;
+        else delete next[itemKey];
+        return next;
+      });
+      setMessage('Không thể lưu lựa chọn. Câu trả lời chưa được ghi nhận.');
     }
   };
 
   const submit = async () => {
     if (!view) return;
     setBusy(true);
-    const result = await submitAssessmentAttemptAction(view.attempt.id);
-    setBusy(false);
-    setMessage(result.message);
-    if (result.success && result.data) {
-      setView(result.data);
-      if (result.data.attempt.isPassed) onCompleted();
+    try {
+      const result = await submitAssessmentAttemptAction(view.attempt.id);
+      setMessage(result.message);
+      if (result.success && result.data) {
+        setView(result.data);
+        // A failed check is still new evidence. Refreshing on every successful
+        // submission keeps gap/path/next-action in the same server context.
+        onCompleted();
+      }
+    } catch {
+      setMessage('Không thể nộp bài lúc này. Các lựa chọn của bạn vẫn được giữ lại.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -59,7 +88,8 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
     return (
       <div role="status" className={`rounded-xl border p-4 ${view.attempt.isPassed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
         <p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5" /> Kết quả: {view.attempt.percentage ?? 0}% · {view.attempt.isPassed ? 'Đạt' : 'Chưa đạt'}</p>
-        {view.review && <ul className="mt-2 space-y-1 text-sm">{view.review.map((item) => <li key={item.itemKey}>{item.itemKey}: {item.isCorrect ? 'Đúng' : 'Sai'}{item.rationale ? ` — ${item.rationale}` : ''}</li>)}</ul>}
+        {view.evidence && <p className="mt-1 text-xs text-slate-600">Kết quả đã được ghi nhận để cập nhật tiến độ mục tiêu của bạn.</p>}
+        {view.review && <ul className="mt-2 space-y-1 text-sm">{view.review.map((item, index) => <li key={item.itemKey}>Câu {index + 1}: {item.isCorrect ? 'Đúng' : 'Chưa đúng'}{item.rationale ? ` — ${item.rationale}` : ''}</li>)}</ul>}
         {!view.attempt.isPassed && (
           <Button className="mt-3" type="button" variant="outline" onClick={() => void start()} disabled={busy}>
             {busy && <Loader2 className="mr-1 size-4 animate-spin" />} Thử lại

@@ -2,6 +2,24 @@
 
 import { callApi } from '@/lib/api-client';
 
+export interface AdminGoalPackVersionDto {
+  id: string;
+  version: number;
+  goalId: string;
+  status: string;
+  publishedAt: string | null;
+  unitCount: number;
+}
+
+export interface AdminGoalPackDto {
+  id: string;
+  key: string;
+  title: string;
+  description: string | null;
+  ownerId: string;
+  versions: AdminGoalPackVersionDto[];
+}
+
 export interface AdminSkillFrameworkDto {
   id: string;
   framework: { key: string; name: string; description: string | null };
@@ -29,4 +47,16 @@ export async function getAdminSkillFrameworkAction() {
 
 export async function getAdminPathVersionsAction() {
   return callApi<AdminPathVersionDto[]>('/course/api/learning-path-versions', { method: 'GET' }, true);
+}
+
+export async function getAdminGoalPacksAction() {
+  return callApi<AdminGoalPackDto[]>('/course/api/admin/goal-packs', { method: 'GET' }, true);
+}
+
+export async function publishGoalPackVersionAction(versionId: string) {
+  return callApi<{ id: string; version: number; status: string; publishedAt: string | null }>(
+    `/course/api/goal-pack-versions/${encodeURIComponent(versionId)}/publish`,
+    { method: 'POST' },
+    true,
+  );
 }

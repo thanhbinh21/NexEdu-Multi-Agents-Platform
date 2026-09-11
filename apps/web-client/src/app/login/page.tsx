@@ -2,7 +2,6 @@ import Image from 'next/image';
 import Link from 'next/link';
 import LoginForm from '@/components/auth/LoginForm';
 import { ScrollReveal } from '@/components/ui/scroll-reveal';
-import { SITE_STATS } from '@/config/site-stats';
 
 export default function LoginPage() {
   return (
@@ -24,20 +23,21 @@ export default function LoginPage() {
               Trở Lại Với <span className="text-primary">Hành Trình</span><br />Học Tập Của Bạn
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg">
-              Đăng nhập để tiếp tục lộ trình học tập được cá nhân hóa, đồng hành cùng mentor chuyên gia và bám sát vào thực tiễn doanh nghiệp.
+              Đăng nhập để tiếp tục mục tiêu đang theo đuổi, xem phần kiến thức còn thiếu và bắt đầu đúng hoạt động tiếp theo.
             </p>
           </div>
 
-          <div className="pt-6 flex flex-col gap-3">
-            <div className="flex -space-x-3">
-              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#166534', color: '#ffffff' }}>AT</span>
-              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#1d4ed8', color: '#ffffff' }}>HP</span>
-              <span className="inline-flex size-12 items-center justify-center rounded-full text-sm font-semibold shadow-sm" style={{ backgroundColor: '#7e22ce', color: '#ffffff' }}>NL</span>
-              <span className="inline-flex size-12 items-center justify-center rounded-full border-[3px] border-white bg-primary/10 text-sm font-bold shadow-sm text-primary">+15k</span>
-            </div>
-            <p className="text-sm font-medium text-muted-foreground pl-2">
-              Chào mừng bạn hòa nhịp cùng hơn 150.000 học viên tại NexEdu Academy.
-            </p>
+          <div className="pt-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
+            {[
+              ['Mục tiêu rõ ràng', 'Biết mình cần học gì để tiến bộ.'],
+              ['Kiến thức có nguồn', 'Học qua ví dụ, phản ví dụ và cách kiểm chứng.'],
+              ['Bước tiếp theo', 'Tiếp tục đúng hoạt động thay vì tự tìm trong khóa học.'],
+            ].map(([title, description]) => (
+              <div key={title} className="rounded-2xl border border-border/60 bg-white/60 p-4 shadow-sm">
+                <p className="text-sm font-semibold">{title}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
+              </div>
+            ))}
           </div>
         </div>
       </div>

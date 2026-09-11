@@ -10,17 +10,18 @@ NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web clie
 | `payment-service` | Order, SePay, earnings, payout | 3003 |
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |
-| `learning-service` | Enrollment, progress, certificates read-only | 3006 |
+| `learning-service` | Enrollment, progress, assessment, learning foundation and certificates | 3006 |
 | `ops-evidence-service` | Evidence, projection và anomaly queue Phase 4 (safe-off workers) | 3008 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
 ## Product truth hiện tại
 
-- Community, course Q&A và AI không phải capability runtime; URL legacy chuyển tới Support hoặc trả route retired.
-- Certificate đã cấp vẫn đọc được. Việc cấp certificate tự động đang safe-off tới khi có `CompletionDecision` contract.
-- Payout creation mặc định safe-off (`PAYOUT_CREATION_ENABLED=false`). Chỉ bật sau khi migration allocation và reconciliation được phê duyệt, chạy trên target được chỉ định, và kiểm chứng invariant hoàn tất.
-- Nội dung course và media gắn course yêu cầu enrollment, hoặc quyền owner/admin. Legacy media chưa phân loại vẫn private.
+- Product direction hiện hành là goal-oriented learning: `Goal → Knowledge Gap → Key Knowledge → Minimal Learning → Practice/Verification → Mastery → Next Action`.
+- Course vẫn là content/commercial container; course version và entitlement tiếp tục là access authority.
+- Phase 19 engineering evaluation vẫn `HOLD`; Phase 20 đang sửa learning correctness, evidence lineage, pinned content lifecycle và exact action context trước khi mở rộng UX/content/AI. Xem [capability register](docs/status/CAPABILITIES.md) và [roadmap](docs/roadmap/ROADMAP.md).
+- Certificate/completion, payment, media và support vẫn thuộc các owner contracts hiện có; payout creation mặc định safe-off (`PAYOUT_CREATION_ENABLED=false`).
+- AI/Agent là hướng dài hạn sau foundation, không phải runtime capability mặc định. Xem [product strategy](docs/product/STRATEGY.md).
 
 ## Local development
 
@@ -62,7 +63,7 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
    pnpm --filter @lms/ops-evidence-service dev
    ```
 
-## Kiểm chứng Phase 1
+## Baseline runtime verification commands
 
 ```bash
 pnpm test:architecture
@@ -77,7 +78,10 @@ Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đ
 
 ## Documentation
 
-- [Phase 1 execution plan](docs/phases/phase-01/README.md)
-- [Discovery baseline](docs/discovery/README.md)
+- [Current documentation index](docs/README.md)
+- [Product strategy](docs/product/STRATEGY.md)
+- [Canonical roadmap](docs/roadmap/ROADMAP.md)
+- [Capability status](docs/status/CAPABILITIES.md)
+- [Historical discovery baseline](docs/discovery/README.md)
 
-Tài liệu discovery là baseline lịch sử/khảo sát. Source, config active và Phase 1 là nguồn sự thật cho runtime hiện tại. Mô tả Community/AI trong lịch sử git không biểu thị capability đang bật.
+Tài liệu discovery là baseline lịch sử/khảo sát. Source, active config và fresh runtime evidence là nguồn sự thật cho runtime hiện tại; các phase documents chỉ là historical evidence khi được gắn nhãn trong canonical index. Mô tả Community/AI trong lịch sử git không biểu thị capability đang bật.

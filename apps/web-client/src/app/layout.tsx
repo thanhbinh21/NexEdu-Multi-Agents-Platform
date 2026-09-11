@@ -2,19 +2,7 @@ import StoreProvider from '@/lib/redux/StoreProvider';
 import AuthSessionBootstrap from '@/components/auth/AuthSessionBootstrap';
 import { ToastContainer } from '@/components/ui/toast';
 import type { Metadata } from 'next';
-import { Be_Vietnam_Pro, Geist_Mono } from 'next/font/google';
 import './globals.css';
-
-const beVietnamPro = Be_Vietnam_Pro({
-  variable: '--font-be-vietnam-pro',
-  subsets: ['vietnamese', 'latin'],
-  weight: ['400', '500', '600', '700'],
-});
-
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
-  subsets: ['latin'],
-});
 
 export const metadata: Metadata = {
   title: 'NexEdu - Nền tảng học tập trực tuyến',
@@ -28,7 +16,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi" suppressHydrationWarning>
-      <body className={`${beVietnamPro.variable} ${geistMono.variable} antialiased`}>
+      <body className="antialiased">
         <StoreProvider>
           <AuthSessionBootstrap />
           <ToastContainer />

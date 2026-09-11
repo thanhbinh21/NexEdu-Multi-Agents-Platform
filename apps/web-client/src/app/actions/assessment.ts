@@ -12,11 +12,23 @@ export type AssessmentItemInput = {
   points: number;
 };
 
+export type AssessmentSourceReference = {
+  title: string;
+  uri: string;
+  version: string;
+  reviewedAt?: string;
+};
+
 export type AssessmentVersionResult = {
   id: string;
   assessmentId: string;
   title: string;
   status: string;
+  purpose?: string;
+  contentUnitKey?: string | null;
+  conceptKeys?: unknown;
+  skillKeys?: unknown;
+  definitionVersion?: string;
 };
 
 export type AssessmentAttemptView = {
@@ -29,10 +41,45 @@ export type AssessmentAttemptView = {
     isPassed?: boolean | null;
     expiresAt?: string | null;
   };
-  assessment: { id?: string; title: string; description?: string | null; feedbackPolicy: string };
+  assessment: {
+    id?: string;
+    title: string;
+    description?: string | null;
+    feedbackPolicy: string;
+    purpose?: string;
+    contentUnitKey?: string | null;
+    conceptKeys?: unknown;
+    skillKeys?: unknown;
+    definitionVersion?: string;
+  };
   items?: Array<{ itemKey: string; prompt: string; choices: AssessmentChoice[]; points: number }>;
   answers?: Array<{ itemKey: string; selectedKey: string; revision: number }>;
   review?: Array<{ itemKey: string; selectedKey: string; isCorrect: boolean; pointsEarned: number; rationale?: string | null }> | null;
+  evidence?: {
+    id: string;
+    status: string;
+    gradingDecisionId: string;
+    assessmentVersionId: string;
+    purpose: string;
+    conceptKeys: unknown;
+    skillKeys: unknown;
+    definitionVersion: string;
+    provenance: unknown;
+    createdAt: string;
+  } | null;
+};
+
+export type KnowledgeCheckSummary = {
+  id: string;
+  assessmentId: string;
+  title: string;
+  description: string | null;
+  contentUnitKey: string | null;
+  conceptKeys: unknown;
+  skillKeys: unknown;
+  definitionVersion: string;
+  sourceReferences: unknown;
+  feedbackPolicy: string;
 };
 
 export async function createAssessmentAction(input: {
@@ -44,11 +91,22 @@ export async function createAssessmentAction(input: {
   retryDelaySec: number;
   feedbackPolicy: 'IMMEDIATE' | 'ON_SUBMIT' | 'AFTER_PASS';
   items: AssessmentItemInput[];
+  purpose?: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
+  contentUnitKey?: string;
+  conceptKeys?: string[];
+  skillKeys?: string[];
+  definitionVersion?: string;
+  sourceReferences?: AssessmentSourceReference[];
 }): Promise<ApiResponse<{ id: string; versions: AssessmentVersionResult[] }>> {
   return callApi('/learning/api/assessments', {
     method: 'POST',
     body: JSON.stringify({ ...input, scope: 'FINAL_COURSE' }),
   }, true);
+}
+
+export async function listKnowledgeChecksAction(courseId: string, contentUnitKey: string): Promise<ApiResponse<KnowledgeCheckSummary[]>> {
+  const query = new URLSearchParams({ courseId, contentUnitKey });
+  return callApi(`/learning/api/assessment-attempts/knowledge-checks?${query.toString()}`, { method: 'GET' }, true);
 }
 
 export async function publishAssessmentAction(assessmentId: string): Promise<ApiResponse<AssessmentVersionResult>> {

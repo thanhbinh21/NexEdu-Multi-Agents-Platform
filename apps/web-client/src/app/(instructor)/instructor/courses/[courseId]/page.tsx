@@ -1249,6 +1249,18 @@ export default function CourseWizardPage() {
                     <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" disabled={isUploadingThumbnail}
                       onChange={(event) => { const file = event.target.files?.[0]; void handleUploadThumbnail(file); event.currentTarget.value = ''; }} />
                   </label>
+                  <div className="mt-3 max-w-xl space-y-1.5">
+                    <label htmlFor="course-thumbnail-url" className="text-sm font-semibold">URL ảnh bìa</label>
+                    <Input
+                      id="course-thumbnail-url"
+                      value={thumbnail}
+                      onChange={(event) => setThumbnail(event.target.value)}
+                      placeholder="/nexedu-logo.svg hoặc URL ảnh đã được duyệt"
+                      inputMode="url"
+                      className="h-11 rounded-xl"
+                    />
+                    <p className="text-xs text-muted-foreground">Dùng URL này khi storage upload chưa sẵn sàng ở môi trường development.</p>
+                  </div>
                 </div>
 
                 <div>

@@ -170,7 +170,7 @@ export default function BecomeInstructorForm() {
     });
 
     if (result.success) {
-      toast('success', 'Đã gửi hồ sơ giảng viên');
+      toast('success', 'Đã gửi hồ sơ Creator');
       const statusRes = await getMyPendingInstructorRequestAction();
       setExistingRequest(statusRes.request);
     } else {
@@ -186,10 +186,10 @@ export default function BecomeInstructorForm() {
     const refreshed = await forceRefreshSessionAction();
     if (refreshed.success && refreshed.user && refreshed.accessToken) {
       dispatch(setUser({ user: refreshed.user, accessToken: refreshed.accessToken }));
-      router.push('/instructor');
+      router.push('/studio');
       return;
     }
-    toast('error', 'Cần đăng nhập lại', refreshed.message || 'Phiên hiện tại chưa nhận role giảng viên mới.');
+    toast('error', 'Cần đăng nhập lại', refreshed.message || 'Phiên hiện tại chưa nhận account Creator.');
     router.push('/login');
   };
 
@@ -211,7 +211,7 @@ export default function BecomeInstructorForm() {
       <CardHeader className="relative space-y-3 px-6 pb-2 pt-8 text-center sm:px-10 sm:text-left">
         <CardTitle className="flex items-center gap-2 text-2xl font-bold tracking-tight md:text-3xl">
           <Sparkles className="size-6 text-primary" />
-          Trở thành giảng viên
+          Hồ sơ Creator
         </CardTitle>
         <CardDescription className="text-base font-medium text-muted-foreground">
           Điền hồ sơ để đội ngũ quản trị đánh giá chuyên môn, kinh nghiệm và ý tưởng khóa học của bạn.
@@ -252,7 +252,7 @@ export default function BecomeInstructorForm() {
                   Hồ sơ đã được duyệt. Hãy vào Studio để tạo khóa học đầu tiên.
                 </p>
                 <Button onClick={enterStudio} className="w-fit gap-2 font-bold shadow-lg shadow-primary/20">
-                  Vào Instructor Studio
+                  Vào Creator Studio
                   <ArrowRight className="size-4" />
                 </Button>
               </div>
@@ -279,7 +279,7 @@ export default function BecomeInstructorForm() {
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {[
-                  'Gửi hồ sơ ứng tuyển giảng viên.',
+                  'Gửi hồ sơ Creator và proof-of-work của bạn.',
                   'Admin xem xét chuyên môn và ý tưởng khóa học.',
                   'Khi được duyệt, bạn nhận thông báo và vào Studio.',
                   'Tạo, hoàn thiện và xuất bản khóa học đầu tiên.',

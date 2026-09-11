@@ -1,3 +1,8 @@
+/**
+ * HISTORICAL ARCHIVED COLLECTOR (Phase 7)
+ * NOTICE: Do not use this script for current research evaluation or technical gates.
+ * Use canonical CLI: pnpm --filter @lms/learning-service metrics:learning
+ */
 import '../lib/load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
 

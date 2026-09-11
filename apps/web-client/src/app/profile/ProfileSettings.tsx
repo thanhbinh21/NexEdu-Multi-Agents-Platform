@@ -37,8 +37,10 @@ function roleLabelVi(role: string): string {
     case 'ADMIN':
       return 'Quản trị viên';
     case 'INSTRUCTOR':
-      return 'Giảng viên';
+    case 'CREATOR':
+      return 'Creator';
     case 'STUDENT':
+    case 'LEARNER':
     default:
       return 'Học viên';
   }
@@ -51,7 +53,7 @@ export function ProfileSettings() {
   const { user, isAuthenticated, accessToken } = useAppSelector((state) => state.auth);
   const normalizedRole = (user?.role || '').toUpperCase();
   const isAdmin = normalizedRole === 'ADMIN';
-  const canAccessInstructorStudio = normalizedRole === 'INSTRUCTOR';
+  const canAccessInstructorStudio = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
 
   const tabParam = searchParams.get('tab') as TabId | null;
   const requestId = searchParams.get('requestId');
@@ -267,7 +269,7 @@ export function ProfileSettings() {
             <h1 className="text-3xl font-bold tracking-tight">Cài Đặt Tài Khoản</h1>
             <p className="mt-1 font-medium text-muted-foreground">
               Quản lý thông tin thanh toán, bảo mật và tùy chọn cá nhân hóa.
-              {isAdmin && ' Admin có thể duyệt đơn đăng ký giảng viên trong tab Quản lý đơn GV.'}
+              {isAdmin && ' Admin có thể duyệt đơn đăng ký Creator trong tab Quản lý đơn GV.'}
             </p>
             {isAdmin && (
               <div className="mt-4">
@@ -389,7 +391,7 @@ export function ProfileSettings() {
                           <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
                             <Link href="/instructor">
                               <Clapperboard className="size-4 shrink-0" />
-                              Vào Studio giảng viên
+                              Vào Studio Creator
                             </Link>
                           </Button>
                         )}

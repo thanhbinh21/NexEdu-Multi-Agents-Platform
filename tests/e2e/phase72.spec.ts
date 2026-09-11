@@ -27,7 +27,7 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
   const trace = `phase72-browser-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const response = await page.request.fetch(`${gatewayUrl}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}`, 'x-trace-id': trace },
+    headers: { Authorization: `Bearer ${token}`, 'x-trace-id': trace, 'x-idempotency-key': `phase12-${trace}` },
     data,
   });
   const body = await response.json();
@@ -128,7 +128,8 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
     expect(reviewItem).toBeTruthy();
     expect(reviewItem.expectedAnswer).toBeUndefined();
     const review = await gatewayRequest(page, 'POST', `/learning/api/spaced-review/${reviewItem.id}/review`, { response: 'An idempotency key' });
-    expect(review.data.expectedAnswer).toBeUndefined();
+    expect(review.data.item.expectedAnswer).toBeUndefined();
+    expect(review.data.grading).toMatchObject({ isCorrect: true, serverGraded: true, attemptType: 'TRAINING' });
 
     const recommendation = await gatewayRequest(page, 'GET', '/learning/api/recommendations/next');
     expect(recommendation.data.policyVersion).toBe('lexicographic-v1');

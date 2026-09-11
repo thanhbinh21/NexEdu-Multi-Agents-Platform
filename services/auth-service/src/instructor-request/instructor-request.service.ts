@@ -109,13 +109,17 @@ export class InstructorRequestService {
 
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true } });
     if (!user) throw new HttpException({ success: false, code: 401, message: 'Không tìm thấy người dùng', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
-    if (user.role === 'INSTRUCTOR' || user.role === 'ADMIN') {
-      throw new HttpException({ success: false, code: 400, message: 'Tài khoản hiện tại không cần gửi hồ sơ giảng viên', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    if (String(user.role) !== 'CREATOR' && String(user.role) !== 'INSTRUCTOR') {
+      throw new HttpException({ success: false, code: 400, message: 'Hãy đăng ký tài khoản Creator riêng trước khi gửi hồ sơ.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
 
     const existingPending = await this.prisma.instructorRequest.findFirst({ where: { userId, status: 'pending' } });
     if (existingPending) {
       throw new HttpException({ success: false, code: 409, message: 'Bạn đã có hồ sơ đang chờ duyệt', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    }
+    const existingApproved = await this.prisma.instructorRequest.findFirst({ where: { userId, status: 'approved' } });
+    if (existingApproved) {
+      throw new HttpException({ success: false, code: 409, message: 'Hồ sơ Creator của tài khoản này đã được duyệt', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
     const v = parsed.data;
@@ -142,10 +146,10 @@ export class InstructorRequestService {
       },
     });
 
-    await writeAuditLog({ actorId: userId, actorRole: 'STUDENT', action: 'INSTRUCTOR_REQUEST_CREATED', resourceType: 'INSTRUCTOR_REQUEST', resourceId: request.id, targetLabel: request.fullName, payload: { expertise: request.expertise, courseTitle: request.courseTitle }, traceId }, this.prisma);
+    await writeAuditLog({ actorId: userId, actorRole: 'CREATOR', action: 'CREATOR_APPLICATION_SUBMITTED', resourceType: 'CREATOR_APPLICATION', resourceId: request.id, targetLabel: request.fullName, payload: { expertise: request.expertise, courseTitle: request.courseTitle }, traceId }, this.prisma);
     await this.notifyAdmins(request.id, request.fullName, traceId);
 
-    return { success: true, code: 201, message: 'Hồ sơ đăng ký giảng viên đã được gửi thành công', data: request, trace_id: traceId } as ApiResponse<any>;
+    return { success: true, code: 201, message: 'Hồ sơ Creator đã được gửi thành công', data: request, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getMyRequest(userId: string, traceId: string) {
@@ -188,26 +192,22 @@ export class InstructorRequestService {
     if (!found) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (found.status !== 'pending') throw new HttpException({ success: false, code: 400, message: 'Đơn này đã được xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
 
-    const [request] = await this.prisma.$transaction([
-      this.prisma.instructorRequest.update({
-        where: { id }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() },
-      }),
-      this.prisma.user.update({
-        where: { id: found.userId }, data: { role: 'INSTRUCTOR', becameInstructorAt: new Date() },
-      }),
-    ]);
+    // Approval changes publishing eligibility only. It never changes account type.
+    const request = await this.prisma.instructorRequest.update({
+      where: { id }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() },
+    });
 
-    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'INSTRUCTOR_REQUEST_APPROVED', resourceType: 'INSTRUCTOR_REQUEST', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId }, traceId }, this.prisma);
+    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId }, traceId }, this.prisma);
     await createInternalNotification({
       userId: found.userId,
-      title: 'Hồ sơ giảng viên đã được duyệt',
-      body: 'Tài khoản của bạn đã được nâng quyền giảng viên. Hãy vào Instructor Studio để tạo khóa học đầu tiên.',
-      eventId: `instructor-request-approved:${request.id}`,
-      metadata: { requestId: request.id, route: '/become-instructor' },
+      title: 'Hồ sơ Creator đã được duyệt',
+      body: 'Bạn có thể vào Creator Studio để tạo và publish nội dung của mình.',
+      eventId: `creator-application-approved:${request.id}`,
+      metadata: { requestId: request.id, route: '/studio' },
       traceId,
     });
 
-    return { success: true, code: 200, message: 'Đơn đăng ký đã được duyệt. Tài khoản đã được nâng cấp lên INSTRUCTOR.', data: request, trace_id: traceId } as ApiResponse<any>;
+    return { success: true, code: 200, message: 'Hồ sơ Creator đã được duyệt. Tài khoản có thể publish nội dung.', data: request, trace_id: traceId } as ApiResponse<any>;
   }
 
   async reject(id: string, body: any, adminId: string, traceId: string) {
@@ -224,13 +224,13 @@ export class InstructorRequestService {
       where: { id }, data: { status: 'rejected', rejectionReason: parsed.data.reason, reviewedBy: adminId, reviewedAt: new Date() },
     });
 
-    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'INSTRUCTOR_REQUEST_REJECTED', resourceType: 'INSTRUCTOR_REQUEST', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId, reason: parsed.data.reason }, traceId }, this.prisma);
+    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_REJECTED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId, reason: parsed.data.reason }, traceId }, this.prisma);
     await createInternalNotification({
       userId: found.userId,
-      title: 'Hồ sơ giảng viên bị từ chối',
+      title: 'Hồ sơ Creator cần cập nhật',
       body: parsed.data.reason,
       eventId: `instructor-request-rejected:${request.id}`,
-      metadata: { requestId: request.id, reason: parsed.data.reason, route: '/become-instructor' },
+      metadata: { requestId: request.id, reason: parsed.data.reason, route: '/creator/apply' },
       traceId,
     });
 

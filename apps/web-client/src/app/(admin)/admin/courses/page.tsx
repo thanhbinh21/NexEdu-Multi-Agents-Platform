@@ -82,18 +82,8 @@ export default function AdminCoursesPage() {
     setSelectedCourseIds(courses.map((course) => course.id));
   }
 
-  function handleStatusChange(
-    courseId: string,
-    nextStatus: string,
-    courseTitle: string,
-    flow: 'approve' | 'archive' | 'reopen' = nextStatus === 'ARCHIVED' ? 'archive' : 'approve',
-  ) {
-    const meta =
-      flow === 'archive'
-        ? { title: 'Lưu trữ khóa học', verb: 'lưu trữ', variant: 'danger' as const, confirmLabel: 'Lưu trữ' }
-        : flow === 'reopen'
-          ? { title: 'Mở lại khóa học', verb: 'mở lại', variant: 'default' as const, confirmLabel: 'Mở lại' }
-          : { title: 'Duyệt xuất bản khóa học', verb: 'duyệt xuất bản', variant: 'default' as const, confirmLabel: 'Duyệt' };
+  function handleArchive(courseId: string, courseTitle: string) {
+    const meta = { title: 'Ẩn khóa học khỏi marketplace', verb: 'ẩn', variant: 'danger' as const, confirmLabel: 'Ẩn nội dung' };
 
     setConfirmDialog({
       isOpen: true,
@@ -104,10 +94,10 @@ export default function AdminCoursesPage() {
           onConfirm: async () => {
         if (moderationReason.trim().length < 5) return;
         setActionLoading(true);
-        const result = await updateAdminCourseStatus(courseId, nextStatus, moderationReason.trim());
+        const result = await updateAdminCourseStatus(courseId, 'ARCHIVED', moderationReason.trim());
         setActionLoading(false);
         if (result.success) {
-          toast('success', 'Đã cập nhật khóa học', 'Thao tác kiểm duyệt đã được áp dụng.');
+          toast('success', 'Đã ẩn nội dung', 'Nội dung đã được đưa khỏi marketplace theo policy.');
           void fetchCourses();
           return;
         }
@@ -117,19 +107,19 @@ export default function AdminCoursesPage() {
     setModerationReason('');
   }
 
-  function handleBulkAction(nextStatus: 'PUBLISHED' | 'ARCHIVED', actionLabel: string) {
+  function handleBulkArchive() {
     if (selectedCourseIds.length === 0) return;
     setConfirmDialog({
       isOpen: true,
-      title: nextStatus === 'PUBLISHED' ? 'Duyệt nhiều khóa học' : 'Lưu trữ nhiều khóa học',
-      message: `Bạn có chắc muốn ${actionLabel} ${selectedCourseIds.length} khóa học đã chọn?`,
-      variant: nextStatus === 'ARCHIVED' ? 'danger' : 'default',
-      confirmLabel: nextStatus === 'ARCHIVED' ? 'Lưu trữ' : 'Duyệt',
+      title: 'Ẩn nhiều khóa học',
+      message: `Bạn có chắc muốn ẩn ${selectedCourseIds.length} khóa học đã chọn khỏi marketplace?`,
+      variant: 'danger',
+      confirmLabel: 'Ẩn nội dung',
       onConfirm: async () => {
         if (moderationReason.trim().length < 5) return;
         setBulkLoading(true);
         try {
-          const results = await Promise.all(selectedCourseIds.map((courseId) => updateAdminCourseStatus(courseId, nextStatus, moderationReason.trim())));
+          const results = await Promise.all(selectedCourseIds.map((courseId) => updateAdminCourseStatus(courseId, 'ARCHIVED', moderationReason.trim())));
           const failed = results.filter((result) => !result.success);
           if (failed.length > 0) {
             toast('error', 'Một số khóa học chưa được cập nhật', `${failed.length} thao tác thất bại.`);
@@ -162,9 +152,9 @@ export default function AdminCoursesPage() {
   return (
     <div className="workspace-page">
       <div className="workspace-page-header">
-        <h1 className="workspace-page-title">Quản lý khóa học</h1>
+          <h1 className="workspace-page-title">Vận hành nội dung</h1>
         <p className="workspace-page-description">
-          Duyệt, kiểm duyệt và quản lý trạng thái tất cả khóa học trên hệ thống.
+          Theo dõi nội dung do Creator publish; Admin chỉ can thiệp khi cần ẩn hoặc archive theo policy.
         </p>
       </div>
 
@@ -177,11 +167,8 @@ export default function AdminCoursesPage() {
             {selectedCourseIds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground">Đã chọn {selectedCourseIds.length}</span>
-                <Button size="sm" variant="outline" className="text-xs" disabled={bulkLoading} onClick={() => handleBulkAction('PUBLISHED', 'duyệt')}>
-                  Duyệt đã chọn
-                </Button>
-                <Button size="sm" variant="destructive" className="text-xs" disabled={bulkLoading} onClick={() => handleBulkAction('ARCHIVED', 'lưu trữ')}>
-                  Lưu trữ đã chọn
+                <Button size="sm" variant="destructive" className="text-xs" disabled={bulkLoading} onClick={handleBulkArchive}>
+                  Ẩn đã chọn
                 </Button>
                 <Button size="sm" variant="ghost" className="text-xs" onClick={clearSelection}>
                   Bỏ chọn
@@ -252,19 +239,9 @@ export default function AdminCoursesPage() {
                       <td className="py-3 pr-4 text-muted-foreground">{new Date(course.createdAt).toLocaleDateString('vi-VN')}</td>
                       <td className="py-3">
                         <div className="flex items-center gap-2">
-                          {course.status === 'DRAFT' && (
-                            <Button size="sm" className="text-xs" disabled={actionLoading} onClick={() => handleStatusChange(course.id, 'PUBLISHED', course.title, 'approve')}>
-                              Duyệt
-                            </Button>
-                          )}
-                          {course.status === 'ARCHIVED' && (
-                            <Button size="sm" className="text-xs" disabled={actionLoading} onClick={() => handleStatusChange(course.id, 'PUBLISHED', course.title, 'reopen')}>
-                              Mở lại
-                            </Button>
-                          )}
                           {course.status !== 'ARCHIVED' && (
-                            <Button variant="destructive" size="sm" className="text-xs" disabled={actionLoading} onClick={() => handleStatusChange(course.id, 'ARCHIVED', course.title, 'archive')}>
-                              Lưu trữ
+                            <Button variant="destructive" size="sm" className="text-xs" disabled={actionLoading} onClick={() => handleArchive(course.id, course.title)}>
+                              Ẩn nội dung
                             </Button>
                           )}
                           <Button size="sm" variant="ghost" className="text-xs" onClick={() => void viewModerationHistory(course)}>
@@ -301,13 +278,13 @@ export default function AdminCoursesPage() {
         <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
           <CardHeader className="flex flex-row items-start justify-between gap-3">
             <div>
-              <CardTitle className="text-base">Lịch sử kiểm duyệt: {historyCourse.title}</CardTitle>
-              <p className="text-xs text-muted-foreground">Immutable actions từ course-service, có actor và trace để đối soát.</p>
+              <CardTitle className="text-base">Lịch sử vận hành: {historyCourse.title}</CardTitle>
+              <p className="text-xs text-muted-foreground">Lịch sử archive/hide từ course-service, có actor và trace để đối soát.</p>
             </div>
             <Button variant="ghost" size="sm" onClick={() => setHistoryCourse(null)}>Đóng</Button>
           </CardHeader>
           <CardContent>
-            {historyLoading ? <p className="text-sm text-muted-foreground">Đang tải lịch sử…</p> : moderationHistory.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có action kiểm duyệt.</p> : (
+            {historyLoading ? <p className="text-sm text-muted-foreground">Đang tải lịch sử…</p> : moderationHistory.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có action vận hành.</p> : (
               <div className="space-y-3">
                 {moderationHistory.map((action) => (
                   <div key={action.id} className="rounded-xl border border-border/60 bg-white/60 p-3 text-sm">
@@ -336,7 +313,7 @@ export default function AdminCoursesPage() {
         variant={confirmDialog.variant}
         confirmLabel={confirmDialog.confirmLabel}
         loading={actionLoading}
-        confirmationReason={{ value: moderationReason, onChange: setModerationReason, label: 'Lý do kiểm duyệt (bắt buộc)' }}
+        confirmationReason={{ value: moderationReason, onChange: setModerationReason, label: 'Lý do ẩn nội dung (bắt buộc)' }}
       />
     </div>
   );

@@ -97,6 +97,7 @@ model Course {
   freshnessRecords ContentFreshnessRecord[]
   versionedSkillMappings CourseSkillVersionMapping[]
   learningPathVersionItems LearningPathVersionItem[]
+  learningUnits LearningUnit[]
 
   @@index([instructorId])
 
@@ -204,6 +205,7 @@ model CourseVersion {
   course        Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
   sections      SectionVersion[]
   learningPathVersionItems LearningPathVersionItem[]
+  learningUnits LearningUnit[]
 
   @@unique([courseId, versionNumber])
   @@unique([courseId, sourceFingerprint])
@@ -246,6 +248,7 @@ model LessonVersion {
   updatedAt        DateTime        @updatedAt @map("updated_at")
 
   sectionVersion   SectionVersion  @relation(fields: [sectionVersionId], references: [id], onDelete: Cascade)
+  learningUnits    LearningUnit[]
 
   @@index([sectionVersionId])
   @@map("lesson_versions")
@@ -524,6 +527,36 @@ model ContentFreshnessRecord {
   @@map("content_freshness_records")
 }
 
+/// Curated technology update that can become a learning opportunity.
+/// Mappings are explicit JSON keys so relevance never depends on text matching.
+model TechnologyOpportunity {
+  id               String   @id @default(uuid())
+  slug             String   @unique
+  title            String
+  summary          String   @db.Text
+  sourceName       String   @map("source_name")
+  sourceUrl        String   @map("source_url")
+  publishedAt      DateTime @map("published_at")
+  technologyKeys   Json     @default("[]") @map("technology_keys")
+  goalKeys         Json     @default("[]") @map("goal_keys")
+  conceptKeys      Json     @default("[]") @map("concept_keys")
+  learningUnitIds  Json     @default("[]") @map("learning_unit_ids")
+  impactSummary    String   @map("impact_summary") @db.Text
+  affectedAudience String   @map("affected_audience") @db.Text
+  learningNeed     String   @map("learning_need") @db.Text
+  actionLabel      String?  @map("action_label")
+  actionUrl        String?  @map("action_url")
+  editorialLabel   String?  @map("editorial_label")
+  status           String   @default("DRAFT")
+  ownerId          String   @map("owner_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([status, publishedAt(sort: Desc)])
+  @@index([ownerId, status])
+  @@map("technology_opportunities")
+}
+
 // Phase 7.2: immutable, publishable competency language. Legacy Skill/SkillDomain
 // remain readable for compatibility; new path projections pin these versions.
 model SkillFramework {
@@ -673,4 +706,87 @@ model LearningPathVersionItem {
   @@index([courseId])
   @@index([courseVersionId])
   @@map("learning_path_version_items")
+}
+
+// Phase 9: goal-oriented knowledge packs. Content is versioned independently
+// from course completion so a learner can open one unit without traversing a
+// whole course. Course/lesson references reuse existing entitlement/player
+// contracts; Learning Service remains the owner of learner access state.
+model GoalLearningPack {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  title       String
+  description String?
+  ownerId     String   @map("owner_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  versions GoalLearningPackVersion[]
+
+  @@index([ownerId])
+  @@map("goal_learning_packs")
+}
+
+model GoalLearningPackVersion {
+  id               String   @id @default(uuid())
+  packId           String   @map("pack_id")
+  version          Int
+  goalId           String   @map("goal_id")
+  title            String
+  description      String?
+  status           String   @default("DRAFT")
+  targetClaims     Json     @default("[]") @map("target_claims")
+  requirements     Json     @default("[]")
+  prerequisites    Json     @default("[]")
+  sourceReferences Json     @default("[]") @map("source_references")
+  ownerId          String   @map("owner_id")
+  publishedAt      DateTime? @map("published_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  pack  GoalLearningPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+  units LearningUnit[]
+
+  @@unique([packId, version])
+  @@index([goalId, status])
+  @@index([status, publishedAt])
+  @@map("goal_learning_pack_versions")
+}
+
+model LearningUnit {
+  id                   String   @id @default(uuid())
+  packVersionId        String   @map("pack_version_id")
+  key                  String
+  title                String
+  order                Int      @default(0)
+  conceptKey           String   @map("concept_key")
+  summary              String   @db.Text
+  mentalModel          String   @db.Text @map("mental_model")
+  examples             Json     @default("[]")
+  counterexamples      Json     @default("[]")
+  misconceptions       Json     @default("[]")
+  tradeoffs            Json     @default("[]")
+  verificationCues     Json     @default("[]") @map("verification_cues")
+  prerequisiteKeys     Json     @default("[]") @map("prerequisite_keys")
+  assessmentBlueprint  Json     @default("{}") @map("assessment_blueprint")
+  sourceReferences     Json     @default("[]") @map("source_references")
+  freshnessAt          DateTime? @map("freshness_at")
+  estimatedMinutes     Int      @default(15) @map("estimated_minutes")
+  courseId             String?  @map("course_id")
+  courseVersionId      String?  @map("course_version_id")
+  lessonVersionId      String?  @map("lesson_version_id")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  packVersion   GoalLearningPackVersion @relation(fields: [packVersionId], references: [id], onDelete: Cascade)
+  course        Course?                @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  courseVersion CourseVersion?         @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
+  lessonVersion LessonVersion?         @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([packVersionId, key])
+  @@unique([packVersionId, order])
+  @@index([courseId])
+  @@index([courseVersionId])
+  @@index([lessonVersionId])
+  @@map("learning_units")
 }

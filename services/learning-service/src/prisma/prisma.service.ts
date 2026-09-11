@@ -10,7 +10,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    await this.$connect();
+    try {
+      await this.$connect();
+    } catch (err) {
+      // Neon may defer the first TLS connection on Windows; model queries
+      // retry through Prisma's lazy connection path.
+      console.warn('[PrismaService] Database connection deferred; will retry on demand.', err);
+    }
   }
 
   async onModuleDestroy() {

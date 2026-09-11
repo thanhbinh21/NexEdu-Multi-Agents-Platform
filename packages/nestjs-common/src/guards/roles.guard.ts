@@ -14,6 +14,16 @@ import { readHeaderValue, readTraceId, readUserContextFromHeaders, type HeaderVa
 export const ROLES_METADATA_KEY = 'roles';
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_METADATA_KEY, roles);
 
+/** Canonical account vocabulary with legacy aliases during the role migration. */
+export function canonicalRole(role?: string | null): string {
+  if (!role || typeof role !== 'string') return '';
+  const normalized = role.trim().toLowerCase();
+  if (normalized === 'student' || normalized === 'learner') return 'learner';
+  if (normalized === 'instructor' || normalized === 'creator') return 'creator';
+  if (normalized === 'admin') return 'admin';
+  return normalized;
+}
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
@@ -40,9 +50,9 @@ export class RolesGuard implements CanActivate {
       || response?.locals?.userRole
       || readUserContextFromHeaders(headers).userRole
       || readHeaderValue(headers['x-user-role'])
-    ).toLowerCase();
+    );
 
-    const allowed = roles.some((role) => role.toLowerCase() === userRole);
+    const allowed = roles.some((role) => canonicalRole(role) === canonicalRole(userRole));
     if (!allowed) {
       const body: ApiResponse<null> = {
         success: false,
@@ -71,7 +81,7 @@ export class AdminGuard implements CanActivate {
     const traceId = readTraceId(headers);
     const user = readUserContextFromHeaders(headers);
     const userId = request.userId || request.user?.userId || user.userId;
-    const userRole = (request.userRole || request.user?.userRole || user.userRole || '').toLowerCase();
+    const userRole = request.userRole || request.user?.userRole || user.userRole || '';
 
     if (!userId) {
       const body: ApiResponse<null> = {
@@ -84,7 +94,7 @@ export class AdminGuard implements CanActivate {
       throw new HttpException(body, HttpStatus.UNAUTHORIZED);
     }
 
-    if (userRole !== 'admin') {
+    if (canonicalRole(userRole) !== 'admin') {
       const body: ApiResponse<null> = {
         success: false,
         code: 403,
@@ -96,12 +106,12 @@ export class AdminGuard implements CanActivate {
     }
 
     request.userId = userId;
-    request.userRole = user.userRole || 'admin';
+    request.userRole = user.userRole || 'ADMIN';
     return true;
   }
 }
 
-/** Convenience guard for instructor-only routes. */
+/** Compatibility guard for Creator-only routes (legacy Instructor alias accepted). */
 @Injectable()
 export class InstructorGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
@@ -114,7 +124,7 @@ export class InstructorGuard implements CanActivate {
     const traceId = readTraceId(headers);
     const user = readUserContextFromHeaders(headers);
     const userId = request.userId || request.user?.userId || user.userId;
-    const userRole = (request.userRole || request.user?.userRole || user.userRole || '').toLowerCase();
+    const userRole = request.userRole || request.user?.userRole || user.userRole || '';
 
     if (!userId) {
       const body: ApiResponse<null> = {
@@ -127,11 +137,11 @@ export class InstructorGuard implements CanActivate {
       throw new HttpException(body, HttpStatus.UNAUTHORIZED);
     }
 
-    if (userRole !== 'instructor' && userRole !== 'admin') {
+    if (canonicalRole(userRole) !== 'creator' && canonicalRole(userRole) !== 'admin') {
       const body: ApiResponse<null> = {
         success: false,
         code: 403,
-        message: 'Forbidden — instructor only',
+        message: 'Forbidden — Creator only',
         data: null,
         trace_id: traceId,
       };

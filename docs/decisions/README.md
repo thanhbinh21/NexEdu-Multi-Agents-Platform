@@ -71,3 +71,7 @@ What happens as a result.
 - [ADR-009: CompletionDecision Reconciler, Certificate Lifecycle, and Media/Transcript Contracts](ADR-009-completion-decision-certificate-media-contracts.md)
 - [ADR-010: Tách Lesson AI Context khỏi Transcript và Caption](ADR-010-lesson-ai-context-boundary.md)
 - [ADR-011: SePay Payment and Google OAuth Boundaries](ADR-011-sepay-and-google-oauth-boundaries.md)
+- [ADR-012: Kích hoạt sớm Phase 4 ở chế độ safe-off](ADR-012-phase-04-safe-off-early-activation.md)
+- [ADR-013: Goal-oriented Learning Foundation and Staged Agent Direction](ADR-013-goal-oriented-learning-and-staged-agent-direction.md)
+- [ADR-014: Retrieval Purpose, Deterministic Grading and Fixed Policy](ADR-014-retrieval-purpose-and-fixed-policy.md)
+- [ADR-015: Unified Claim-level Knowledge State](ADR-015-unified-claim-level-knowledge-state.md)

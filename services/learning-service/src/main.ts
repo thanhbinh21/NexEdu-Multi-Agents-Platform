@@ -32,8 +32,15 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new LearningExceptionFilter(app.get(HttpAdapterHost)));
   app.useGlobalInterceptors(new ResponseStatusInterceptor(app.get(HttpAdapterHost)));
 
-  await prisma.$connect();
-  logger.info('[learning-service] Database connected');
+  // Neon may defer the first TLS connection on Windows until the first query.
+  // Keep the HTTP process available and let Prisma retry lazily, matching the
+  // Auth/Course service startup behavior.
+  try {
+    await prisma.$connect();
+    logger.info('[learning-service] Database connected');
+  } catch (err) {
+    logger.warn({ err }, '[learning-service] Database connection deferred; will retry on first query');
+  }
 
   if (process.env.KAFKA_BROKER) {
     startLearningOutboxWorker();

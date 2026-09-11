@@ -1,10 +1,12 @@
-# Phase 2 — Versioned learning-domain foundation
+# Phase 2 — Versioned learning-domain foundation (historical)
+
+> **HISTORICAL — 2026-09-06:** This Phase 2 record is retained for provenance. Current phase authority is [`../../roadmap/ROADMAP.md`](../../roadmap/ROADMAP.md).
 
 > **Status:** `IMPLEMENTED — migration/backfill/runtime Exit Gate pending`
 > **Planning baseline:** 2026-08-19 · `HEAD 0f40953` · branch `binhdevk4`
 > **Predecessor:** [Phase 1](../phase-01/README.md) `CLOSED` on 2026-08-19
 > **Verification checkpoint:** 2026-08-20 · Canonical runtime cutover, domain tests and builds are implemented; migration/backfill, migrated-stack smoke and rollback evidence remain open. See [WALKTHROUGH.md](./WALKTHROUGH.md).
-> **Canonical source:** [Master roadmap § Phase 2](../../discovery/06-master-roadmap.md)
+> **Historical canonical source:** [Master roadmap § Phase 2](../../discovery/06-master-roadmap.md)
 > **Post-Phase-4 review — 2026-08-25:** giữ trạng thái `IMPLEMENTED — EXIT GATE OPEN`; không mở rộng thêm domain breadth. Migration/backfill/checksum/migrated-stack/rollback residual được chuyển vào Phase 5 foundation closure.
 
 ## 1. Mục tiêu và kết quả cần đạt

@@ -1,5 +1,7 @@
 # Phase 7.2 — High-value Learning Foundation, Research Revision
 
+> **HISTORICAL — 2026-09-06:** Phase 7.2 plan is retained as implementation evidence. Its residuals are re-owned by the Phase 8–19 roadmap; use [`../../../roadmap/ROADMAP.md`](../../../roadmap/ROADMAP.md) for current sequencing.
+
 ## 1. Kết luận review
 
 **Trạng thái:** `IMPLEMENTED — EXIT GATE BLOCKED`.

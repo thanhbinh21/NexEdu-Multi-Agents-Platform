@@ -248,7 +248,7 @@ export default function InstructorChannelSettingsPage() {
           <CardContent className="grid gap-3 md:grid-cols-4">
             {[
               ['1', 'Đơn hàng hoàn tất', 'Học viên thanh toán thành công.'],
-              ['2', 'Ghi nhận earning', `Giảng viên nhận ${instructorSharePct}%, nền tảng giữ ${platformSharePct}%.`],
+              ['2', 'Ghi nhận earning', `Creator nhận ${instructorSharePct}%, nền tảng giữ ${platformSharePct}%.`],
               ['3', 'Số dư khả dụng', 'Khoản đủ điều kiện sẽ cộng vào balance.'],
               ['4', 'Yêu cầu rút tiền', 'Admin duyệt, từ chối hoặc đánh dấu đã chi trả.'],
             ].map(([step, title, description]) => (

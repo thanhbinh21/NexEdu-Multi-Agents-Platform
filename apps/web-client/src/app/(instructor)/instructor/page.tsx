@@ -88,11 +88,11 @@ export default function InstructorStudioHomePage() {
         <div>
           <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
             <BookOpen className="size-3.5" />
-            Instructor Studio
+            Creator Studio
           </div>
-          <h1 className="workspace-page-title">Tổng quan giảng viên</h1>
+          <h1 className="workspace-page-title">Tổng quan Creator</h1>
           <p className="workspace-page-description">
-            Theo dõi khóa học, học viên và các việc cần xử lý để kênh giảng dạy vận hành trơn tru.
+            Theo dõi nội dung, học viên và các việc cần xử lý để kênh của bạn vận hành trơn tru.
           </p>
         </div>
         <Button asChild className="w-full rounded-xl font-bold shadow-md md:w-auto">
@@ -113,8 +113,8 @@ export default function InstructorStudioHomePage() {
         {[
           { label: 'Tổng khóa học', value: overviewStats.total, hint: `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`, icon: BookOpen },
           { label: 'Học viên', value: overviewStats.totalEnrollments, hint: 'Tổng lượt ghi danh', icon: Users },
-          { label: 'Sẵn sàng xuất bản', value: publishGuardStats.ready, hint: loading ? 'Đang kiểm tra canonical guard' : `${publishGuardStats.ready}/${overviewStats.total} course đã pass guard`, icon: CheckCircle2 },
-          { label: 'Cần hoàn thiện', value: publishGuardStats.incomplete + publishGuardStats.unknown, hint: publishGuardStats.unknown > 0 ? `${publishGuardStats.unknown} course chưa kiểm tra được` : 'Theo blocker từ Course Service', icon: CircleAlert },
+          { label: 'Sẵn sàng xuất bản', value: publishGuardStats.ready, hint: loading ? 'Đang kiểm tra điều kiện xuất bản' : `${publishGuardStats.ready}/${overviewStats.total} nội dung đã đủ điều kiện`, icon: CheckCircle2 },
+          { label: 'Cần hoàn thiện', value: publishGuardStats.incomplete + publishGuardStats.unknown, hint: publishGuardStats.unknown > 0 ? `${publishGuardStats.unknown} nội dung chưa kiểm tra được` : 'Theo các điều kiện nội dung', icon: CircleAlert },
         ].map((stat) => (
           <Card key={stat.label} className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -135,8 +135,8 @@ export default function InstructorStudioHomePage() {
         <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
             <div>
-              <CardTitle className="text-base">Khóa học cập nhật gần đây</CardTitle>
-              <CardDescription className="text-xs">Vào wizard để hoàn thiện nội dung, preview và xuất bản.</CardDescription>
+              <CardTitle className="text-base">Nội dung cập nhật gần đây</CardTitle>
+              <CardDescription className="text-xs">Mở trình biên tập để hoàn thiện, xem trước và publish.</CardDescription>
             </div>
             <Button variant="ghost" size="sm" asChild className="rounded-lg text-xs font-semibold">
               <Link href="/instructor/courses">
@@ -178,14 +178,14 @@ export default function InstructorStudioHomePage() {
 
         <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Flow xuất bản</CardTitle>
-            <CardDescription className="text-xs">Đi theo thứ tự để tránh thiếu dữ liệu khi gửi khóa học ra công khai.</CardDescription>
+              <CardTitle className="text-base">Checklist publish</CardTitle>
+              <CardDescription className="text-xs">Hoàn thành các bước cần thiết trước khi chia sẻ nội dung.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             {[
               'Thông tin cơ bản: tiêu đề, mô tả, danh mục, level, giá.',
               'Ảnh đại diện khóa học và chương trình học.',
-              'Chapter, lesson và nội dung video/text cho từng bài.',
+              'Chương, bài học và nội dung video/text cho từng phần.',
               'Preview trước khi bấm xuất bản.',
             ].map((item) => (
               <div key={item} className="flex items-start gap-2">
@@ -205,8 +205,8 @@ export default function InstructorStudioHomePage() {
 
       <div className="grid gap-4 md:grid-cols-3">
         {[
-          { href: '/instructor/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và earning thực tế.', icon: TrendingUp },
-          { href: '/instructor/qa', title: 'Triage Q&A', description: 'Xem câu hỏi chưa trả lời và mở đúng lesson context.', icon: CircleAlert },
+          { href: '/instructor/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và doanh thu thực tế.', icon: TrendingUp },
+          { href: '/instructor/qa', title: 'Hỏi đáp learner', description: 'Xem câu hỏi chưa trả lời và mở đúng bài học.', icon: CircleAlert },
         ].map((item) => (
           <Link key={item.href} href={item.href} className="block">
             <Card className="h-full rounded-2xl border-white/60 bg-white/50 backdrop-blur-md transition-colors hover:border-primary/30 hover:bg-white/80">

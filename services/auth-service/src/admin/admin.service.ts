@@ -12,7 +12,7 @@ const USER_SELECT = {
   sourceType: true, lastLoginAt: true, createdAt: true, updatedAt: true,
 } as const;
 
-const VALID_ROLES = ['STUDENT', 'INSTRUCTOR', 'ADMIN'] as const;
+const VALID_ROLES = ['LEARNER', 'CREATOR', 'ADMIN', 'STUDENT', 'INSTRUCTOR'] as const;
 const VALID_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'] as const;
 const BCRYPT_SALT_ROUNDS = 10;
 
@@ -171,8 +171,14 @@ export class AdminService {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
-    if (role === 'INSTRUCTOR' && existing.role !== 'INSTRUCTOR' && reason.length < 5) {
-      throw new HttpException({ success: false, code: 400, message: 'A documented reason is required to grant the instructor role', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
+    const legacyInstructorOverride = role === 'INSTRUCTOR' && String(existing.role) === 'STUDENT';
+    const isPromotingToAdmin = role === 'ADMIN';
+    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role)) && !legacyInstructorOverride) {
+      throw new HttpException({ success: false, code: 409, message: 'Account type cannot be switched. Use a separate Creator account and Creator application.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    }
+    if (legacyInstructorOverride && reason.length < 5) {
+      throw new HttpException({ success: false, code: 400, message: 'Legacy role override is disabled for new accounts; a documented migration reason is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
 
     const updated = await this.prisma.user.update({ where: { id }, data: { role: role as any }, select: USER_SELECT });

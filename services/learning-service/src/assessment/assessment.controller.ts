@@ -24,12 +24,30 @@ import {
   CreateAssessmentSchema,
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
+  KnowledgeCheckQuerySchema,
 } from './assessment.dto.js';
 
 @Controller('api/assessment-attempts')
 @UseGuards(AuthGuard)
 export class AssessmentAttemptController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Get('knowledge-checks')
+  async listKnowledgeChecks(
+    @Query() query: unknown,
+    @UserId() userId: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = KnowledgeCheckQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid knowledge-check query', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.listKnowledgeChecks(userId, parsed.data.courseId, parsed.data.contentUnitKey),
+      'Knowledge checks retrieved',
+      traceId,
+    );
+  }
 
   @Post('start')
   async start(@Body() body: unknown, @UserId() userId: string, @TraceId() traceId: string) {

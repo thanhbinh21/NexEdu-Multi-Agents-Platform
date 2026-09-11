@@ -7,6 +7,9 @@ export interface ApiResponse<T = unknown> {
   trace_id: string;
 }
 
+/** Canonical public account roles. Legacy role names are adapter-only values. */
+export type AccountRole = 'LEARNER' | 'CREATOR' | 'ADMIN';
+
 export function createSuccessResponse<T>(data: T, message = 'OK', traceId = '', code = 200): ApiResponse<T> {
   return { success: true, code, message, data, trace_id: traceId };
 }
@@ -19,7 +22,7 @@ export function createErrorResponse(message: string, code = 500, traceId = ''): 
 export interface UserContext {
   userId: string;
   email: string;
-  role: 'student' | 'instructor' | 'admin';
+  role: 'student' | 'instructor' | 'learner' | 'creator' | 'admin';
 }
 
 // Headers tu Kong Gateway
@@ -127,4 +130,9 @@ export interface PaymentInfo {
 export * from './reconciliation.js';
 export * from './phase2.js';
 export * from './learning-foundation.js';
+export * from './knowledge-state.js';
+export * from './goal-journey.js';
+export * from './measurement.js';
+export * from './retry-lab.js';
+export * from './engineering-evaluation.js';
 

@@ -163,8 +163,8 @@ export default function AdminDashboardPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
           <CardHeader>
-            <CardTitle className="text-lg">Người dùng theo vai trò</CardTitle>
-            <CardDescription>Phân bổ vai trò trong hệ thống</CardDescription>
+            <CardTitle className="text-lg">Tài khoản theo loại</CardTitle>
+            <CardDescription>Phân bổ Learner, Creator và Admin</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -176,8 +176,8 @@ export default function AdminDashboardPage() {
             ) : (
               <div className="space-y-3">
                 {[
-                  { role: 'STUDENT', count: userStats?.studentCount ?? 0 },
-                  { role: 'INSTRUCTOR', count: userStats?.instructorCount ?? 0 },
+                  { role: 'LEARNER', count: userStats?.studentCount ?? 0 },
+                  { role: 'CREATOR', count: userStats?.instructorCount ?? 0 },
                   { role: 'ADMIN', count: userStats?.adminCount ?? 0 },
                 ].map((item) => (
                   <div key={item.role} className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white/70 px-4 py-3">
@@ -222,8 +222,8 @@ export default function AdminDashboardPage() {
 
       <div className="mt-8 grid gap-4 md:grid-cols-3">
         {[
-          { href: '/admin/support', title: 'Hỗ trợ & Giải quyết', desc: 'Xử lý ticket có context từ học viên và giảng viên' },
-          { href: '/admin/courses', title: 'Kiểm duyệt khóa học', desc: 'Duyệt, archive và xem lịch sử moderation' },
+          { href: '/admin/support', title: 'Hỗ trợ & Giải quyết', desc: 'Xử lý ticket có context từ học viên và Creator' },
+          { href: '/admin/courses', title: 'Vận hành nội dung', desc: 'Theo dõi, archive và xem lịch sử can thiệp' },
           { href: '/admin/reviews', title: 'Review bị gắn cờ', desc: 'Xử lý các review cần moderation' },
         ].map((item) => (
           <Link key={item.href} href={item.href}>

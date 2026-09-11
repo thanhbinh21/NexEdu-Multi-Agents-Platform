@@ -1,21 +1,23 @@
 # Phase 7.1 Plan — Role-complete Pilot LMS
 
+> **HISTORICAL — 2026-09-06:** Phase 7.1 plan and its exit evidence are retained for provenance. Current execution authority is [`../../../roadmap/ROADMAP.md`](../../../roadmap/ROADMAP.md); current capability status is [`../../../status/CAPABILITIES.md`](../../../status/CAPABILITIES.md). Do not open new Phase 7.1 work from this file.
+
 **Trạng thái:** `IMPLEMENTED — EXIT GATE BLOCKED` (2026-09-04)
 **Ngày audit:** 2026-08-30
 **Verification note:** Core code, contract tests, full test/build/lint/architecture/smoke gates đã pass. Exit gate chưa đóng vì môi trường local hiện thiếu Playwright binary, Web/service stack và database target được phê duyệt; do đó E2E, a11y và migration status chưa thể chạy. Không đánh dấu `PASS/CLOSED`; Phase 7.2 vẫn dependency-locked.
 **Planning baseline:** Phase 0 — Product Truth & Acceptance Recovery đã `CLOSED/PASS`
-**Strategic authority:** [`../../../discovery/00-strategic-master-plan.md`](../../../discovery/00-strategic-master-plan.md)
+**Historical strategic authority at the time:** [`../../../discovery/00-strategic-master-plan.md`](../../../discovery/00-strategic-master-plan.md)
 **Phase authority:** [`../PLAN.md`](../PLAN.md)
 **Phạm vi tài liệu:** một kế hoạch Phase 7.1 duy nhất; mọi thay đổi implementation phải bám scope và exit gate tại tài liệu này.
 
 ## 1. Quyền tài liệu và source of truth
 
-- [`../../../discovery/00-strategic-master-plan.md`](../../../discovery/00-strategic-master-plan.md) là strategic master plan cấp dự án và authority cao nhất cho product direction/roadmap.
-- [`../PLAN.md`](../PLAN.md) là source of truth cho boundary, thứ tự và lifecycle bên trong Phase 7.
-- Tài liệu này là source of truth duy nhất cho scope, implementation order và exit gate của Phase 7.1.
+- [`../../../discovery/00-strategic-master-plan.md`](../../../discovery/00-strategic-master-plan.md) là strategic master plan lịch sử tại thời điểm Phase 7.1.
+- [`../PLAN.md`](../PLAN.md) là source of truth lịch sử cho boundary, thứ tự và lifecycle bên trong Phase 7.
+- Tài liệu này là source of truth lịch sử duy nhất cho scope, implementation order và exit gate của Phase 7.1.
 - [`../../phase-01/README.md`](../../phase-01/README.md) và [`../../phase-01/walkthrought.md`](../../phase-01/walkthrought.md) là record lịch sử của Phase 1 cũ, không phải source của Phase 7.1.
 - Nội dung plan từng nằm ở `tasks/plan.md` đã được chuyển vào đây; không giữ bản sao cạnh tranh trong `tasks/`.
-- Không tạo hoặc copy `PLAN.md` ở repository root. Cấu trúc canonical hiện tại là project strategic master → Phase 7 master → Phase 7.1 plan.
+- Không tạo hoặc copy `PLAN.md` ở repository root. Cấu trúc tài liệu lịch sử tại thời điểm đó là project strategic master → Phase 7 master → Phase 7.1 plan.
 
 ## 2. Assumptions được khóa cho plan
 

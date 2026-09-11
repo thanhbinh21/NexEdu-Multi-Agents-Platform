@@ -22,6 +22,32 @@ export class InternalService {
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
   }
 
+  async getCreatorEligibility(id: string, traceId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } });
+    if (!user) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    const application = await this.prisma.instructorRequest.findFirst({
+      where: { userId: id }, orderBy: { createdAt: 'desc' }, select: { status: true, id: true },
+    });
+    const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
+    return {
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: {
+        eligible: creatorRole && user.status === 'ACTIVE' && application?.status === 'approved',
+        role: user.role,
+        applicationStatus: application?.status || 'not_submitted',
+        applicationId: application?.id || null,
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
   async getUsersBatch(body: any, traceId: string) {
     const { userIds } = body as { userIds?: string[] };
     if (!userIds || !Array.isArray(userIds) || userIds.length === 0) {
@@ -47,11 +73,59 @@ export class InternalService {
 
   async getInstructors(traceId: string) {
     const instructors = await this.prisma.user.findMany({
-      where: { role: 'INSTRUCTOR' },
+      where: { role: { in: ['CREATOR', 'INSTRUCTOR'] as any } },
       select: { id: true, name: true, email: true, username: true, role: true },
       orderBy: { name: 'asc' },
     });
-    return { success: true, code: 200, message: 'OK', data: { users: instructors }, trace_id: traceId } as ApiResponse<any>;
+    const applications = instructors.length > 0
+      ? await this.prisma.instructorRequest.findMany({
+          where: { userId: { in: instructors.map((user) => user.id) }, status: 'approved' },
+          orderBy: { reviewedAt: 'desc' },
+          select: {
+            id: true,
+            userId: true,
+            expertise: true,
+            specialization: true,
+            experienceYears: true,
+            currentJob: true,
+            bio: true,
+            github: true,
+            linkedin: true,
+            website: true,
+            youtube: true,
+            reviewedAt: true,
+          },
+        })
+      : [];
+    const applicationByUser = new Map<string, (typeof applications)[number]>();
+    for (const application of applications) {
+      if (!applicationByUser.has(application.userId)) applicationByUser.set(application.userId, application);
+    }
+    const users = instructors.map((user) => {
+      const application = applicationByUser.get(user.id);
+      return {
+        ...user,
+        creatorCredibility: application
+          ? {
+              status: 'APPROVED',
+              applicationId: application.id,
+              expertise: application.expertise,
+              specialization: application.specialization,
+              experienceYears: application.experienceYears,
+              currentJob: application.currentJob,
+              bio: application.bio,
+              proofOfWork: [
+                application.github ? { label: 'GitHub', url: application.github } : null,
+                application.linkedin ? { label: 'LinkedIn', url: application.linkedin } : null,
+                application.website ? { label: 'Website', url: application.website } : null,
+                application.youtube ? { label: 'Kênh demo', url: application.youtube } : null,
+              ].filter(Boolean),
+              reviewedAt: application.reviewedAt,
+            }
+          : null,
+      };
+    });
+    return { success: true, code: 200, message: 'OK', data: { users }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getAdmins(traceId: string) {

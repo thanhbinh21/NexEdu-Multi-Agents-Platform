@@ -29,7 +29,7 @@ import type {
 
 export async function createInstructorRequestAction(data: BecomeInstructorInput): Promise<{ success: boolean; message: string }> {
   const result = await callApi<unknown>(
-    '/auth/instructor/request',
+    '/auth/creator/application',
     {
       method: 'POST',
       body: JSON.stringify(data),
@@ -43,7 +43,7 @@ export async function createInstructorRequestAction(data: BecomeInstructorInput)
       result.message ||
       (result.success
         ? 'Đã gửi hồ sơ thành công. Admin sẽ xem xét trong thời gian sớm nhất.'
-        : 'Không thể gửi hồ sơ ứng tuyển giảng viên.'),
+        : 'Không thể gửi hồ sơ ứng tuyển Creator.'),
   };
 }
 
@@ -53,7 +53,7 @@ export async function getMyPendingInstructorRequestAction(): Promise<{
   request: InstructorRequestDto | null;
 }> {
   const result = await callApi<{ request: InstructorRequestDto | null }>(
-    '/auth/instructor/my-request',
+    '/auth/creator/application/me',
     { method: 'GET' },
     true,
   );
@@ -71,7 +71,7 @@ export async function getInstructorRequestStatsAction(): Promise<{
   stats: InstructorRequestStatsDto | null;
 }> {
   const result = await callApi<InstructorRequestStatsDto>(
-    '/auth/admin/instructor/requests/stats',
+    '/auth/admin/creator/applications/stats',
     { method: 'GET' },
     true,
   );
@@ -89,7 +89,7 @@ export async function listInstructorRequestsAdminAction(): Promise<{
   requests: InstructorRequestDto[];
 }> {
   const result = await callApi<InstructorRequestDto[] | { requests: InstructorRequestDto[] }>(
-    '/auth/admin/instructor/requests',
+    '/auth/admin/creator/applications',
     { method: 'GET' },
     true,
   );
@@ -112,7 +112,7 @@ export async function getInstructorRequestByIdAdminAction(id: string): Promise<{
   message: string;
   request: InstructorRequestDto | null;
 }> {
-  const result = await callApi<InstructorRequestDto>(`/auth/admin/instructor/requests/${id}`, { method: 'GET' }, true);
+  const result = await callApi<InstructorRequestDto>(`/auth/admin/creator/applications/${id}`, { method: 'GET' }, true);
 
   return {
     success: result.success,
@@ -122,7 +122,7 @@ export async function getInstructorRequestByIdAdminAction(id: string): Promise<{
 }
 
 export async function approveInstructorRequestAction(id: string): Promise<{ success: boolean; message: string }> {
-  const result = await callApi<unknown>(`/auth/admin/instructor/approve/${id}`, { method: 'PUT' }, true);
+  const result = await callApi<unknown>(`/auth/admin/creator/applications/${id}/approve`, { method: 'PUT' }, true);
   if (result.success) {
     revalidatePath('/profile');
     revalidatePath('/admin/instructor-requests');
@@ -133,7 +133,7 @@ export async function approveInstructorRequestAction(id: string): Promise<{ succ
 
 export async function rejectInstructorRequestAction(id: string, reason: string): Promise<{ success: boolean; message: string }> {
   const result = await callApi<unknown>(
-    `/auth/admin/instructor/reject/${id}`,
+    `/auth/admin/creator/applications/${id}/reject`,
     {
       method: 'PUT',
       body: JSON.stringify({ reason }),
