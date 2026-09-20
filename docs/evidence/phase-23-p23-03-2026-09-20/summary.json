@@ -1,0 +1,55 @@
+{
+  "benchmarkVersion": "p23-03-v1",
+  "protocolVersion": "p23-01-freeze-2026-09-20",
+  "generatedAt": "2026-09-20T16:34:38.487Z",
+  "model": "gemini-3.5-flash",
+  "corpusHash": "01cb42670e239a3a65e51c3b247910ce0f55d133e993c5e026086fd99cc52515",
+  "budget": {
+    "maxProviderCalls": 40,
+    "maxOutputTokens": 4000,
+    "timeoutMs": 30000,
+    "costCapUsd": 2,
+    "retries": 0
+  },
+  "expectedProviderRuns": 40,
+  "partial": true,
+  "technical": {
+    "totalRuns": 32,
+    "successfulRuns": 9,
+    "failedRuns": 23,
+    "successRate": 0.28125,
+    "latencyMs": {
+      "median": 12215,
+      "min": 10802,
+      "max": 14343
+    },
+    "usage": {
+      "totalTokenCount": 23394,
+      "observedRuns": 9,
+      "costUsd": "UNKNOWN"
+    },
+    "errors": {
+      "PROVIDER_ERROR": 2,
+      "PROVIDER_RATE_LIMIT": 21
+    },
+    "humanReview": {
+      "status": "PENDING",
+      "reviewedRows": 0
+    },
+    "qualityGate": "NOT_ASSESSED",
+    "timeValueGate": "NOT_ASSESSED",
+    "disposition": "DEFER",
+    "blockingReasons": [
+      "Human reviewer has not scored held-out AI outputs and manual baselines.",
+      "Manual active-effort and elapsed-time measurements are still blank.",
+      "Provider usage does not expose a verified USD cost in this run."
+    ]
+  },
+  "negativeSuite": {
+    "total": 8,
+    "passed": 8,
+    "failed": 0
+  },
+  "disposition": "DEFER",
+  "dispositionReason": "Benchmark was stopped after provider rate limiting; complete the remaining frozen runs before human review and promotion decision."
+}

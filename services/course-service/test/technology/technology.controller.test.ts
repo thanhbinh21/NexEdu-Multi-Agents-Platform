@@ -46,6 +46,28 @@ describe('TechnologyController', () => {
     expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
   });
 
+  it('rejects a pending Creator from publishing an otherwise valid opportunity', async () => {
+    const { fetchCreatorEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(fetchCreatorEligibility).mockResolvedValueOnce({ eligible: false, role: 'CREATOR', applicationStatus: 'pending', applicationId: 'application-1' });
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({ ...payload, id: 'opportunity-1', ownerId: 'creator-1', learningUnitIds: ['unit-1'] });
+    prisma.learningUnit.count.mockResolvedValue(1);
+    const res = response();
+
+    await controller.publish('opportunity-1', { user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects publishing an opportunity without a learning-unit mapping', async () => {
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({ ...payload, id: 'opportunity-1', ownerId: 'creator-1', learningUnitIds: [] });
+    const res = response();
+    await controller.publish('opportunity-1', { user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
+    expect(res.statusCode).toBe(422);
+    expect(prisma.learningUnit.count).not.toHaveBeenCalled();
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
   it('does not expose operation metadata on the public list', async () => {
     prisma.technologyOpportunity.findMany.mockResolvedValue([{
       ...payload,

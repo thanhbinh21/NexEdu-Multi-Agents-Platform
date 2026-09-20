@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const getCourseById = vi.fn();
 const getCourseVersionById = vi.fn();
 vi.mock('../../src/lib/course-client.js', () => ({
-  getCourseById: vi.fn(),
+  getCourseById,
   getCourseVersionById,
 }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -19,7 +20,8 @@ describe('AssessmentAttemptService', () => {
     getCourseVersionById.mockClear();
     prisma = {
       enrollment: { findUnique: vi.fn() },
-      assessmentVersion: { findUnique: vi.fn() },
+      assessmentVersion: { findUnique: vi.fn(), findMany: vi.fn() },
+      retrievalDefinition: { findUnique: vi.fn() },
       assessmentAttempt: {
         count: vi.fn().mockResolvedValue(0),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -125,6 +127,20 @@ describe('AssessmentAttemptService', () => {
     expect(completion.reconcileEnrollment).not.toHaveBeenCalled();
   });
 
+  it('rejects a concurrent submit after the compare-and-set loses the race', async () => {
+    const item = { itemKey: 'Q1', prompt: 'What is idempotency?', choices: [{ key: 'A', text: 'Same effect on retry' }], correctKey: 'A', rationale: 'Server rationale', points: 1, order: 0 };
+    prisma.assessmentAttempt.findUnique.mockResolvedValue({
+      id: 'attempt-race-1', status: 'IN_PROGRESS', assessmentVersionId: 'knowledge-version-1',
+      enrollment: { userId: 'user-1', courseId: 'course-1', revokedAt: null },
+      assessmentVersion: { purpose: 'KNOWLEDGE_CHECK', items: [item], feedbackPolicy: 'ON_SUBMIT' },
+      answers: [{ itemKey: 'Q1', selectedKey: 'A' }], gradingDecisions: [],
+    });
+    prisma.assessmentAttempt.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.submitAttempt('user-1', 'attempt-race-1', 'trace-race')).rejects.toMatchObject({ status: 409 });
+    expect(grader.gradeAttempt).not.toHaveBeenCalled();
+  });
+
   it('does not expose item-level evidence before an AFTER_PASS feedback gate', async () => {
     prisma.assessmentAttempt.findUnique.mockResolvedValue({
       id: 'attempt-knowledge-2', status: 'GRADED', percentage: 40, isPassed: false,
@@ -139,5 +155,43 @@ describe('AssessmentAttemptService', () => {
 
     expect(result.review).toBeNull();
     expect(result.evidence.provenance).not.toHaveProperty('itemResults');
+  });
+
+  it('lists only published assessment references for the owning course', async () => {
+    getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
+    prisma.assessmentVersion.findMany.mockResolvedValue([{ id: 'version-1', status: 'PUBLISHED', items: [{ itemKey: 'Q1' }] }]);
+
+    const result = await service.listPublishedAssessmentReferences('creator-1', 'CREATOR', 'course-1');
+
+    expect(result).toEqual([{ id: 'version-1', status: 'PUBLISHED', items: [{ itemKey: 'Q1' }] }]);
+    expect(prisma.assessmentVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: 'PUBLISHED', assessment: { courseId: 'course-1' } },
+    }));
+  });
+
+  it('resolves published objective/practical producers and blocks learner-bound retrieval references', async () => {
+    prisma.assessmentVersion.findUnique.mockResolvedValue({
+      id: 'assessment-version-1',
+      status: 'PUBLISHED',
+      assessment: { courseId: 'course-1' },
+      items: [{ itemKey: 'UNIT_A_CHECK' }],
+    });
+    prisma.practicalTask = {
+      findUnique: vi.fn().mockResolvedValue({
+        id: 'practical-1', status: 'PUBLISHED', goalId: 'FOUNDATION',
+        rubric: [{ key: 'UNIT_A_RUBRIC' }],
+      }),
+    };
+
+    const result = await service.preflightGoalPackProducers({
+      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', itemKeys: ['UNIT_A_CHECK'] }],
+      practical: [{ definitionId: 'practical-1', goalId: 'FOUNDATION', rubricKeys: ['UNIT_A_RUBRIC'] }],
+      retrieval: [{ definitionId: 'retrieval-definition-1' }],
+    });
+
+    expect(result.status).toBe('BLOCKED');
+    expect(result.resolved.objective).toEqual(['assessment-version-1']);
+    expect(result.resolved.practical).toEqual(['practical-1']);
+    expect(result.blockers[0]?.source).toBe('RETRIEVAL');
   });
 });

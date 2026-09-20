@@ -1,0 +1,252 @@
+'use server';
+
+import { callApi } from '@/lib/api-client';
+
+export type CreatorGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
+
+export interface CreatorGoalPackVersionDto {
+  id: string;
+  packId: string;
+  version: number;
+  goalId: string;
+  title: string;
+  description: string | null;
+  status: string;
+  ownerId: string;
+  publishedAt: string | null;
+  updatedAt: string;
+  unitCount: number;
+}
+
+export interface CreatorGoalPackDto {
+  id: string;
+  key: string;
+  title: string;
+  description: string | null;
+  ownerId: string;
+  versions: CreatorGoalPackVersionDto[];
+}
+
+export interface CreatorGoalPackDraftDto extends CreatorGoalPackVersionDto {
+  key: string;
+  targetClaims: string[];
+  requirements: unknown[];
+  prerequisites: string[];
+  sourceReferences: unknown[];
+  units: unknown[];
+}
+
+export interface CreatorGoalPackDraftInput {
+  key: string;
+  title: string;
+  description: string | null;
+  goalId: CreatorGoalId;
+  targetClaims: string[];
+  requirements: unknown[];
+  prerequisites: string[];
+  sourceReferences: unknown[];
+  units: unknown[];
+}
+
+export interface CreatorGoalPackPreflightDto {
+  status: 'READY' | 'BLOCKED';
+  blockers: Array<{ source: string; referenceId: string | null; reason: string }>;
+  local: { status: 'READY' | 'BLOCKED' };
+  producer: {
+    available: boolean;
+    status: string;
+    blockers: Array<{ source: string; referenceId: string; reason: string }>;
+    resolved: { objective: string[]; practical: string[]; retrieval: string[] };
+  };
+}
+
+export interface DraftAssistanceFieldsDto {
+  summary: string;
+  mentalModel: string;
+  examples: string[];
+  counterexamples: string[];
+  misconceptions: string[];
+  tradeoffs: string[];
+  verificationCues: string[];
+}
+
+export interface DraftAssistanceConfigDto {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  schemaVersion: string;
+  promptVersion: string;
+  applyRequiresExplicitAction: boolean;
+  publishRemainsSeparate: boolean;
+}
+
+export interface DraftAssistanceSourceBundleInput {
+  title: string;
+  uri: string;
+  version: string;
+  locator?: string;
+  excerpt: string;
+}
+
+export interface DraftAssistanceProposalDto {
+  id: string;
+  requestId: string;
+  packVersionId: string;
+  unitId: string;
+  ownerId: string;
+  baseDraftUpdatedAt: string;
+  sourceBundleHash: string;
+  sourceBundle: unknown[];
+  fields: DraftAssistanceFieldsDto;
+  citations: Array<{ sourceId: string; locator?: string }>;
+  status: 'PROPOSED' | 'APPLIED' | 'REJECTED';
+  provider: string;
+  model: string;
+  promptVersion: string;
+  schemaVersion: string;
+  usage: Record<string, number | string>;
+  appliedAt: string | null;
+  appliedUpdatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatorAssessmentReferenceDto {
+  id: string;
+  assessmentId: string;
+  versionNumber: number;
+  status: string;
+  purpose: string;
+  contentUnitKey: string | null;
+  title: string;
+  definitionVersion: string;
+  assessment: { courseId: string };
+  items: Array<{ itemKey: string }>;
+}
+
+export interface CreatorPracticalReferenceDto {
+  id: string;
+  courseId: string | null;
+  pathItemId: string | null;
+  goalId: string | null;
+  title: string;
+  brief: string;
+  skillKeys: unknown;
+  rubric: unknown;
+  evidenceMapping: unknown;
+  definitionVersion: string;
+  rubricVersion: string;
+  estimatedMinutes: number;
+  status: string;
+  createdBy: string;
+  updatedAt: string;
+}
+
+export interface CreatorRetrievalDefinitionDto {
+  id: string;
+  key: string;
+  version: string;
+  goalId: CreatorGoalId | null;
+  claimKey: string | null;
+  skillKey: string;
+  prompt: string;
+  sourceId: string;
+  itemVersion: string;
+  purpose: string;
+  status: string;
+  createdBy: string;
+  updatedAt: string;
+}
+
+export async function getCreatorGoalPacksAction() {
+  return callApi<CreatorGoalPackDto[]>('/course/api/creator/goal-packs', { method: 'GET' }, true);
+}
+
+export async function getCreatorGoalPackDraftAction(versionId: string) {
+  return callApi<CreatorGoalPackDraftDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function createCreatorGoalPackDraftAction(input: CreatorGoalPackDraftInput) {
+  return callApi<CreatorGoalPackVersionDto>(
+    '/course/api/creator/goal-packs',
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function updateCreatorGoalPackDraftAction(versionId: string, input: CreatorGoalPackDraftInput & { expectedUpdatedAt: string }) {
+  return callApi<CreatorGoalPackVersionDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}`,
+    { method: 'PUT', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function getCreatorGoalPackPreflightAction(versionId: string) {
+  return callApi<CreatorGoalPackPreflightDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/preflight`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getDraftAssistanceConfigAction() {
+  return callApi<DraftAssistanceConfigDto>('/course/api/creator/draft-assistance/config', { method: 'GET' }, true);
+}
+
+export async function createDraftAssistanceProposalAction(versionId: string, unitId: string, input: {
+  expectedUpdatedAt: string;
+  requestId?: string;
+  claim: string;
+  learnerLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  unitOutline: string;
+  sourceBundle: DraftAssistanceSourceBundleInput[];
+}) {
+  return callApi<DraftAssistanceProposalDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/units/${encodeURIComponent(unitId)}/draft-assistance`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function applyDraftAssistanceProposalAction(proposalId: string, input: { expectedUpdatedAt: string; fields?: DraftAssistanceFieldsDto }) {
+  return callApi<DraftAssistanceProposalDto>(
+    `/course/api/creator/draft-assistance/${encodeURIComponent(proposalId)}/apply`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
+}
+
+export async function rejectDraftAssistanceProposalAction(proposalId: string) {
+  return callApi<DraftAssistanceProposalDto>(
+    `/course/api/creator/draft-assistance/${encodeURIComponent(proposalId)}/reject`,
+    { method: 'POST' },
+    true,
+  );
+}
+
+export async function publishCreatorGoalPackAction(versionId: string) {
+  return callApi<CreatorGoalPackVersionDto>(
+    `/course/api/goal-pack-versions/${encodeURIComponent(versionId)}/publish`,
+    { method: 'POST' },
+    true,
+  );
+}
+
+export async function getCreatorAssessmentReferencesAction(courseId: string) {
+  const query = new URLSearchParams({ courseId });
+  return callApi<CreatorAssessmentReferenceDto[]>(`/learning/api/assessments?${query.toString()}`, { method: 'GET' }, true);
+}
+
+export async function getCreatorPracticalReferencesAction(goalId?: string) {
+  const query = goalId ? `?${new URLSearchParams({ goalId })}` : '';
+  return callApi<CreatorPracticalReferenceDto[]>(`/learning/api/creator/practical-tasks${query}`, { method: 'GET' }, true);
+}
+
+export async function getCreatorRetrievalDefinitionsAction() {
+  return callApi<CreatorRetrievalDefinitionDto[]>('/learning/api/creator/retrieval-definitions', { method: 'GET' }, true);
+}

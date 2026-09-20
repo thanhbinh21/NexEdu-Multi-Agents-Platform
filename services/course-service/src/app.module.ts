@@ -14,6 +14,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
 import { TechnologyModule } from './technology/technology.module.js';
+import { DraftAssistanceModule } from './draft-assistance/draft-assistance.module.js';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { TechnologyModule } from './technology/technology.module.js';
     FoundationModule,
     GoalPackModule,
     TechnologyModule,
+    DraftAssistanceModule,
   ],
   controllers: [HealthController],
 })

@@ -73,7 +73,7 @@ export default async function TechnologyPage({ searchParams }: { searchParams: P
                 {item.technologyKeys.slice(0, 3).map((key) => <span key={key} className="rounded-full border border-border/70 px-2.5 py-1 text-xs font-medium text-muted-foreground">{key}</span>)}
               </div>
               <div className="mt-5 flex flex-wrap gap-2">
-                {item.learningUnitIds.slice(0, 2).map((unitId, index) => <Button key={unitId} asChild className="gap-2"><Link href={`/learn/unit/${unitId}`}><BookOpen className="size-4" />{index === 0 ? 'Học phần liên quan' : 'Xem phần tiếp theo'}</Link></Button>)}
+                {item.learningUnitIds.length > 0 ? item.learningUnitIds.slice(0, 2).map((unitId, index) => <Button key={unitId} asChild className="gap-2"><Link href={`/learn/unit/${unitId}?returnTo=/technology`}><BookOpen className="size-4" />{index === 0 ? 'Học phần liên quan' : 'Xem phần tiếp theo'}</Link></Button>) : <Button asChild variant="outline" className="gap-2"><Link href="/learning-packs"><BookOpen className="size-4" />Mở learning packs</Link></Button>}
                 {item.actionUrl ? <Button asChild variant="outline" className="gap-2"><a href={item.actionUrl} target="_blank" rel="noreferrer">{item.actionLabel || 'Đọc nguồn'}<ArrowUpRight className="size-4" /></a></Button> : null}
               </div>
               <p className="mt-4 text-xs text-muted-foreground">Nguồn: <a className="font-semibold underline underline-offset-2" href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceName}</a></p>

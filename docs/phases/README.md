@@ -47,3 +47,16 @@ Every future phase gets a scoped record with a problem, goal/outcome, dependency
 - Phase 20 task registry: [`phase-20/TASKS.md`](phase-20/TASKS.md)
 - Phase 20 implementation record: [`phase-20/README.md`](phase-20/README.md)
 - Phase 20 walkthrough: [`phase-20/WALKTHROUGH.md`](phase-20/WALKTHROUGH.md)
+
+- Phase 21 proposed plan — learner workspace và role shells: [`phase-21/PLAN.md`](phase-21/PLAN.md)
+- Phase 22 proposed plan — content, Creator self-publish và Discovery: [`phase-22/PLAN.md`](phase-22/PLAN.md)
+- Phase 23 conditional plan — AI draft feasibility: [`phase-23/PLAN.md`](phase-23/PLAN.md)
+- Phase 23 protocol/disposition: [`phase-23/PROTOCOL.md`](phase-23/PROTOCOL.md)
+- Phase 23 walkthrough: [`phase-23/WALKTHROUGH.md`](phase-23/WALKTHROUGH.md)
+- Research chung và source baseline cho Phase 21–23: [`../roadmap/RESEARCH-PHASE-21-23.md`](../roadmap/RESEARCH-PHASE-21-23.md)
+
+Các plan 21–23 được lập ngày 2026-09-19; Phase 21–22 đã có implementation slices nhưng runtime acceptance/exit gate vẫn mở. Phase 23 đã ghi nhận `DEFER` ở P23-01; đường non-AI Phase 22 → 24 vẫn tiếp tục.
+
+- Phase 24 proposed plan — final acceptance và pilot handoff: [`phase-24/PLAN.md`](phase-24/PLAN.md)
+
+Plan Phase 24 lập ngày 2026-09-20, chưa chạy acceptance. Candidate freeze và final runtime run phụ thuộc close evidence Phase 20–22; Phase 23 giữ disposition `DEFER` theo ADR-017.

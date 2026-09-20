@@ -207,12 +207,11 @@ export class TechnologyController {
         if (!eligibility?.eligible) return res.status(403).json({ success: false, code: 403, message: 'Creator can duoc duyet ho so truoc khi publish', data: null, trace_id: traceId });
       }
       const unitIds = jsonStringArray(existing.learningUnitIds);
-      if (unitIds.length > 0) {
-        const publishedUnits = await this.prisma.learningUnit.count({
-          where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
-        });
-        if (publishedUnits !== unitIds.length) return res.status(422).json({ success: false, code: 422, message: 'Learning unit mapping chua tro den noi dung da publish', data: null, trace_id: traceId });
-      }
+      if (unitIds.length === 0) return res.status(422).json({ success: false, code: 422, message: 'Learning opportunity phai lien ket it nhat mot learning unit da publish', data: null, trace_id: traceId });
+      const publishedUnits = await this.prisma.learningUnit.count({
+        where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
+      });
+      if (publishedUnits !== unitIds.length) return res.status(422).json({ success: false, code: 422, message: 'Learning unit mapping chua tro den noi dung da publish', data: null, trace_id: traceId });
       const duplicateSource = await this.prisma.technologyOpportunity.findFirst({ where: { sourceUrl: existing.sourceUrl, status: 'PUBLISHED', NOT: { id } }, select: { id: true } });
       if (duplicateSource) return res.status(409).json({ success: false, code: 409, message: 'Nguon nay da co mot learning opportunity dang publish', data: null, trace_id: traceId });
       const updated = await this.prisma.technologyOpportunity.update({ where: { id }, data: { status: 'PUBLISHED' } });

@@ -1,4 +1,4 @@
-import { Controller, Get, Req, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Req, Res, HttpStatus } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -19,7 +19,7 @@ export class HealthController {
   }
 
   @Get(['readyz', 'ai/readyz'])
-  async ready(@Req() req: Request, res: Response): Promise<ApiResponse<{ service: string; ready: boolean }>> {
+  async ready(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<ApiResponse<{ service: string; ready: boolean }>> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     try {
       await this.prisma.$queryRaw`SELECT 1`;

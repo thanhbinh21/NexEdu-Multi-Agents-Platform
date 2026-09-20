@@ -23,6 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import type { LearningGoalId } from './goal-onboarding';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 import { AssessmentPanel } from './assessment-panel';
+import { buildLearningUnitHref, getGoalJourneyContextKey, getJourneyStatusCopy } from '@/lib/goal-journey';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
 
@@ -40,38 +41,91 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const [topicKey, setTopicKey] = useState('');
   const [knowledgeState, setKnowledgeState] = useState<KnowledgeStateDto | null>(null);
   const [journey, setJourney] = useState<GoalJourneyDto | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [journeyError, setJourneyError] = useState<string | null>(null);
+  const [supportingError, setSupportingError] = useState<string | null>(null);
+  const [journeyReloadKey, setJourneyReloadKey] = useState(0);
+  const [supportingReloadKey, setSupportingReloadKey] = useState(0);
+  const journeyContextKey = getGoalJourneyContextKey(journey);
 
   useEffect(() => {
     let active = true;
     if (!LEARNING_FOUNDATION_ENABLED) return () => { active = false; };
-    const load = <T,>(request: Promise<ApiResponse<T>>, apply: (value: T) => void) => {
-      void request.then((result) => {
-        if (!active) return;
-        if (result.success && result.data) {
-          apply(result.data);
-          setLoadError(null);
-          return;
-        }
-        setLoadError(result.message || 'Không thể tải đầy đủ hành trình học.');
-      }).catch(() => {
-        if (active) setLoadError('Không thể kết nối tới dịch vụ học tập.');
-      });
+    const loadJourney = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setJourney(null);
+      setJourneyError(null);
+      try {
+        const result = await getCurrentLearningJourneyAction();
+      if (!active) return;
+      if (result.success && result.data) {
+        setJourney(result.data);
+        return;
+      }
+      setJourneyError(result.message || 'Không thể tải hành trình học hiện tại.');
+      } catch {
+      if (active) setJourneyError('Không thể kết nối tới dịch vụ học tập.');
+      }
     };
-    load(getCurrentLearningJourneyAction(), setJourney);
-    load(getLearningPathsAction(goalId), setPaths);
-    load(getPracticalTasksAction(goalId), (value) => {
-      setTasks(value);
-      setSelectedTask(value[0] ?? null);
-    });
-    load(getSpacedReviewQueueAction(), (value) => {
-      setReviews(value);
-      setReviewAttemptKey(value[0] ? `review:${value[0].id}:${crypto.randomUUID()}` : '');
-    });
-    load(getCurrentKnowledgeStateAction(), setKnowledgeState);
+    void loadJourney();
     return () => { active = false; };
-  }, [goalId, refreshKey, reloadKey, userId]);
+  }, [goalId, journeyReloadKey, refreshKey, userId]);
+
+  useEffect(() => {
+    let active = true;
+    const loadSupporting = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setPaths([]);
+      setTasks([]);
+      setReviews([]);
+      setKnowledgeState(null);
+      setSelectedTask(null);
+      setReviewAttemptKey('');
+      setSubmissionAttemptKey('');
+      setSupportingError(null);
+
+      if (!journey || journey.status !== 'READY') return;
+
+      const activeGoalId = journey.goalId ?? goalId;
+      if (!activeGoalId) return;
+
+      const apply = <T,>(
+      result: PromiseSettledResult<ApiResponse<T>>,
+      onValue: (value: T) => void,
+    ) => {
+      if (result.status === 'fulfilled' && result.value.success && result.value.data != null) {
+        onValue(result.value.data);
+        return;
+      }
+      const errorMessage = result.status === 'fulfilled'
+        ? result.value.message
+        : 'Không thể kết nối tới dịch vụ học tập.';
+      setSupportingError(errorMessage || 'Không thể tải đầy đủ dữ liệu hỗ trợ.');
+    };
+
+      const [pathsResult, tasksResult, reviewsResult, knowledgeResult] = await Promise.allSettled([
+      getLearningPathsAction(activeGoalId),
+      getPracticalTasksAction(activeGoalId),
+      getSpacedReviewQueueAction(),
+      getCurrentKnowledgeStateAction(journey.goalPlanId ?? undefined),
+      ]);
+      if (!active) return;
+      apply(pathsResult, setPaths);
+      apply(tasksResult, (value) => {
+        setTasks(value);
+        setSelectedTask(value[0] ?? null);
+      });
+      apply(reviewsResult, (value) => {
+        setReviews(value);
+        setReviewAttemptKey(value[0] ? `review:${value[0].id}:${crypto.randomUUID()}` : '');
+      });
+      apply(knowledgeResult, setKnowledgeState);
+    };
+    void loadSupporting();
+
+    return () => { active = false; };
+  }, [goalId, journeyContextKey, journey?.goalId, journey?.goalPlanId, journey?.status, supportingReloadKey]);
 
   const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
   const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
@@ -89,11 +143,19 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
     : targetPracticeId
       ? tasks.find((task) => task.id === targetPracticeId)
       : null;
-  const activeTask = targetTask ?? selectedTask;
+  const hasCanonicalPracticeTarget = journey?.nextAction.action === 'START_PRACTICE'
+    || journey?.nextAction.action === 'REVISE_PRACTICE';
+  const activeTask = hasCanonicalPracticeTarget ? targetTask : selectedTask;
+  const missingCanonicalTarget = Boolean(journey?.status === 'READY' && (
+    (journey.nextAction.action === 'LEARN_UNIT' && !journey.nextAction.targetId)
+    || ((journey.nextAction.action === 'VERIFY_CLAIM' || journey.nextAction.action === 'RETRIEVAL_DUE') && !firstReview)
+    || (hasCanonicalPracticeTarget && !activeTask)
+    || (journey.nextAction.action === 'TAKE_KNOWLEDGE_CHECK' && !targetKnowledgeCheckId)
+  ));
 
   // Active effort instrumentation on current learning activity (Finding 5)
   // Only attribute to PRACTICAL_TASK if journey is actively on practice or user is actively typing submission
-  const isPracticing = Boolean(targetPracticeId || (submission.trim().length > 0 && selectedTask));
+  const isPracticing = Boolean((hasCanonicalPracticeTarget && activeTask) || (submission.trim().length > 0 && selectedTask));
   const isRetrieving = Boolean(!isPracticing && firstReview && journey?.nextAction.targetType === 'RETRIEVAL_ITEM');
   const isStudyingUnit = Boolean(!isPracticing && !isRetrieving && journey?.nextAction.targetType === 'LEARN_UNIT');
 
@@ -103,7 +165,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
       ? 'RETRIEVAL'
       : 'UNIT';
   const currentTargetId = isPracticing
-    ? (targetPracticeId ? activeTask?.id ?? '' : selectedTask?.id ?? '')
+    ? (activeTask?.id ?? selectedTask?.id ?? '')
     : isRetrieving
       ? (firstReview?.id ?? '')
       : isStudyingUnit
@@ -123,17 +185,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
   const selectedTopicKey = topics.some(([key]) => key === topicKey) ? topicKey : '';
   const visiblePaths = selectedTopicKey ? paths.filter((path) => path.topicKey === selectedTopicKey) : paths;
   const firstPath = visiblePaths[0];
-  const journeyStateCopy = journey?.nextAction.action === 'GOAL_ACHIEVED'
-    ? 'Bạn đã đạt mục tiêu này theo các phần đã kiểm chứng.'
-    : journey?.nextAction.action === 'WAIT_UNTIL'
-      ? 'Bạn đã hoàn thành bước hiện tại; hệ thống sẽ kiểm tra lại khi đến thời điểm phù hợp.'
-      : journey?.nextAction.action === 'BLOCKED'
-        ? 'Một phần cần được xử lý trước khi tiếp tục.'
-        : journey?.nextAction.action === 'START_PRACTICE'
-          ? 'Bước tiếp theo là thực hành để kiểm tra bạn có thể áp dụng kiến thức.'
-          : journey?.nextAction.action === 'RETRIEVAL_DUE' || journey?.nextAction.action === 'VERIFY_CLAIM'
-            ? 'Ôn lại phần này để xác nhận bạn còn nhớ và hiểu đúng.'
-            : 'Bước tiếp theo được chọn theo mục tiêu và những gì bạn đã biết.';
+  const journeyStateCopy = journey ? getJourneyStatusCopy(journey) : '';
   const latestSubmission = (targetSubmissionId
     ? activeTask?.submissions?.find((candidate) => candidate.id === targetSubmissionId)
     : activeTask?.submissions?.[0]) ?? null;
@@ -154,9 +206,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           setTasks((current) => current.map((task) => task.id === activeTask.id ? { ...task, submissions: [result.data!, ...(task.submissions ?? []).slice(0, 4)] } : task));
           setSelectedTask((current) => current ? { ...current, submissions: [result.data!, ...(current.submissions ?? []).slice(0, 4)] } : current);
         }
-        const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
-        if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
-        if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
+        setJourneyReloadKey((current) => current + 1);
       }
     } catch {
       setMessage('Không thể gửi bài lúc này. Nội dung của bạn vẫn được giữ lại để thử lại.');
@@ -181,9 +231,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
             ? `${grading.isCorrect ? 'Đúng' : 'Chưa đúng'} · ${grading.nextDueAt ? `lần ôn tiếp theo: ${new Date(grading.nextDueAt).toLocaleString()}` : 'đã ghi nhận kết quả'}`
             : 'Câu trả lời đã được ghi nhận; phần này sẽ được kiểm tra lại khi có đủ thông tin.'
           : 'Đã cập nhật lịch ôn tập.');
-        const [nextJourney, nextKnowledge] = await Promise.all([getCurrentLearningJourneyAction(), getCurrentKnowledgeStateAction()]);
-        if (nextJourney.success && nextJourney.data) setJourney(nextJourney.data);
-        if (nextKnowledge.success && nextKnowledge.data) setKnowledgeState(nextKnowledge.data);
+        setJourneyReloadKey((current) => current + 1);
       } else {
         setMessage(result.message);
       }
@@ -204,20 +252,26 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
           </div>
         </div>
       </CardHeader>
-      {loadError && <div className="mx-6 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
-        <span>{loadError}</span>
-        <Button type="button" size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>Thử lại</Button>
+      {journeyError && <div className="mx-6 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+        <span>{journeyError}</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setJourneyReloadKey((current) => current + 1)}>Thử lại hành trình</Button>
+      </div>}
+      {supportingError && <div className="mx-6 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role="status">
+        <span>Một số bảng phụ chưa tải được: {supportingError}</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setSupportingReloadKey((current) => current + 1)}>Thử lại bảng phụ</Button>
       </div>}
       <CardContent className="grid gap-4 lg:grid-cols-3">
         {journey && <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4 lg:col-span-3" data-testid="goal-journey">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Bước tiếp theo</p><p className="mt-1 text-sm font-bold text-slate-800">{journeyStateCopy}</p><p className="mt-1 text-xs text-slate-600">Khoảng {journey.nextAction.estimatedMinutes || 5} phút</p></div>
-            {journey.nextAction.targetId && journey.nextAction.action === 'LEARN_UNIT' && <Link href={`/learn/unit/${journey.nextAction.targetId}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở bước tiếp theo <ArrowRight className="size-3" /></Link>}
+            {journey.nextAction.targetId && journey.nextAction.action === 'LEARN_UNIT' && <Link href={buildLearningUnitHref(journey.nextAction.targetId)} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở bước tiếp theo <ArrowRight className="size-3" /></Link>}
             {(journey.nextAction.action === 'VERIFY_CLAIM' || journey.nextAction.action === 'RETRIEVAL_DUE') && firstReview && <a href={`#retrieval-practice-${firstReview.id}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở ôn tập <ArrowRight className="size-3" /></a>}
             {(journey.nextAction.action === 'START_PRACTICE' || journey.nextAction.action === 'REVISE_PRACTICE') && activeTask && <a href={`#practical-task-${activeTask.id}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Mở bài thực hành <ArrowRight className="size-3" /></a>}
             {targetKnowledgeCheckId && <a href={`#knowledge-check-${targetKnowledgeCheckId}`} className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Làm bài kiểm tra ngắn <ArrowRight className="size-3" /></a>}
+            {journey.nextAction.action === 'RESELECT_PACK' && <Link href="/dashboard#goal-onboarding" className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary/90">Chọn gói kiến thức <ArrowRight className="size-3" /></Link>}
           </div>
-        {journey.path && <div className="mt-4 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{journey.path.units.map((unit) => { const statusLabel = unit.status === 'SKIP' ? 'Đã nắm' : unit.status === 'BLOCKED' ? 'Chưa thể mở' : 'Nên học'; const statusReason = unit.status === 'SKIP' ? 'Phần này đã được tính vào những gì bạn biết.' : unit.status === 'BLOCKED' ? 'Hoàn thành phần trước để mở nội dung này.' : 'Đây là phần phù hợp với mục tiêu hiện tại.'; return <div key={unit.key} className={`rounded-lg border p-3 ${unit.status === 'SKIP' ? 'border-emerald-200 bg-emerald-50/70' : unit.status === 'BLOCKED' ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'}`}><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{unit.title}</p><span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{statusLabel}</span></div><p className="mt-1 text-[11px] text-slate-600">{statusReason}</p>{unit.status === 'KEEP' && <Link href={`/learn/unit/${unit.id}`} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">Mở phần học <ArrowRight className="size-3" /></Link>}</div>; })}</div>}
+          {missingCanonicalTarget && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" role="alert"><span>Target của bước tiếp theo chưa có trong dữ liệu hiện tại; không tự chọn tài nguyên khác.</span><Button type="button" size="sm" variant="outline" onClick={() => setJourneyReloadKey((current) => current + 1)}>Tải lại target</Button></div>}
+        {journey.path && <div className="mt-4 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{journey.path.units.map((unit) => { const statusLabel = unit.status === 'SKIP' ? 'Đã nắm' : unit.status === 'BLOCKED' ? 'Chưa thể mở' : 'Nên học'; const statusReason = unit.status === 'SKIP' ? 'Phần này đã được tính vào những gì bạn biết.' : unit.status === 'BLOCKED' ? `Chưa thể mở: ${unit.reasonCodes.join(', ') || 'server chưa cho phép'}.` : 'Đây là phần phù hợp với mục tiêu hiện tại.'; return <div key={unit.key} className={`rounded-lg border p-3 ${unit.status === 'SKIP' ? 'border-emerald-200 bg-emerald-50/70' : unit.status === 'BLOCKED' ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'}`}><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{unit.title}</p><span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{statusLabel}</span></div><p className="mt-1 text-[11px] text-slate-600">{statusReason}</p>{unit.status === 'KEEP' && <Link href={buildLearningUnitHref(unit.id)} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">Mở phần học <ArrowRight className="size-3" /></Link>}</div>; })}</div>}
         </div>}
         <div className="rounded-xl border border-primary/15 bg-primary/5 p-4 lg:col-span-3">
           <div className="flex items-center justify-between gap-2"><p className="text-sm font-bold text-slate-800">Bạn đã hiểu gì</p></div>
@@ -244,11 +298,11 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
         </div>
 
         {targetKnowledgeCheckId && <div id={`knowledge-check-${targetKnowledgeCheckId}`} className="rounded-xl border border-slate-200 p-4 lg:col-span-3">
-          <AssessmentPanel assessmentVersionId={targetKnowledgeCheckId} onCompleted={() => setReloadKey((current) => current + 1)} />
+          <AssessmentPanel assessmentVersionId={targetKnowledgeCheckId} onCompleted={() => setJourneyReloadKey((current) => current + 1)} />
         </div>}
 
         <div id={activeTask ? `practical-task-${activeTask.id}` : 'practical-task'} className="rounded-xl border border-slate-200 p-4 lg:col-span-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><Send className="size-4 text-primary" /><p className="text-sm font-bold">Bài thực hành</p></div>{tasks.length > 1 && <select className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs" value={selectedTask?.id ?? ''} onChange={(event) => setSelectedTask(tasks.find((task) => task.id === event.target.value) ?? null)}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><Send className="size-4 text-primary" /><p className="text-sm font-bold">Bài thực hành</p></div>{tasks.length > 1 && <select className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs" value={selectedTask?.id ?? ''} onChange={(event) => { setSelectedTask(tasks.find((task) => task.id === event.target.value) ?? null); setSubmission(''); setSubmissionAttemptKey(''); }}>{tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select>}</div>
           {activeTask ? <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto] md:items-end"><div><p className="font-semibold text-slate-800">{activeTask.title}</p><p className="mt-1 text-sm text-muted-foreground">{activeTask.brief}</p><p className="mt-2 text-xs font-medium text-slate-500">{latestSubmission ? `Lần nộp ${latestSubmission.attemptNumber} · ${latestSubmission.status === 'APPROVED' ? 'Đã được chấp nhận' : latestSubmission.status === 'NEEDS_REVISION' ? 'Cần chỉnh sửa' : 'Đang chờ phản hồi'}` : 'Chưa nộp'}</p>{latestSubmission?.reviewNotes && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Phản hồi: {latestSubmission.reviewNotes}</p>}<p className="mt-2 text-xs font-medium text-slate-500">Bạn sẽ được xem xét theo: {activeTask.rubric.map((item) => item.label).join(' · ')}</p><textarea aria-label="Nội dung bài thực hành" value={submission} onChange={(event) => setSubmission(event.target.value)} placeholder="Mô tả cách bạn giải quyết task (ít nhất 10 ký tự)…" className="mt-3 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" /></div><Button type="button" className="rounded-xl" disabled={!canSubmit} onClick={() => void submit()}>Gửi bài thực hành <ArrowRight className="size-4" /></Button></div> : <p className="mt-3 text-sm text-muted-foreground">Chưa có bài thực hành phù hợp cho mục tiêu này.</p>}
           {message && <p className="mt-3 text-xs font-medium text-muted-foreground" role="status">{message}</p>}
         </div>
