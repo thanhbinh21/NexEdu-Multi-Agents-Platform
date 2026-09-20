@@ -99,6 +99,17 @@ body {
   pointer-events: none;
 }
 
+/* Shell sidebars use the same glass treatment but must keep their responsive positioning. */
+.glass-shell-panel {
+  position: fixed;
+}
+
+@media (min-width: 768px) {
+  .glass-shell-panel {
+    position: sticky;
+  }
+}
+
 .glass-navbar {
   background: rgba(180, 210, 255, 0.35);
   border-bottom: 1px solid rgba(255, 255, 255, 0.55);

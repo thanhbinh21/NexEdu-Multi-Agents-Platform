@@ -6,3 +6,4 @@ export * from './instructor/media';
 export * from './instructor/earnings';
 export * from './instructor/profile';
 export * from './instructor/transcript';
+export * from './instructor/goal-packs';

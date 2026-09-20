@@ -660,6 +660,35 @@ model MasteryEvidence {
   @@map("mastery_evidence")
 }
 
+// Phase 22: reusable retrieval definitions are producer-owned content. They
+// are distinct from SpacedReviewItem, which is learner-bound state and must
+// only be provisioned after a learner selects a published goal pack.
+model RetrievalDefinition {
+  id                   String   @id @default(uuid())
+  key                  String
+  version              String
+  goalId               String?  @map("goal_id")
+  claimKey             String?  @map("claim_key")
+  skillKey             String   @map("skill_key")
+  prompt               String   @db.Text
+  expectedAnswer       String   @map("expected_answer") @db.Text
+  sourceType           String   @default("GOAL_PACK") @map("source_type")
+  sourceId             String   @map("source_id")
+  itemVersion          String   @default("v1") @map("item_version")
+  schedulerVersion     String   @default("fixed-v2") @map("scheduler_version")
+  gradingPolicyVersion String   @default("deterministic-v1") @map("grading_policy_version")
+  purpose              String   @default("DELAYED_RECALL")
+  status               String   @default("DRAFT")
+  createdBy            String   @map("created_by")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@unique([key, version])
+  @@index([status, purpose])
+  @@index([goalId, status])
+  @@map("retrieval_definitions")
+}
+
 model SpacedReviewItem {
   id                   String    @id @default(uuid())
   userId               String    @map("user_id")

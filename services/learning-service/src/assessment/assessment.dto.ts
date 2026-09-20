@@ -100,11 +100,39 @@ export const KnowledgeCheckQuerySchema = z.object({
   contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/),
 });
 
+export const AssessmentReferenceQuerySchema = z.object({
+  courseId: z.string().trim().min(1),
+});
+
 export const SaveAssessmentAnswerSchema = z.object({
   itemKey: z.string().trim().min(1).max(100),
   selectedKey: z.string().trim().min(1).max(20),
   revision: z.number().int().min(0),
 });
+
+const GoalPackObjectiveReferenceSchema = z.object({
+  versionId: z.string().trim().min(1).max(160),
+  courseId: z.string().trim().min(1).max(160),
+  itemKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
+});
+
+const GoalPackPracticalReferenceSchema = z.object({
+  definitionId: z.string().trim().min(1).max(160),
+  rubricKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
+  goalId: z.string().trim().min(1).max(80).optional(),
+});
+
+const GoalPackRetrievalReferenceSchema = z.object({
+  definitionId: z.string().trim().min(1).max(160),
+});
+
+export const GoalPackProducerPreflightSchema = z.object({
+  objective: z.array(GoalPackObjectiveReferenceSchema).max(200).default([]),
+  practical: z.array(GoalPackPracticalReferenceSchema).max(200).default([]),
+  retrieval: z.array(GoalPackRetrievalReferenceSchema).max(200).default([]),
+});
+
+export type GoalPackProducerPreflightDto = z.infer<typeof GoalPackProducerPreflightSchema>;
 
 export type CreateAssessmentDto = z.infer<typeof CreateAssessmentSchema>;
 export type SaveAssessmentAnswerDto = z.infer<typeof SaveAssessmentAnswerSchema>;

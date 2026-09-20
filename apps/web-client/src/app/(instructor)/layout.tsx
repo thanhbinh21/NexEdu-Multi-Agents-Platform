@@ -13,6 +13,7 @@ import {
   Menu,
   MessageSquare,
   Compass,
+  FileText,
   Settings,
   UserCircle,
   X,
@@ -44,6 +45,7 @@ const navGroups: NavGroup[] = [
     title: 'Nội dung khóa học',
     links: [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
+      { label: 'Learning foundation', description: 'Tạo và lưu goal pack draft', href: '/instructor/learning-packs', icon: FileText },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },
@@ -118,6 +120,8 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
           variant="ghost"
           size="icon"
           aria-label="Mở menu Creator"
+          aria-expanded={mobileOpen}
+          aria-controls="creator-navigation"
           onClick={() => setMobileOpen((prev) => !prev)}
         >
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -128,12 +132,17 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
         <div
           className="fixed inset-0 z-30 bg-black/30 md:hidden"
           onClick={() => setMobileOpen(false)}
-          onKeyDown={(event) => event.key === 'Escape' && setMobileOpen(false)}
+          role="button"
+          tabIndex={0}
+          aria-label="Đóng menu Creator"
+          onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }}
         />
       )}
 
       <aside
-        className={`glass-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
+        id="creator-navigation"
+        aria-label="Điều hướng Creator Studio"
+        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         onKeyDown={(event) => event.key === 'Escape' && setMobileOpen(false)}

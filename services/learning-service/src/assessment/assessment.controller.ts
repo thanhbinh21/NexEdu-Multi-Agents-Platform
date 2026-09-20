@@ -21,7 +21,9 @@ import {
   type SubmitQuizDto,
   type QuizHistoryQuery,
   type CheckQuizPassedInternalQuery,
+  AssessmentReferenceQuerySchema,
   CreateAssessmentSchema,
+  GoalPackProducerPreflightSchema,
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
@@ -91,6 +93,24 @@ export class AssessmentAttemptController {
 @UseGuards(AuthGuard, InstructorGuard)
 export class AssessmentAuthoringController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Get()
+  async listPublishedReferences(
+    @Query() query: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = AssessmentReferenceQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment reference query', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.listPublishedAssessmentReferences(userId, userRole, parsed.data.courseId),
+      'Published assessment references retrieved',
+      traceId,
+    );
+  }
 
   @Post()
   async create(
@@ -190,6 +210,21 @@ export class InternalAssessmentVersionController {
   ) {
     const version = await this.attemptService.getAssessmentVersionInternal(id);
     return createSuccessResponse(version, 'Assessment version retrieved', traceId);
+  }
+}
+
+@Controller('internal/goal-pack-producers')
+@UseGuards(InternalGuard)
+export class InternalGoalPackProducerController {
+  constructor(private readonly attemptService: AssessmentAttemptService) {}
+
+  @Post('preflight')
+  async preflight(@Body() body: unknown, @TraceId() traceId: string) {
+    const parsed = GoalPackProducerPreflightSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid producer preflight body', 400, traceId), 400);
+    }
+    return createSuccessResponse(await this.attemptService.preflightGoalPackProducers(parsed.data), 'Goal pack producer preflight completed', traceId);
   }
 }
 

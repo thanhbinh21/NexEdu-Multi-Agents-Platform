@@ -75,3 +75,4 @@ What happens as a result.
 - [ADR-013: Goal-oriented Learning Foundation and Staged Agent Direction](ADR-013-goal-oriented-learning-and-staged-agent-direction.md)
 - [ADR-014: Retrieval Purpose, Deterministic Grading and Fixed Policy](ADR-014-retrieval-purpose-and-fixed-policy.md)
 - [ADR-015: Unified Claim-level Knowledge State](ADR-015-unified-claim-level-knowledge-state.md)
+- [ADR-017: Defer Phase 23 AI Draft Feasibility](ADR-017-defer-phase-23-ai-draft.md)

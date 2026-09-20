@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BriefcaseBusiness, Check, Compass, LibraryBig, RotateCcw, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getCurrentGoalPlanAction, getGoalLearningPacksAction, saveGoalPlanAction, type GoalLearningPackDto } from '@/app/actions/learning';
+import { hasPinnedGoalPack } from '@/lib/goal-journey';
 
 export type LearningGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
 type LearningTimeframe = 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
@@ -98,12 +99,15 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   const [serverSelection, setServerSelection] = useState<GoalSelection | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const saveRequestRef = useRef(0);
 
   useEffect(() => {
     if (!mounted) return;
+    let active = true;
     void getCurrentGoalPlanAction().then((result) => {
+      if (!active) return;
       if (result.success && result.data) {
-        const next = { goalId: result.data.goalId, timeframe: result.data.timeframe, experience: result.data.experience, topicKey: result.data.topicKey ?? '', targetOutcome: result.data.targetOutcome ?? '', weeklyBudgetMinutes: result.data.weeklyBudgetMinutes ?? 120, implementationObstacle: result.data.implementationObstacle ?? '', implementationAction: result.data.implementationAction ?? '' };
+        const next = { goalId: result.data.goalId, timeframe: result.data.timeframe, experience: result.data.experience, topicKey: result.data.topicKey ?? '', targetOutcome: result.data.targetOutcome ?? '', weeklyBudgetMinutes: result.data.weeklyBudgetMinutes ?? 120, implementationObstacle: result.data.implementationObstacle ?? '', implementationAction: result.data.implementationAction ?? '', packVersionId: result.data.packVersionId ?? undefined };
         setServerSelection(next);
         setGoalId(next.goalId);
         setTimeframe(next.timeframe);
@@ -117,16 +121,20 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
         onGoalChange?.(next.goalId);
       }
     });
+    return () => { active = false; };
   }, [mounted, onGoalChange, userId]);
 
   useEffect(() => {
     if (!mounted) return;
+    let active = true;
     void getGoalLearningPacksAction(goalId).then((result) => {
+      if (!active) return;
       if (result.success && result.data) {
         setPacks(result.data);
         setPackVersionId((current) => result.data?.some((pack) => pack.versionId === current) ? current : result.data?.[0]?.versionId ?? '');
       }
     });
+    return () => { active = false; };
   }, [goalId, mounted]);
 
   const persistedSelection = useMemo(
@@ -148,6 +156,7 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
 
   const saveSelection = async () => {
     const nextSelection = { goalId, timeframe, experience, topicKey: topicKey.trim() || undefined, targetOutcome: targetOutcome.trim() || undefined, weeklyBudgetMinutes: Math.max(15, Number(weeklyBudgetMinutes) || 120), implementationObstacle: implementationObstacle.trim() || undefined, implementationAction: implementationAction.trim() || undefined, packVersionId: packVersionId || undefined };
+    const requestId = ++saveRequestRef.current;
     setSaving(true);
     setSyncMessage(null);
     try {
@@ -155,6 +164,7 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
       // goal plan mutation succeeds, otherwise a failed request would make a
       // new goal appear active on the next render.
       const result = await saveGoalPlanAction(nextSelection);
+      if (requestId !== saveRequestRef.current) return;
       if (result.success) {
         try {
           window.localStorage.setItem(storageKey(userId), JSON.stringify(nextSelection));
@@ -169,13 +179,14 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
         setSyncMessage('Không thể đồng bộ lúc này; mục tiêu chưa được thay đổi.');
       }
     } catch {
+      if (requestId !== saveRequestRef.current) return;
       setSyncMessage('Không thể kết nối tới dịch vụ học tập; mục tiêu chưa được thay đổi.');
     } finally {
-      setSaving(false);
+      if (requestId === saveRequestRef.current) setSaving(false);
     }
   };
 
-  if (selection && selectedGoal) {
+  if (selection && selectedGoal && hasPinnedGoalPack(selection)) {
     return (
       <Card className="rounded-2xl border-primary/20 bg-primary/[0.04]">
         <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">

@@ -746,6 +746,7 @@ model GoalLearningPackVersion {
 
   pack  GoalLearningPack @relation(fields: [packId], references: [id], onDelete: Cascade)
   units LearningUnit[]
+  draftAssistanceProposals DraftAssistanceProposal[]
 
   @@unique([packId, version])
   @@index([goalId, status])
@@ -782,6 +783,7 @@ model LearningUnit {
   course        Course?                @relation(fields: [courseId], references: [id], onDelete: Restrict)
   courseVersion CourseVersion?         @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
   lessonVersion LessonVersion?         @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
+  draftAssistanceProposals DraftAssistanceProposal[]
 
   @@unique([packVersionId, key])
   @@unique([packVersionId, order])
@@ -789,4 +791,38 @@ model LearningUnit {
   @@index([courseVersionId])
   @@index([lessonVersionId])
   @@map("learning_units")
+}
+
+// Phase 23: AI draft assistance proposals are isolated from authored content.
+// Applying a proposal still goes through the draft revision check and never
+// mutates a published version directly.
+model DraftAssistanceProposal {
+  id                  String   @id @default(uuid())
+  requestId           String   @unique @map("request_id")
+  packVersionId       String   @map("pack_version_id")
+  unitId              String   @map("unit_id")
+  ownerId             String   @map("owner_id")
+  baseDraftUpdatedAt  DateTime @map("base_draft_updated_at")
+  sourceBundleHash    String   @map("source_bundle_hash")
+  sourceBundle        Json     @map("source_bundle")
+  fields              Json
+  citations           Json     @default("[]")
+  status              String   @default("PROPOSED")
+  provider            String
+  model               String
+  promptVersion       String   @map("prompt_version")
+  schemaVersion       String   @map("schema_version")
+  usage               Json     @default("{}")
+  appliedAt           DateTime? @map("applied_at")
+  appliedUpdatedAt    DateTime? @map("applied_updated_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  packVersion GoalLearningPackVersion @relation(fields: [packVersionId], references: [id], onDelete: Cascade)
+  unit        LearningUnit            @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([packVersionId, createdAt])
+  @@index([unitId, createdAt])
+  @@index([ownerId, status])
+  @@map("draft_assistance_proposals")
 }

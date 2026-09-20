@@ -27,6 +27,25 @@ The roadmap below supersedes the former Phase 20–24 master plan while preservi
 
 Phase 23 is conditional for implementation and never blocks the non-AI core path from 22 to 24. No Agent, Multi-Agent, MCP or autonomous tool execution is in scope.
 
+### Research và detailed plans cho Phase 21–23
+
+**Planning update: 2026-09-19.** Các tài liệu dưới đây là baseline đề xuất dựa trên source revision `36e0ea1` và tài liệu chính thức; implementation/runtime disposition hiện tại được ghi bổ sung trong phase walkthrough/protocol. Phase 20 vẫn giữ gate hiện tại.
+
+| Tài liệu | Quyết định và outcome chính |
+|---|---|
+| [Research chung](RESEARCH-PHASE-21-23.md) | Source baseline, hướng hiện đại phù hợp, alternatives/trade-offs và dependency gates |
+| [Phase 21 — Workspace và role shells](../phases/phase-21/PLAN.md) | Canonical goal/next action, recovery, accessibility; không tính mastery ở frontend |
+| [Phase 22 — Content, Creator và Discovery](../phases/phase-22/PLAN.md) | Hoàn thiện bốn pack hiện có; draft→preflight→self-publish; producer readiness và learner mới qua production path |
+| [Phase 23 — AI draft feasibility](../phases/phase-23/PLAN.md) | Thử một unit draft có nguồn, human review/apply/publish; baseline, cost/quality gates và PROMOTE_LIMITED/HOLD/DEFER |
+
+Thứ tự implementation vẫn là 20 → 21 → 22, rồi quyết định có mở 23 hay đi thẳng 24. Historical Course-local content `READY` không thay producer/runtime/editorial acceptance; Phase 23 không phải điều kiện bắt buộc để hoàn thiện sản phẩm non-AI.
+
+### Phase 24 — Final acceptance và pilot handoff
+
+**Planning update: 2026-09-20.** [Plan Phase 24](../phases/phase-24/PLAN.md) định nghĩa candidate freeze, mandatory scenario matrix, artifact/coverage checks, rehearsal và quyết định `PROMOTE_DEV_BASELINE` / `HOLD` / `REVISE`. Plan đối chiếu implementation slices mới của Phase 21–22 nhưng giữ final acceptance bị chặn bởi các upstream gate còn mở.
+
+Theo [ADR-017](../decisions/ADR-017-defer-phase-23-ai-draft.md), Phase 23 hiện `DEFER`; baseline nghiệm thu đi theo nhánh non-AI. Development acceptance, pilot readiness và human learning effectiveness được ghi riêng; lập plan không mở production deployment hoặc pilot thực tế.
+
 ## Current dependency graph
 
 ```text

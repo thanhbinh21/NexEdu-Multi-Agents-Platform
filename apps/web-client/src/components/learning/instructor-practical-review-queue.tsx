@@ -33,8 +33,10 @@ export function InstructorPracticalReviewQueue() {
   });
   const aggregateScore = useMemo(() => {
     if (!selected || selected.task.rubric.length === 0) return 0;
-    const weighted = selected.task.rubric.reduce((sum, criterion) => sum + (rubricResult[criterion.key]?.score ?? 0) * criterion.weight, 0);
-    const totalWeight = selected.task.rubric.reduce((sum, criterion) => sum + criterion.weight, 0);
+    // Older producer definitions may omit weight; the Learning service treats
+    // that shape as an equally weighted rubric, so the review UI must match it.
+    const weighted = selected.task.rubric.reduce((sum, criterion) => sum + (rubricResult[criterion.key]?.score ?? 0) * (criterion.weight ?? 1), 0);
+    const totalWeight = selected.task.rubric.reduce((sum, criterion) => sum + (criterion.weight ?? 1), 0);
     return totalWeight > 0 ? Math.round(weighted / totalWeight) : 0;
   }, [rubricResult, selected]);
 

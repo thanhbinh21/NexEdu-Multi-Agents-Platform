@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../../src/lib/course-client.js', () => ({
+  getGoalLearningPackVersionSnapshot: vi.fn(),
+  getLearningPathVersionSnapshot: vi.fn(),
+  getCurrentSkillFrameworkSnapshot: vi.fn(),
+}));
 import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
+import { getGoalLearningPackVersionSnapshot } from '../../src/lib/course-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -41,7 +47,7 @@ describe('FoundationController', () => {
         create: vi.fn().mockResolvedValue({ id: 'event-1' }),
         findFirst: vi.fn(),
       },
-      practicalTask: { findUnique: vi.fn() },
+      practicalTask: { findUnique: vi.fn(), findMany: vi.fn() },
       practicalSubmission: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
@@ -65,10 +71,25 @@ describe('FoundationController', () => {
         upsert: vi.fn(),
         update: vi.fn().mockResolvedValue({ id: 'review-1', lastCorrect: true }),
       },
+      retrievalDefinition: { findMany: vi.fn() },
       spacedReviewAttempt: { create: vi.fn().mockResolvedValue({ id: 'attempt-1' }), findUnique: vi.fn() },
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(prisma)),
     };
     controller = new FoundationController(prisma);
+  });
+
+  it('lists creator-owned practical references without exposing learner submissions', async () => {
+    prisma.practicalTask.findMany.mockResolvedValue([{ id: 'task-1', createdBy: 'creator-1', status: 'PUBLISHED', title: 'Retry exercise' }]);
+    const res = response();
+
+    await controller.listCreatorTasks(request(undefined, 'CREATOR', 'creator-1'), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual([{ id: 'task-1', createdBy: 'creator-1', status: 'PUBLISHED', title: 'Retry exercise' }]);
+    expect(prisma.practicalTask.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { createdBy: 'creator-1' },
+      select: expect.not.objectContaining({ submissions: expect.anything() }),
+    }));
   });
 
   it('archives the active goal and records a GOAL_SELECTED journey event atomically', async () => {
@@ -89,6 +110,40 @@ describe('FoundationController', () => {
     expect(prisma.learningJourneyEvent.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ eventType: 'GOAL_SELECTED', goalPlanId: 'plan-1' }),
     }));
+  });
+
+  it('provisions a published retrieval definition idempotently without creating evidence', async () => {
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-version-1', packKey: 'PACK', title: 'Pack', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: new Date().toISOString(),
+      targetClaims: ['claim-a'], prerequisites: [], sourceReferences: [], units: [],
+      requirements: [{ claimKey: 'claim-a', description: 'Claim', conceptKeys: [], skillKeys: ['backend.retry'], unitKeys: ['UNIT_A'], criteria: [{ key: 'claim-a.retrieval', source: 'RETRIEVAL', producerVersionId: 'retrieval-definition-1', retrievalItemIds: ['retrieval-definition-1'] }] }],
+    });
+    prisma.retrievalDefinition.findMany.mockResolvedValue([{ id: 'retrieval-definition-1', status: 'PUBLISHED', purpose: 'DELAYED_RECALL', skillKey: 'backend.retry', prompt: 'Explain the boundary', expectedAnswer: 'Use an explicit idempotency key.', itemVersion: 'v1', schedulerVersion: 'fixed-v2', gradingPolicyVersion: 'deterministic-v1' }]);
+    const res = response();
+
+    await controller.saveGoal(request({ goalId: 'FOUNDATION', timeframe: 'THREE_MONTHS', experience: 'SOME_EXPERIENCE', packVersionId: 'pack-version-1' }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.spacedReviewItem.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId_sourceType_sourceId: { userId: 'student-1', sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: 'retrieval-definition-1' } },
+      create: expect.objectContaining({ purpose: 'DELAYED_RECALL', outcomeItem: false, sourceId: 'retrieval-definition-1' }),
+    }));
+    expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+  });
+
+  it('does not provision learner retrieval state when the pinned definition is withdrawn', async () => {
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-version-1', packKey: 'PACK', title: 'Pack', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: new Date().toISOString(),
+      targetClaims: ['claim-a'], prerequisites: [], sourceReferences: [], units: [],
+      requirements: [{ claimKey: 'claim-a', description: 'Claim', conceptKeys: [], skillKeys: ['backend.retry'], unitKeys: ['UNIT_A'], criteria: [{ key: 'claim-a.retrieval', source: 'RETRIEVAL', producerVersionId: 'retrieval-definition-1', retrievalItemIds: ['retrieval-definition-1'] }] }],
+    });
+    prisma.retrievalDefinition.findMany.mockResolvedValue([{ id: 'retrieval-definition-1', status: 'WITHDRAWN', purpose: 'DELAYED_RECALL', skillKey: 'backend.retry', prompt: 'Explain the boundary', expectedAnswer: 'Use an explicit idempotency key.', itemVersion: 'v1', schedulerVersion: 'fixed-v2', gradingPolicyVersion: 'deterministic-v1' }]);
+    const res = response();
+
+    await controller.saveGoal(request({ goalId: 'FOUNDATION', timeframe: 'THREE_MONTHS', experience: 'SOME_EXPERIENCE', packVersionId: 'pack-version-1' }), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(prisma.spacedReviewItem.upsert).not.toHaveBeenCalled();
   });
 
   it('returns a 503 envelope when the Phase 7.2 safe-off flag is enabled', async () => {

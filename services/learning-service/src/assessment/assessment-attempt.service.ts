@@ -9,7 +9,7 @@ import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
-import type { CreateAssessmentDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
+import type { CreateAssessmentDto, GoalPackProducerPreflightDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Injectable()
@@ -19,6 +19,63 @@ export class AssessmentAttemptService {
     private readonly grader: DeterministicGradingService,
     private readonly completionService: CompletionService,
   ) {}
+
+  async preflightGoalPackProducers(input: GoalPackProducerPreflightDto) {
+    const blockers: Array<{ source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; referenceId: string; reason: string }> = [];
+    const resolved = { objective: [] as string[], practical: [] as string[], retrieval: [] as string[] };
+
+    for (const reference of input.objective) {
+      const version = await this.prisma.assessmentVersion.findUnique({
+        where: { id: reference.versionId },
+        include: { assessment: true, items: { select: { itemKey: true } } },
+      });
+      if (!version || version.status !== 'PUBLISHED') {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Published assessment version không tồn tại hoặc đã bị withdraw' });
+        continue;
+      }
+      if (version.assessment.courseId !== reference.courseId) {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Assessment version không thuộc course được pin' });
+        continue;
+      }
+      const itemKeys = new Set(version.items.map((item) => item.itemKey));
+      const missing = reference.itemKeys.filter((itemKey) => !itemKeys.has(itemKey));
+      if (missing.length > 0) {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: `Assessment thiếu item: ${missing.join(', ')}` });
+        continue;
+      }
+      resolved.objective.push(reference.versionId);
+    }
+
+    for (const reference of input.practical) {
+      const task = await this.prisma.practicalTask.findUnique({ where: { id: reference.definitionId }, select: { id: true, goalId: true, status: true, rubric: true } });
+      if (!task || task.status !== 'PUBLISHED') {
+        blockers.push({ source: 'PRACTICAL', referenceId: reference.definitionId, reason: 'Published practical definition không tồn tại hoặc đã bị withdraw' });
+        continue;
+      }
+      if (reference.goalId && task.goalId !== reference.goalId) {
+        blockers.push({ source: 'PRACTICAL', referenceId: reference.definitionId, reason: 'Practical definition không thuộc goal được pin' });
+        continue;
+      }
+      const rubricKeys = new Set(Array.isArray(task.rubric) ? task.rubric.flatMap((item) => item && typeof item === 'object' && typeof (item as { key?: unknown }).key === 'string' ? [(item as { key: string }).key] : []) : []);
+      const missing = reference.rubricKeys.filter((rubricKey) => !rubricKeys.has(rubricKey));
+      if (missing.length > 0) {
+        blockers.push({ source: 'PRACTICAL', referenceId: reference.definitionId, reason: `Practical rubric thiếu criterion: ${missing.join(', ')}` });
+        continue;
+      }
+      resolved.practical.push(reference.definitionId);
+    }
+
+    for (const reference of input.retrieval) {
+      const definition = await this.prisma.retrievalDefinition.findUnique({ where: { id: reference.definitionId }, select: { id: true, status: true, purpose: true } });
+      if (!definition || definition.status !== 'PUBLISHED' || definition.purpose !== 'DELAYED_RECALL') {
+        blockers.push({ source: 'RETRIEVAL', referenceId: reference.definitionId, reason: 'Published delayed-recall definition không tồn tại hoặc đã bị withdraw' });
+        continue;
+      }
+      resolved.retrieval.push(reference.definitionId);
+    }
+
+    return { status: blockers.length > 0 ? 'BLOCKED' : 'READY', blockers, resolved } as const;
+  }
 
   async createAssessment(userId: string, userRole: string, input: CreateAssessmentDto) {
     const course = await getCourseById(input.courseId);
@@ -56,6 +113,31 @@ export class AssessmentAttemptService {
         },
       },
       include: { versions: { include: { items: true } } },
+    });
+  }
+
+  async listPublishedAssessmentReferences(userId: string, userRole: string, courseId: string) {
+    const course = await getCourseById(courseId);
+    if (!course) throw new NotFoundException('Course not found');
+    if (userRole.toLowerCase() !== 'admin' && course.instructorId !== userId) {
+      throw new ForbiddenException('Only the course owner can select assessment references');
+    }
+
+    return this.prisma.assessmentVersion.findMany({
+      where: { status: 'PUBLISHED', assessment: { courseId } },
+      orderBy: [{ updatedAt: 'desc' }, { versionNumber: 'desc' }],
+      select: {
+        id: true,
+        assessmentId: true,
+        versionNumber: true,
+        status: true,
+        purpose: true,
+        contentUnitKey: true,
+        title: true,
+        definitionVersion: true,
+        assessment: { select: { courseId: true } },
+        items: { orderBy: { order: 'asc' }, select: { itemKey: true } },
+      },
     });
   }
 

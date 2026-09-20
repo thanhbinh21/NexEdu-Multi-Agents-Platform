@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageCircle, Wallet, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -61,11 +61,20 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileOpen]);
+
   return (
     <>
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
         <Link href="/dashboard" className="text-sm font-bold">NexEdu Dashboard</Link>
-        <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard">
+        <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>
       </div>
@@ -74,12 +83,17 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
         <div
           className="fixed inset-0 z-30 bg-black/30 md:hidden"
           onClick={() => setMobileOpen(false)}
-          onKeyDown={(event) => event.key === 'Escape' && setMobileOpen(false)}
+          role="button"
+          tabIndex={0}
+          aria-label="Đóng menu dashboard"
+          onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }}
         />
       )}
 
       <aside
-        className={`glass-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
+        id="dashboard-navigation"
+        aria-label="Điều hướng dashboard học viên"
+        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
