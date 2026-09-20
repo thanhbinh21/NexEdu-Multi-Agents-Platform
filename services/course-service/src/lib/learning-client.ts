@@ -50,3 +50,40 @@ export async function fetchInternalAssessmentVersion(
     return null;
   }
 }
+
+export interface GoalPackProducerPreflightInput {
+  objective: Array<{ versionId: string; courseId: string; itemKeys: string[] }>;
+  practical: Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>;
+  retrieval: Array<{ definitionId: string }>;
+}
+
+export interface GoalPackProducerPreflightResult {
+  available: boolean;
+  status: 'READY' | 'BLOCKED' | 'UNAVAILABLE' | 'NOT_REQUESTED';
+  blockers: Array<{ source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; referenceId: string; reason: string }>;
+  resolved: { objective: string[]; practical: string[]; retrieval: string[] };
+}
+
+export async function fetchGoalPackProducerPreflight(
+  input: GoalPackProducerPreflightInput,
+  traceId?: string,
+): Promise<GoalPackProducerPreflightResult> {
+  try {
+    const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/goal-pack-producers/preflight`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-call': 'course-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+        'x-trace-id': traceId || '',
+      },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) return { available: false, status: 'UNAVAILABLE', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } };
+    const json = await response.json() as { success?: boolean; data?: Omit<GoalPackProducerPreflightResult, 'available'> };
+    if (!json.success || !json.data) return { available: false, status: 'UNAVAILABLE', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } };
+    return { available: true, ...json.data };
+  } catch {
+    return { available: false, status: 'UNAVAILABLE', blockers: [], resolved: { objective: [], practical: [], retrieval: [] } };
+  }
+}

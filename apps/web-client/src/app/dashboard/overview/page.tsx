@@ -28,6 +28,7 @@ export default function DashboardOverviewPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedGoalId, setSelectedGoalId] = useState<LearningGoalId | undefined>();
   const [goalRevision, setGoalRevision] = useState(0);
+  const [dashboardReloadKey, setDashboardReloadKey] = useState(0);
   const handleGoalChange = useCallback((nextGoalId: LearningGoalId) => {
     setSelectedGoalId(nextGoalId);
     setGoalRevision((current) => current + 1);
@@ -38,9 +39,11 @@ export default function DashboardOverviewPage() {
       router.push('/login');
       return;
     }
+    let active = true;
     const fetchData = async () => {
       setLoading(true);
       const res = await getDashboardData();
+      if (!active) return;
       if (res.success && res.data) {
         setData(res.data);
         setErrorMessage('');
@@ -52,7 +55,8 @@ export default function DashboardOverviewPage() {
       setLoading(false);
     };
     void fetchData();
-  }, [isAuthenticated, router]);
+    return () => { active = false; };
+  }, [dashboardReloadKey, isAuthenticated, router]);
 
   const dashboardCourses = data?.myCourses;
   const myCourses: MyCourseSummary[] = useMemo(() => dashboardCourses || [], [dashboardCourses]);
@@ -84,17 +88,22 @@ export default function DashboardOverviewPage() {
 
       {errorMessage && (
         <Card className="rounded-2xl border-amber-200 bg-amber-50">
-          <CardContent className="p-4 text-sm text-amber-800">{errorMessage}</CardContent>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-amber-800">
+            <span>{errorMessage}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => setDashboardReloadKey((current) => current + 1)}>Thử lại dashboard</Button>
+          </CardContent>
         </Card>
       )}
 
-      <GoalOnboarding userId={user.id} onGoalChange={handleGoalChange} />
+      <div id="goal-onboarding">
+        <GoalOnboarding userId={user.id} onGoalChange={handleGoalChange} />
+      </div>
       <LearningFoundationPanel userId={user.id} goalId={selectedGoalId} refreshKey={goalRevision} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[
           { label: 'Trong thư viện', value: enrolledCount, hint: 'Nội dung bạn có thể tiếp tục', icon: BookOpen },
-          { label: 'Đang theo đuổi', value: inProgressCount, hint: 'Mục tiêu chưa hoàn tất', icon: Clock3 },
+          { label: 'Khóa học đang học', value: inProgressCount, hint: 'Khóa học chưa hoàn tất', icon: Clock3 },
           { label: 'Đã hoàn tất', value: completedCount, hint: 'Kết quả trong thư viện', icon: Award },
         ].map((stat) => (
           <Card key={stat.label} className="rounded-2xl border-slate-200 bg-white shadow-sm">

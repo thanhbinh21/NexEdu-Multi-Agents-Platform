@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, Clock3, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
 import { getLearningUnitAction, type GoalLearningUnitDto } from '@/app/actions/learning';
 import { listKnowledgeChecksAction, type KnowledgeCheckSummary } from '@/app/actions/assessment';
@@ -10,6 +10,7 @@ import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
 import { Button } from '@/components/ui/button';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
+import { getSafeJourneyReturnPath } from '@/lib/goal-journey';
 
 const contentSections = [
   ['Mental model', 'mentalModel'],
@@ -22,7 +23,9 @@ const contentSections = [
 
 export default function LearningUnitPage() {
   const params = useParams<{ unitId: string }>();
+  const searchParams = useSearchParams();
   const unitId = String(params.unitId || '');
+  const returnHref = getSafeJourneyReturnPath(searchParams.get('returnTo'));
   const [unit, setUnit] = useState<GoalLearningUnitDto | null>(null);
   const [knowledgeChecks, setKnowledgeChecks] = useState<KnowledgeCheckSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +58,7 @@ export default function LearningUnitPage() {
     return () => { active = false; };
   }, [unit]);
 
-  if (error) return <UnitState message={error} />;
+  if (error) return <UnitState message={error} returnHref={returnHref} />;
   if (!unit) return <UnitState loading />;
 
   const mappedClaims = unit.pack.requirements
@@ -76,11 +79,15 @@ export default function LearningUnitPage() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <article className="mx-auto max-w-4xl space-y-6">
-        <Link href={`/learning-packs/${unit.pack.key}`} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {unit.pack.title}</Link>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Quay lại workspace</Link>
+          <Link href={`/learning-packs/${unit.pack.key}`} className="text-sm font-semibold text-slate-600 hover:text-primary">Xem gói kiến thức</Link>
+        </div>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>Kiến thức cốt lõi</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{unit.title}</h1>
           <p className="mt-3 text-base leading-7 text-slate-600">{unit.summary}</p>
+          <p className="mt-4 text-xs font-medium text-slate-500">Nguồn: {unit.pack.title} · phiên bản v{unit.pack.version}{unit.courseVersion ? ` · nội dung ${unit.courseVersion.versionNumber}` : ''}</p>
         </header>
         <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="mental-model-title">
           <h2 id="mental-model-title" className="text-base font-bold text-slate-900">Mental model</h2>
@@ -106,12 +113,15 @@ export default function LearningUnitPage() {
           {knowledgeChecks.length > 0 ? knowledgeChecks.map((check) => <AssessmentPanel key={check.id} assessmentVersionId={check.id} onCompleted={() => undefined} />) : <p className="text-sm text-slate-500">Chưa có knowledge check được publish cho unit này.</p>}
         </section>}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">Nguồn tham khảo</h2><ul className="mt-3 space-y-2 text-sm">{unit.sourceReferences.map((source) => <li key={`${source.uri}-${source.version}`}><a href={source.uri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">{source.title} <ExternalLink className="size-3.5" /></a><span className="ml-2 text-xs text-slate-500">Cập nhật {new Date(source.reviewedAt).toLocaleDateString('vi-VN')}</span></li>)}</ul></section>
-        {unit.courseVersion?.courseId && <Button asChild variant="outline"><Link href={`/learn/${unit.courseVersion.courseId}`}>Xem khóa học đầy đủ</Link></Button>}
+        <div className="flex flex-wrap gap-3">
+          <Button asChild variant="outline"><Link href={returnHref}>Quay lại mục tiêu</Link></Button>
+          {unit.courseVersion?.courseId && <Button asChild variant="outline"><Link href={`/learn/${unit.courseVersion.courseId}`}>Xem khóa học đầy đủ</Link></Button>}
+        </div>
       </article>
     </main>
   );
 }
 
-function UnitState({ loading, message }: { loading?: boolean; message?: string }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải learning unit...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
+function UnitState({ loading, message, returnHref = '/dashboard' }: { loading?: boolean; message?: string; returnHref?: string }) {
+  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải learning unit...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-slate-500">Nội dung có thể đã được retire, withdraw hoặc yêu cầu ghi danh course. Bạn có thể quay lại discovery để chọn mapping đang hoạt động.</p><div className="mt-4 flex flex-wrap justify-center gap-2"><Button asChild><Link href={returnHref}>Quay lại workspace</Link></Button><Button asChild variant="outline"><Link href="/learning-packs">Mở learning packs</Link></Button><Button asChild variant="outline"><Link href="/courses">Khám phá courses</Link></Button></div></div>}</div>;
 }

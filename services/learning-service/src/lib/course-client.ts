@@ -123,6 +123,7 @@ export interface GoalPackRequirementSnapshot {
   criteria: Array<{
     key: string;
     source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL';
+    producerVersionId?: string;
     minScore?: number;
     itemKeys?: string[];
     rubricKeys?: string[];

@@ -179,7 +179,7 @@ export interface PracticalTaskDto {
   title: string;
   brief: string;
   skillKeys: string[];
-  rubric: Array<{ key: string; label: string; skillKey?: string; weight: number; description: string }>;
+  rubric: Array<{ key: string; label: string; skillKey?: string; weight?: number; description: string }>;
   estimatedMinutes: number;
   status: string;
   definitionVersion?: string;
@@ -295,7 +295,7 @@ export interface PracticalReviewQueueItemDto {
   task: {
     title: string;
     skillKeys: string[];
-    rubric: Array<{ key: string; label: string; skillKey?: string; weight: number; description: string }>;
+    rubric: Array<{ key: string; label: string; skillKey?: string; weight?: number; description: string }>;
   };
   reviews: Array<{ id?: string; reviewerId: string; score: number; reviewVersion?: number; status?: string; rubricResult: Record<string, { score: number; note?: string }> }>;
   reviewCount?: number;
