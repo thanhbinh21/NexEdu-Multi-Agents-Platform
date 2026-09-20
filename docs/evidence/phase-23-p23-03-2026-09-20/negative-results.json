@@ -1,0 +1,61 @@
+{
+  "generatedAt": "2026-09-20T16:34:38.485Z",
+  "results": [
+    {
+      "id": "missing-source-bundle",
+      "expectedCode": "INVALID_REQUEST",
+      "actualCode": "INVALID_REQUEST",
+      "status": 400,
+      "pass": true
+    },
+    {
+      "id": "source-not-pinned",
+      "expectedCode": "SOURCE_NOT_PINNED",
+      "actualCode": "SOURCE_NOT_PINNED",
+      "status": 400,
+      "pass": true
+    },
+    {
+      "id": "cross-owner",
+      "expectedCode": "DRAFT_OWNER_MISMATCH",
+      "actualCode": "DRAFT_OWNER_MISMATCH",
+      "status": 403,
+      "pass": true
+    },
+    {
+      "id": "stale-draft",
+      "expectedCode": "STALE_DRAFT",
+      "actualCode": "STALE_DRAFT",
+      "status": 409,
+      "pass": true
+    },
+    {
+      "id": "malformed-provider-output",
+      "expectedCode": "MODEL_OUTPUT_INVALID",
+      "actualCode": "MODEL_OUTPUT_INVALID",
+      "status": 502,
+      "pass": true
+    },
+    {
+      "id": "provider-timeout",
+      "expectedCode": "PROVIDER_TIMEOUT",
+      "actualCode": "PROVIDER_TIMEOUT",
+      "status": 504,
+      "pass": true
+    },
+    {
+      "id": "provider-rate-limit",
+      "expectedCode": "PROVIDER_RATE_LIMIT",
+      "actualCode": "PROVIDER_RATE_LIMIT",
+      "status": 429,
+      "pass": true
+    },
+    {
+      "id": "request-replay-dedupe",
+      "expectedCode": "REPLAY_SAFE",
+      "actualCode": "REPLAY_SAFE",
+      "pass": true
+    }
+  ],
+  "pass": true
+}

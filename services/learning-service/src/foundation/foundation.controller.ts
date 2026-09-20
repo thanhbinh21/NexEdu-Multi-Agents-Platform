@@ -332,10 +332,24 @@ export class FoundationController {
           policyVersion: GAP_POLICY_VERSION,
         } });
         await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: `${next.id}:GOAL_SELECTED`, metadata: parsed.data } });
+        const retrievalDefinitionIds = [...new Set((packSnapshot?.requirements ?? []).flatMap((requirement) => requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL' && criterion.producerVersionId).map((criterion) => criterion.producerVersionId!)))];
+        if (retrievalDefinitionIds.length > 0) {
+          const definitions = await tx.retrievalDefinition.findMany({ where: { id: { in: retrievalDefinitionIds } } });
+          if (definitions.length !== retrievalDefinitionIds.length || definitions.some((definition) => definition.status !== 'PUBLISHED' || definition.purpose !== 'DELAYED_RECALL')) throw new Error('RETRIEVAL_DEFINITION_NOT_READY');
+          for (const definition of definitions) {
+            const now = new Date();
+            await tx.spacedReviewItem.upsert({
+              where: { userId_sourceType_sourceId: { userId: id, sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: definition.id } },
+              update: { skillKey: definition.skillKey, prompt: definition.prompt, expectedAnswer: definition.expectedAnswer, itemVersion: definition.itemVersion, schedulerVersion: definition.schedulerVersion, gradingPolicyVersion: definition.gradingPolicyVersion, purpose: 'DELAYED_RECALL', outcomeItem: false },
+              create: { userId: id, skillKey: definition.skillKey, prompt: definition.prompt, expectedAnswer: definition.expectedAnswer, sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: definition.id, itemVersion: definition.itemVersion, schedulerVersion: definition.schedulerVersion, gradingPolicyVersion: definition.gradingPolicyVersion, purpose: 'DELAYED_RECALL', outcomeItem: false, intervalDays: 1, repetitions: 0, easeFactor: 2.5, dueAt: now },
+            });
+          }
+        }
         return next;
       });
       return created(res, trace, plan, 'Goal plan đã được lưu');
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'RETRIEVAL_DEFINITION_NOT_READY') return fail(res, trace, 409, 'Published pack retrieval definition is unavailable; learner state was not provisioned');
       return fail(res, trace, 500, 'Không thể lưu goal plan');
     }
   }
@@ -595,6 +609,43 @@ export class FoundationController {
       return ok(res, trace, await this.goalJourney.getCurrent(userId(req)));
     } catch {
       return fail(res, trace, 500, 'Không thể tính learning journey hiện tại');
+    }
+  }
+
+  @Get('api/creator/practical-tasks')
+  @UseGuards(AuthGuard, InstructorGuard)
+  async listCreatorTasks(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
+    try {
+      const tasks = await this.prisma.practicalTask.findMany({
+        where: {
+          ...(role(req) === 'ADMIN' ? {} : { createdBy: userId(req) }),
+          ...(goalId ? { goalId } : {}),
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          courseId: true,
+          pathItemId: true,
+          goalId: true,
+          title: true,
+          brief: true,
+          skillKeys: true,
+          rubric: true,
+          evidenceMapping: true,
+          definitionVersion: true,
+          rubricVersion: true,
+          estimatedMinutes: true,
+          status: true,
+          createdBy: true,
+          updatedAt: true,
+        },
+      });
+      return ok(res, trace, tasks);
+    } catch {
+      return fail(res, trace, 500, 'Không thể tải practical references');
     }
   }
 

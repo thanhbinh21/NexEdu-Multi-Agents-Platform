@@ -1,13 +1,15 @@
 import crypto from 'node:crypto';
-import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
+import type { Prisma } from '../generated/prisma/index.js';
 import type { Request, Response } from '../common/http.js';
 import { AuthGuard, canonicalRole, RoleGuard, Roles } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchCreatorEligibility } from '../lib/auth-client.js';
+import { fetchGoalPackProducerPreflight } from '../lib/learning-client.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
@@ -17,6 +19,7 @@ const sourceReferenceSchema = z.object({
   uri: z.string().url().max(2000),
   version: z.string().trim().min(1).max(120),
   reviewedAt: z.string().datetime(),
+  locator: z.string().trim().min(3).max(800).optional(),
 });
 
 const unitSchema = z.object({
@@ -56,6 +59,7 @@ const requirementSchema = z.object({
   criteria: z.array(z.object({
     key: z.string().trim().regex(/^[a-z0-9][a-z0-9._:-]{1,119}$/),
     source: z.enum(['OBJECTIVE', 'PRACTICAL', 'RETRIEVAL']),
+    producerVersionId: z.string().trim().min(1).max(160).optional(),
     minScore: z.number().int().min(0).max(100).optional(),
     itemKeys: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
     rubricKeys: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
@@ -78,6 +82,92 @@ const createPackSchema = z.object({
   sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
   units: z.array(unitSchema).min(1).max(100),
 });
+
+const draftPackSchema = z.object({
+  key: z.string().trim().regex(/^[A-Z0-9_:-]{3,100}$/),
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().max(4000).nullable().optional(),
+  goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
+  targetClaims: z.array(z.string().trim().min(2).max(4000)).max(100).default([]),
+  requirements: z.array(requirementSchema).max(100).default([]),
+  prerequisites: z.array(z.string().trim().min(2).max(4000)).max(50).default([]),
+  sourceReferences: z.array(sourceReferenceSchema).max(20).default([]),
+  units: z.array(unitSchema).max(100).default([]),
+});
+
+const updateDraftPackSchema = draftPackSchema.extend({
+  expectedUpdatedAt: z.string().datetime(),
+});
+
+type DraftPackInput = z.infer<typeof draftPackSchema>;
+
+type CourseVersionReferenceClient = Pick<Prisma.TransactionClient, 'courseVersion'>;
+
+async function validateDraftUnitReferences(tx: CourseVersionReferenceClient, units: DraftPackInput['units']): Promise<void> {
+  if (units.length === 0) return;
+  if (new Set(units.map((unit) => unit.key)).size !== units.length) throw new Error('DRAFT_UNIT_KEY_DUPLICATE');
+  if (new Set(units.map((unit) => unit.order)).size !== units.length) throw new Error('DRAFT_UNIT_ORDER_DUPLICATE');
+
+  const refs = await tx.courseVersion.findMany({
+    where: { id: { in: units.map((unit) => unit.courseVersionId) } },
+    select: { id: true, courseId: true },
+  });
+  if (refs.length !== new Set(units.map((unit) => unit.courseVersionId)).size) throw new Error('COURSE_VERSION_NOT_FOUND');
+  if (units.some((unit) => refs.find((ref) => ref.id === unit.courseVersionId)?.courseId !== unit.courseId)) throw new Error('COURSE_VERSION_MISMATCH');
+}
+
+function draftUnitData(unit: DraftPackInput['units'][number]) {
+  return {
+    key: unit.key,
+    title: unit.title,
+    order: unit.order,
+    conceptKey: unit.conceptKey,
+    summary: unit.summary,
+    mentalModel: unit.mentalModel,
+    examples: unit.examples,
+    counterexamples: unit.counterexamples,
+    misconceptions: unit.misconceptions,
+    tradeoffs: unit.tradeoffs,
+    verificationCues: unit.verificationCues,
+    prerequisiteKeys: unit.prerequisiteKeys,
+    assessmentBlueprint: unit.assessmentBlueprint,
+    sourceReferences: unit.sourceReferences,
+    freshnessAt: new Date(unit.freshnessAt),
+    estimatedMinutes: unit.estimatedMinutes,
+    courseId: unit.courseId,
+    courseVersionId: unit.courseVersionId,
+    lessonVersionId: unit.lessonVersionId,
+  };
+}
+
+function draftVersionSummary(version: {
+  id: string;
+  packId: string;
+  version: number;
+  goalId: string;
+  title: string;
+  description: string | null;
+  status: string;
+  ownerId: string;
+  publishedAt: Date | null;
+  updatedAt: Date;
+  units?: Array<unknown>;
+  _count?: { units: number };
+}) {
+  return {
+    id: version.id,
+    packId: version.packId,
+    version: version.version,
+    goalId: version.goalId,
+    title: version.title,
+    description: version.description,
+    status: version.status,
+    ownerId: version.ownerId,
+    publishedAt: version.publishedAt,
+    updatedAt: version.updatedAt,
+    unitCount: version._count?.units ?? version.units?.length ?? 0,
+  };
+}
 
 function traceId(req: Request): string {
   return (req.headers['x-trace-id'] as string) || crypto.randomUUID();
@@ -316,6 +406,239 @@ export class GoalPackController {
     }
   }
 
+  @Get('api/creator/goal-packs')
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async listCreatorDraftPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const ownerId = actorId(req);
+    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const packs = await this.prisma.goalLearningPack.findMany({
+        where: role(req) === 'ADMIN' ? undefined : { ownerId },
+        orderBy: { updatedAt: 'desc' },
+        take: 100,
+        include: { versions: { orderBy: { version: 'desc' }, include: { _count: { select: { units: true } } } } },
+      });
+      return ok(res, trace, packs.map((pack) => ({
+        id: pack.id,
+        key: pack.key,
+        title: pack.title,
+        description: pack.description,
+        ownerId: pack.ownerId,
+        versions: pack.versions.map(draftVersionSummary),
+      })));
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'listCreatorDraftGoalPacks');
+    }
+  }
+
+  @Get('api/creator/goal-pack-versions/:versionId')
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async getCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const ownerId = actorId(req);
+    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.versionId },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
+      });
+      if (!version) return fail(res, trace, 404, 'Goal pack draft not found');
+      if (role(req) !== 'ADMIN' && version.pack.ownerId !== ownerId) return fail(res, trace, 403, 'Creator chỉ được xem pack của mình');
+      return ok(res, trace, {
+        ...draftVersionSummary(version),
+        key: version.pack.key,
+        targetClaims: strings(version.targetClaims),
+        requirements: version.requirements,
+        prerequisites: strings(version.prerequisites),
+        sourceReferences: version.sourceReferences,
+        units: version.units,
+      });
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'getCreatorDraftGoalPack');
+    }
+  }
+
+  @Post('api/creator/goal-packs')
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async createCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = draftPackSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid goal pack draft');
+    const input = parsed.data;
+    const ownerId = actorId(req);
+    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.goalLearningPack.findUnique({
+          where: { key: input.key },
+          include: { versions: { orderBy: { version: 'desc' }, take: 1, include: { _count: { select: { units: true } } } } },
+        });
+        if (existing && existing.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
+        const latest = existing?.versions[0];
+        if (latest?.status === 'DRAFT') return { created: false, version: latest };
+
+        const pack = existing || await tx.goalLearningPack.create({
+          data: { key: input.key, title: input.title, description: input.description ?? null, ownerId },
+        });
+        await validateDraftUnitReferences(tx, input.units);
+        const version = await tx.goalLearningPackVersion.create({
+          data: {
+            packId: pack.id,
+            version: (latest?.version ?? 0) + 1,
+            goalId: input.goalId,
+            title: input.title,
+            description: input.description ?? null,
+            targetClaims: input.targetClaims,
+            requirements: input.requirements,
+            prerequisites: input.prerequisites,
+            sourceReferences: input.sourceReferences,
+            ownerId: pack.ownerId,
+            units: { create: input.units.map(draftUnitData) },
+          },
+          include: { _count: { select: { units: true } } },
+        });
+        await tx.goalLearningPack.update({ where: { id: pack.id }, data: { title: input.title, description: input.description ?? null } });
+        return { created: true, version };
+      });
+      const status = result.created ? 201 : 200;
+      const message = result.created ? 'Goal pack draft created' : 'Goal pack draft already exists';
+      return status === 201 ? created(res, trace, draftVersionSummary(result.version), message) : ok(res, trace, draftVersionSummary(result.version), message);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
+      if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
+      if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
+      if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
+      if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
+      return handlePrismaError(error, res, trace, 'createCreatorDraftGoalPack');
+    }
+  }
+
+  @Put('api/creator/goal-pack-versions/:versionId')
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async updateCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = updateDraftPackSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid goal pack draft');
+    const input = parsed.data;
+    const ownerId = actorId(req);
+    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const version = await this.prisma.$transaction(async (tx) => {
+        const current = await tx.goalLearningPackVersion.findUnique({
+          where: { id: req.params.versionId },
+          include: { pack: true },
+        });
+        if (!current) throw new Error('DRAFT_NOT_FOUND');
+        if (role(req) !== 'ADMIN' && current.pack.ownerId !== ownerId) throw new Error('PACK_OWNER_MISMATCH');
+        if (current.status !== 'DRAFT') throw new Error('DRAFT_NOT_EDITABLE');
+        if (current.pack.key !== input.key) throw new Error('PACK_KEY_IMMUTABLE');
+        await validateDraftUnitReferences(tx, input.units);
+
+        const updated = await tx.goalLearningPackVersion.updateMany({
+          where: { id: current.id, status: 'DRAFT', updatedAt: new Date(input.expectedUpdatedAt) },
+          data: {
+            goalId: input.goalId,
+            title: input.title,
+            description: input.description ?? null,
+            targetClaims: input.targetClaims,
+            requirements: input.requirements,
+            prerequisites: input.prerequisites,
+            sourceReferences: input.sourceReferences,
+          },
+        });
+        if (updated.count !== 1) throw new Error('DRAFT_CONFLICT');
+        await tx.learningUnit.deleteMany({ where: { packVersionId: current.id } });
+        if (input.units.length > 0) await tx.learningUnit.createMany({ data: input.units.map((unit) => ({ packVersionId: current.id, ...draftUnitData(unit) })) });
+        await tx.goalLearningPack.update({ where: { id: current.pack.id }, data: { title: input.title, description: input.description ?? null } });
+        return tx.goalLearningPackVersion.findUniqueOrThrow({ where: { id: current.id }, include: { _count: { select: { units: true } } } });
+      });
+      return ok(res, trace, draftVersionSummary(version), 'Goal pack draft saved');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'DRAFT_NOT_FOUND') return fail(res, trace, 404, 'Goal pack draft not found');
+      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
+      if (error instanceof Error && error.message === 'DRAFT_NOT_EDITABLE') return fail(res, trace, 409, 'Published goal pack version is immutable');
+      if (error instanceof Error && error.message === 'PACK_KEY_IMMUTABLE') return fail(res, trace, 409, 'Pack key không thể thay đổi sau khi tạo draft');
+      if (error instanceof Error && error.message === 'DRAFT_CONFLICT') return fail(res, trace, 409, 'Draft đã được cập nhật ở tab khác; hãy tải lại trước khi lưu');
+      if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
+      if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
+      if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
+      if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
+      return handlePrismaError(error, res, trace, 'updateCreatorDraftGoalPack');
+    }
+  }
+
+  @Get('api/creator/goal-pack-versions/:versionId/preflight')
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async preflightCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const ownerId = actorId(req);
+    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.versionId },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
+      });
+      if (!version) return fail(res, trace, 404, 'Goal pack draft not found');
+      if (role(req) !== 'ADMIN' && version.pack.ownerId !== ownerId) return fail(res, trace, 403, 'Creator chỉ được kiểm tra pack của mình');
+      if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Chỉ draft goal pack mới được preflight');
+
+      const localBlockers: Array<{ source: string; referenceId: string | null; reason: string }> = [];
+      if (version.units.length === 0) localBlockers.push({ source: 'CONTENT', referenceId: null, reason: 'Goal pack phải có ít nhất một learning unit' });
+      const localReadinessError = version.units.length > 0
+        ? validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements: version.requirements, units: version.units })
+        : null;
+      if (localReadinessError) localBlockers.push({ source: 'CONTENT', referenceId: null, reason: localReadinessError });
+
+      const unitByKey = new Map(version.units.map((unit) => [unit.key, unit]));
+      const producer = { objective: [] as Array<{ versionId: string; courseId: string; itemKeys: string[] }>, practical: [] as Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>, retrieval: [] as Array<{ definitionId: string }> };
+      const requirements = Array.isArray(version.requirements) ? version.requirements : [];
+      for (const requirement of requirements) {
+        if (!requirement || typeof requirement !== 'object') continue;
+        const value = requirement as { unitKeys?: unknown; criteria?: unknown };
+        const unitKeys = strings(value.unitKeys);
+        const courseId = unitKeys.map((key) => unitByKey.get(key)?.courseId).find((id): id is string => Boolean(id));
+        const criteria = Array.isArray(value.criteria) ? value.criteria : [];
+        for (const criterion of criteria) {
+          if (!criterion || typeof criterion !== 'object') continue;
+          const item = criterion as { source?: unknown; producerVersionId?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
+          const source = item.source === 'OBJECTIVE' || item.source === 'PRACTICAL' || item.source === 'RETRIEVAL' ? item.source : 'UNKNOWN';
+          const producerVersionId = typeof item.producerVersionId === 'string' ? item.producerVersionId : '';
+          if (!producerVersionId) {
+            localBlockers.push({ source, referenceId: null, reason: 'Criterion phải pin producerVersionId trước khi publish' });
+            continue;
+          }
+          if (source === 'OBJECTIVE') {
+            if (!courseId) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Objective reference không xác định được course từ unit' });
+            else if (strings(item.itemKeys).length === 0) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Objective criterion phải map ít nhất một itemKey' });
+            else producer.objective.push({ versionId: producerVersionId, courseId, itemKeys: strings(item.itemKeys) });
+          } else if (source === 'PRACTICAL') {
+            if (strings(item.rubricKeys).length === 0) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Practical criterion phải map ít nhất một rubricKey' });
+            else producer.practical.push({ definitionId: producerVersionId, rubricKeys: strings(item.rubricKeys), goalId: version.goalId });
+          } else if (source === 'RETRIEVAL') {
+            producer.retrieval.push({ definitionId: producerVersionId });
+          } else {
+            localBlockers.push({ source, referenceId: producerVersionId, reason: 'Criterion source không hợp lệ' });
+          }
+        }
+      }
+
+      const producerResult = producer.objective.length + producer.practical.length + producer.retrieval.length > 0
+        ? await fetchGoalPackProducerPreflight(producer, trace)
+        : { status: 'NOT_REQUESTED' as const, blockers: [], resolved: { objective: [], practical: [], retrieval: [] }, available: true };
+      if (!producerResult.available) localBlockers.push({ source: 'PRODUCER', referenceId: null, reason: 'Learning Service chưa sẵn sàng; draft vẫn được giữ nguyên để retry preflight' });
+      const blockers = [...localBlockers, ...producerResult.blockers];
+      return ok(res, trace, { status: blockers.length > 0 ? 'BLOCKED' : 'READY', blockers, local: { status: localBlockers.length > 0 ? 'BLOCKED' : 'READY' }, producer: producerResult }, 'Goal pack preflight completed');
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'preflightCreatorGoalPack');
+    }
+  }
+
   @Get('api/admin/goal-packs')
   @UseGuards(AuthGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
@@ -366,12 +689,45 @@ export class GoalPackController {
       const readinessError = validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements, units: version.units });
       if (readinessError) return fail(res, trace, 400, readinessError);
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');
+      const unitByKey = new Map(version.units.map((unit) => [unit.key, unit]));
+      const producer = { objective: [] as Array<{ versionId: string; courseId: string; itemKeys: string[] }>, practical: [] as Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>, retrieval: [] as Array<{ definitionId: string }> };
+      for (const requirement of requirements) {
+        if (!requirement || typeof requirement !== 'object') continue;
+        const value = requirement as { unitKeys?: unknown; criteria?: unknown };
+        const courseId = strings(value.unitKeys).map((key) => unitByKey.get(key)?.courseId).find((id): id is string => Boolean(id));
+        for (const criterion of Array.isArray(value.criteria) ? value.criteria : []) {
+          if (!criterion || typeof criterion !== 'object') continue;
+          const item = criterion as { source?: unknown; producerVersionId?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
+          const source = item.source === 'OBJECTIVE' || item.source === 'PRACTICAL' || item.source === 'RETRIEVAL' ? item.source : 'UNKNOWN';
+          if (typeof item.producerVersionId !== 'string' || item.producerVersionId.length === 0) return fail(res, trace, 400, `Criterion ${source} phải pin producerVersionId`);
+          if (source === 'OBJECTIVE') {
+            if (!courseId) return fail(res, trace, 400, 'Objective reference không xác định được course từ unit');
+            const itemKeys = strings(item.itemKeys);
+            if (itemKeys.length === 0) return fail(res, trace, 400, 'Objective criterion phải map ít nhất một itemKey');
+            producer.objective.push({ versionId: item.producerVersionId, courseId, itemKeys });
+          } else if (source === 'PRACTICAL') {
+            const rubricKeys = strings(item.rubricKeys);
+            if (rubricKeys.length === 0) return fail(res, trace, 400, 'Practical criterion phải map ít nhất một rubricKey');
+            producer.practical.push({ definitionId: item.producerVersionId, rubricKeys, goalId: version.goalId });
+          } else if (source === 'RETRIEVAL') {
+            producer.retrieval.push({ definitionId: item.producerVersionId });
+          } else {
+            return fail(res, trace, 400, 'Criterion source không hợp lệ');
+          }
+        }
+      }
+      const producerResult = await fetchGoalPackProducerPreflight(producer, trace);
+      if (!producerResult.available) return fail(res, trace, 503, 'Producer readiness service unavailable; pack remains DRAFT');
+      if (producerResult.blockers.length > 0) return fail(res, trace, 400, producerResult.blockers.map((blocker) => `${blocker.source}: ${blocker.reason}`).join('; '));
       const published = await this.prisma.$transaction(async (tx) => {
-        await tx.goalLearningPackVersion.updateMany({ where: { packId: version.packId, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
-        return tx.goalLearningPackVersion.update({ where: { id: version.id }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
+        const claimed = await tx.goalLearningPackVersion.updateMany({ where: { id: version.id, status: 'DRAFT' }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
+        if (claimed.count !== 1) throw new Error('PUBLISH_CONFLICT');
+        await tx.goalLearningPackVersion.updateMany({ where: { packId: version.packId, status: 'PUBLISHED', id: { not: version.id } }, data: { status: 'RETIRED' } });
+        return tx.goalLearningPackVersion.findUniqueOrThrow({ where: { id: version.id } });
       });
       return ok(res, trace, { id: published.id, version: published.version, status: published.status, publishedAt: published.publishedAt }, 'Goal pack version published');
     } catch (error) {
+      if (error instanceof Error && error.message === 'PUBLISH_CONFLICT') return fail(res, trace, 409, 'Goal pack publish đã được xử lý bởi request khác');
       return handlePrismaError(error, res, trace, 'publishGoalPack');
     }
   }

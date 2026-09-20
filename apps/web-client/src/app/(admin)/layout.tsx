@@ -211,15 +211,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={28} height={28} />
           <span className="text-sm font-bold">NexEdu Admin</span>
         </Link>
-        <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" onClick={() => setMobileOpen((prev) => !prev)}>
+        <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen((prev) => !prev)}>
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>
       </div>
 
-      {mobileOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setMobileOpen(false)} />}
+      {mobileOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" role="button" tabIndex={0} aria-label="Đóng menu quản trị" onClick={() => setMobileOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }} />}
 
       <aside
-        className={`glass-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:w-72 md:translate-x-0 ${
+        id="admin-navigation"
+        aria-label="Điều hướng quản trị"
+        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:w-72 md:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
