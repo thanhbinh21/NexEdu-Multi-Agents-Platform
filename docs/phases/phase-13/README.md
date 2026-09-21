@@ -21,7 +21,7 @@
 - Learner Web flow đã đăng nhập, chọn pack trong goal onboarding và lưu goal qua Web → Kong → Learning. Goal plan giữ `packVersionId`, requirement snapshot/hash và policy version.
 - `GET /learning/api/knowledge-state/current` trả `200`, `READY` và ba claim ở `UNKNOWN / UNOBSERVED / MISSING / LOW`, với `MISSING_CRITERIA` và `DELAYED_VERIFICATION_REQUIRED`.
 - Browser run không có console/page error và hiển thị claim-level explanation trong Learning Foundation panel.
-- Bằng chứng chi tiết: [`phase-13-runtime-2026-09-07.md`](../../evidence/phase-13-runtime-2026-09-07.md).
+- Bằng chứng chi tiết: [`phase-13-runtime-2026-09-07.md`](../../evidence/phase-13/phase-13-runtime-2026-09-07.md).
 
 ## Verification
 

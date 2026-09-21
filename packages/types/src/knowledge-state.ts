@@ -4,6 +4,7 @@ export type RetrievalEvidencePurpose = 'PERSONAL' | 'TRAINING' | 'DELAYED_RECALL
 export interface KnowledgeCriterionRequirement {
   key: string;
   source: Exclude<KnowledgeEvidenceSource, 'SELF_REPORT'>;
+  producerVersionId?: string;
   minScore?: number;
   /** Explicit producer references are required for canonical evidence. */
   itemKeys?: string[];
@@ -31,6 +32,7 @@ export interface NormalizedKnowledgeEvidence {
   passed: boolean;
   verified: boolean;
   observedAt: string;
+  producerVersionId?: string | null;
   definitionVersion?: string | null;
   purpose?: RetrievalEvidencePurpose;
   /** Whether the producer supplied the pinned definition/item lineage required by the claim. */
@@ -79,6 +81,7 @@ function isUsableEvidence(evidence: NormalizedKnowledgeEvidence): boolean {
 function isCriterionEvidence(evidence: NormalizedKnowledgeEvidence, requirement: KnowledgeRequirement, criterion: KnowledgeCriterionRequirement): boolean {
   if (!isUsableEvidence(evidence) || evidence.source !== criterion.source) return false;
   if (!evidence.claimKeys.includes(requirement.claimKey)) return false;
+  if (criterion.producerVersionId && evidence.producerVersionId !== criterion.producerVersionId) return false;
   return evidence.criterionKeys.includes(criterion.key);
 }
 
@@ -131,10 +134,11 @@ export function projectKnowledgeState(
     // two product states meaningful: objective/practical criteria can produce
     // DEMONSTRATED, while a due independent recall can promote it to VERIFIED.
     const demonstrationResults = criterionResults.filter((item) => item.criterion.source !== 'RETRIEVAL');
-    const missingCriteria = demonstrationResults.filter((item) => item.matching.length === 0).map((item) => item.criterion.key);
-    const hasConflict = demonstrationResults.some((item) => item.passed.length > 0 && item.failed.length > 0);
-    const hasFailure = demonstrationResults.some((item) => item.failed.length > 0);
-    const allPassed = demonstrationResults.length > 0 && demonstrationResults.every((item) => item.passed.length > 0 && item.failed.length === 0);
+    const evaluationTargets = demonstrationResults.length > 0 ? demonstrationResults : criterionResults;
+    const missingCriteria = evaluationTargets.filter((item) => item.matching.length === 0).map((item) => item.criterion.key);
+    const hasConflict = evaluationTargets.some((item) => item.passed.length > 0 && item.failed.length > 0);
+    const hasFailure = evaluationTargets.some((item) => item.failed.length > 0);
+    const allPassed = evaluationTargets.length > 0 && evaluationTargets.every((item) => item.passed.length > 0 && item.failed.length === 0);
     const achievement: KnowledgeAchievement = allPassed ? 'ATTAINED' : hasFailure ? 'BELOW' : 'UNOBSERVED';
     const evidenceSufficiency: KnowledgeEvidenceSufficiency = hasConflict ? 'CONFLICT' : missingCriteria.length > 0 ? 'MISSING' : 'SUFFICIENT';
     // A stale result matters only when it is the only usable result for its
@@ -148,7 +152,10 @@ export function projectKnowledgeState(
       if (item.verificationEligible === false || item.independence === 'TRAINING_CONTAMINATED') return false;
       if (item.dueAt && Date.parse(item.observedAt) < Date.parse(item.dueAt)) return false;
       const retrievalCriteria = requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL');
-      return retrievalCriteria.length === 0 || retrievalCriteria.some((criterion) => item.criterionKeys.includes(criterion.key));
+      return retrievalCriteria.length === 0 || retrievalCriteria.some((criterion) =>
+        isCriterionEvidence(item, requirement, criterion)
+        && (criterion.minScore === undefined || (typeof item.score === 'number' && item.score >= criterion.minScore)),
+      );
     });
     const verified = allPassed && !hasConflict && !stale && (!requirement.verification?.requiresDelayedRecall || delayedRecallPassed);
 
@@ -164,7 +171,7 @@ export function projectKnowledgeState(
     if (freshness === 'STALE') state = 'STALE';
     else if (hasConflict) state = 'CONFLICT';
     else if (verified) state = 'VERIFIED';
-    else if (allPassed) state = 'DEMONSTRATED';
+    else if (allPassed && evaluationTargets.length > 0) state = 'DEMONSTRATED';
     else if (allMatchingEvidence.length === 0) state = 'UNKNOWN';
     else if (hasFailure || missingCriteria.length > 0) state = 'INSUFFICIENT';
 

@@ -8,7 +8,7 @@ Implementation status: `FOUNDATION COMPLETE / PROVIDER EVALUATION DEFERRED`
 - Key mới đã được xác nhận ở local development; provider call dùng `x-goog-api-key`, không đưa secret vào URL/log.
 - Model chạy benchmark: `gemini-3.5-flash`; timeout `30s`; output cap `4000`; feature flag local đang bật để phục vụ evaluation.
 - Provider smoke qua `DraftAssistanceService`: thành công với 7 fields và 1 citation; mock Prisma persistence, không ghi DB.
-- P23-01 corpus/protocol đã freeze tại [benchmark manifest](../../evidence/phase-23-p23-03-2026-09-20/manifest.json).
+- P23-01 corpus/protocol đã freeze tại [benchmark manifest](../../evidence/phase-23/p23-03-2026-09-20/manifest.json).
 - P23-03 đã ghi 32/40 runs: 9 thành công, 23 lỗi do quota/provider; negative suite 8/8 pass. Human review và cost/time evidence chưa có, nên disposition vẫn `DEFER`.
 - Tiếp tục bằng `pnpm exec tsx scripts/phase23-benchmark.ts resume` sau khi quota reset; không thay corpus/model/threshold giữa chừng.
 

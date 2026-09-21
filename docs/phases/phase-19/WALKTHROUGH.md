@@ -7,7 +7,7 @@
 3. Chạy:
 
    ```text
-   pnpm --filter @lms/learning-service evaluate:phase19 -- --matrix=../../docs/phases/phase-19/scenarios/engineering-matrix.json --out=../../docs/evidence/phase-19-engineering-evaluation-2026-09-10.json
+   pnpm --filter @lms/learning-service evaluate:phase19 -- --matrix=../../docs/phases/phase-19/scenarios/engineering-matrix.json --out=../../docs/evidence/phase-19/phase-19-engineering-evaluation-2026-09-10.json
    ```
 
 4. Lưu kết quả JSON có `status`, số scenario pass/fail, missing artifacts và mismatch.

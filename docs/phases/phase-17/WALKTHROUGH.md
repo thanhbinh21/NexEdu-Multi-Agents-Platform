@@ -22,7 +22,7 @@
   verified bundle hashes before calculating metrics and retained incomplete/missing
   states.
 
-Detailed evidence: [Neon engineering capture](../../evidence/phase-17-neon-engineering-2026-09-10.md) and [Phase 18 corrective implementation slice](../../evidence/phase-18-corrective-slice-2026-09-09.md).
+Detailed evidence: [Neon engineering capture](../../evidence/phase-17/phase-17-neon-engineering-2026-09-10.md) and [Phase 18 corrective implementation slice](../../evidence/phase-18/phase-18-corrective-slice-2026-09-09.md).
 
 ## Current limitation
 

@@ -2,7 +2,7 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthGuard } from '../../src/guards/auth.guard';
 import { InternalGuard } from '../../src/guards/internal.guard';
-import { canonicalRole } from '../../src/guards/roles.guard';
+import { AdminGuard, InstructorGuard, canonicalRole } from '../../src/guards/roles.guard';
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -127,6 +127,110 @@ describe('InternalGuard', () => {
       expect(body.success).toBe(false);
       expect(body.code).toBe(403);
       expect(body.trace_id).toBe('trace-403');
+    }
+  });
+});
+
+describe('InstructorGuard', () => {
+  const guard = new InstructorGuard();
+
+  it('allows CREATOR and INSTRUCTOR roles', () => {
+    const { context: ctxCreator, req: reqCreator } = createHttpContext({
+      'x-user-id': 'creator-1',
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-inst-1',
+    });
+    expect(guard.canActivate(ctxCreator)).toBe(true);
+    expect(reqCreator.userId).toBe('creator-1');
+
+    const { context: ctxInstructor, req: reqInstructor } = createHttpContext({
+      'x-user-id': 'instructor-1',
+      'x-user-role': 'INSTRUCTOR',
+      'x-trace-id': 'trace-inst-2',
+    });
+    expect(guard.canActivate(ctxInstructor)).toBe(true);
+    expect(reqInstructor.userId).toBe('instructor-1');
+  });
+
+  it('allows ADMIN role to access creator routes', () => {
+    const { context, req } = createHttpContext({
+      'x-user-id': 'admin-1',
+      'x-user-role': 'ADMIN',
+      'x-trace-id': 'trace-admin',
+    });
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('admin-1');
+  });
+
+  it('denies STUDENT role with 403 Forbidden', () => {
+    const { context } = createHttpContext({
+      'x-user-id': 'student-1',
+      'x-user-role': 'STUDENT',
+      'x-trace-id': 'trace-student-denied',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 403');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(403);
+      expect(body.message).toContain('Forbidden — Creator only');
+      expect(body.trace_id).toBe('trace-student-denied');
+    }
+  });
+
+  it('denies missing userId with 401 Unauthorized', () => {
+    const { context } = createHttpContext({
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-missing-user',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 401');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(401);
+      expect(body.message).toBe('Unauthorized');
+    }
+  });
+});
+
+describe('AdminGuard', () => {
+  const guard = new AdminGuard();
+
+  it('allows ADMIN role', () => {
+    const { context, req } = createHttpContext({
+      'x-user-id': 'admin-1',
+      'x-user-role': 'ADMIN',
+      'x-trace-id': 'trace-admin-ok',
+    });
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('admin-1');
+  });
+
+  it('denies non-admin roles with 403 Forbidden', () => {
+    const { context } = createHttpContext({
+      'x-user-id': 'creator-1',
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-creator-denied',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 403');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(403);
+      expect(body.message).toContain('Forbidden — admin only');
+      expect(body.trace_id).toBe('trace-creator-denied');
     }
   });
 });

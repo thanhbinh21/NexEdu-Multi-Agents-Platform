@@ -33,10 +33,10 @@
 - Web Client ESLint pass with 0 errors; 225 existing warnings remain and are not promoted to a Phase 20 gate failure.
 - Web-only Playwright smoke pass for `/login`, `/register` và `/technology`: pages render, form validation/error state is visible, console error count is zero. Backend-unavailable fallback was observed and therefore this is not Web → Kong → Neon acceptance. Artifacts: `.playwright-mcp/page-2026-09-10T18-12-09-118Z.yml`, `.playwright-mcp/page-2026-09-10T18-12-22-716Z.yml`, `.playwright-mcp/page-2026-09-10T18-12-35-464Z.yml`.
 - Admin UI publish đã được kiểm chứng qua Web → Auth/Course → Neon: `GOAL_BACKEND_RETRY_REASONING` chuyển `v5 DRAFT` thành `v5 PUBLISHED`, còn `v4` thành `RETIRED`. Artifact: `.playwright-mcp/page-2026-09-10T18-27-36-490Z.yml`.
-- Read-only content verifier sau publish trả `READY` cho cả bốn canonical packs; kết quả được chạy lại sau thao tác publish và không ghi trực tiếp vào database. Artifact: `docs/evidence/phase-20-content-readiness-2026-09-11.md`.
+- Read-only content verifier sau publish trả `READY` cho cả bốn canonical packs; kết quả được chạy lại sau thao tác publish và không ghi trực tiếp vào database. Artifact: `docs/evidence/phase-20/phase-20-content-readiness-2026-09-11.md`.
 
 ## Chưa đóng
 
-Phase chưa đạt runtime exit gate. Content readiness đã đạt sau khi publish v5, nhưng vẫn còn producer definitions/runtime fixtures, Web → Kong → Neon evidence cho mutation/recovery, replacement/withdrawal matrix và full accessibility checks. Production build hiện đã tái lập được offline, nhưng build không thay thế browser/runtime acceptance. Chi tiết ở [content readiness evidence](../../evidence/phase-20-content-readiness-2026-09-11.md). Phase 21 xử lý learner workspace/UI sau khi core runtime gate của Phase 20 đủ bằng chứng.
+Phase chưa đạt runtime exit gate. Content readiness đã đạt sau khi publish v5, nhưng vẫn còn producer definitions/runtime fixtures, Web → Kong → Neon evidence cho mutation/recovery, replacement/withdrawal matrix và full accessibility checks. Production build hiện đã tái lập được offline, nhưng build không thay thế browser/runtime acceptance. Chi tiết ở [content readiness evidence](../../evidence/phase-20/phase-20-content-readiness-2026-09-11.md). Phase 21 xử lý learner workspace/UI sau khi core runtime gate của Phase 20 đủ bằng chứng.
 
 Historical Phase 19 `HOLD` được giữ nguyên; các thay đổi này không biến engineering evaluation thành PASS và không claim human learning effectiveness.

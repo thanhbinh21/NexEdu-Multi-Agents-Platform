@@ -115,4 +115,153 @@ describe('KnowledgeStateService', () => {
       create: expect.objectContaining({ evidenceRefs: ['retrieval:attempt-1:claim'] }),
     }));
   });
+
+  it('filters out evidence from a mismatched producerVersionId', async () => {
+    const upsert = vi.fn();
+    const db: any = {
+      goalPlan: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'goal-producer-pin',
+          requirementSnapshot: [{
+            claimKey: 'claim',
+            description: 'Claim',
+            conceptKeys: [],
+            skillKeys: ['skill'],
+            unitKeys: ['unit'],
+            criteria: [{
+              key: 'objective',
+              source: 'OBJECTIVE',
+              itemKeys: ['Q1'],
+              producerVersionId: 'pinned-assessment-version-1',
+            }],
+            verification: undefined,
+          }],
+          updatedAt: new Date(),
+        }),
+      },
+      objectiveAssessmentEvidence: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'obj-mismatched',
+          assessmentVersionId: 'other-assessment-version-2',
+          skillKeys: ['skill'],
+          definitionVersion: 'v1',
+          createdAt: new Date(),
+          provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true }] },
+        }]),
+      },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+    expect(result.projections[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED', missingCriteria: ['objective'] });
+  });
+
+  it('aligns canonical phase22 retrieval itemVersion with pack definitionVersion', async () => {
+    const upsert = vi.fn();
+    const dueAt = new Date('2026-09-01T00:00:00.000Z');
+    const db: any = {
+      goalPlan: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'goal-canonical-version',
+          packVersionId: 'pack-be-v1',
+          requirementSnapshot: [{
+            claimKey: 'claim',
+            description: 'Claim',
+            conceptKeys: [],
+            skillKeys: ['skill'],
+            unitKeys: ['unit'],
+            definitionVersion: 'phase22-be-v1',
+            criteria: [{ key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['review-1'] }],
+            verification: { requiresDelayedRecall: true },
+          }],
+          updatedAt: new Date(),
+        }),
+      },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'attempt-1',
+          itemId: 'review-1',
+          purpose: 'DELAYED_RECALL',
+          attemptType: 'DELAYED_RECALL',
+          isCorrect: true,
+          serverGraded: true,
+          itemVersion: 'v1',
+          dueAt,
+          reviewedAt: new Date('2026-09-03T00:00:00.000Z'),
+          item: { id: 'review-1', sourceId: 'unit', skillKey: 'skill', itemVersion: 'v1', purpose: 'DELAYED_RECALL' },
+        }]),
+      },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+    expect(result.projections[0]).toMatchObject({ state: 'VERIFIED', freshness: 'CURRENT' });
+  });
+
+  it('supersedes earlier retrieval attempts on the same item, preventing trapped CONFLICT state', async () => {
+    const upsert = vi.fn();
+    const dueAt = new Date('2026-09-01T00:00:00.000Z');
+    const db: any = {
+      goalPlan: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'goal-supersede-retrieval',
+          packVersionId: 'pack-be-v1',
+          requirementSnapshot: [{
+            claimKey: 'claim-supersede',
+            description: 'Claim',
+            conceptKeys: [],
+            skillKeys: ['skill'],
+            unitKeys: ['unit'],
+            definitionVersion: 'phase22-be-v1',
+            criteria: [{ key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['review-1'] }],
+            verification: { requiresDelayedRecall: true },
+          }],
+          updatedAt: new Date(),
+        }),
+      },
+      objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'attempt-failed',
+            itemId: 'review-1',
+            purpose: 'DELAYED_RECALL',
+            attemptType: 'DELAYED_RECALL',
+            isCorrect: false,
+            serverGraded: true,
+            itemVersion: 'v1',
+            dueAt,
+            reviewedAt: new Date('2026-09-02T00:00:00.000Z'),
+            item: { id: 'review-1', sourceId: 'unit', skillKey: 'skill', itemVersion: 'v1', purpose: 'DELAYED_RECALL' },
+          },
+          {
+            id: 'attempt-passed',
+            itemId: 'review-1',
+            purpose: 'DELAYED_RECALL',
+            attemptType: 'DELAYED_RECALL',
+            isCorrect: true,
+            serverGraded: true,
+            itemVersion: 'v1',
+            dueAt,
+            reviewedAt: new Date('2026-09-04T00:00:00.000Z'),
+            item: { id: 'review-1', sourceId: 'unit', skillKey: 'skill', itemVersion: 'v1', purpose: 'DELAYED_RECALL' },
+          },
+        ]),
+      },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+    expect(result.projections[0]).toMatchObject({
+      state: 'VERIFIED',
+      achievement: 'ATTAINED',
+      evidenceSufficiency: 'SUFFICIENT',
+    });
+    expect(result.projections[0].reasonCodes).not.toContain('CONFLICTING_DECISIONS');
+  });
 });

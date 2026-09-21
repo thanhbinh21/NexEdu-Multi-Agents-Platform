@@ -4,7 +4,7 @@
 **Ngày:** 2026-09-19. **Owner:** Course/Creator workflow; human content reviewer giữ quyền kiểm tra và publish.
 **Tham chiếu:** [Roadmap](../../roadmap/ROADMAP.md), [research](../../roadmap/RESEARCH-PHASE-21-23.md), [Phase 22](../phase-22/PLAN.md).
 
-**Cập nhật execution 2026-09-20:** P23-01 protocol/corpus đã freeze; P23-03 đã chạy một phần qua provider thật và đang `DEFER` vì quota rate limit, human review, timing và cost evidence còn thiếu. Xem [P23-03 report](../../evidence/phase-23-p23-03-2026-09-20/P23-03-REPORT.md).
+**Cập nhật execution 2026-09-20:** P23-01 protocol/corpus đã freeze; P23-03 đã chạy một phần qua provider thật và đang `DEFER` vì quota rate limit, human review, timing và cost evidence còn thiếu. Xem [P23-03 report](../../evidence/phase-23/p23-03-2026-09-20/P23-03-REPORT.md).
 
 ## 1. Câu hỏi và outcome
 

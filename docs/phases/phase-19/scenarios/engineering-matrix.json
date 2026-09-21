@@ -8,7 +8,7 @@
       "category": "DOMAIN_CORRECTNESS",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-16-r2-r4-browser-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-16/phase-16-r2-r4-browser-2026-09-10.md",
       "note": "Three additional packs returned CREATED_DRAFT on first run and EXISTS on the second run."
     },
     {
@@ -32,7 +32,7 @@
       "category": "RECOVERY",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-16-r1-practical-submit-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-16/phase-16-r1-practical-submit-2026-09-10.md",
       "note": "Practical target and one successful authenticated mutation are recorded; full recovery/access matrix is still separate."
     },
     {
@@ -40,7 +40,7 @@
       "category": "ROLE_ISOLATION",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-16-r3-creator-publish-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-16/phase-16-r3-creator-publish-2026-09-10.md",
       "note": "Approved Creator completed draft edit, lesson/content authoring, assessment publish, preview and full course publish through Creator Studio; public learner course rendered afterward."
     },
     {
@@ -56,7 +56,7 @@
       "category": "RECOVERY",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-18-authenticated-access-recovery-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-18/phase-18-authenticated-access-recovery-2026-09-10.md",
       "note": "Admin bounded revoke command is idempotent and audited; learner UI refuses the revoked enrollment through Web → Kong → Learning → Neon."
     },
     {
@@ -64,7 +64,7 @@
       "category": "MEASUREMENT",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-17-neon-engineering-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-17/phase-17-neon-engineering-2026-09-10.md",
       "note": "Neon development capture/report completed for the declared FIXTURE population with three expected-outcome observations, bundle hash verification and explicit missingness. This is engineering evidence only; human effectiveness remains NOT_EVALUATED."
     },
     {
@@ -72,7 +72,7 @@
       "category": "PERFORMANCE",
       "expected": true,
       "actual": true,
-      "artifactRef": "docs/evidence/phase-18-frozen-rehearsal-2026-09-10.md",
+      "artifactRef": "docs/evidence/phase-18/phase-18-frozen-rehearsal-2026-09-10.md",
       "note": "Frozen fixture rehearsal passed server-owned assignment, balanced control/treatment arms, prerequisite-aware path distinction and held-out separation. Human effectiveness remains NOT_EVALUATED."
     }
   ]

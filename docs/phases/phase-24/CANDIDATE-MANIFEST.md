@@ -15,7 +15,7 @@ Candidate dùng `HEAD` ở trên nhưng **không phải release snapshot**. Work
 
 Các nhóm path liên quan đã được inventory:
 
-- Phase 21: `docs/phases/phase-21/`, `docs/evidence/phase-21-runtime-2026-09-20.md`, `tests/integration/phase21-goal-journey.test.ts`, goal journey/learning foundation/dashboard/layout files dưới `apps/web-client/src/`.
+- Phase 21: `docs/phases/phase-21/`, `docs/evidence/phase-21/phase-21-runtime-2026-09-20.md`, `tests/integration/phase21-goal-journey.test.ts`, goal journey/learning foundation/dashboard/layout files dưới `apps/web-client/src/`.
 - Phase 22: `docs/phases/phase-22/`, `scripts/phase22-canonical-content.ts`, `scripts/seed-phase22-canonical.ts`, `scripts/verify-phase22-canonical.ts`, disposable seed/cleanup scripts, Creator editor/action dưới `apps/web-client/src/`, Course goal-pack/technology/learning-client files và tests, Learning assessment/foundation/course-client/retrieval-definition files, migration `services/learning-service/prisma/migrations/20260920120000_phase22_retrieval_definitions/`.
 - Phase 23: `docs/phases/phase-23/`, `docs/decisions/ADR-017-defer-phase-23-ai-draft.md`.
 - Shared/roadmap: `package.json`, `docs/decisions/README.md`, `docs/phases/README.md`, `docs/roadmap/ROADMAP.md`, `docs/roadmap/RESEARCH-PHASE-21-23.md`.

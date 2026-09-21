@@ -15,7 +15,7 @@ Checkpoint này triển khai readiness, candidate preparation và fresh technica
 
 Đây chưa phải là final acceptance, chưa phải `PROMOTE_DEV_BASELINE` và chưa mở pilot. Ở checkpoint P24-01/P24-02 ban đầu không có migration deploy, seed, cleanup hay database mutation; runtime slice về sau dùng disposable fixture development đã được cho phép và được ghi riêng trong runtime evidence.
 
-Evidence chi tiết của checkpoint được lưu tại [phase-24-readiness-2026-09-20.md](../../evidence/phase-24-readiness-2026-09-20.md). Evidence runtime bổ sung nằm tại [phase-24-runtime-2026-09-20.md](../../evidence/phase-24-runtime-2026-09-20.md).
+Evidence chi tiết của checkpoint được lưu tại [phase-24-readiness-2026-09-20.md](../../evidence/phase-24/phase-24-readiness-2026-09-20.md). Evidence runtime bổ sung nằm tại [phase-24-runtime-2026-09-20.md](../../evidence/phase-24/phase-24-runtime-2026-09-20.md).
 
 ## Bằng chứng đã kiểm tra
 
@@ -34,12 +34,12 @@ Evidence runtime bổ sung sau khi khởi động stack development:
 - Objective knowledge check đầu tiên của cả bốn pack đạt `100% · Đạt` qua UI; đây chỉ là objective slice, chưa thay thế practical/retrieval/recovery journey.
 - Browser console không có error trong lượt kiểm tra; service logs ghi Redis local `ECONNREFUSED` nhưng service fallback thành công, vì vậy operations/session-cache gate vẫn cần ghi limitation.
 
-Artifacts browser: [four-pack discovery](../../evidence/phase-24-discovery-four-packs-2026-09-20.png), [learner objective result](../../evidence/phase-24-learner-objective-pass-2026-09-20.png).
+Artifacts browser: [four-pack discovery](../../evidence/phase-24/phase-24-discovery-four-packs-2026-09-20.png), [learner objective result](../../evidence/phase-24/phase-24-learner-objective-pass-2026-09-20.png).
 
 Evidence runtime mới nhất:
 
 - Learner đã đi qua objective slice của cả bốn pack và thực hiện retrieval `fail → correction → next prompt` bằng UI thật.
-- Disposable Creator đã nhận practical submission, chấm và lưu review qua `/instructor/reviews`. Trong quá trình đó đã sửa compatibility bug khi rubric cũ không có `weight`; chi tiết ở [runtime evidence](../../evidence/phase-24-runtime-2026-09-20.md).
+- Disposable Creator đã nhận practical submission, chấm và lưu review qua `/instructor/reviews`. Trong quá trình đó đã sửa compatibility bug khi rubric cũ không có `weight`; chi tiết ở [runtime evidence](../../evidence/phase-24/phase-24-runtime-2026-09-20.md).
 - Responsive smoke ở 320/768/1280 không có horizontal overflow; browser console có 0 error và 0 warning.
 - Redis local vẫn unavailable nên session-cache/operations recovery chưa được đóng.
 
@@ -48,7 +48,7 @@ Evidence runtime mới nhất:
 - `P24-01`: **COMPLETE** — blocker, owner, closure condition và evidence gap đã được ghi trong [READINESS-REGISTRY.md](./READINESS-REGISTRY.md).
 - `P24-02`: **PREPARED / NOT FROZEN** — revision `r1` nằm trong [CANDIDATE-MANIFEST-r1.md](./CANDIDATE-MANIFEST-r1.md) và [scenario-manifest-r1.json](./scenario-manifest-r1.json); `r0` được giữ làm historical baseline.
 - `P24-03` đến `P24-05`: **PARTIAL / NOT COMPLETE** — đã có fresh learner objective slice, retrieval correction và disposable practical-review proof; full canonical matrix, negative/race/recovery và editorial sign-off vẫn thiếu.
-- `P24-06` đến `P24-07`: **NOT COMPLETE** — chưa có candidate freeze, rehearsal/handoff và pilot decision đủ điều kiện. Decision record fresh nằm trong [phase-24-final-acceptance-2026-09-20.md](../../evidence/phase-24-final-acceptance-2026-09-20.md).
+- `P24-06` đến `P24-07`: **NOT COMPLETE** — chưa có candidate freeze, rehearsal/handoff và pilot decision đủ điều kiện. Decision record fresh nằm trong [phase-24-final-acceptance-2026-09-20.md](../../evidence/phase-24/phase-24-final-acceptance-2026-09-20.md).
 - `FINAL_ACCEPTANCE`: **HOLD**.
 - `PRODUCT_VALIDATION`: **PENDING**.
 - `PILOT_READINESS`: **PENDING**.

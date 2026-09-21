@@ -20,7 +20,7 @@ Phase này triển khai account boundary Learner/Creator và Creator application
 - Course focused tests (goal-pack/course publish): pass 13/13.
 - Web Client typecheck: pass.
 - Prisma validate/generate: pass with the repository-local Prisma engine; Neon auth development migration applied and status is up to date.
-- Neon development smoke evidence: [`phase-16-a-runtime-2026-09-07.md`](../../evidence/phase-16-a-runtime-2026-09-07.md) — Creator registration, pending `eligible=false`, Admin approval và post-approval `eligible=true`/`role=CREATOR` đã chạy qua Auth Service; Course publish đầy đủ còn mở.
+- Neon development smoke evidence: [`phase-16-a-runtime-2026-09-07.md`](../../evidence/phase-16/phase-16-a-runtime-2026-09-07.md) — Creator registration, pending `eligible=false`, Admin approval và post-approval `eligible=true`/`role=CREATOR` đã chạy qua Auth Service; Course publish đầy đủ còn mở.
 
 ## Product/research boundary
 

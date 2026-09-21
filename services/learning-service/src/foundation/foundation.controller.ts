@@ -341,7 +341,7 @@ export class FoundationController {
             await tx.spacedReviewItem.upsert({
               where: { userId_sourceType_sourceId: { userId: id, sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: definition.id } },
               update: { skillKey: definition.skillKey, prompt: definition.prompt, expectedAnswer: definition.expectedAnswer, itemVersion: definition.itemVersion, schedulerVersion: definition.schedulerVersion, gradingPolicyVersion: definition.gradingPolicyVersion, purpose: 'DELAYED_RECALL', outcomeItem: false },
-              create: { userId: id, skillKey: definition.skillKey, prompt: definition.prompt, expectedAnswer: definition.expectedAnswer, sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: definition.id, itemVersion: definition.itemVersion, schedulerVersion: definition.schedulerVersion, gradingPolicyVersion: definition.gradingPolicyVersion, purpose: 'DELAYED_RECALL', outcomeItem: false, intervalDays: 1, repetitions: 0, easeFactor: 2.5, dueAt: now },
+              create: { userId: id, skillKey: definition.skillKey, prompt: definition.prompt, expectedAnswer: definition.expectedAnswer, sourceType: 'GOAL_PACK_RETRIEVAL', sourceId: definition.id, itemVersion: definition.itemVersion, schedulerVersion: definition.schedulerVersion, gradingPolicyVersion: definition.gradingPolicyVersion, purpose: 'DELAYED_RECALL', outcomeItem: false, intervalDays: 1, repetitions: 0, easeFactor: 2.5, dueAt: addDays(now, 1) },
             });
           }
         }
@@ -616,6 +616,9 @@ export class FoundationController {
   @UseGuards(AuthGuard, InstructorGuard)
   async listCreatorTasks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
+    if (role(req) !== 'CREATOR' && role(req) !== 'INSTRUCTOR' && role(req) !== 'ADMIN') {
+      return fail(res, trace, 403, 'Yêu cầu quyền Creator, Instructor hoặc Admin');
+    }
     const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
     try {
       const tasks = await this.prisma.practicalTask.findMany({
@@ -729,6 +732,12 @@ export class FoundationController {
       }
       const latest = await this.prisma.practicalSubmission.findFirst({ where: { taskId: task.id, userId: userId(req) }, orderBy: { attemptNumber: 'desc' }, select: { attemptNumber: true } });
       const submission = await this.prisma.$transaction(async (tx) => {
+        if (tx.practicalSubmission?.updateMany) {
+          await tx.practicalSubmission.updateMany({
+            where: { taskId: task.id, userId: userId(req), status: 'NEEDS_REVISION' },
+            data: { status: 'SUPERSEDED' },
+          });
+        }
         const item = await tx.practicalSubmission.create({ data: {
           taskId: task.id,
           userId: userId(req),
@@ -781,6 +790,9 @@ export class FoundationController {
     const parsed = reviewSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Review không hợp lệ');
     try {
+      if (role(req) !== 'INSTRUCTOR' && role(req) !== 'CREATOR' && role(req) !== 'ADMIN') {
+        return fail(res, trace, 403, 'Yêu cầu quyền Creator, Instructor hoặc Admin');
+      }
       const submission = await this.prisma.practicalSubmission.findUnique({ where: { id: req.params.submissionId }, include: { task: true, reviews: { orderBy: { reviewedAt: 'asc' } } } });
       if (!submission) return fail(res, trace, 404, 'Không tìm thấy submission');
       if (role(req) !== 'ADMIN' && submission.task.createdBy !== userId(req)) return fail(res, trace, 403, 'Không có quyền review submission');
@@ -899,10 +911,18 @@ export class FoundationController {
       const snapshot = Array.isArray(activePlan?.requirementSnapshot) ? activePlan.requirementSnapshot : [];
       const scope = snapshot.flatMap((candidate: unknown) => {
         if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
-        const requirement = candidate as { skillKeys?: unknown; unitKeys?: unknown };
+        const requirement = candidate as { skillKeys?: unknown; unitKeys?: unknown; criteria?: unknown };
         const skillKeys = Array.isArray(requirement.skillKeys) ? requirement.skillKeys.filter((value): value is string => typeof value === 'string') : [];
         const unitKeys = Array.isArray(requirement.unitKeys) ? requirement.unitKeys.filter((value): value is string => typeof value === 'string') : [];
-        return [...skillKeys.map((skillKey) => ({ skillKey })), ...unitKeys.map((sourceId) => ({ sourceId }))];
+        const criteria = Array.isArray(requirement.criteria) ? requirement.criteria : [];
+        const producerIds = criteria
+          .filter((c): c is { source?: string; producerVersionId?: string } => typeof c === 'object' && c !== null && c.source === 'RETRIEVAL' && typeof c.producerVersionId === 'string')
+          .map((c) => c.producerVersionId!);
+        return [
+          ...skillKeys.map((skillKey) => ({ skillKey })),
+          ...producerIds.map((sourceId) => ({ sourceId })),
+          ...unitKeys.map((sourceId) => ({ sourceId })),
+        ];
       });
       const items = await this.prisma.spacedReviewItem.findMany({
         where: {
@@ -916,7 +936,7 @@ export class FoundationController {
               {
                 purpose: 'DELAYED_RECALL',
                 dueAt: { lte: now },
-                attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+                attempts: { none: { attemptType: 'DELAYED_RECALL', isCorrect: true } },
               },
             ] },
           ],
@@ -989,7 +1009,10 @@ export class FoundationController {
         const itemUpdate = attemptType === 'OUTCOME'
           ? { lastCorrect: graded.isCorrect, lastReviewedAt: now }
           : attemptType === 'DELAYED_RECALL'
-          ? { dueAt: addDays(now, DELAYED_RECALL_TERMINATION_DAYS), lastCorrect: graded.isCorrect, lastReviewedAt: now }
+          ? (graded.isCorrect
+              ? { dueAt: addDays(now, DELAYED_RECALL_TERMINATION_DAYS), lastCorrect: true, lastReviewedAt: now }
+              : { dueAt: addDays(now, 1), lastCorrect: false, lastReviewedAt: now, repetitions: 0, intervalDays: 1 }
+            )
           : { ...next, lastCorrect: graded.isCorrect, lastReviewedAt: now };
         return tx.spacedReviewItem.update({ where: { id: item.id }, data: itemUpdate });
       });

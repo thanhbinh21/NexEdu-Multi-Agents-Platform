@@ -22,6 +22,12 @@ export interface GoalJourneyRequirementInput {
   conceptKeys?: string[];
   skillKeys?: string[];
   verification?: { requiresDelayedRecall?: boolean };
+  criteria?: Array<{
+    key: string;
+    source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL';
+    producerVersionId?: string;
+    minScore?: number;
+  }>;
 }
 
 export interface GoalJourneyClaimInput {

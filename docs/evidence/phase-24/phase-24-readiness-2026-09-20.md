@@ -48,8 +48,8 @@ The first verifier attempt defaulted to Course `localhost:3002` and Learning `lo
 
 The later authorized implementation/verification slice created a disposable fixture, exercised the normal learner/Creator paths and captured additional evidence. It does not rewrite this initial read-only checkpoint. See [phase-24-runtime-2026-09-20.md](./phase-24-runtime-2026-09-20.md).
 
-- [Phase 24 README](../phases/phase-24/README.md)
-- [Readiness registry](../phases/phase-24/READINESS-REGISTRY.md)
-- [Candidate manifest](../phases/phase-24/CANDIDATE-MANIFEST.md)
-- [Scenario manifest](../phases/phase-24/scenario-manifest.json)
-- [Phase 24 walkthrough](../phases/phase-24/WALKTHROUGH.md)
+- [Phase 24 README](../../phases/phase-24/README.md)
+- [Readiness registry](../../phases/phase-24/READINESS-REGISTRY.md)
+- [Candidate manifest](../../phases/phase-24/CANDIDATE-MANIFEST.md)
+- [Scenario manifest](../../phases/phase-24/scenario-manifest.json)
+- [Phase 24 walkthrough](../../phases/phase-24/WALKTHROUGH.md)

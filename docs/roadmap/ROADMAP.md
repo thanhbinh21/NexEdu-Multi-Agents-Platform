@@ -269,4 +269,4 @@ Each phase follows `Research → Detailed plan → Implement → Verify → Clos
 
 ## Phase 16 R1–R6 correction (2026-09-08)
 
-R1–R5 đã có implementation và vertical-slice evidence trên Neon development. R6 final runtime/UI acceptance vẫn mở; chưa được dùng kết quả seed, build hoặc một vài browser slice để mở Phase 17. Các scenario còn thiếu gồm recovery, revoked access/content version, correction conflict, cross-owner isolation và accessibility. Xem [Phase 16 record](../phases/phase-16/README.md) và [evidence matrix](../evidence/phase-16-r1-r6-2026-09-08.md).
+R1–R5 đã có implementation và vertical-slice evidence trên Neon development. R6 final runtime/UI acceptance vẫn mở; chưa được dùng kết quả seed, build hoặc một vài browser slice để mở Phase 17. Các scenario còn thiếu gồm recovery, revoked access/content version, correction conflict, cross-owner isolation và accessibility. Xem [Phase 16 record](../phases/phase-16/README.md) và [evidence matrix](../evidence/phase-16/phase-16-r1-r6-2026-09-08.md).
