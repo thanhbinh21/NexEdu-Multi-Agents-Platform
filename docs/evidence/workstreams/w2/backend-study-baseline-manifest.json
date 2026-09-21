@@ -1,0 +1,102 @@
+{
+  "manifestVersion": "backend-study-baseline-v1",
+  "status": "NOT_FROZEN_IMMUTABLE_SNAPSHOT_PREPARED",
+  "preparedAt": "2026-09-21",
+  "scope": "GOAL_BACKEND_RETRY_REASONING",
+  "freezeBoundary": "backend study baseline only; full four-pack Phase 24 acceptance remains separate",
+  "source": {
+    "baseCommit": "474965b6f67ce35f3a4db5b8a88123097889b36b",
+    "workingTree": "DIRTY_BY_DESIGN; no Git commit created",
+    "sourcePatchSha256": "9DC7B627ABE0D1E25D9F354410C3D2A72901BB2E375E4881515787116E9E5E25",
+    "sourceFiles": [
+      "services/learning-service/src/foundation/foundation.controller.ts",
+      "services/learning-service/src/foundation/knowledge-state.service.ts",
+      "services/learning-service/test/foundation/foundation.controller.test.ts",
+      "services/learning-service/test/foundation/knowledge-state.service.test.ts"
+    ],
+    "sourceFileSha256": {
+      "foundationController": "82A94FDC6DC191626F57FFDC74CC6DDFD418EC306EF997648C4C3A4AA274F5D0",
+      "knowledgeStateService": "9E81C752FB9047D7AD546DD3779CCC4A7F2758788197F3B816A33F09C7778F1A",
+      "foundationControllerTest": "D48885D637E62FECE1ACA94235FFD6F1C38D04CCD6523B13655A478C0987DFB0",
+      "knowledgeStateServiceTest": "5B5DBA1FE988F8EBD09A2E9A9A3C7C1FD6B399423DD037EF37A807C813961460"
+    }
+  },
+  "content": {
+    "packVersionId": "b3c438ec-0f40-4247-bd4a-712914fb5c92",
+    "requirementVersion": "pack:b3c438ec-0f40-4247-bd4a-712914fb5c92:v1",
+    "requirementHash": "532ef68b7894f98a9f248b9cc1c9b7eba936eb641859ac1ec1fbfededa8bf9",
+    "packKey": "GOAL_BACKEND_RETRY_REASONING",
+    "units": ["RETRY_MENTAL_MODEL", "IDEMPOTENCY_BOUNDARY", "ERROR_REASONING"],
+    "claimKeys": [
+      "goal_backend_retry_reasoning.retry_reasoning",
+      "goal_backend_retry_reasoning.idempotency",
+      "goal_backend_retry_reasoning.error_reasoning"
+    ],
+    "canonicalContentSha256": "365F6034F032CC54421DA8ECE6DB3D2D2D060A6F2C19A79ACA286BFC086A4474",
+    "seedScriptSha256": "4D0FCD73A23424C31DE6CDE0A93CB9BF7DCFA45C6D8BE0DC1C094FD5AE413C91"
+  },
+  "policy": {
+    "knowledgeStatePolicy": "claim-evidence-v1",
+    "pathPolicy": "goal-path-v1",
+    "actionPolicy": "goal-action-v1",
+    "goalJourneySourceSha256": "F59D7181E7CECCB65BC8D06B48DB9D81DE516A35D2C78CA953185F66F503C559",
+    "practiceCoachSourceSha256": "93E38A9C68CC3979790FE1D8A9187D99C781ECD0995B55571613C223373A4B3B"
+  },
+  "toolchain": {
+    "node": "v24.11.1",
+    "pnpm": "8.15.0",
+    "vitest": "4.1.5",
+    "turbo": "2.9.9",
+    "packageJsonSha256": "E31C99BC99EDEC48F6C653C3578F7A63E89A04F62AA0A25FD0D536C5BC33BF6B",
+    "pnpmLockSha256": "1B9971BA967C6C7A8E4532D3DCF48203AA37186854BB89E8B5EC2035B4ED587F"
+  },
+  "database": {
+    "scope": "service-owned Neon development targets",
+    "migration": "20260920120000_phase22_retrieval_definitions",
+    "seedCommand": "pnpm seed:phase22:canonical",
+    "verifyCommand": "pnpm verify:phase22:canonical",
+    "userScope": "phase7-pilot-student-free",
+    "controlledMutation": "Exactly three canonical retrieval dueAt rows advanced; error row advanced once more for corrected eligible response",
+    "productionMutation": false,
+    "participantData": false
+  },
+  "runtime": {
+    "artifact": "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+    "artifactSha256": "059D893F48B36AD61C42A246FE3A935EB7CF28F9DE5B600A5A5D7ECF6B0C0FEF",
+    "canonicalVerifier": "READY",
+    "goalPlanId": "e89beadb-36c9-4d7d-85e5-fdf70e737d5a",
+    "finalJourneyAction": "GOAL_ACHIEVED",
+    "finalRecommendation": "NO_ACTION",
+    "claimCountVerified": 3,
+    "fixturePopulation": true
+  },
+  "editorial": {
+    "package": "docs/evidence/workstreams/w2/backend-editorial-review-package.md",
+    "packageSha256": "AB219CDC1B66BF1A5EB143AB44A364223E73B53934B5CFD36DDD97A2983AD438",
+    "independentEditorialSignoff": "OPEN",
+    "reviewStatus": "NOT_REVIEWED"
+  },
+  "studyHandoff": {
+    "artifact": "docs/evidence/workstreams/w3/backend-study-handoff.md",
+    "artifactSha256": "4483A6DAD9CE0BBD2E43FAA3F73621254581EBE0ED879974D0469114C7FF1F1F",
+    "recruitment": "CLOSED",
+    "humanStudy": "NOT_READY",
+    "participantOutcomesCollected": false
+  },
+  "w4": {
+    "plan": "docs/evidence/workstreams/w4/w4-ai-experiment-plan.md",
+    "planSha256": "D36E05ABA648614A9CBD744A08BE48AFBB4E5B2FE9BDCDBBA633B98A2962FA57",
+    "practiceCoachEnabled": false,
+    "evaluation": "NOT_READY"
+  },
+  "artifactIndex": [
+    "docs/evidence/workstreams/w2/backend-study-baseline-manifest.json",
+    "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+    "docs/evidence/workstreams/w2/backend-editorial-review-package.md",
+    "docs/evidence/workstreams/w3/backend-study-handoff.md",
+    "docs/evidence/workstreams/w4/w4-ai-experiment-plan.md",
+    "docs/evidence/workstreams/w4/w4-experiment-freeze-manifest.json",
+    "PLAN.md"
+  ],
+  "freezeDecision": "NOT_FROZEN: immutable snapshot is prepared, but no independent editorial PASS and no clean Git revision are present"
+}

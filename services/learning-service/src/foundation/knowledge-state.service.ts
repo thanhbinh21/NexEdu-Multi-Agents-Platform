@@ -153,7 +153,13 @@ export class KnowledgeStateService {
             });
             continue;
           }
-          const scores = matchingResults.map((item: any) => typeof item?.score === 'number' ? item.score : null).filter((item: number | null): item is number => item !== null);
+          // Deterministic grading stores per-item points as `pointsEarned`.
+          // Keep accepting `score` for older evidence, but normalize the
+          // canonical grading shape before applying a published minScore.
+          const scores = matchingResults.map((item: any) => {
+            if (typeof item?.score === 'number') return item.score;
+            return typeof item?.pointsEarned === 'number' ? item.pointsEarned : null;
+          }).filter((item: number | null): item is number => item !== null);
           normalized.push({
             id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
             source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],

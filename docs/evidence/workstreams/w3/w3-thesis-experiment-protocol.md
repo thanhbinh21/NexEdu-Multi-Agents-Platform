@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-21  
 **Workstream:** W3 — Formative study rồi freeze thesis experiment  
-**Status:** PROTOCOL READY; RECRUITMENT NOT STARTED  
+**Status:** HANDOFF PREPARED; RECRUITMENT CLOSED; HUMAN STUDY NOT READY
 **Study Domain:** Backend Retry & Reliability Reasoning (`GOAL_BACKEND_RETRY_REASONING`)  
 **Target Population:** Software engineering students and early-career backend developers  
 
@@ -120,8 +120,12 @@ Synthetic formative rehearsal test exists; it is not a human formative study and
 
 ## 6. Handoff và Khóa Thực nghiệm
 
-- **Trạng thái W3:** Protocol đã chuẩn bị; chưa có recruitment/human study và chưa freeze candidate runtime.
+- **Trạng thái W3:** Protocol và handoff đã chuẩn bị; chưa có recruitment/human study, chưa có independent editorial sign-off và chưa freeze candidate.
 - **Toàn vẹn mã nguồn:**
   - Sửa lỗi phản ánh metadata policy tại `services/learning-service/src/foundation/goal-journey.service.ts` line 300.
   - Targeted tests cited in this protocol are implementation evidence; full foundation/measurement suite and runtime traces are not claimed in this audit.
-- **Bước tiếp theo:** Freeze candidate sau runtime acceptance, rồi mới mở recruitment theo protocol.
+- **Bước tiếp theo:** Hoàn tất baseline manifest và editorial review thật; sau đó study owner mới quyết định có mở formative/human study hay không. Handoff hiện tại chỉ là `PREPARED_NOT_AUTHORIZED_TO_START`.
+
+### Runtime gate update — 2026-09-21
+
+The full workspace test suite passed outside the sandbox and all service health checks returned 200. The canonical producer verifier is `READY`, and the real development journey reached `GOAL_ACHIEVED` with three verified claims and a final `NO_ACTION` recommendation for the backend baseline. This does not open recruitment: source remains uncommitted, independent editorial sign-off is absent, and no human sessions have been collected. The executable handoff is [`backend-study-handoff.md`](./backend-study-handoff.md); runtime details are recorded in [`phase-24-runtime-gate-2026-09-21.md`](../../phase-24/phase-24-runtime-gate-2026-09-21.md).

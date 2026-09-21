@@ -138,6 +138,21 @@ function jsonStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+function pinnedRetrievalProducerIds(snapshot: unknown): string[] {
+  if (!Array.isArray(snapshot)) return [];
+  const ids = snapshot.flatMap((requirement) => {
+    if (!requirement || typeof requirement !== 'object' || Array.isArray(requirement)) return [];
+    const criteria = (requirement as { criteria?: unknown }).criteria;
+    if (!Array.isArray(criteria)) return [];
+    return criteria.flatMap((criterion) => {
+      if (!criterion || typeof criterion !== 'object' || Array.isArray(criterion)) return [];
+      const item = criterion as { source?: unknown; producerVersionId?: unknown };
+      return item.source === 'RETRIEVAL' && typeof item.producerVersionId === 'string' ? [item.producerVersionId] : [];
+    });
+  });
+  return [...new Set(ids)];
+}
+
 @Injectable()
 export class FoundationFeatureInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -506,24 +521,53 @@ export class FoundationController {
     const id = userId(req);
     const now = new Date();
     try {
-      const [plan, dueReviews, activeTask, activeEnrollment, gapRows, pathSnapshot] = await Promise.all([
+      const [plan, activeTask, activeEnrollment, gapRows, pathSnapshot] = await Promise.all([
         this.prisma.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } }),
-        this.prisma.spacedReviewItem.findFirst({ where: { userId: id, outcomeItem: false, OR: [{ dueAt: { lte: now } }, { cohort: { delayedRecallAt: { lte: now } } }] }, orderBy: { dueAt: 'asc' } }),
-        this.prisma.practicalSubmission.findFirst({ where: { userId: id, status: 'NEEDS_REVISION' }, orderBy: { submittedAt: 'asc' }, include: { task: true } }),
+        this.prisma.practicalSubmission.findFirst({
+          where: {
+            userId: id,
+            status: 'NEEDS_REVISION',
+            task: {
+              submissions: {
+                none: {
+                  userId: id,
+                  status: { in: ['SUBMITTED', 'APPROVED', 'UNDER_REVIEW'] },
+                },
+              },
+            },
+          },
+          orderBy: { submittedAt: 'asc' },
+          include: { task: true },
+        }),
         this.prisma.enrollment.findFirst({ where: { userId: id, revokedAt: null }, orderBy: { enrolledAt: 'desc' }, select: { courseId: true, id: true } }),
         this.prisma.skillGapProjection?.findMany?.({ where: { userId: id }, orderBy: [{ gapStatus: 'asc' }, { skillKey: 'asc' }] }) ?? [],
         this.prisma.learnerPathSnapshot?.findFirst?.({ where: { userId: id, status: 'ACTIVE' }, orderBy: { computedAt: 'desc' } }) ?? null,
       ]);
+      const retrievalProducerIds = pinnedRetrievalProducerIds(plan?.requirementSnapshot);
+      const dueReviews = plan && retrievalProducerIds.length > 0
+        ? await this.prisma.spacedReviewItem.findFirst({
+            where: {
+              userId: id,
+              outcomeItem: false,
+              purpose: 'DELAYED_RECALL',
+              sourceId: { in: retrievalProducerIds },
+              OR: [{ dueAt: { lte: now } }, { cohort: { delayedRecallAt: { lte: now } } }],
+            },
+            orderBy: { dueAt: 'asc' },
+          })
+        : null;
+      const journey = plan && this.goalJourney ? await this.goalJourney.getCurrent(id) : null;
+      const goalAchieved = journey?.nextAction?.action === 'GOAL_ACHIEVED';
       const candidates: RecommendationCandidate[] = plan ? [] : [{ action: 'SET_GOAL', targetType: 'GOAL', targetId: 'goal', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true }];
-      if (plan && activeTask) candidates.push({ action: 'NEEDS_REVISION', targetType: 'PRACTICAL_SUBMISSION', targetId: activeTask.id, estimatedMinutes: 15, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
-      if (plan && dueReviews && !dueReviews.outcomeItem) candidates.push({ action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: dueReviews.id, estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: [dueReviews.itemVersion || 'v1', dueReviews.schedulerVersion || 'fixed-v1'] });
-      if (plan && activeEnrollment) candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && !goalAchieved && activeTask) candidates.push({ action: 'NEEDS_REVISION', targetType: 'PRACTICAL_SUBMISSION', targetId: activeTask.id, estimatedMinutes: 15, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && !goalAchieved && dueReviews && !dueReviews.outcomeItem) candidates.push({ action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: dueReviews.id, estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: [dueReviews.itemVersion || 'v1', dueReviews.schedulerVersion || 'fixed-v1'] });
+      if (plan && !goalAchieved && activeEnrollment) candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
       const persistedGaps = (gapRows as Array<{ skillKey: string; gapStatus: string }>).filter((gap) => gap.gapStatus === 'GAP' || gap.gapStatus === 'UNKNOWN');
-      if (plan && persistedGaps[0]) candidates.push({ action: 'BLOCKING_GAP', targetType: 'SKILL', targetId: persistedGaps[0].skillKey, blockingSkillIds: [persistedGaps[0].skillKey], authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && !goalAchieved && persistedGaps[0]) candidates.push({ action: 'BLOCKING_GAP', targetType: 'SKILL', targetId: persistedGaps[0].skillKey, blockingSkillIds: [persistedGaps[0].skillKey], authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
       const pathItems = (pathSnapshot?.snapshot as { items?: Array<{ id: string; eligibility?: string; estimatedMinutes?: number; definitionVersions?: string[] }> } | null)?.items ?? [];
       const nextPathItem = pathItems.find((item) => item.eligibility === 'ELIGIBLE');
-      if (plan && nextPathItem) candidates.push({ action: 'NEXT_CURATED_UNIT', targetType: 'LEARNING_PATH_ITEM', targetId: nextPathItem.id, estimatedMinutes: nextPathItem.estimatedMinutes ?? 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: nextPathItem.definitionVersions });
-      if (plan && !pathSnapshot) candidates.push({ action: 'SELECT_PATH', targetType: 'LEARNING_PATH', targetId: 'path', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && !goalAchieved && nextPathItem) candidates.push({ action: 'NEXT_CURATED_UNIT', targetType: 'LEARNING_PATH_ITEM', targetId: nextPathItem.id, estimatedMinutes: nextPathItem.estimatedMinutes ?? 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: nextPathItem.definitionVersions });
+      if (plan && !goalAchieved && !pathSnapshot) candidates.push({ action: 'SELECT_PATH', targetType: 'LEARNING_PATH', targetId: 'path', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
       const recommendation = recommendNextAction({ candidates, policyVersion: RECOMMENDATION_POLICY_VERSION });
       if (this.prisma.recommendationSnapshot?.create) await this.prisma.recommendationSnapshot.create({ data: { userId: id, goalPlanId: plan?.id ?? null, action: recommendation.action, targetType: recommendation.targetType, targetId: recommendation.targetId, reasonCode: recommendation.reasonCode, blockingSkillIds: recommendation.blockingSkillIds, alternatives: recommendation.alternatives, policyVersion: recommendation.policyVersion, definitionVersions: recommendation.definitionVersions, generatedAt: new Date(recommendation.generatedAt) } });
       return ok(res, trace, { ...recommendation, reason: reasonForAction(recommendation.action), goalPlan: plan });

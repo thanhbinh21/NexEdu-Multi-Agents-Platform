@@ -1,9 +1,15 @@
 # Phase 24 — Final acceptance và pilot handoff
 
-**Trạng thái:** `IMPLEMENTED — P24-01 COMPLETE; P24-02 PREPARED/NOT FROZEN; P24-03/P24-05 PARTIAL; FINAL ACCEPTANCE HOLD`  
-**Ngày checkpoint:** 2026-09-20  
-**Candidate:** `phase24-candidate-2026-09-20-r1` — chưa freeze  
+**Trạng thái:** `BACKEND BASELINE PREPARED/NOT FROZEN; FULL FOUR-PACK ACCEPTANCE HOLD`
+**Ngày checkpoint:** 2026-09-21
+**Candidate:** backend baseline manifest — chưa freeze
 **Quyết định hiện tại:** `HOLD`
+
+## Cập nhật close-out 2026-09-21
+
+Canonical backend runtime đã đi hết goal selection → unit → objective → practical → Creator review → delayed retrieval → knowledge state → `GOAL_ACHIEVED` → `NO_ACTION` cho development learner `phase7-pilot-student-free`. Bằng chứng chi tiết nằm tại [Phase 24 runtime gate](../../evidence/phase-24/phase-24-runtime-gate-2026-09-21.md), còn snapshot/hash/backend scope nằm tại [backend study baseline manifest](../../evidence/workstreams/w2/backend-study-baseline-manifest.json).
+
+Đây là backend study baseline evidence. Full four-pack Phase 24, authenticated Web → Kong evidence, role-complete accessibility/recovery, independent editorial review và human study chưa được claim hoàn tất. Recruitment vẫn đóng; Practice Coach vẫn default-off.
 
 ## Phạm vi checkpoint
 
@@ -24,7 +30,7 @@ Evidence chi tiết của checkpoint được lưu tại [phase-24-readiness-202
 | Course `prisma migrate status` | `22 migrations; Database schema is up to date` | Technical status hiện tại đạt; không đóng historical migration investigation chỉ bằng status này. |
 | Learning `prisma migrate status` | `24 migrations; Database schema is up to date` | Technical status hiện tại đạt. |
 | `pnpm verify:phase22:canonical` | Lần đầu `BLOCKED — fetch failed`; sau khi start stack `READY` cho 4/4 pack | Lần đầu là failed setup attempt; kết quả sau startup là technical readiness, không thay thế full acceptance. |
-| Toolchain | Node `v22.12.0`, pnpm `8.15.0`; package yêu cầu Node `^24.0.0` | Mismatch phải được xử lý trước candidate freeze; không tự đổi toolchain máy. |
+| Toolchain | Node `v24.11.1`, pnpm `8.15.0`, Vitest `4.1.5`, Turbo `2.9.9` | Khớp root engine `^24.0.0` cho backend baseline; hash nằm trong manifest. |
 | Working tree | Dirty, có thay đổi liên quan Phase 21–24 | Candidate chưa thể coi là frozen hoặc reproducible release snapshot. |
 
 Evidence runtime bổ sung sau khi khởi động stack development:
@@ -46,8 +52,8 @@ Evidence runtime mới nhất:
 ## Gate summary
 
 - `P24-01`: **COMPLETE** — blocker, owner, closure condition và evidence gap đã được ghi trong [READINESS-REGISTRY.md](./READINESS-REGISTRY.md).
-- `P24-02`: **PREPARED / NOT FROZEN** — revision `r1` nằm trong [CANDIDATE-MANIFEST-r1.md](./CANDIDATE-MANIFEST-r1.md) và [scenario-manifest-r1.json](./scenario-manifest-r1.json); `r0` được giữ làm historical baseline.
-- `P24-03` đến `P24-05`: **PARTIAL / NOT COMPLETE** — đã có fresh learner objective slice, retrieval correction và disposable practical-review proof; full canonical matrix, negative/race/recovery và editorial sign-off vẫn thiếu.
+- `P24-02`: **BACKEND BASELINE PREPARED / NOT FROZEN** — snapshot/hash nằm trong [backend-study-baseline-manifest.json](../../evidence/workstreams/w2/backend-study-baseline-manifest.json); source vẫn là working-tree patch, chưa có independent editorial PASS.
+- `P24-03` đến `P24-05`: **PARTIAL / NOT COMPLETE** — backend journey đã đóng; full four-pack matrix, authenticated UI boundary, role-complete accessibility/recovery và editorial sign-off vẫn thiếu.
 - `P24-06` đến `P24-07`: **NOT COMPLETE** — chưa có candidate freeze, rehearsal/handoff và pilot decision đủ điều kiện. Decision record fresh nằm trong [phase-24-final-acceptance-2026-09-20.md](../../evidence/phase-24/phase-24-final-acceptance-2026-09-20.md).
 - `FINAL_ACCEPTANCE`: **HOLD**.
 - `PRODUCT_VALIDATION`: **PENDING**.
@@ -56,11 +62,11 @@ Evidence runtime mới nhất:
 
 ## Blocker chính trước khi chạy matrix
 
-1. Phase 20 runtime/recovery và Phase 21 product/accessibility validation chưa có close evidence role-complete.
-2. Phase 22 chưa có human editorial sign-off độc lập cho cả bốn canonical packs; full four-pack learner/Discovery/recovery journey cũng chưa được chứng minh trên một candidate freeze.
-3. Runtime verifier đã có một lần `READY` sau khi start đúng Course/Learning baseline; lần `fetch failed` ban đầu được giữ như failed setup attempt. Redis fallback và full runtime matrix vẫn là limitation.
-4. Candidate cần xử lý Node engine mismatch và xác nhận target Neon development database là môi trường có kiểm soát cho acceptance, không nhầm với disposable local database.
-5. Historical Course migration discrepancy được Phase 22 ghi nhận cần reconciliation giữa repo và database; không được sửa bằng fake migration, reset hoặc xóa migration history.
+1. Independent editorial reviewer chưa thực hiện và ký backend pack; ba pack còn lại cũng chưa có reviewer sign-off.
+2. Source/content/policy snapshot đã chuẩn bị nhưng working tree chưa clean/committed; full four-pack candidate chưa frozen.
+3. Phase 20/21 role-complete accessibility/recovery và authenticated Web → Kong evidence chưa đủ để đóng full Phase 24.
+4. Target Neon development và historical Course migration discrepancy vẫn cần disposition riêng nếu mở full Phase 24; không reset hoặc xóa migration history.
+5. W3 coordinator/reviewer/data-custodian chưa được chỉ định; recruitment/human study chưa được phép bắt đầu.
 
 Chi tiết owner và điều kiện mở lại nằm trong [READINESS-REGISTRY.md](./READINESS-REGISTRY.md). Chi tiết scenario, precondition, expected outcome, reset và evidence nằm trong [scenario-manifest.json](./scenario-manifest.json).
 
