@@ -16,8 +16,8 @@ evidence, or learning-effectiveness evidence.
 ## Commands
 
 ```text
-pnpm --filter @lms/learning-service metrics:learning capture --out=../../docs/evidence/phase-17-engineering-bundle-2026-09-10 --manifest=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-manifest.json --population=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-population.json --outcomes=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-outcomes.json
-pnpm --filter @lms/learning-service metrics:learning report --bundle=../../docs/evidence/phase-17-engineering-bundle-2026-09-10 --out=../../docs/evidence/phase-17-engineering-report-2026-09-10
+pnpm --filter @lms/learning-service metrics:learning capture --out=../../docs/evidence/phase-17/engineering-bundle-2026-09-10 --manifest=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-manifest.json --population=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-population.json --outcomes=../../docs/phases/phase-17/fixtures/engineering-run-2026-09-10-outcomes.json
+pnpm --filter @lms/learning-service metrics:learning report --bundle=../../docs/evidence/phase-17/engineering-bundle-2026-09-10 --out=../../docs/evidence/phase-17/engineering-report-2026-09-10
 ```
 
 The report command verified the bundle before calculating metrics. Connection
@@ -60,7 +60,7 @@ Important file hashes:
 | Reviewer effort | `NOT_INSTRUMENTED` | No active reviewer interval was captured. |
 
 The report is retained at
-[`phase-17-engineering-report-2026-09-10`](./phase-17-engineering-report-2026-09-10/).
+[`phase-17-engineering-report-2026-09-10`](./engineering-report-2026-09-10/).
 The expected-outcome records are present, but the fixture deliberately does not
 turn missing or incomplete observations into positive outcome claims.
 

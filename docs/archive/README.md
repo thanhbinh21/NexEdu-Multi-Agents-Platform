@@ -4,4 +4,4 @@ The files in `docs/discovery/`, `docs/phases/phase-01` through `phase-07`, `idea
 
 They preserve earlier decisions, evidence snapshots and implementation history. They must not be used as current product status, thesis authority or execution roadmap without a dated re-audit. Historical phase numbering is not equivalent to the Phase 8–19 roadmap in [ROADMAP.md](../roadmap/ROADMAP.md).
 
-The repository does not delete old ADRs or historical evidence. Supersession is recorded through current pointers and ADR status.
+Historical evidence is retained when it remains provenance for a current claim. Superseded, unreferenced duplicate closeouts may be removed after a repository-wide reference scan; current pointers and ADR status remain authoritative.

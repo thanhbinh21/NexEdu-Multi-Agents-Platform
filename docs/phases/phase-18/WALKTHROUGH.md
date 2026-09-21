@@ -17,9 +17,9 @@
 - Practical measurement now preserves criterion-level rubric provenance; an aggregate review score cannot create a pass claim.
 - Learning Service and shared types build successfully.
 - Playwright MCP rendered the home and login pages successfully. Auth/Kong was unavailable, so authenticated UI acceptance was not recorded.
-- The base authenticated Playwright suite now passes 4/4 scenarios; the retained result is [`phase-18-browser-e2e-2026-09-10.md`](../../evidence/phase-18-browser-e2e-2026-09-10.md).
-- The suite now passes 5/5, including an Admin bounded revoke command and learner access recovery through the real UI; see [`phase-18-authenticated-access-recovery-2026-09-10.md`](../../evidence/phase-18-authenticated-access-recovery-2026-09-10.md).
-- The frozen control/treatment rehearsal passes server-owned assignment, balanced arms, prerequisite-aware path behavior and held-out separation; see [`phase-18-frozen-rehearsal-2026-09-10.md`](../../evidence/phase-18-frozen-rehearsal-2026-09-10.md).
+- The base authenticated Playwright suite now passes 4/4 scenarios; the retained result is [`phase-18-browser-e2e-2026-09-10.md`](../../evidence/phase-18/phase-18-browser-e2e-2026-09-10.md).
+- The suite now passes 5/5, including an Admin bounded revoke command and learner access recovery through the real UI; see [`phase-18-authenticated-access-recovery-2026-09-10.md`](../../evidence/phase-18/phase-18-authenticated-access-recovery-2026-09-10.md).
+- The frozen control/treatment rehearsal passes server-owned assignment, balanced arms, prerequisite-aware path behavior and held-out separation; see [`phase-18-frozen-rehearsal-2026-09-10.md`](../../evidence/phase-18/phase-18-frozen-rehearsal-2026-09-10.md).
 
 ## Boundary
 

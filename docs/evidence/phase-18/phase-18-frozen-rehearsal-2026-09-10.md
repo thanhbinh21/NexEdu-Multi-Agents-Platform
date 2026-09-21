@@ -10,7 +10,7 @@
 pnpm --filter @lms/learning-service rehearse:phase18
 ```
 
-The runner is [`rehearse-phase18.ts`](../../services/learning-service/src/scripts/rehearse-phase18.ts) and writes the retained JSON artifact at [`phase-18-frozen-rehearsal-2026-09-10.json`](./phase-18-frozen-rehearsal-2026-09-10.json).
+The runner is [`rehearse-phase18.ts`](../../../services/learning-service/src/scripts/rehearse-phase18.ts) and writes the retained JSON artifact at [`phase-18-frozen-rehearsal-2026-09-10.json`](./phase-18-frozen-rehearsal-2026-09-10.json).
 
 ## Frozen inputs
 

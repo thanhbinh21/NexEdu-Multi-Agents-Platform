@@ -10,7 +10,7 @@ Artifact P23-01 đã được freeze để chạy development benchmark. Corpus 
 
 Provider candidate đã được kiểm tra thật ở development: Gemini `gemini-3.5-flash`, `x-goog-api-key`, timeout 30 giây, tối đa 4.000 output tokens/request, không retry và cap 40 calls/benchmark với cost cap USD 2. Persistence benchmark dùng mock boundary, không ghi database.
 
-P23-03 đã bắt đầu nhưng bị provider rate limit sau 32/40 run; negative suite 8/8 pass. Human review, manual timing và verified USD cost chưa có. Disposition hiện tại vẫn là `DEFER`; xem [P23-03 report](../../evidence/phase-23-p23-03-2026-09-20/P23-03-REPORT.md).
+P23-03 đã bắt đầu nhưng bị provider rate limit sau 32/40 run; negative suite 8/8 pass. Human review, manual timing và verified USD cost chưa có. Disposition hiện tại vẫn là `DEFER`; xem [P23-03 report](../../evidence/phase-23/p23-03-2026-09-20/P23-03-REPORT.md).
 
 Nội dung P23-01/P23-03 bên dưới là protocol và historical entry-gate rationale; current run record ở trên có precedence cho development verification.
 

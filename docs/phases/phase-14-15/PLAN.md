@@ -17,13 +17,13 @@ Learner chưa có một journey thống nhất từ knowledge gap đến hành �
 - **Owner:** F1 ở checkpoint 14; F2/F8 ở checkpoint 15. F4/F5 vẫn thuộc Phase 13; defect producer trả Phase 10/11/12.
 - **Không gồm:** AI/Agent, graph database, optimizer, personalization nghiên cứu, career subsystem, redesign toàn app, measurement/study Phase 17–19.
 
-Technical closeout evidence is recorded in [README](./README.md) and [runtime evidence](../../evidence/phase-14-15-runtime-2026-09-07.md). Full browser/accessibility acceptance remains the explicit Phase 16 entry gate and is not silently folded into this phase.
+Technical closeout evidence is recorded in [README](./README.md) and [runtime evidence](../../evidence/phase-14-15/phase-14-15-runtime-2026-09-07.md). Full browser/accessibility acceptance remains the explicit Phase 16 entry gate and is not silently folded into this phase.
 
 ## 2. Source baseline và dependency thực
 
 | Source / record | Hiện trạng có liên quan | Hệ quả cho plan |
 |---|---|---|
-| [Phase 13 record](../phase-13/README.md), [runtime evidence](../../evidence/phase-13-runtime-2026-09-07.md) | Published pack và Web activation đã có evidence; runtime mới chứng minh empty state. Producer verification còn pending. | Không coi `READY` của endpoint hoặc ba claim UNKNOWN là knowledge-state gate đã đạt. |
+| [Phase 13 record](../phase-13/README.md), [runtime evidence](../../evidence/phase-13/phase-13-runtime-2026-09-07.md) | Published pack và Web activation đã có evidence; runtime mới chứng minh empty state. Producer verification còn pending. | Không coi `READY` của endpoint hoặc ba claim UNKNOWN là knowledge-state gate đã đạt. |
 | [Knowledge policy](../../../packages/types/src/knowledge-state.ts) | Có ba trục claim state; còn vấn đề selection evidence cũ/mới, freshness và delayed evidence exclusion. | Sửa ở owner 13 trước khi dùng để prune/đạt goal. |
 | [KnowledgeStateService](../../../services/learning-service/src/foundation/knowledge-state.service.ts) | Objective/practical còn quy tổng điểm vào nhiều criteria; retrieval dùng metadata item hiện tại; fingerprint/snapshot chưa bao trùm mọi input có nghĩa. | Cần criterion-level provenance và revision đáng tin; consumer không tự xây policy thay thế. |
 | [Foundation controller](../../../services/learning-service/src/foundation/foundation.controller.ts) | Goal pin pack có sẵn; legacy gap projection/path/recommendation vẫn có flow riêng. Retrieval authoring/due checks chưa đủ để tự coi mọi server-graded attempt là proof. | Giữ goal activation/access patterns; chốt producer trust trước, rồi cutover learning journey. |

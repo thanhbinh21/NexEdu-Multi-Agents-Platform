@@ -54,6 +54,7 @@ describe('FoundationController', () => {
         findMany: vi.fn(),
         create: vi.fn(),
         update: vi.fn().mockResolvedValue({ id: 'submission-1', status: 'APPROVED', score: 85 }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
       practicalReview: {
         create: vi.fn().mockResolvedValue({ id: 'review-1', reviewerId: 'instructor-1', score: 85, reviewVersion: 1, status: 'ACTIVE' }),
@@ -408,11 +409,47 @@ describe('FoundationController', () => {
               expect.objectContaining({
                 purpose: 'DELAYED_RECALL',
                 dueAt: expect.objectContaining({ lte: expect.any(Date) }),
-                attempts: { none: { attemptType: 'DELAYED_RECALL' } },
+                attempts: { none: { attemptType: 'DELAYED_RECALL', isCorrect: true } },
               }),
             ]),
           }),
         ]),
+      }),
+    }));
+  });
+
+  it('schedules recovery 1 day later when delayed-recall attempt is incorrect', async () => {
+    prisma.spacedReviewItem.findFirst.mockResolvedValue({
+      id: 'delayed-review-1',
+      userId: 'student-1',
+      expectedAnswer: 'idempotency key',
+      purpose: 'DELAYED_RECALL',
+      intervalDays: 1,
+      repetitions: 2,
+      dueAt: new Date('2026-09-08T00:00:00.000Z'),
+      cohort: null,
+    });
+    prisma.spacedReviewItem.update.mockResolvedValue({
+      id: 'delayed-review-1',
+      purpose: 'DELAYED_RECALL',
+      lastCorrect: false,
+    });
+
+    const res = response();
+    await controller.answerReview(request({ response: 'wrong answer' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.grading).toMatchObject({
+      isCorrect: false,
+      attemptType: 'DELAYED_RECALL',
+    });
+    expect(prisma.spacedReviewItem.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'delayed-review-1' },
+      data: expect.objectContaining({
+        lastCorrect: false,
+        repetitions: 0,
+        intervalDays: 1,
+        dueAt: expect.any(Date),
       }),
     }));
   });
@@ -507,6 +544,116 @@ describe('FoundationController', () => {
 
     expect(prisma.spacedReviewAttempt.create).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ isCorrect: false, serverGraded: true }),
+    }));
+  });
+
+  it('denies practical review when caller is a student with 403', async () => {
+    const res = response();
+    await controller.reviewSubmission(request({ score: 85, rubricResult: {} }, 'STUDENT', 'student-1'), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('Yêu cầu quyền Creator, Instructor hoặc Admin');
+    expect(prisma.practicalReview.create).not.toHaveBeenCalled();
+  });
+
+  it('denies cross-owner practical review when creator does not own the task with 403', async () => {
+    prisma.practicalSubmission.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      taskId: 'task-1',
+      task: { createdBy: 'creator-alpha' },
+      reviews: [],
+    });
+
+    const res = response();
+    // Caller is creator-beta trying to review creator-alpha's task
+    await controller.reviewSubmission(request({ submissionId: 'sub-1', score: 85, rubricResult: {} }, 'CREATOR', 'creator-beta'), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('Không có quyền review submission');
+    expect(prisma.practicalReview.create).not.toHaveBeenCalled();
+  });
+
+  it('allows admin to review practical submission across any creator task', async () => {
+    prisma.practicalSubmission.findUnique.mockResolvedValue({
+      id: 'sub-1',
+      taskId: 'task-1',
+      task: { createdBy: 'creator-alpha', skillKeys: ['backend.retry'] },
+      reviews: [],
+    });
+    prisma.practicalReview.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ reviewerId: 'admin-super', score: 90, reviewVersion: 1, status: 'ACTIVE', rubricResult: {} }]);
+
+    const res = response();
+    await controller.reviewSubmission(request({ submissionId: 'sub-1', score: 90, rubricResult: {} }, 'ADMIN', 'admin-super'), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(prisma.practicalReview.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ reviewerId: 'admin-super' }),
+    }));
+  });
+
+  it('denies listCreatorTasks when caller is not creator, instructor, or admin', async () => {
+    const res = response();
+    await controller.listCreatorTasks(request(undefined, 'STUDENT', 'student-1'), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('Yêu cầu quyền Creator, Instructor hoặc Admin');
+    expect(prisma.practicalTask.findMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects goal plan when pinned pack does not match target goal with 400', async () => {
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-sql', packKey: 'SQL', title: 'SQL', description: null,
+      goalId: 'INTERVIEW', // Pack is for INTERVIEW
+      version: 1, status: 'PUBLISHED', publishedAt: new Date().toISOString(),
+      targetClaims: ['sql-c1'], prerequisites: [], sourceReferences: [], units: [], requirements: [{ claimKey: 'sql-c1', description: '', conceptKeys: [], skillKeys: [], unitKeys: [], criteria: [] }],
+    });
+
+    const res = response();
+    // Student requests FOUNDATION but pins a pack with goalId INTERVIEW
+    await controller.saveGoal(request({
+      goalId: 'FOUNDATION',
+      timeframe: 'THREE_MONTHS',
+      experience: 'SOME_EXPERIENCE',
+      packVersionId: 'pack-sql',
+    }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.message).toContain('Goal plan phải pin published pack cùng goal');
+    expect(prisma.goalPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('handles goal switch cleanly by archiving existing active plan and creating new active plan', async () => {
+    prisma.goalPlan.updateMany.mockResolvedValue({ count: 1 });
+    prisma.goalPlan.create.mockResolvedValue({ id: 'plan-new', userId: 'student-1', goalId: 'INTERVIEW', status: 'ACTIVE' });
+
+    const res = response();
+    await controller.saveGoal(request({
+      goalId: 'INTERVIEW',
+      timeframe: 'THREE_MONTHS',
+      experience: 'BEGINNER',
+    }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.goalPlan.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'student-1', status: 'ACTIVE' },
+      data: { status: 'ARCHIVED' },
+    });
+    expect(prisma.goalPlan.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'student-1',
+        goalId: 'INTERVIEW',
+        timeframe: 'THREE_MONTHS',
+      }),
+    }));
+    expect(prisma.learningJourneyEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'student-1',
+        goalPlanId: 'plan-new',
+        eventType: 'GOAL_SELECTED',
+      }),
     }));
   });
 });

@@ -144,4 +144,73 @@ describe('projectKnowledgeState', () => {
     const result = projectKnowledgeState([versionedRequirement], [evidence({ definitionVersion: 'v1' })], '2026-09-07T00:00:00.000Z');
     expect(result[0]).toMatchObject({ freshness: 'STALE', state: 'STALE' });
   });
+
+  it('rejects evidence produced by a mismatched producerVersionId', () => {
+    const pinnedRequirement: KnowledgeRequirement = {
+      ...requirement,
+      criteria: [
+        { key: 'objective-pass', source: 'OBJECTIVE', producerVersionId: 'assessment-v1' },
+      ],
+      verification: { requiresDelayedRecall: true },
+    };
+    const mismatched = projectKnowledgeState(
+      [pinnedRequirement],
+      [evidence({ producerVersionId: 'assessment-v2' })],
+      '2026-09-07T00:00:00.000Z',
+    );
+    expect(mismatched[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED', missingCriteria: ['objective-pass'] });
+
+    const matched = projectKnowledgeState(
+      [pinnedRequirement],
+      [evidence({ producerVersionId: 'assessment-v1' })],
+      '2026-09-07T00:00:00.000Z',
+    );
+    expect(matched[0]).toMatchObject({ state: 'DEMONSTRATED', achievement: 'ATTAINED', missingCriteria: [] });
+  });
+
+  it('rejects evidence that omits a pinned producerVersionId', () => {
+    const pinnedRequirement: KnowledgeRequirement = {
+      ...requirement,
+      criteria: [{ key: 'objective-pass', source: 'OBJECTIVE', producerVersionId: 'assessment-v1' }],
+    };
+    const result = projectKnowledgeState(
+      [pinnedRequirement],
+      [evidence({ producerVersionId: undefined })],
+      '2026-09-07T00:00:00.000Z',
+    );
+    expect(result[0]).toMatchObject({ state: 'UNKNOWN', missingCriteria: ['objective-pass'] });
+  });
+
+  it('verifies a retrieval-only requirement when delayed recall criterion passes', () => {
+    const retrievalOnlyReq: KnowledgeRequirement = {
+      claimKey: 'retrieval-only-claim',
+      description: 'Delayed recall verification claim',
+      conceptKeys: [],
+      skillKeys: ['skill-1'],
+      unitKeys: ['unit-1'],
+      criteria: [
+        { key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['item-1'], minScore: 70 },
+      ],
+      verification: { requiresDelayedRecall: true },
+    };
+    const result = projectKnowledgeState(
+      [retrievalOnlyReq],
+      [{
+        id: 'retrieval-1',
+        source: 'RETRIEVAL',
+        claimKeys: ['retrieval-only-claim'],
+        criterionKeys: ['delayed'],
+        purpose: 'DELAYED_RECALL',
+        passed: true,
+        score: 100,
+        dueAt: '2026-09-01T00:00:00.000Z',
+        observedAt: '2026-09-02T00:00:00.000Z',
+        verificationEligible: true,
+        independence: 'INDEPENDENT',
+        verified: true,
+      }],
+      '2026-09-03T00:00:00.000Z',
+    );
+    expect(result[0]).toMatchObject({ state: 'VERIFIED', achievement: 'ATTAINED', missingCriteria: [] });
+  });
 });

@@ -28,7 +28,7 @@ Artifact SHA-256:
 
 ## Mandatory scenario disposition
 
-The full result set is recorded in [scenario-manifest-r1.json](../phases/phase-24/scenario-manifest-r1.json). The important distinction is:
+The full result set is recorded in [scenario-manifest-r1.json](../../phases/phase-24/scenario-manifest-r1.json). The important distinction is:
 
 - Technical subchecks for verifier, service health and the disposable review flow passed.
 - A24-01, A24-02, A24-05, A24-09, A24-10 and A24-12 remain `BLOCKED` because their complete mandatory scope was not observed on a frozen candidate.

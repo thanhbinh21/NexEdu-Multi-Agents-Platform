@@ -92,4 +92,4 @@ Rollback từng surface về component trước đó bằng code revert hoặc f
 
 ## 8. Implementation checkpoint — 2026-09-20
 
-Phase 21 đã hoàn tất technical implementation và authenticated local runtime verification. Các surface Learner/Creator/Admin, goal onboarding, journey target, safe unit deep link, recovery semantics và mobile shell đã được kiểm tra theo [runtime evidence](../../evidence/phase-21-runtime-2026-09-20.md). `PRODUCT_VALIDATION` vẫn `PENDING`; formative validation và full WCAG/screen-reader/zoom matrix không được claim từ engineering evidence.
+Phase 21 đã hoàn tất technical implementation và authenticated local runtime verification. Các surface Learner/Creator/Admin, goal onboarding, journey target, safe unit deep link, recovery semantics và mobile shell đã được kiểm tra theo [runtime evidence](../../evidence/phase-21/phase-21-runtime-2026-09-20.md). `PRODUCT_VALIDATION` vẫn `PENDING`; formative validation và full WCAG/screen-reader/zoom matrix không được claim từ engineering evidence.

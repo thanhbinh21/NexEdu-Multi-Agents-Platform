@@ -63,7 +63,7 @@ Web local smoke qua Playwright MCP:
 2. Mở `/learn/unit/unit-1?returnTo=https%3A%2F%2Fevil.example` khi session không hợp lệ → hiển thị `Session expired`, link quay về `/dashboard`, không điều hướng ra host ngoài.
 3. Console error count trong smoke: `0`.
 
-Evidence authenticated/responsive mới nhất: [`phase-21-runtime-2026-09-20.md`](../../evidence/phase-21-runtime-2026-09-20.md).
+Evidence authenticated/responsive mới nhất: [`phase-21-runtime-2026-09-20.md`](../../evidence/phase-21/phase-21-runtime-2026-09-20.md).
 
 Server local và browser tab đã được dừng/đóng sau smoke. Không chạy Learning Service focused test vì slice này không sửa backend mapping/policy.
 

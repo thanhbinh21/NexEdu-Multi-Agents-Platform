@@ -1,0 +1,92 @@
+{
+  "manifestVersion": "1.0.0",
+  "workstream": "W3 — Formative study rồi freeze thesis experiment",
+  "status": "PROTOCOL_READY",
+  "preparedAt": "2026-09-21T00:00:00.000Z",
+  "studyDesign": {
+    "domain": "GOAL_BACKEND_RETRY_REASONING",
+    "goalId": "FOUNDATION",
+    "designType": "Two-arm preregistered comparison; recruitment not started",
+    "assignmentOwnership": "SERVER_OWNED",
+    "arms": [
+      {
+        "armId": "CONTROL",
+        "label": "Fixed Curated Path",
+        "planPolicyVersion": "study-control-fixed",
+        "effectivePathPolicy": "fixed-curated-v1",
+        "pathMode": "FIXED_CURATED",
+        "actionPolicyVersion": "goal-action-v1",
+        "description": "Learner completes all units sequentially in curricular order; demonstrated units are kept"
+      },
+      {
+        "armId": "TREATMENT",
+        "label": "Adaptive Gap-Pruned Path",
+        "planPolicyVersion": "goal-path-v1",
+        "effectivePathPolicy": "goal-path-v1",
+        "pathMode": "GAP_PRUNED",
+        "actionPolicyVersion": "goal-action-v1",
+        "description": "Learner follows dynamically pruned path; demonstrated units with current sufficient evidence are skipped"
+      }
+    ],
+    "invariants": {
+      "identicalInstructionalUnits": true,
+      "identicalPracticalTasks": true,
+      "identicalRubrics": true,
+      "identicalOutcomeAssessments": true,
+      "heldOutSegregationEnforced": true,
+      "aiAssistantDefaultOff": true
+    }
+  },
+  "metrics": {
+    "primary": {
+      "key": "unassisted_held_out_transfer_score",
+      "scale": "0-100",
+      "type": "CONTINUOUS",
+      "targetPurpose": "OUTCOME",
+      "description": "Standardized score on unassisted held-out debugging and transfer problem set"
+    },
+    "secondary": [
+      {
+        "key": "learner_time_to_completion_minutes",
+        "type": "CONTINUOUS",
+        "source": "learningJourneyEvent"
+      },
+      {
+        "key": "delayed_retention_d7_rate",
+        "type": "PERCENTAGE",
+        "source": "SpacedReviewItem:DELAYED_RECALL"
+      },
+      {
+        "key": "false_ready_rate",
+        "type": "PERCENTAGE",
+        "thresholdScore": 70
+      },
+      {
+        "key": "missingness_attrition_rate",
+        "type": "PERCENTAGE",
+        "phases": ["POST_GOAL", "POST_PRACTICE_1", "POST_REVISION", "PRE_OUTCOME"]
+      },
+      {
+        "key": "reviewer_workload_rounds_per_completion",
+        "type": "CONTINUOUS"
+      }
+    ]
+  },
+  "sampleSizeSpecification": {
+    "testType": "Two-sample independent t-test (two-tailed)",
+    "alpha": 0.05,
+    "statisticalPower": 0.80,
+    "expectedEffectSizeCohenD": 0.60,
+    "requiredPerArm": 44,
+    "attritionBufferRate": 0.15,
+    "totalRecruitmentTarget": 104,
+    "stoppingRule": "PRE_REGISTERED_FULL_SAMPLE_NO_OPTIONAL_STOPPING"
+  },
+  "verificationStatus": {
+    "policyVersionReflectionInSource": "VERIFIED (services/learning-service/src/foundation/goal-journey.service.ts)",
+    "goalJourneyUnitTest": "PASSED (services/learning-service/test/foundation/goal-journey.service.test.ts)",
+    "formativeTriRoleRehearsalTest": "PASSED (services/learning-service/test/foundation/formative-rehearsal.test.ts)",
+    "foundationVerification": "TARGETED TESTS PASS; full suite not claimed",
+    "measurementVerification": "NOT RUN IN THIS AUDIT"
+  }
+}

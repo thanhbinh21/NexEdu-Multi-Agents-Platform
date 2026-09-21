@@ -6,7 +6,7 @@ The existing Phase 18 technical-readiness evidence is retained as historical evi
 
 ## Readiness layers
 
-The revoked-access recovery branch is now verified through the authenticated Web → Kong → Learning → Neon path. The full matrix remains open for published-version change, offline mutation, correction/conflict and complete accessibility review; see [`phase-18-authenticated-access-recovery-2026-09-10.md`](../../evidence/phase-18-authenticated-access-recovery-2026-09-10.md).
+The revoked-access recovery branch is now verified through the authenticated Web → Kong → Learning → Neon path. The full matrix remains open for published-version change, offline mutation, correction/conflict and complete accessibility review; see [`phase-18-authenticated-access-recovery-2026-09-10.md`](../../evidence/phase-18/phase-18-authenticated-access-recovery-2026-09-10.md).
 
 | Layer | Status |
 |---|---|
@@ -15,7 +15,7 @@ The revoked-access recovery branch is now verified through the authenticated Web
 | 18-C study mechanics | Server-owned fixture rehearsal passes; no human effectiveness claim. |
 | Research readiness | Not started until human gate and freeze. |
 
-Latest corrective slice: 45 Learning Service test files / 188 tests pass. Neon fixture capture/report, authenticated Web → Kong smoke, and server-owned control/treatment rehearsal are now retained in [`phase-17-neon-engineering-2026-09-10.md`](../../evidence/phase-17-neon-engineering-2026-09-10.md), [`phase-18-browser-e2e-2026-09-10.md`](../../evidence/phase-18-browser-e2e-2026-09-10.md) and [`phase-18-frozen-rehearsal-2026-09-10.md`](../../evidence/phase-18-frozen-rehearsal-2026-09-10.md). They improve technical provenance but do not close the remaining UI matrix or human-study gate.
+Latest corrective slice: 45 Learning Service test files / 188 tests pass. Neon fixture capture/report, authenticated Web → Kong smoke, and server-owned control/treatment rehearsal are now retained in [`phase-17-neon-engineering-2026-09-10.md`](../../evidence/phase-17/phase-17-neon-engineering-2026-09-10.md), [`phase-18-browser-e2e-2026-09-10.md`](../../evidence/phase-18/phase-18-browser-e2e-2026-09-10.md) and [`phase-18-frozen-rehearsal-2026-09-10.md`](../../evidence/phase-18/phase-18-frozen-rehearsal-2026-09-10.md). They improve technical provenance but do not close the remaining UI matrix or human-study gate.
 
 See [PLAN](./PLAN.md), [TASKS](./TASKS.md) and [WALKTHROUGH](./WALKTHROUGH.md).
 

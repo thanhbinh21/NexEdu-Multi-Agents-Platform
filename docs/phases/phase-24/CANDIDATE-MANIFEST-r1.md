@@ -31,8 +31,8 @@ The candidate is intentionally **not frozen**. The working tree contains the bro
 
 ## Evidence carried forward and fresh evidence
 
-- Carried forward, without rewriting: [r0 readiness evidence](../../evidence/phase-24-readiness-2026-09-20.md), browser artifacts and [r0 runtime evidence](../../evidence/phase-24-runtime-2026-09-20.md).
-- Fresh r1 result: [final acceptance record](../../evidence/phase-24-final-acceptance-2026-09-20.md).
+- Carried forward, without rewriting: [r0 readiness evidence](../../evidence/phase-24/phase-24-readiness-2026-09-20.md), browser artifacts and [r0 runtime evidence](../../evidence/phase-24/phase-24-runtime-2026-09-20.md).
+- Fresh r1 result: [final acceptance record](../../evidence/phase-24/phase-24-final-acceptance-2026-09-20.md).
 - The disposable fixture cleanup returned zero remaining rows and the canonical verifier remained `READY` afterwards.
 
 ## Freeze rule

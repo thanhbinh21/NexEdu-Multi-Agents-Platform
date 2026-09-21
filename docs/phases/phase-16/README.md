@@ -63,16 +63,16 @@ R6 phải hoàn tất trước khi mở Phase 17 measurement. F4/F5/F9 giữ own
 
 ## R2/R4 browser correction — 2026-09-10
 
-Artifact [`phase-16-r2-r4-browser-2026-09-10.md`](../../evidence/phase-16-r2-r4-browser-2026-09-10.md) confirms that the three multi-domain packs are published and reachable as learner content, and that learner-facing pack/unit pages no longer expose internal claim keys. This closes only the demonstrated slice; Creator full publishing, mutation recovery, accessibility and the full R5 matrix remain open.
+Artifact [`phase-16-r2-r4-browser-2026-09-10.md`](../../evidence/phase-16/phase-16-r2-r4-browser-2026-09-10.md) confirms that the three multi-domain packs are published and reachable as learner content, and that learner-facing pack/unit pages no longer expose internal claim keys. This closes only the demonstrated slice; Creator full publishing, mutation recovery, accessibility and the full R5 matrix remain open.
 
 ## R1 practical mutation correction — 2026-09-10
 
-Artifact [`phase-16-r1-practical-submit-2026-09-10.md`](../../evidence/phase-16-r1-practical-submit-2026-09-10.md) records a successful learner practical submission through Web → Kong → Learning → Neon after applying the additive submission idempotency migration. Replay behavior is covered by the controller test; a browser timeout/replay artifact remains open.
+Artifact [`phase-16-r1-practical-submit-2026-09-10.md`](../../evidence/phase-16/phase-16-r1-practical-submit-2026-09-10.md) records a successful learner practical submission through Web → Kong → Learning → Neon after applying the additive submission idempotency migration. Replay behavior is covered by the controller test; a browser timeout/replay artifact remains open.
 
-Discovery artifact [`phase-16-r4-discovery-2026-09-10.md`](../../evidence/phase-16-r4-discovery-2026-09-10.md) confirms the public surface turns sourced updates into mapped learning opportunities. It does not claim ranking quality or close Creator/Admin moderation.
+Discovery artifact [`phase-16-r4-discovery-2026-09-10.md`](../../evidence/phase-16/phase-16-r4-discovery-2026-09-10.md) confirms the public surface turns sourced updates into mapped learning opportunities. It does not claim ranking quality or close Creator/Admin moderation.
 
 ## R3 Creator publication correction — 2026-09-10
 
-Artifact [`phase-16-r3-creator-publish-2026-09-10.md`](../../evidence/phase-16-r3-creator-publish-2026-09-10.md) records an approved Creator completing draft edit, lesson/content authoring, assessment publish, preview and full course publish through Creator Studio. The public learner course rendered with outcomes, workload, completion and Creator attribution. Presigned thumbnail storage returned an upstream development error; a controlled URL field allowed the same server validation flow to complete and remains an operational media residual.
+Artifact [`phase-16-r3-creator-publish-2026-09-10.md`](../../evidence/phase-16/phase-16-r3-creator-publish-2026-09-10.md) records an approved Creator completing draft edit, lesson/content authoring, assessment publish, preview and full course publish through Creator Studio. The public learner course rendered with outcomes, workload, completion and Creator attribution. Presigned thumbnail storage returned an upstream development error; a controlled URL field allowed the same server validation flow to complete and remains an operational media residual.
 
 The base authenticated Playwright suite now passes 5/5 scenarios. Revoked-access recovery is verified; full published-version, offline mutation, correction/conflict and accessibility acceptance remains open for R5.

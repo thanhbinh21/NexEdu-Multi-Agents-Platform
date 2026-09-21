@@ -1,0 +1,107 @@
+{
+  "manifestVersion": "1.0.0",
+  "workstream": "W2 — Editorial và critical-flow acceptance",
+  "status": "CANDIDATE_NOT_FROZEN",
+  "preparedAt": "2026-09-21T00:00:00.000Z",
+  "candidate": {
+    "branch": "binhdevk4",
+    "runtime": {
+      "node": "v24.11.1",
+      "packageManager": "pnpm@8.15.0",
+      "testRunner": "vitest@4.1.5",
+      "monorepo": "turborepo"
+    },
+    "databaseIsolation": "Service-owned database isolation enforced (INV-01 verified)",
+    "apiEnvelope": "ApiResponse<T> contract enforced (INV-02 verified)"
+  },
+  "canonicalContent": {
+    "totalPacks": 4,
+    "totalUnits": 12,
+    "packs": [
+      {
+        "key": "GOAL_BACKEND_RETRY_REASONING",
+        "goalId": "FOUNDATION",
+        "title": "Nền tảng Retry và Reliability cho Backend",
+        "unitKeys": [
+          "RETRY_BUDGET_BACKOFF_JITTER",
+          "IDEMPOTENCY_KEY_RETRY_SAFETY",
+          "DEAD_LETTER_QUEUE_POISON_MESSAGE"
+        ]
+      },
+      {
+        "key": "GOAL_AUTH_SESSION_BOUNDARIES",
+        "goalId": "FOUNDATION",
+        "title": "Auth Boundary: Token, Session và Ranh giới Ủy quyền",
+        "unitKeys": [
+          "ACCESS_VS_REFRESH_TOKEN_LIFECYCLE",
+          "SESSION_REVOCATION_AND_LOGOUT",
+          "GATEWAY_TRUST_VS_INTERNAL_SECRET"
+        ]
+      },
+      {
+        "key": "GOAL_SQL_QUERY_REASONING",
+        "goalId": "INTERVIEW",
+        "title": "Suy luận Hiệu năng Query và Giao dịch SQL",
+        "unitKeys": [
+          "INDEX_SELECTIVITY_SARGABILITY",
+          "TRANSACTION_ISOLATION_ANOMALIES",
+          "N_PLUS_ONE_QUERY_BATCHING"
+        ]
+      },
+      {
+        "key": "GOAL_FRONTEND_ASYNC_RECOVERY",
+        "goalId": "TECHNOLOGY_UPDATE",
+        "title": "Khôi phục và Đồng bộ Bất đồng bộ ở Frontend",
+        "unitKeys": [
+          "OPTIMISTIC_UPDATE_ROLLBACK",
+          "RACE_CONDITION_STALE_DISCARD",
+          "ERROR_BOUNDARY_RETRY_DEGRADATION"
+        ]
+      }
+    ],
+    "objectiveDistractorBalance": {
+      "totalItems": 12,
+      "distribution": { "A": 4, "B": 4, "C": 4 },
+      "bias100PercentAEliminated": true,
+      "minimumChoicesPerItem": 3,
+      "distractorLengthVerified": true
+    },
+    "pedagogicalScaffolding": {
+      "examplesPerUnitMin": 2,
+      "counterexamplesPerUnitMin": 2,
+      "misconceptionsPerUnitMin": 2,
+      "tradeoffsPerUnitMin": 2,
+      "verificationCuesPerUnitMin": 2,
+      "rubricDescriptionsVerified": true,
+      "delayedRetrievalPromptsVerified": true
+    }
+  },
+  "measurementSegregation": {
+    "heldOutTransferPurpose": "OUTCOME",
+    "trainingPurpose": "TRAINING",
+    "delayedRecallPurpose": "DELAYED_RECALL",
+    "segregationEnforced": true,
+    "verifiedInGoalJourney": true,
+    "verifiedInMetrics": true
+  },
+  "securityAndAuthorization": {
+    "crossOwnerPracticalReviewDenial": "403 Forbidden with Không có quyền review submission",
+    "studentReviewDenial": "403 Forbidden with Yêu cầu quyền Creator, Instructor hoặc Admin",
+    "adminModeration": "Authorized across all creator submissions",
+    "creatorQueueScoping": "Scoped strictly to creator's owned tasks"
+  },
+  "criticalFlowResilience": {
+    "goalSwitch": "Active plan archived; fresh goal plan created with dedupeKey and GOAL_SELECTED event",
+    "entitlementRevocation": "Revoked enrollment marks units NOT_ENTITLED and yields BLOCKED (PATH_BLOCKED)",
+    "withdrawnProducer": "Fails closed; returns PACK_RETIRED or 409 conflict without corrupted evidence",
+    "staleReplay": "Idempotent submission returns existing record without duplicate attempt creation",
+    "missingIdempotencyKey": "Rejected with 400"
+  },
+  "environmentDisposition": {
+    "aiDefaultOff": true,
+    "transcriptAutoStt": false,
+    "transcriptWorker": false,
+    "transcriptSttProvider": "disabled",
+    "learningFoundationEnabled": true
+  }
+}

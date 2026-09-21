@@ -8,7 +8,7 @@ Mỗi task ghi riêng implementation, runtime acceptance, product validation và
 | P20-02 | Criterion coverage, min-score precedence và binary retrieval score | Learning Service / Course | `IMPLEMENTED — FOCUSED TEST PASS` | incomplete item/rubric, contradictory pass/score, demonstrated-before-delayed và delayed min-score tests |
 | P20-03 | Pinned `RETIRED` snapshot vẫn usable; withdrawal fail-closed | Goal Journey / Course client | `IMPLEMENTED — BUILD PASS, RUNTIME PENDING` | internal snapshot + learning-unit compatibility; cần runtime replacement/withdrawal record |
 | P20-04 | Exact action target, knowledge-check target, draft identity và Creator publish boundary | Goal Journey / Web / Course | `IMPLEMENTED — BUILD/LINT PASS, UI RUNTIME PENDING` | production build, typecheck, lint và canonical-role guard tests pass; localhost/Kong journey chưa chạy |
-| P20-05 | Flagship pack readiness và producer reference manifest | Course/Creator | `IMPLEMENTED — CONTENT READY, PRODUCER/UI PENDING` | [readiness evidence](../../evidence/phase-20-content-readiness-2026-09-11.md); v5 publish qua Admin UI và verifier bốn pack `READY` |
+| P20-05 | Flagship pack readiness và producer reference manifest | Course/Creator | `IMPLEMENTED — CONTENT READY, PRODUCER/UI PENDING` | [readiness evidence](../../evidence/phase-20/phase-20-content-readiness-2026-09-11.md); v5 publish qua Admin UI và verifier bốn pack `READY` |
 | P20-06 | Full learner Web → Kong → Neon journey và phase closeout | Phase 20 owner | `TODO` | browser evidence, recovery matrix, README/WALKTHROUGH closeout |
 
 ## Current residuals

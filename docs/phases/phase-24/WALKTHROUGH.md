@@ -11,8 +11,8 @@ Artifacts:
 - [CANDIDATE-MANIFEST.md](./CANDIDATE-MANIFEST.md): source, toolchain, environment identifier, content baseline và freeze rule.
 - [scenario-manifest.json](./scenario-manifest.json): 13 mandatory/disposition rows với precondition, expected, owner, reset và evidence yêu cầu.
 - [CANDIDATE-MANIFEST-r1.md](./CANDIDATE-MANIFEST-r1.md) và [scenario-manifest-r1.json](./scenario-manifest-r1.json): candidate revision và fresh disposition.
-- [runtime evidence](../../evidence/phase-24-runtime-2026-09-20.md): fresh verifier, learner correction, disposable Creator review, responsive smoke và validation.
-- [final acceptance](../../evidence/phase-24-final-acceptance-2026-09-20.md): kết quả fresh r1 và decision `HOLD`.
+- [runtime evidence](../../evidence/phase-24/phase-24-runtime-2026-09-20.md): fresh verifier, learner correction, disposable Creator review, responsive smoke và validation.
+- [final acceptance](../../evidence/phase-24/phase-24-final-acceptance-2026-09-20.md): kết quả fresh r1 và decision `HOLD`.
 
 ## Các lệnh đã chạy
 

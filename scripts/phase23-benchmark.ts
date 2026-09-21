@@ -19,7 +19,7 @@ import {
 } from './phase23-benchmark-core.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const evidenceDir = path.join(repoRoot, 'docs', 'evidence', 'phase-23-p23-03-2026-09-20');
+const evidenceDir = path.join(repoRoot, 'docs', 'evidence', 'phase-23', 'p23-03-2026-09-20');
 const casesPath = path.join(evidenceDir, 'cases.json');
 const manifestPath = path.join(evidenceDir, 'manifest.json');
 const runsPath = path.join(evidenceDir, 'runs.jsonl');

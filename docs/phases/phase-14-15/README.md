@@ -17,7 +17,7 @@
 
 ## Evidence
 
-- Detailed runtime record: [`phase-14-15-runtime-2026-09-07.md`](../../evidence/phase-14-15-runtime-2026-09-07.md).
+- Detailed runtime record: [`phase-14-15-runtime-2026-09-07.md`](../../evidence/phase-14-15/phase-14-15-runtime-2026-09-07.md).
 - Runtime API qua Kong với fixture Neon dev: published pack `Backend retry, idempotency and error reasoning · v2` được pin vào active goal; `GET /learning/api/learning-journey/current` trả `READY`, action `RETRIEVAL_DUE`, 3 units và `pathRevision` deterministic.
 - Playwright MCP flow lịch sử đã xác nhận chọn pack, refresh goal và anchor retrieval; regression UI hiện được giữ ở Phase 16 vì full role journey còn phụ thuộc fixture/producer evidence.
 - Journey thực tế hiển thị `DELAYED_VERIFICATION_DUE`, context revision `a1cbb506…`, ba unit `KEEP` và link mở unit. Click `Mở ôn tập` đưa browser tới `#retrieval-practice`.

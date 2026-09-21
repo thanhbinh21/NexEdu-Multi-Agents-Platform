@@ -14,6 +14,6 @@ Phase này thay cho controlled human evaluation trong current roadmap theo [ADR-
 The latest evaluator run is **HOLD 8/9**. Revoked-access recovery now has independent browser evidence; the broader authenticated recovery/access/version matrix remains open. Human learning effectiveness remains `NOT_EVALUATED`.
 
 - Frozen matrix: [`scenarios/engineering-matrix.json`](./scenarios/engineering-matrix.json).
-- Current evaluator output: [`phase-19-engineering-evaluation-2026-09-10.json`](../../evidence/phase-19-engineering-evaluation-2026-09-10.json).
+- Current evaluator output: [`phase-19-engineering-evaluation-2026-09-10.json`](../../evidence/phase-19/phase-19-engineering-evaluation-2026-09-10.json).
 - Open gate còn lại là authenticated recovery/access/version matrix; Creator publish, Neon measurement capture/report và Phase 18 fixture rehearsal đã có artifact hiện hành.
 - `humanLearningEffectiveness` remains `NOT_EVALUATED`.

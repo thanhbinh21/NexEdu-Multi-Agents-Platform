@@ -5,7 +5,7 @@ Trạng thái: `DEFER` ở P23-01; chưa mở implementation provider.
 
 ## Current execution update — 2026-09-20
 
-Wording trạng thái đầu tài liệu là historical entry-gate snapshot. Current development run đã freeze P23-01, bật provider local và chạy P23-03 một phần; evidence và lý do giữ `DEFER` nằm trong [P23-03 report](../../evidence/phase-23-p23-03-2026-09-20/P23-03-REPORT.md). Không được xem smoke/provider success là human-reviewed promotion.
+Wording trạng thái đầu tài liệu là historical entry-gate snapshot. Current development run đã freeze P23-01, bật provider local và chạy P23-03 một phần; evidence và lý do giữ `DEFER` nằm trong [P23-03 report](../../evidence/phase-23/p23-03-2026-09-20/P23-03-REPORT.md). Không được xem smoke/provider success là human-reviewed promotion.
 
 ## Kết quả
 
