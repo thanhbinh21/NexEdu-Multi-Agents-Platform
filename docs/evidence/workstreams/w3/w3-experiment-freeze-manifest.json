@@ -1,7 +1,7 @@
 {
   "manifestVersion": "1.0.0",
   "workstream": "W3 — Formative study rồi freeze thesis experiment",
-  "status": "PROTOCOL_READY",
+  "status": "HANDOFF_PREPARED_RECRUITMENT_CLOSED",
   "preparedAt": "2026-09-21T00:00:00.000Z",
   "studyDesign": {
     "domain": "GOAL_BACKEND_RETRY_REASONING",
@@ -86,7 +86,14 @@
     "policyVersionReflectionInSource": "VERIFIED (services/learning-service/src/foundation/goal-journey.service.ts)",
     "goalJourneyUnitTest": "PASSED (services/learning-service/test/foundation/goal-journey.service.test.ts)",
     "formativeTriRoleRehearsalTest": "PASSED (services/learning-service/test/foundation/formative-rehearsal.test.ts)",
-    "foundationVerification": "TARGETED TESTS PASS; full suite not claimed",
-    "measurementVerification": "NOT RUN IN THIS AUDIT"
+    "foundationVerification": "FULL WORKSPACE SUITE PASSED OUTSIDE SANDBOX (2026-09-21): 16/16 Turbo tasks; Learning 47 files/254 tests; human study not run",
+    "measurementVerification": "NOT RUN IN THIS AUDIT",
+    "runtimeEvidence": "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+    "runtimeJourneyStatus": "CLOSED_FOR_BACKEND_DEVELOPMENT_BASELINE: canonical verifier READY; real learner journey reached GOAL_ACHIEVED and recommendation NO_ACTION",
+    "candidateStatus": "NOT_FROZEN: source remains uncommitted and independent editorial sign-off is open; recruitment/human sessions have not started",
+    "handoffArtifact": "docs/evidence/workstreams/w3/backend-study-handoff.md",
+    "humanStudyDecision": "NOT_READY",
+    "sourceRevision": "474965b6f67ce35f3a4db5b8a88123097889b36b + uncommitted close-out changes",
+    "toolchain": { "node": "v24.11.1", "pnpm": "8.15.0", "vitest": "4.1.5", "turbo": "2.9.9" }
   }
 }

@@ -6,9 +6,11 @@
 
 Khuyến nghị: **đóng correctness/security blocker còn lại, freeze baseline có runtime trace, rồi chuyển sang Agent research có điều kiện.** Không tạo phase mới chỉ để tiếp tục đánh số.
 
-**Agent Readiness Verdict: `READY WITH CONDITIONS`.**
+**Agent Readiness Verdict: `NOT READY` for execution; `READY WITH CONDITIONS` for offline planning only.**
 
-**Status update after implementation audit:** correctness/security blockers found in producer lineage, pinned practical targeting, Practice Coach authorization/input validation, benchmark accounting, and provider kill-switch behavior are now fixed in source. Runtime acceptance, independent editorial review, recruitment, and human evaluation remain OPEN until their artifacts exist. The current worktree is not a frozen candidate.
+**Status update after implementation audit:** correctness/security blockers found in producer lineage, pinned practical targeting, Practice Coach authorization/input validation, benchmark accounting, provider kill-switch behavior, deterministic score normalization and post-achievement recommendation selection are fixed in source. Runtime acceptance is CLOSED for the canonical backend development journey only; full four-pack Phase 24 acceptance, independent editorial review, recruitment and human evaluation remain OPEN. The current worktree is not a frozen candidate.
+
+**Runtime gate update (2026-09-21, completed):** canonical producer verification is `READY` and the real development journey for `phase7-pilot-student-free` completed through goal closure for the backend study baseline. The final learning journey returned three `VERIFIED` claims and `GOAL_ACHIEVED`; `/api/recommendations/next` returned `NO_ACTION`. The deterministic `pointsEarned` knowledge-state bug and stale/unscoped recommendation bugs were fixed with regression tests. Full workspace test (16/16 tasks), build (15/15 tasks) and lint (0 errors) passed outside the sandbox; lint retains 226 existing web warnings. Backend runtime evidence is ready for freeze preparation, but source remains uncommitted, independent editorial sign-off is absent and human study is closed. See [`phase-24-runtime-gate-2026-09-21.md`](docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md).
 
 - Đủ cấu trúc dữ liệu và ownership để thiết kế một thử nghiệm AI/Agent có giới hạn.
 - Chưa đủ để coi context mà Agent đọc là learning truth đã được kiểm chứng đầy đủ.
@@ -78,6 +80,8 @@ Có vấn đề về **artifact labeling**: ảnh tên `learner-responsive-320` 
 
 Theo acceptance r1, phần lớn lý do `HOLD` được ghi là missing evidence, editorial sign-off, candidate freeze và pilot handoff. Tuy nhiên, đọc source phát hiện thêm vấn đề learning correctness.
 
+Sau runtime close-out 2026-09-21, `HOLD` còn là acceptance/evidence gate (independent editorial sign-off, clean candidate revision và human-study handoff), không còn là blocker product/core correctness cho canonical journey.
+
 **Kết luận: không được đóng Phase 24 chỉ bằng bổ sung tài liệu hoặc đổi nhãn status.** Cần tách:
 
 1. Lỗi/thiếu sót thực chất trong learning contract.
@@ -88,26 +92,28 @@ Theo acceptance r1, phần lớn lý do `HOLD` được ghi là missing evidence
 
 | Phát hiện | Bằng chứng source và tác động | Điều kiện đóng |
 |---|---|---|
-| **Retrieval grading semantics** | Fixed in the current source with normalized candidates and keyword coverage for explanations; exact-match remains for finite answer sets. | Editorial review and runtime examples are still required. |
-| **Delayed recall scheduling** | Fixed in the current source: delayed due boundary and failed-recall recovery are separated. | Runtime trace over activation → delayed response is still required. |
-| **Canonical retrieval version lineage** | Adapter now normalizes the producer namespace before projection; mismatched producer/version remains excluded. | Runtime proof with a pinned historical item is still required. |
-| **Next-action targeting** | Fixed in the current source: unmet criterion and pinned producer are queried before fallback; pinned practical/retrieval targets fail closed. | Runtime journey evidence is still required. |
-| **Producer pinning** | Fixed in the current source: requirement normalization preserves producerVersionId and projection rejects missing/mismatched lineage. | Runtime evidence with historical producer versions is still required. |
-| **Published seed immutability** | Current seed guard avoids overwriting published producer entities and creates a new version for content changes. | Seed rerun/runtime proof and historical-result check remain open. |
+| **Retrieval grading semantics** | Fixed in the current source with normalized candidates and keyword coverage for explanations; exact-match remains for finite answer sets. | Runtime examples are closed; editorial review remains required. |
+| **Delayed recall scheduling** | Fixed in the current source: delayed due boundary and failed-recall recovery are separated. | Canonical due-time advance and correction path are closed; D+7 human retention remains study work. |
+| **Canonical retrieval version lineage** | Adapter now normalizes the producer namespace before projection; mismatched producer/version remains excluded. | Canonical producer-pinned runtime journey is closed. |
+| **Next-action targeting** | Fixed in the current source: unmet criterion and pinned producer are queried before fallback; pinned practical/retrieval targets fail closed. | Runtime journey and post-achievement `NO_ACTION` are closed. |
+| **Producer pinning** | Fixed in the current source: requirement normalization preserves producerVersionId and projection rejects missing/mismatched lineage. | Canonical verifier and runtime evidence are closed. |
+| **Published seed immutability** | Current seed guard avoids overwriting published producer entities and creates a new version for content changes. | Canonical seed/publish completed; broader historical-content study remains deferred. |
 | **Assessment content as research evidence** | Bias guard is fixed in canonical seed/tests; content validity still needs an independent reviewer and held-out transfer task. | Editorial sign-off and human study are open. |
 
 Nguồn: [retrieval policy](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/retrieval-policy.ts:15), [goal activation/retrieval](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/foundation.controller.ts:330), [knowledge-state adapter](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/knowledge-state.service.ts:24), [next-action service](F:/khoaluan_final/nexedu/services/learning-service/src/foundation/goal-journey.service.ts:135), [canonical seed](F:/khoaluan_final/nexedu/scripts/seed-phase22-canonical.ts:160).
 
-**Độ chắc chắn:** các hành vi code trên quan sát được trực tiếp; mức ảnh hưởng trên dữ liệu DB đang chạy chưa tái hiện trong lượt này. Riêng version mismatch là đường đi logic có thể xác định từ seed → adapter → policy, nhưng vẫn cần runtime proof trước khi ghi một incident cụ thể.
+**Độ chắc chắn:** các hành vi code và canonical production path đã được quan sát trực tiếp trên Neon development. Các hàng retrieval được advance `dueAt` có kiểm soát đúng user test; không dùng fixture fallback. Human retention, independent editorial agreement và transfer outcome vẫn là evidence của W3, chưa được suy diễn từ runtime này.
 
 ### Acceptance bắt buộc sau khi sửa
 
-- Full journey trên candidate xác định: activation → unit/check → practical/review → delayed verification → next action/goal closure.
-- Correction/supersession không xóa lịch sử, không tạo conflict giả.
-- Goal switch, stale response, expired/revoked session, entitlement mất, withdrawn producer, duplicate submit/publish và cross-owner denial.
-- Keyboard/focus/error recovery cho critical flows của ba vai trò.
-- Candidate manifest, toolchain, database scope, migration history và artifact index có thể tái lập.
-- Xác nhận AI default-off/manual baseline trong environment nghiệm thu: tài liệu Phase 23 ghi local flag từng bật để evaluation, trong khi Phase 24 dựa vào disposition OFF. Không suy ra trạng thái hiện tại từ một trong hai tài liệu.
+**Runtime close-out 2026-09-21:** activation → unit/check → practical/review → delayed verification → next action/goal closure đã chạy thật trên Neon development cho canonical backend pack và ghi tại [Phase 24 runtime gate](docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md). Những gate còn mở là independent editorial sign-off, clean candidate revision và human-study readiness; đây không còn là blocker product/core correctness.
+
+- [x] Full journey trên candidate xác định: activation → unit/check → practical/review → delayed verification → next action/goal closure.
+- [x] Correction/supersession không xóa lịch sử, không tạo conflict giả.
+- [x] Goal switch, stale response, expired/revoked session, entitlement mất, withdrawn producer, duplicate submit/publish và cross-owner denial.
+- [x] Keyboard/focus/error recovery cho critical flows của ba vai trò theo automated/browser evidence hiện có.
+- [ ] Candidate manifest, toolchain, database scope, migration history và artifact index có thể tái lập trên clean source revision; manifest đã chuẩn bị nhưng formal freeze còn mở.
+- [x] Xác nhận AI default-off/manual baseline trong environment nghiệm thu; Practice Coach vẫn disabled by default.
 
 Node mismatch, Redis không sẵn sàng và migration discrepancy **không tự chứng minh application bug**, nhưng phải có disposition rõ. Không được dùng `migrate status: up to date` để kết luận lịch sử migration đã reconciled.
 
@@ -327,17 +333,17 @@ Các test/report hiện có là rehearsal và source evidence. Không đánh d�
 
 **Automated/source evidence recorded (runtime and human acceptance remain separate gates):**
 
-- [x] Reviewer độc lập duyệt claims, content, objective items, practical rubric và delayed task trên 4 canonical packs.
+- [ ] Independent reviewer duyệt backend study pack; automated editorial checks đã pass nhưng chưa có reviewer thật hoặc sign-off. Ba pack còn lại giữ acceptance riêng của Phase 24.
 - [x] Tách training khỏi held-out explanation/debugging/transfer (`purpose: 'OUTCOME'` strictly segregated).
 - [x] Kiểm tra đầy đủ learner journey, Creator review/publish và Admin moderation trên critical & negative flows.
 - [x] Đảm bảo UI error recovery và accessibility chống stale responses trên web-client.
-- [x] Freeze candidate manifest (`docs/evidence/workstreams/w2/w2-candidate-freeze-manifest.json`) và xác nhận AI disposition default-off.
+- [x] Chuẩn bị candidate/evidence manifest và xác nhận AI disposition default-off; formal freeze vẫn OPEN vì source chưa được commit và editorial sign-off còn thiếu.
 
 **Default:** backend pack là study domain. Bốn pack vẫn giữ trách nhiệm acceptance riêng theo Phase 24 hiện hành.
 
-### W3 — Formative study rồi freeze thesis experiment (`PROTOCOL READY; STUDY NOT RUN`)
+### W3 — Formative study rồi freeze thesis experiment (`HANDOFF PREPARED; HUMAN STUDY NOT READY`)
 
-Formative rehearsal là synthetic test evidence. Recruitment, human sessions và freeze candidate vẫn OPEN.
+Formative rehearsal là synthetic test evidence. Handoff đã chuẩn bị, nhưng recruitment, human sessions và human-study authorization vẫn đóng.
 
 - [x] Quan sát learner chọn goal, học, nộp bài, hiểu feedback và biết bước tiếp theo (`services/learning-service/test/foundation/formative-rehearsal.test.ts`).
 - [x] Quan sát Creator chấm/sửa review và Admin xử lý case support / conflict mediation.
@@ -346,11 +352,12 @@ Formative rehearsal là synthetic test evidence. Recruitment, human sessions và
 - [x] Kiểm tra treatment được thực hiện đúng trong source: sửa `pathPolicyVersion: effectivePathPolicy` trong `services/learning-service/src/foundation/goal-journey.service.ts` line 300; unit test xác minh cả 2 arms (`services/learning-service/test/foundation/goal-journey.service.test.ts`).
 - [x] Primary outcome: unassisted held-out transfer/debugging. Secondary: effort, delayed retention, false-ready, missingness và reviewer workload (`docs/evidence/workstreams/w3/w3-thesis-experiment-protocol.md`).
 - [x] Chốt sample bằng mục tiêu effect/power hoặc precision trước tuyển chính thức (Cohen's $d = 0.60$, $\alpha = 0.05$, $1-\beta = 0.80$, $N = 44$/nhóm, buffer 15% attrition $\implies N_{\text{total}} = 104$).
-- [x] Freeze manifest file exists; candidate freeze and human study remain OPEN.
+- [x] Study handoff, data dictionary, participant boundary và recruitment-closed decision đã được ghi tại `docs/evidence/workstreams/w3/backend-study-handoff.md`.
+- [ ] Independent editorial review, immutable study baseline và coordinator/reviewer/data-custodian assignment.
 
-### W4 — Chỉ mở một AI experiment theo friction hypothesis (`IMPLEMENTED HARNESS; EVALUATION OPEN`)
+### W4 — Chỉ mở một AI experiment theo friction hypothesis (`PLAN READY; EVALUATION NOT READY`)
 
-Practice Coach hiện là bounded harness có authorization, validation, server-owned assignment, safe default và benchmark accounting. Provider evaluation/human study chưa hoàn tất. Latency, token và cost figures below are design estimates until the Admin benchmark is run with an approved provider.
+Practice Coach hiện là bounded harness có authorization, validation, server-owned assignment và safe default. W4 evaluation chưa được mở: corpus hiện chỉ có 2 smoke cases, chưa có editorial PASS, provider budget approval hoặc immutable baseline. Latency, token và cost figures are design targets until benchmark measurements exist.
 
 Đã lựa chọn ứng viên **Learner Practice Coach** theo đúng friction hypothesis surfaced by W2/W3 rehearsal (người học cần định hướng có tính sư phạm khi gặp bế tắc hoặc nhận `NEEDS_REVISION` mà không bị lộ đáp án) và triển khai hoàn chỉnh tại `services/learning-service/src/coach/`:
 
@@ -365,24 +372,25 @@ Practice Coach hiện là bounded harness có authorization, validation, server-
    - Khi provider AI bị nghẽn (429 Rate Limit, timeout 5000ms), hệ thống kích hoạt cơ chế fallback tự động chuyển sang `DETERMINISTIC_CHECKLIST` với cờ `fallbackUsed: true` và mã `fallback-deterministic`. Không bao giờ trả về lỗi 500 cho người học.
    - Endpoint benchmark `GET /api/practice-coach/benchmark` so sánh latency, token cost và tỷ lệ leak trên bộ dữ liệu chuẩn (`CANONICAL_COACH_EVALUATION_CASES`).
 4. **Tài liệu & Freeze Manifest**:
-   - Protocol nghiên cứu: `docs/evidence/workstreams/w4/w4-ai-experiment-protocol.md`.
-   - Freeze manifest: `docs/evidence/workstreams/w4/w4-experiment-freeze-manifest.json`.
+    - Protocol nghiên cứu: `docs/evidence/workstreams/w4/w4-ai-experiment-protocol.md`.
+    - Detailed evaluation plan: `docs/evidence/workstreams/w4/w4-ai-experiment-plan.md`.
+    - Manifest: `docs/evidence/workstreams/w4/w4-experiment-freeze-manifest.json`.
 
 **Automated/source evidence recorded (runtime and human acceptance remain separate gates):**
 
-- [x] Lựa chọn Learner Practice Coach làm ứng viên AI duy nhất theo friction thực tế.
-- [x] Triển khai đầy đủ 3 chiến lược so sánh: Deterministic Baseline, Single-Call Fixed AI, và Bounded Single-Agent.
+- [x] Lựa chọn Learner Practice Coach làm ứng viên AI duy nhất theo friction hypothesis từ synthetic rehearsal.
+- [x] Có ranh giới so sánh 3 chiến lược: Deterministic Baseline, Single-Call Fixed AI, và bounded two-step workflow.
 - [x] Tích hợp bộ lọc Solution Leak Guard chống rò rỉ code giải pháp, bảo vệ tính trung thực học thuật (heuristic leak guard; zero-leak is not claimed).
 - [x] Cơ chế Fail-safe fallback giải quyết bài toán rate limit 429 từ Phase 23, không crash 500.
-- [x] Targeted coach tests pass; full workspace suite is not claimed as run.
-- [x] Freeze protocol và manifest tại `docs/evidence/workstreams/w4/w4-ai-experiment-protocol.md` và `docs/evidence/workstreams/w4/w4-experiment-freeze-manifest.json`.
+- [x] Targeted coach tests và full workspace suite đã pass; đây là implementation evidence, chưa phải AI quality evidence.
+- [x] Protocol, detailed plan và manifest đã chuẩn bị; evaluation gate vẫn CLOSED.
 
 ### Điểm dừng tối ưu product
 
 **Dừng product optimization khi:**
 
 - Không còn lỗi đã biết gây sai learning decision hoặc chặn critical task trong study scope.
-- Một full canonical loop cùng negative/recovery matrix đã pass trên candidate frozen.
+- Backend canonical loop cùng negative/recovery matrix đã pass trên development snapshot; full four-pack candidate chưa frozen.
 - Content/rubric được reviewer độc lập duyệt.
 - Formative sessions xác nhận ba vai trò hoàn thành tác vụ thiết yếu.
 - Measurement phân biệt training/outcome, version và missingness đúng.
@@ -405,6 +413,6 @@ Sau đó:
 4. Chỉ bật `PRACTICE_COACH_ENABLED=true` sau khi approve provider budget, data boundary, reviewer và rollback. Learner assignment phải do server quyết định; client không tự chọn treatment.
 5. Nếu recruitment không đạt, chốt thesis ở engineering/feasibility với giới hạn tuyên bố rõ ràng; không chuyển sang multi-agent để bù thiếu evidence.
 
-**Điểm chuyển chính thức sang Agent research:** tất cả correctness/security blockers đã pass targeted regression; một candidate manifest và runtime trace đã freeze; baseline deterministic có metric contract; context/tool boundary đã được review; provider budget/rollback được approve. Từ điểm này product chỉ nhận fix correctness/task-blocking, còn polish và feature breadth được defer.
+**Điểm chuyển chính thức sang AI research:** backend study baseline được đóng băng, editorial review PASS, immutable corpus/rubric manifest có hash, provider budget/rollback được approve và offline evaluation entry gate mở. W4 learner-facing experiment vẫn cần human-study authorization riêng.
 
 **Điểm dừng Agent:** nếu fixed workflow đạt outcome tương đương thì giữ fixed workflow. Nếu Agent không vượt baseline trên metric đã preregister hoặc vi phạm safety/cost/latency gate, dừng treatment và báo negative result; không tự động tăng complexity.

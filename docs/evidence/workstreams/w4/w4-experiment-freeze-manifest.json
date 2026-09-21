@@ -1,8 +1,8 @@
 {
   "manifestVersion": "w4-experiment-freeze-v1",
   "generatedAt": "2026-09-21T14:45:00.000Z",
-  "status": "PROTOCOL_READY",
-  "evaluationStatus": "NOT_RUN",
+  "status": "PLAN_READY_ENTRY_GATE_CLOSED",
+  "evaluationStatus": "NOT_READY",
   "workstream": "W4 — AI experiment harness theo friction hypothesis",
   "selectedCandidate": {
     "name": "Learner Practice Coach",
@@ -10,7 +10,8 @@
     "domain": "learning-service",
     "scope": "practical-tasks-and-revisions",
     "serviceEndpoint": "/api/practice-coach/hint",
-    "benchmarkEndpoint": "/api/practice-coach/benchmark"
+    "benchmarkEndpoint": "/api/practice-coach/benchmark",
+    "detailedPlan": "docs/evidence/workstreams/w4/w4-ai-experiment-plan.md"
   },
   "comparisonArms": [
     {
@@ -54,9 +55,19 @@
   "canonicalEvaluationCorpus": {
     "casesCount": 2,
     "caseIds": ["case-retry-budget", "case-idempotency-key"],
-    "hash": "b29dfa43a3db51854ea01a8dfb5f1f1d16719e71ec912959828eeb05ea12ce52"
+    "hash": "b29dfa43a3db51854ea01a8dfb5f1f1d16719e71ec912959828eeb05ea12ce52",
+    "status": "SMOKE_ONLY; EXPAND_TO_30_CASES_BEFORE_EVALUATION"
   },
   "verificationSuites": [
     "services/learning-service/test/coach/practice-coach.test.ts"
-  ]
+  ],
+  "entryGate": {
+    "editorialSignoff": "OPEN",
+    "immutableBackendBaseline": "OPEN",
+    "corpusMinimum": "OPEN",
+    "providerBudgetApproval": "OPEN",
+    "humanStudyAuthorization": "CLOSED",
+    "learnerFacingRollout": "CLOSED",
+    "defaultOff": true
+  }
 }

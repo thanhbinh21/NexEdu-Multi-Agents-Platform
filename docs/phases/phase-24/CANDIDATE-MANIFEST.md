@@ -1,5 +1,7 @@
 # Phase 24 candidate manifest — r0
 
+> Historical r0 snapshot. The current backend study baseline is tracked in [`docs/evidence/workstreams/w2/backend-study-baseline-manifest.json`](../../evidence/workstreams/w2/backend-study-baseline-manifest.json); this r0 document remains a historical Phase 24 record and must not be read as the current freeze decision.
+
 ```yaml
 candidateId: phase24-candidate-2026-09-20-r0
 candidateStatus: NOT_FROZEN

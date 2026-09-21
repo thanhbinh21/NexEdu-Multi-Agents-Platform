@@ -91,6 +91,16 @@ This is the default operating rule for every task and phase:
 
 ## Local Development & Testing Permissions
 
+### Development & Testing Rule
+
+NexEdu hiện đang trong giai đoạn development, chưa phải production/pilot và chưa có user/learner/reviewer thật. Trong mọi phase, audit, acceptance và freeze kỹ thuật, hãy tự kiểm chứng bằng automated tests, runtime/E2E, seeded canonical data, disposable test accounts và development database.
+
+Khi cần dữ liệu để test, agent được phép seed/create/update/reset/delete development/test data phù hợp sau khi đã xác minh đúng target development/disposable/test; không chờ hoặc yêu cầu người dùng thật. Không được dùng việc thiếu participant, reviewer hoặc human study làm blocker cho việc hoàn tất development hoặc technical baseline.
+
+Human study, recruitment, independent human evaluation và thesis experiment là giai đoạn riêng, chỉ thực hiện khi người dùng chủ động yêu cầu sau khi hệ thống development đã hoàn tất. Nếu một tiêu chí vốn bắt buộc cần con người, ghi rõ `HUMAN VALIDATION PENDING` và tiếp tục hoàn thành toàn bộ phần kỹ thuật có thể test được.
+
+Chỉ hỏi trước khi thao tác có nguy cơ ảnh hưởng production/shared data hoặc thay đổi phá hủy lớn, khó đảo ngược.
+
 ### 1. Autonomous Actions (Chủ động thực hiện, không cần hỏi lại)
 - Start / stop / restart server và các microservices hiện có trong repo.
 - Run tests (unit, integration, E2E, smoke test), build (`pnpm build`), lint (`pnpm lint`), typecheck và các script có sẵn.

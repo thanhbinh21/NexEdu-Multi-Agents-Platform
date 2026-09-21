@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-21  
 **Workstream:** W4 — Chỉ mở một AI experiment theo friction đã quan sát  
-**Status:** IMPLEMENTED HARNESS; EVALUATION OPEN  
+**Status:** PLAN READY; EVALUATION NOT READY
 **Experiment Candidate:** Learner Practice Coach (Adaptive Scaffolding for Practical Tasks)  
 **Study Domain:** Backend Retry & Reliability Reasoning (`GOAL_BACKEND_RETRY_REASONING`)  `PRACTICE_COACH_ENABLED=false` by default; provider rollout requires an explicit approval.  
 
@@ -53,8 +53,8 @@ Tại Phase 23, thử nghiệm Creator Freshness ghi nhận:
 | **Cơ chế hoạt động** | Khớp từ khóa và mẫu cấu trúc thuần túy dựa trên Rubric | Một prompt đơn gửi ngữ cảnh bài nộp + rubric tới LLM | Pipeline 2 bước: Bước 1 Chẩn đoán lỗ hổng $\to$ Bước 2 Tạo gợi ý có mục tiêu |
 | **Model** | Không dùng model (Quy tắc mã nguồn tĩnh) | `gemini-3.5-flash` | `gemini-3.5-flash` |
 | **Số lượt gọi LLM**| 0 calls | 1 call | 2 calls (Tuần tự, bounded) |
-| **Độ trễ trung bình**| < 5ms | ~500ms - 1500ms | ~1000ms - 2500ms |
-| **Chi phí Token** | $0 | ~150 - 200 tokens | ~250 - 350 tokens |
+| **Độ trễ**| Baseline target < 5ms | Budget target only; measure median/P95 | Budget target only; measure median/P95 |
+| **Chi phí Token** | $0 | Budget target only; record observed usage | Budget target only; record observed usage |
 | **Nguy cơ Rate Limit**| 0% | Có thể xảy ra (được bảo vệ bởi fallback) | Có thể xảy ra (được bảo vệ bởi fallback) |
 | **Tính cá nhân hóa** | Trung bình (Dựa trên tiêu chí thiếu) | Tốt (Phân tích văn phong và code học viên) | Rất cao (Tập trung đúng nguyên nhân hiểu sai cốt lõi) |
 | **Tỷ lệ rò rỉ giải pháp**| heuristic only | Ngăn chặn qua `detectSolutionLeak` | Ngăn chặn qua `detectSolutionLeak` |
@@ -80,3 +80,7 @@ Tại Phase 23, thử nghiệm Creator Freshness ghi nhận:
 
 - Nếu Single-Call Fixed AI đạt chất lượng định hướng tương đương Bounded Agent nhưng có chi phí token bằng 1/2 và độ trễ thấp hơn 50%, hệ thống giữ cấu trúc Single-Call làm giải pháp chính thức.
 - Nếu chi phí hoặc tỷ lệ lỗi của model vượt ngưỡng an toàn trong môi trường thật, hệ thống tự động khóa model và duy trì Deterministic Baseline mà không làm gián đoạn trải nghiệm của người học.
+
+## 6. Entry gate hiện tại
+
+W4 chưa được phép chạy evaluation hoặc learner-facing rollout. Cần hoàn tất independent editorial `PASS`, immutable backend baseline, corpus tối thiểu 30 cases có held-out partition, provider/model và budget approval, sau đó mới mở offline benchmark. Các số latency, cost và quality trong bảng là budget/target, không phải runtime result. Kế hoạch chi tiết nằm tại [`w4-ai-experiment-plan.md`](./w4-ai-experiment-plan.md).

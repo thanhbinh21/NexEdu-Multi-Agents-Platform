@@ -81,6 +81,45 @@ describe('KnowledgeStateService', () => {
     expect(result.excludedEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'INCOMPLETE_ITEM_RESULTS' })]));
   });
 
+  it('uses deterministic grading pointsEarned when evaluating an objective minScore', async () => {
+    const upsert = vi.fn();
+    const db: any = {
+      goalPlan: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'goal-objective-score',
+          requirementSnapshot: [{
+            claimKey: 'claim',
+            description: 'Claim',
+            conceptKeys: [],
+            skillKeys: ['skill'],
+            unitKeys: ['unit'],
+            criteria: [{ key: 'objective', source: 'OBJECTIVE', itemKeys: ['Q1'], minScore: 70, producerVersionId: 'assessment-v1' }],
+          }],
+          updatedAt: new Date(),
+        }),
+        update: vi.fn(),
+      },
+      objectiveAssessmentEvidence: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'objective-score',
+          assessmentVersionId: 'assessment-v1',
+          skillKeys: ['skill'],
+          conceptKeys: [],
+          definitionVersion: 'v1',
+          createdAt: new Date(),
+          provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true, pointsEarned: 100 }] },
+        }]),
+      },
+      masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      spacedReviewAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback({ knowledgeStateProjection: { upsert }, goalPlan: { update: vi.fn() } })),
+    };
+
+    const result = await new KnowledgeStateService(db).getCurrent('learner-1');
+
+    expect(result.projections[0]).toMatchObject({ state: 'VERIFIED', achievement: 'ATTAINED' });
+  });
+
   it('does not mark a practical criterion passed when one pinned rubric result is missing', async () => {
     const upsert = vi.fn();
     const db: any = {

@@ -10,10 +10,16 @@ The root is intentionally kept to this index. New artifacts belong under the pha
 
 ## Current decision artifacts
 
+Current status: backend study baseline runtime gate **CLOSED**; full four-pack Phase 24 acceptance remains **PARTIAL/HOLD**. W2 editorial sign-off, W3 human study and W4 AI/Agent evaluation remain closed.
+
 - [`Phase 24 final acceptance`](./phase-24/phase-24-final-acceptance-2026-09-20.md)
+- [`Phase 24 runtime gate — 2026-09-21`](./phase-24/phase-24-runtime-gate-2026-09-21.md)
 - [`W2 acceptance report`](./workstreams/w2/w2-acceptance-report.md) and [`candidate freeze manifest`](./workstreams/w2/w2-candidate-freeze-manifest.json)
+- [`Backend editorial review package`](./workstreams/w2/backend-editorial-review-package.md) for the independent reviewer
 - [`W3 thesis experiment protocol`](./workstreams/w3/w3-thesis-experiment-protocol.md) and [`freeze manifest`](./workstreams/w3/w3-experiment-freeze-manifest.json)
+- [`Backend study handoff`](./workstreams/w3/backend-study-handoff.md); recruitment remains closed
 - [`W4 AI experiment protocol`](./workstreams/w4/w4-ai-experiment-protocol.md) and [`freeze manifest`](./workstreams/w4/w4-experiment-freeze-manifest.json)
+- [`W4 detailed evaluation plan`](./workstreams/w4/w4-ai-experiment-plan.md); evaluation entry gate remains closed
 
 ## Retained runtime and phase evidence
 

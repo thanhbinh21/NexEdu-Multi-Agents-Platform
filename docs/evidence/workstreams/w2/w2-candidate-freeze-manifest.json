@@ -1,18 +1,61 @@
 {
   "manifestVersion": "1.0.0",
   "workstream": "W2 — Editorial và critical-flow acceptance",
-  "status": "CANDIDATE_NOT_FROZEN",
+  "status": "CANDIDATE_NOT_FROZEN_FULL_PHASE24_SCOPE",
   "preparedAt": "2026-09-21T00:00:00.000Z",
   "candidate": {
     "branch": "binhdevk4",
+    "sourceRevision": "474965b6f67ce35f3a4db5b8a88123097889b36b + uncommitted close-out changes",
+    "worktree": "DIRTY_AT_CAPTURE; candidate not frozen",
     "runtime": {
       "node": "v24.11.1",
       "packageManager": "pnpm@8.15.0",
       "testRunner": "vitest@4.1.5",
       "monorepo": "turborepo"
     },
-    "databaseIsolation": "Service-owned database isolation enforced (INV-01 verified)",
-    "apiEnvelope": "ApiResponse<T> contract enforced (INV-02 verified)"
+    "databaseIsolation": "Service-owned Neon development targets; migration, canonical seed/publish and user-scoped dueAt advances were approved and recorded in the Phase 24 runtime artifact; no production/shared mutation",
+    "apiEnvelope": "ApiResponse<T> contract enforced (INV-02 verified)",
+    "runtimeArtifact": "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+    "backendStudyBaseline": "docs/evidence/workstreams/w2/backend-study-baseline-manifest.json",
+    "freezeDisposition": "NOT_FROZEN_INDEPENDENT_EDITORIAL_SIGNOFF_AND_CLEAN_REVISION_OPEN",
+    "artifactIndex": [
+      "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+      "scripts/phase22-canonical-content.ts",
+      "services/learning-service/src/foundation/goal-journey.service.ts",
+      "services/learning-service/src/coach/practice-coach.service.ts",
+      "services/learning-service/src/foundation/knowledge-state.service.ts",
+      "services/learning-service/src/foundation/foundation.controller.ts",
+      "services/learning-service/test/foundation/knowledge-state.service.test.ts",
+      "services/learning-service/test/foundation/foundation.controller.test.ts"
+    ],
+    "runtimeCompletion": {
+      "artifact": "docs/evidence/phase-24/phase-24-runtime-gate-2026-09-21.md",
+      "canonicalVerifier": "READY",
+      "goalPlanId": "e89beadb-36c9-4d7d-85e5-fdf70e737d5a",
+      "packVersionId": "b3c438ec-0f40-4247-bd4a-712914fb5c92",
+      "userId": "phase7-pilot-student-free",
+      "claimCountVerified": 3,
+      "journeyNextAction": "GOAL_ACHIEVED",
+      "recommendationAfterClosure": "NO_ACTION",
+      "controlledRetrievalTimeAdvance": true,
+      "independentEditorialSignoff": "OPEN"
+    },
+    "contentPolicyHashes": {
+      "canonicalContentSha256": "365F6034F032CC54421DA8ECE6DB3D2D2D060A6F2C19A79ACA286BFC086A4474",
+      "goalJourneyPolicySha256": "F59D7181E7CECCB65BC8D06B48DB9D81DE516A35D2C78CA953185F66F503C559",
+      "practiceCoachPolicySha256": "93E38A9C68CC3979790FE1D8A9187D99C781ECD0995B55571613C223373A4B3B"
+    },
+    "toolchainHashes": {
+      "packageJsonSha256": "E31C99BC99EDEC48F6C653C3578F7A63E89A04F62AA0A25FD0D536C5BC33BF6B",
+      "pnpmLockSha256": "1B9971BA967C6C7A8E4532D3DCF48203AA37186854BB89E8B5EC2035B4ED587F",
+      "runtimeArtifactSha256": "059D893F48B36AD61C42A246FE3A935EB7CF28F9DE5B600A5A5D7ECF6B0C0FEF"
+    },
+    "sourceHashes": {
+      "knowledgeStateServiceSha256": "9E81C752FB9047D7AD546DD3779CCC4A7F2758788197F3B816A33F09C7778F1A",
+      "foundationControllerSha256": "82A94FDC6DC191626F57FFDC74CC6DDFD418EC306EF997648C4C3A4AA274F5D0",
+      "knowledgeStateTestSha256": "5B5DBA1FE988F8EBD09A2E9A9A3C7C1FD6B399423DD037EF37A807C813961460",
+      "foundationControllerTestSha256": "D48885D637E62FECE1ACA94235FFD6F1C38D04CCD6523B13655A478C0987DFB0"
+    }
   },
   "canonicalContent": {
     "totalPacks": 4,

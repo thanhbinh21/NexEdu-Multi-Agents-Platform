@@ -74,6 +74,7 @@ describe('FoundationController', () => {
       },
       retrievalDefinition: { findMany: vi.fn() },
       spacedReviewAttempt: { create: vi.fn().mockResolvedValue({ id: 'attempt-1' }), findUnique: vi.fn() },
+      enrollment: { findFirst: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(prisma)),
     };
     controller = new FoundationController(prisma);
@@ -91,6 +92,70 @@ describe('FoundationController', () => {
       where: { createdBy: 'creator-1' },
       select: expect.not.objectContaining({ submissions: expect.anything() }),
     }));
+  });
+
+  it('does not recommend a stale revision after a later approved attempt exists', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-1', status: 'ACTIVE' });
+    prisma.spacedReviewItem.findFirst.mockResolvedValue(null);
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    const res = response();
+
+    await controller.nextRecommendation(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(prisma.practicalSubmission.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        userId: 'student-1',
+        status: 'NEEDS_REVISION',
+        task: {
+          submissions: {
+            none: {
+              userId: 'student-1',
+              status: { in: ['SUBMITTED', 'APPROVED', 'UNDER_REVIEW'] },
+            },
+          },
+        },
+      },
+    }));
+  });
+
+  it('scopes due retrieval recommendations to the active goal producers', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-1',
+      status: 'ACTIVE',
+      requirementSnapshot: [{
+        criteria: [{ source: 'RETRIEVAL', producerVersionId: 'retrieval-v1' }],
+      }],
+    });
+    prisma.spacedReviewItem.findFirst.mockResolvedValue(null);
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    const res = response();
+
+    await controller.nextRecommendation(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(prisma.spacedReviewItem.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        userId: 'student-1',
+        purpose: 'DELAYED_RECALL',
+        sourceId: { in: ['retrieval-v1'] },
+      }),
+    }));
+  });
+
+  it('returns no learning action after the active goal is achieved', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-1', status: 'ACTIVE', requirementSnapshot: [] });
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    prisma.enrollment.findFirst.mockResolvedValue({ courseId: 'course-1', id: 'enrollment-1' });
+    const achievedController = new FoundationController(prisma, undefined, {
+      getCurrent: vi.fn().mockResolvedValue({ nextAction: { action: 'GOAL_ACHIEVED' } }),
+    } as any);
+    const res = response();
+
+    await achievedController.nextRecommendation(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({ action: 'NO_ACTION', reasonCode: 'NO_ELIGIBLE_ACTION' });
   });
 
   it('archives the active goal and records a GOAL_SELECTED journey event atomically', async () => {
