@@ -164,7 +164,7 @@ describe('FoundationController', () => {
       id: 'evidence-1',
       userId: 'student-1',
       sourceType: 'PRACTICAL_TASK',
-      skillKey: 'phase7-pilot.command-safety',
+      skillKey: 'nexedu-demo.command-safety',
       score: 85,
       claimLevel: null,
       verifiedAt,
@@ -182,7 +182,7 @@ describe('FoundationController', () => {
       expect.objectContaining({ id: 'evidence-1', sourceType: 'PRACTICAL_TASK', verifiedAt }),
     ]));
     expect(res.body.data.bySkill).toEqual([
-      { skillKey: 'phase7-pilot.command-safety', items: expect.any(Array) },
+      { skillKey: 'nexedu-demo.command-safety', items: expect.any(Array) },
     ]);
     expect(prisma.masteryEvidence.findMany).toHaveBeenCalledWith({
       where: { userId: 'student-1' },
@@ -244,7 +244,7 @@ describe('FoundationController', () => {
     expect(prisma.spacedReviewItem.upsert).not.toHaveBeenCalled();
   });
 
-  it('returns a 503 envelope when the Phase 7.2 safe-off flag is enabled', async () => {
+  it('returns a 503 envelope when the learning foundation safe-off flag is enabled', async () => {
     const previous = process.env.LEARNING_FOUNDATION_ENABLED;
     process.env.LEARNING_FOUNDATION_ENABLED = 'false';
     try {

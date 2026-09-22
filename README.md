@@ -25,43 +25,30 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
 
 ## Local development
 
-1. Dùng `.env.example` và từng `services/*/.env.example` để tạo file local; không commit secret thật.
-2. Build shared packages:
+Tạo các file local từ `.env.example` và `services/*/.env.example`; không commit secret. Sau đó dùng đúng workflow hằng ngày:
 
-   ```bash
-   pnpm build:shared
-   ```
+```bash
+# Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
+pnpm dev:services
 
-3. Render Kong local với một secret development tối thiểu 32 ký tự:
+# Terminal 2: Web
+pnpm dev:web
 
-   ```bash
-   KONG_JWT_SECRET=replace-with-local-development-secret-32-chars node scripts/render-kong-config.mjs local
-   ```
+# Optional development data (idempotent)
+pnpm dev:seed
 
-4. Start supporting infrastructure tối thiểu (Kafka KRaft + Kong), rồi kiểm tra health:
+# Optional clean development reset (development targets only)
+pnpm dev:reset
 
-   ```bash
-   pnpm docker:up
-   pnpm docker:health
-   ```
+# Tests prepare their own fixtures and browser seed automatically
+pnpm test
+```
 
-   Kafka UI và ZooKeeper không thuộc default runtime.
+`pnpm dev:services` tái sử dụng Docker Compose hiện có cho Kafka/Kong, kiểm tra owner-service targets có `NODE_ENV=development`, rồi warm up database, deploy migration và generate Prisma clients cho auth/course/learning/media/notification/payment, build shared packages và khởi động sáu core service. `ops-evidence-service` là surface safe-off riêng và không bị mutate bởi core bootstrap.
 
-5. Chạy service/web theo nhu cầu, tuần tự và chỉ giữ process cần thiết:
+`pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
 
-   ```bash
-   pnpm --filter @lms/course-service dev
-   ```
-
-   Chỉ khi cần full integration mới chạy `pnpm dev:services` và web ở terminal riêng.
-
-`pnpm dev:services` là workflow integration tùy chọn; với task hẹp, ưu tiên `pnpm --filter <service> dev`. `pnpm dev:web` chỉ start web. Không chạy đồng thời build/test/lint/smoke nặng; cleanup bằng `pnpm docker:down` và `pnpm dev:kill-ports` khi xong.
-
-6. Sau khi tạo `services/ops-evidence-service/.env` từ `.env.example` riêng, có thể chạy evidence service ở chế độ safe-off:
-
-   ```bash
-   pnpm --filter @lms/ops-evidence-service dev
-   ```
+Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
 
 ## Baseline runtime verification commands
 

@@ -1,11 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const password = process.env.E2E_PASSWORD || '12345678';
-const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'phase7-student-free@example.test';
-// The current canonical development reviewer is an approved Creator account.
-// Keep the environment override for CI/other fixtures, but do not default to
-// the retired phase7 Instructor alias.
-const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'phase16a-creator-20260907@example.test';
+const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
+// Use the development Creator account unless the environment overrides it.
+const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
 const gatewayUrl = process.env.E2E_GATEWAY_URL || 'http://localhost:8000';
 
 async function login(page: Page, email: string, destination: RegExp) {
@@ -36,7 +34,7 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('Phase 18-B Product Readiness & Runtime Acceptance', () => {
+test.describe('Access and recovery acceptance', () => {
   test('Scenario 1: Learner interacts with learning foundation and triggers heartbeat telemetry', async ({ page }) => {
     await login(page, studentEmail, /\/dashboard/);
 
@@ -112,7 +110,7 @@ test.describe('Phase 18-B Product Readiness & Runtime Acceptance', () => {
   });
 
   test('Scenario 5: Admin revokes entitlement and learner UI recovers with an access explanation', async ({ page, context }) => {
-    const learnerId = 'phase7-pilot-student-free';
+    const learnerId = 'nexedu-demo-student-free';
 
     await context.clearCookies();
     await login(page, studentEmail, /\/dashboard/);
@@ -130,12 +128,12 @@ test.describe('Phase 18-B Product Readiness & Runtime Acceptance', () => {
     }
 
     await context.clearCookies();
-    await login(page, 'phase7-admin@example.test', /\/admin/);
+    await login(page, 'admin@nexedu.test', /\/admin/);
     const revoke = await gatewayRequest(page, 'POST', '/learning/api/admin/support/revoke-enrollment', {
       userId: learnerId,
       courseId,
-      reason: 'Phase 19 access recovery fixture',
-      idempotencyKey: `phase19-revoke:${learnerId}:${courseId}`,
+      reason: 'access recovery test state',
+      idempotencyKey: `access-recovery:${learnerId}:${courseId}`,
     });
     expect(revoke.status).toBe(200);
     expect(revoke.body.data?.outcome).toMatch(/REVOKED|ALREADY_REVOKED/);

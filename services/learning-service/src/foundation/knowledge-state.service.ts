@@ -219,7 +219,7 @@ export class KnowledgeStateService {
         const retrievalCriteria = requirement.criteria.filter((candidate) => candidate.source === 'RETRIEVAL');
         const criterion = retrievalCriteria.find((candidate) => criterionReferences(requirement, candidate).some((ref) => ref === item.id || ref === sourceId));
         const rawDefinitionVersion = row.itemVersion ?? null;
-        const definitionVersion = (rawDefinitionVersion === 'v1' && requirement.definitionVersion && requirement.definitionVersion.startsWith('phase22-'))
+        const definitionVersion = (rawDefinitionVersion === 'v1' && requirement.definitionVersion && (requirement.definitionVersion.startsWith('canonical-') || requirement.definitionVersion.startsWith('phase22-')))
           ? requirement.definitionVersion
           : rawDefinitionVersion;
         const provenanceComplete = Boolean(rawDefinitionVersion && item.itemVersion && rawDefinitionVersion === item.itemVersion && (criterion || (retrievalCriteria.length === 0 && requirement.unitKeys.includes(sourceId))));

@@ -1,3 +1,4 @@
+/** @deprecated Historical disposable fixture retained for evidence only. Tests own their fixtures now. */
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';

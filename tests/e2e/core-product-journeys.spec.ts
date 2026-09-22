@@ -2,12 +2,12 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 const password = process.env.E2E_PASSWORD || '12345678';
-const freeStudent = process.env.E2E_STUDENT_FREE_EMAIL || 'phase7-student-free@example.test';
-const paidStudent = process.env.E2E_STUDENT_PAID_EMAIL || 'phase7-student-paid@example.test';
-const instructor = process.env.E2E_INSTRUCTOR_EMAIL || 'phase7-instructor@example.test';
-const admin = process.env.E2E_ADMIN_EMAIL || 'phase7-admin@example.test';
-const freeCourseId = process.env.E2E_FREE_COURSE_ID || 'phase7-pilot-free-course';
-const paidCourseId = process.env.E2E_PAID_COURSE_ID || 'phase7-pilot-paid-course';
+const freeStudent = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
+const paidStudent = process.env.E2E_STUDENT_PAID_EMAIL || 'paid.learner@nexedu.test';
+const instructor = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
+const admin = process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test';
+const freeCourseId = process.env.E2E_FREE_COURSE_ID || 'nexedu-demo-free-course';
+const paidCourseId = process.env.E2E_PAID_COURSE_ID || 'nexedu-demo-paid-course';
 
 async function login(page: Page, email: string, destination: string) {
   await page.goto('/login');
@@ -17,15 +17,15 @@ async function login(page: Page, email: string, destination: string) {
   await page.waitForURL((url: URL) => url.pathname.startsWith(destination), { timeout: 120_000 });
 }
 
-test.describe('Phase 7.1 pilot browser journeys', () => {
+test.describe('Core product journeys', () => {
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
   test('S1 student resumes and persists free-course lesson completion', async ({ page }) => {
     await login(page, freeStudent, '/dashboard');
     await page.goto(`/courses/${freeCourseId}`);
-    await expect(page.getByRole('heading', { name: /Phase 7 Pilot Free Course/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Retry-Safe Backend Foundations/i })).toBeVisible();
     await page.getByRole('button', { name: 'Vào học ngay' }).click();
     await page.waitForURL(new RegExp(`/learn/${freeCourseId}/lesson/`));
-    await expect(page.getByRole('heading', { name: /Pilot lesson: first meaningful action/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Make a command safe to retry/i })).toBeVisible();
     await page.getByRole('button', { name: 'Xong' }).click();
     await expect(page.getByText('Đã xong').first()).toBeVisible();
     await page.reload();
@@ -50,7 +50,7 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     await expect(page).toHaveURL(/\/qa\//);
     await expect(page.getByRole('heading', { name: /How should I resume this lesson/i })).toBeVisible();
 
-    const answer = `Phase 7.1 browser answer ${Date.now()}`;
+    const answer = `Core browser answer ${Date.now()}`;
     await context.clearCookies();
     await page.evaluate(() => window.localStorage.clear());
     await login(page, instructor, '/instructor');
@@ -86,26 +86,26 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     await page.getByRole('button', { name: 'Nộp bài' }).click();
     await expect(page.getByText(/Kết quả:\s*100%.*Đạt/)).toBeVisible();
     await page.goto('/dashboard/certificates');
-    await expect(page.getByText('NEXEDU-PHASE7-PILOT')).toBeVisible();
+    await expect(page.getByText('NEXEDU-RELIABILITY-0001')).toBeVisible();
     await page.getByRole('link', { name: 'Xem chứng chỉ' }).click();
-    await expect(page).toHaveURL(/\/certificates\/NEXEDU-PHASE7-PILOT/);
+    await expect(page).toHaveURL(/\/certificates\/NEXEDU-RELIABILITY-0001/);
     await expect(page.getByText('Valid certificate')).toBeVisible();
   });
 
   test('S5 support context reaches admin evidence/reply and returns resolution to student', async ({ page, context }) => {
     await login(page, freeStudent, '/dashboard');
-    await page.goto(`/dashboard/support?courseId=${paidCourseId}&orderId=phase7-pilot-order-pending`);
+    await page.goto(`/dashboard/support?courseId=${paidCourseId}&orderId=nexedu-demo-order-pending`);
     await expect(page.getByRole('heading', { name: /hỗ trợ/i })).toBeVisible();
     await expect(page.getByText(/context|khóa học|đơn hàng/i).first()).toBeVisible();
 
-    const reply = `Phase 7.1 support resolution ${Date.now()}`;
-    await expect(page.getByText('Pilot pending payment needs context').first()).toBeVisible();
+    const reply = `Core support resolution ${Date.now()}`;
+    await expect(page.getByText('Payment needs context').first()).toBeVisible();
     await context.clearCookies();
     await page.evaluate(() => window.localStorage.clear());
     await login(page, admin, '/admin');
     await page.goto('/admin/support');
     await expect(page.getByRole('heading', { name: /quản lý hỗ trợ/i })).toBeVisible();
-    await page.getByRole('button', { name: /Pilot pending payment needs context/i }).first().click();
+    await page.getByRole('button', { name: /Payment needs context/i }).first().click();
     await expect(page.getByText(/Support case context|Người dùng|Order \/ version/i).first()).toBeVisible();
     await page.getByLabel('Phản hồi').fill(reply);
     await page.getByRole('button', { name: 'Gửi phản hồi' }).click();
@@ -169,7 +169,7 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     expect(results.violations.filter((violation) => ['critical', 'serious'].includes(violation.impact || ''))).toEqual([]);
   });
 
-  test('login surface remains usable across pilot viewports', async ({ page }) => {
+  test('login surface remains usable across supported viewports', async ({ page }) => {
     for (const viewport of [{ width: 360, height: 800 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(viewport);
       await page.goto('/login');

@@ -2,11 +2,11 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 const password = process.env.E2E_PASSWORD || '12345678';
-const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'phase7-student-free@example.test';
-const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'phase7-instructor@example.test';
-const adminEmail = process.env.E2E_ADMIN_EMAIL || 'phase7-admin@example.test';
+const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
+const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
+const adminEmail = process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test';
 const gatewayUrl = process.env.E2E_GATEWAY_URL || 'http://localhost:8000';
-const foundationPrefix = 'phase7-pilot';
+const foundationPrefix = 'nexedu-demo';
 
 async function login(page: Page, email: string, destination: RegExp) {
   await page.goto('/login');
@@ -24,10 +24,10 @@ async function accessToken(page: Page) {
 async function gatewayRequest(page: Page, method: string, path: string, data?: unknown) {
   const token = await accessToken(page);
   expect(token).toBeTruthy();
-  const trace = `phase72-browser-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const trace = `core-learning-browser-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const response = await page.request.fetch(`${gatewayUrl}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}`, 'x-trace-id': trace, 'x-idempotency-key': `phase12-${trace}` },
+    headers: { Authorization: `Bearer ${token}`, 'x-trace-id': trace, 'x-idempotency-key': `core-learning-${trace}` },
     data,
   });
   const body = await response.json();
@@ -37,7 +37,7 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
 
 test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
-test.describe('Phase 7.2 browser and Kong evidence', () => {
+test.describe('Core learning browser and Kong evidence', () => {
   test('runs the goal-to-next-action journey through Kong', async ({ page, context }) => {
     await login(page, studentEmail, /\/dashboard/);
 
@@ -99,7 +99,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
     await context.clearCookies();
     await login(page, instructorEmail, /\/instructor/);
     const queue = await gatewayRequest(page, 'GET', '/learning/api/instructor/practical-reviews/queue?limit=25');
-    const queued = queue.data.find((item: { userId: string; taskId: string }) => item.userId === 'phase7-pilot-student-free' && item.taskId === task.id);
+    const queued = queue.data.find((item: { userId: string; taskId: string }) => item.userId === 'nexedu-demo-student-free' && item.taskId === task.id);
     expect(queued).toBeTruthy();
     const reviewed = await gatewayRequest(page, 'POST', `/learning/api/practical-submissions/${queued.id}/review`, {
       score: 85,
@@ -144,8 +144,8 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
 
   test('renders role-complete Student, Instructor and Admin surfaces', async ({ page, context }) => {
     await login(page, studentEmail, /\/dashboard/);
-    await expect(page.getByRole('heading', { name: /Phase 7 Free Student/ })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('Phase 7 Pilot Free Course', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: /NexEdu Learner/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Retry-Safe Backend Foundations', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     await context.clearCookies();
     await login(page, instructorEmail, /\/instructor/);
@@ -158,7 +158,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
     await page.goto('/admin/learning-foundation');
     await expect(page.getByRole('heading', { name: 'Learning foundation' })).toBeVisible();
     await expect(page.getByText('Published skill framework')).toBeVisible();
-    await expect(page.getByText('Phase 7.2 Foundation Path')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Reliable Workflow Foundations')).toBeVisible({ timeout: 15_000 });
   });
 
   test('supports keyboard traversal, 200% visual zoom and an accessibility tree smoke @a11y-manual', async ({ page }) => {
@@ -170,7 +170,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
 
     await login(page, studentEmail, /\/dashboard/);
     await page.goto('/dashboard');
-    await expect(page.getByRole('heading', { name: /Phase 7 Free Student/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: /NexEdu Learner/ })).toBeVisible({ timeout: 15_000 });
 
     const focusedElements: Array<{ tag: string; visible: boolean }> = [];
     for (let index = 0; index < 12; index += 1) {
@@ -195,7 +195,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
 
     await page.setViewportSize({ width: 640, height: 900 });
     await client.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
-    await expect(page.getByRole('heading', { name: /Phase 7 Free Student/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /NexEdu Learner/ })).toBeVisible();
     const layout = await page.evaluate(() => ({ viewportWidth: window.innerWidth, documentWidth: document.documentElement.scrollWidth }));
     expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewportWidth * 2 + 16);
     await client.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
@@ -203,7 +203,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
   });
 
   for (const [label, email, destination, route, heading] of [
-      ['Student dashboard', studentEmail, /\/dashboard/, '/dashboard', 'Phase 7 Free Student'],
+      ['Student dashboard', studentEmail, /\/dashboard/, '/dashboard', 'NexEdu Learner'],
     ['Instructor review queue', instructorEmail, /\/instructor/, '/instructor/reviews', 'Practical review'],
     ['Admin learning foundation', adminEmail, /\/admin/, '/admin/learning-foundation', 'Learning foundation'],
   ] as const) {
@@ -211,7 +211,7 @@ test.describe('Phase 7.2 browser and Kong evidence', () => {
       await login(page, email, destination);
       await page.goto(route);
       const surfaceHeading = label === 'Student dashboard'
-        ? page.getByRole('heading', { name: /Phase 7 Free Student/ })
+        ? page.getByRole('heading', { name: /NexEdu Learner/ })
         : page.getByText(heading, { exact: true }).first();
       await expect(surfaceHeading).toBeVisible({ timeout: 15_000 });
       const results = await new AxeBuilder({ page }).analyze();
