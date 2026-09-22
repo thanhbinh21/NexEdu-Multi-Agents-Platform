@@ -25,6 +25,7 @@
     "test:a11y": "playwright test --config tests/e2e/playwright.config.ts --grep @a11y",
     "inventory": "tsx scripts/generate-inventory.ts",
     "lint": "turbo run lint",
+    "turbo:cache:clean": "node scripts/cleanup-turbo-cache.mjs",
     "warmup:db": "node scripts/warmup-neon-db.js",
     "prisma:generate:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:generate",
     "prisma:migrate:deploy:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:migrate:deploy",

@@ -9,6 +9,7 @@ build
 .next
 out
 .turbo
+.cache/turbo
 
 # Environment variables
 .env
