@@ -41,9 +41,9 @@ const lessons = (prefix: string, videoId: string, topics: [string, string, strin
     key: `${prefix}-core`,
     title: 'Kiến thức cốt lõi và ví dụ',
     lessons: [
-      { key: `${prefix}-core-video`, title: topics[2], type: 'VIDEO', duration: 1200, videoId, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, content: `Video minh họa ${topics[2]} bằng ví dụ có thể chạy lại. Tập trung vào quan hệ nguyên nhân và kết quả.` },
+      { key: `${prefix}-core-video`, title: topics[2], type: 'ARTICLE', duration: 1200, content: `Bài đọc minh họa ${topics[2]} bằng ví dụ có thể chạy lại. Tập trung vào quan hệ nguyên nhân và kết quả.` },
       { key: `${prefix}-core-article`, title: topics[3], type: 'ARTICLE', duration: 900, content: `Bài đọc ${topics[3]} với checklist kiểm tra, lỗi thường gặp và câu hỏi tự giải thích.` },
-      { key: `${prefix}-core-practice`, title: topics[4], type: 'VIDEO', duration: 1500, videoId, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, content: `Video thực hành ${topics[4]}. Dừng ở từng bước, tự dự đoán output rồi đối chiếu.` },
+      { key: `${prefix}-core-practice`, title: topics[4], type: 'ARTICLE', duration: 1500, content: `Bài thực hành ${topics[4]}. Dừng ở từng bước, tự dự đoán output rồi đối chiếu.` },
     ],
   },
   {
@@ -51,7 +51,7 @@ const lessons = (prefix: string, videoId: string, topics: [string, string, strin
     title: 'Áp dụng, kiểm thử và tổng kết',
     lessons: [
       { key: `${prefix}-apply-article`, title: topics[5], type: 'ARTICLE', duration: 1000, content: `Bài đọc dự án ${topics[5]}; yêu cầu nêu input, invariant, failure mode và evidence cần lưu.` },
-      { key: `${prefix}-apply-video`, title: topics[6], type: 'VIDEO', duration: 1500, videoId, videoUrl: `https://www.youtube.com/watch?v=${videoId}`, content: `Video hướng dẫn ${topics[6]} và cách đọc kết quả khi có lỗi.` },
+      { key: `${prefix}-apply-video`, title: topics[6], type: 'ARTICLE', duration: 1500, content: `Bài hướng dẫn ${topics[6]} và cách đọc kết quả khi có lỗi.` },
       { key: `${prefix}-capstone`, title: topics[7], type: 'ARTICLE', duration: 1800, content: `Capstone ${topics[7]}. Người học nộp artifact, mô tả trade-off và checklist tự review trước khi gửi.` },
     ],
   },
