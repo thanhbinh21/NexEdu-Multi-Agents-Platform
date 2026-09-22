@@ -5,6 +5,7 @@ export type { ApiResponse };
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const REQUEST_TIMEOUT_MS = 12_000;
 
 interface AccessTokenPayload {
   userId: string;
@@ -82,6 +83,7 @@ async function refreshAccessToken(): Promise<string | undefined> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -145,7 +147,7 @@ export async function callApi<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store' });
+    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch {
     return {
       success: false,
@@ -165,7 +167,7 @@ export async function callApi<T>(
         return { success: false, code: 401, message: 'Invalid access token payload.', data: null, trace_id: '' };
       }
       try {
-        response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store' });
+        response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch {
         return {
           success: false,

@@ -4,13 +4,15 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, Clock3, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
-import { getLearningUnitAction, type GoalLearningUnitDto } from '@/app/actions/learning';
+import { getLearningUnitAction, getPublicLearningUnitAction, type GoalLearningUnitDto } from '@/app/actions/learning';
 import { listKnowledgeChecksAction, type KnowledgeCheckSummary } from '@/app/actions/assessment';
 import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
 import { Button } from '@/components/ui/button';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 import { getSafeJourneyReturnPath } from '@/lib/goal-journey';
+import { useAppSelector } from '@/lib/redux/hooks';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 
 const contentSections = [
   ['Mental model', 'mentalModel'],
@@ -25,10 +27,12 @@ export default function LearningUnitPage() {
   const params = useParams<{ unitId: string }>();
   const searchParams = useSearchParams();
   const unitId = String(params.unitId || '');
-  const returnHref = getSafeJourneyReturnPath(searchParams.get('returnTo'));
+  const requestedReturnTo = searchParams.get('returnTo');
+  const returnHref = normalizeReturnIntent(requestedReturnTo) || (requestedReturnTo?.startsWith('/dashboard') ? getSafeJourneyReturnPath(requestedReturnTo) : '/learning-packs');
   const [unit, setUnit] = useState<GoalLearningUnitDto | null>(null);
   const [knowledgeChecks, setKnowledgeChecks] = useState<KnowledgeCheckSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const { isAuthenticated, isLoading: isAuthLoading } = useAppSelector((state) => state.auth);
 
   // At-source effort and exposure observation instrumentation (18-A2, M17-08, Finding 10)
   useObservationHeartbeat({
@@ -36,30 +40,34 @@ export default function LearningUnitPage() {
     targetId: unitId,
     unitKey: unit?.key,
     packVersionId: unit?.packVersionId ?? undefined,
-    enabled: Boolean(unit),
+    enabled: Boolean(unit) && isAuthenticated,
   });
 
   useEffect(() => {
+    if (isAuthLoading) return;
     let active = true;
-    void getLearningUnitAction(unitId).then((result) => {
+    void (isAuthenticated ? getLearningUnitAction(unitId) : getPublicLearningUnitAction(unitId)).then((result) => {
       if (!active) return;
-      if (result.success && result.data) setUnit(result.data);
+      if (result.success && result.data) {
+        setError(null);
+        setUnit(result.data);
+      }
       else setError(result.message || 'Không thể mở learning unit.');
     });
     return () => { active = false; };
-  }, [unitId]);
+  }, [isAuthenticated, isAuthLoading, unitId]);
 
   useEffect(() => {
-    if (!unit?.courseId) return;
+    if (!isAuthenticated || !unit?.courseId) return;
     let active = true;
     void listKnowledgeChecksAction(unit.courseId, unit.key).then((result) => {
       if (active && result.success && result.data) setKnowledgeChecks(result.data);
     });
     return () => { active = false; };
-  }, [unit]);
+  }, [isAuthenticated, unit]);
 
   if (error) return <UnitState message={error} returnHref={returnHref} />;
-  if (!unit) return <UnitState loading />;
+  if (isAuthLoading || !unit) return <UnitState loading />;
 
   const mappedClaims = unit.pack.requirements
     ?.filter((requirement) => requirement.unitKeys.includes(unit.key))
@@ -67,7 +75,7 @@ export default function LearningUnitPage() {
     .filter(Boolean);
   const verificationClaims = mappedClaims && mappedClaims.length > 0
     ? mappedClaims
-    : (unit.assessmentBlueprint.claims || []).filter((claim) => !claim.includes('.'));
+    : (unit.assessmentBlueprint?.claims || []).filter((claim) => !claim.includes('.'));
   const presentLearnerText = (value: string) => {
     if (value.startsWith('Inspect a concrete ')) return `Xem một tình huống thực tế về ${unit.title.toLowerCase()}.`;
     if (value.startsWith('Apply a shortcut that ignores ')) return 'Phân tích một cách làm tắt bỏ qua bằng chứng của phần này.';
@@ -105,7 +113,7 @@ export default function LearningUnitPage() {
           <ul className="mt-3 space-y-2 text-sm text-slate-700">{verificationClaims.map((claim) => <li key={claim} className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />{claim}</li>)}</ul>
           <p className="mt-4 text-xs text-slate-500">Các ý này giúp bạn biết mình cần hiểu và kiểm chứng điều gì sau khi học.</p>
         </section>
-        {unit.courseId && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="knowledge-check-title">
+        {isAuthenticated && unit.courseId && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="knowledge-check-title">
           <div>
             <h2 id="knowledge-check-title" className="text-base font-bold text-slate-900">Knowledge check</h2>
             <p className="mt-1 text-sm text-slate-600">Bài kiểm tra ngắn giúp bạn kiểm tra mức hiểu trước khi chuyển sang phần tiếp theo.</p>

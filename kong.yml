@@ -277,6 +277,9 @@ services:
                       or path:match("^/course/api/instructors/[^/]+/courses$")
                       or path == "/course/api/technology-opportunities"
                       or path:match("^/course/api/technology-opportunities/[^/]+$")
+                      or path == "/course/api/public/goal-packs"
+                      or path:match("^/course/api/public/goal-packs/[^/]+$")
+                      or path:match("^/course/api/public/learning-units/[^/]+$")
                     then
                       return
                     end
@@ -354,6 +357,10 @@ services:
                     or path == "/learning/livez"
                     or path == "/learning/readyz"
                     or string.match(path, "^/learning/public/certificates/[^/]+/verify$")
+                    or path == "/learning/api/community"
+                    or path == "/learning/api/community/topics"
+                    or string.match(path, "^/learning/api/community/threads/[^/]+$")
+                    or string.match(path, "^/learning/api/community/users/[^/]+$")
                   then
                     return
                   end

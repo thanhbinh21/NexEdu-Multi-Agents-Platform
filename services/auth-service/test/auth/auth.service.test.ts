@@ -128,6 +128,34 @@ describe('AuthService containment policy', () => {
     });
   });
 
+  it('uses a short-lived refresh session when remember-me is disabled', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
+    });
+
+    await service.login({ email: 'learner@example.test', password: 'password123', rememberMe: false }, 'trace-login');
+
+    expect(authMocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), 24 * 60 * 60);
+    const expiry = prisma.refreshToken.create.mock.calls[0]?.[0]?.data?.expiresAt as Date;
+    expect(expiry.getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
+    expect(expiry.getTime()).toBeLessThan(Date.now() + 25 * 60 * 60 * 1000);
+  });
+
+  it('does not extend a session-only refresh token during rotation', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'session-refresh', token: 'refresh', expiresAt,
+      user: { id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' },
+    });
+    authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
+    prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+
+    await service.refresh({ refreshToken: 'refresh' }, 'trace-refresh');
+
+    expect(prisma.refreshToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({ expiresAt }) });
+    expect(authMocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), expect.any(Number));
+  });
+
   it('accepts a legacy plaintext refresh token once and rotates it to a hash', async () => {
     prisma.refreshToken.findUnique
       .mockResolvedValueOnce(null)

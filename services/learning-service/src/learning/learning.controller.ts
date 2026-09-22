@@ -1539,7 +1539,7 @@ export class LearningController {
         this.prisma.question.count({ where }),
         this.prisma.question.findMany({
           where,
-          include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+          include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
           orderBy: { createdAt: 'desc' },
           skip: (page - 1) * limit,
           take: limit,
@@ -1574,15 +1574,15 @@ export class LearningController {
     const questionId = req.params.questionId;
 
     try {
-      const question = await this.prisma.question.findUnique({
-        where: { id: questionId },
-        include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+      const question = await this.prisma.question.findFirst({
+        where: { id: questionId, visibility: 'COURSE', deletedAt: null },
+        include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
       });
       if (!question || question.isHidden) {
         return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
       }
 
-      const course = await getCourseById(question.courseId);
+      const course = question.courseId ? await getCourseById(question.courseId) : null;
       const canAccess = userRole === 'ADMIN'
         || question.userId === userId
         || ((userRole === 'INSTRUCTOR' || userRole === 'CREATOR') && course?.instructorId === userId);
@@ -1629,13 +1629,15 @@ export class LearningController {
       const questions = await this.prisma.question.findMany({
         where: {
           courseId,
+          visibility: 'COURSE',
+          deletedAt: null,
           ...(lessonId ? { lessonId } : {}),
           isHidden: false,
-          ...(req.query.unanswered === 'true' ? { answers: { none: {} } } : {}),
+          ...(req.query.unanswered === 'true' ? { answers: { none: { isHidden: false, deletedAt: null } } } : {}),
         },
         include: {
           answers: {
-            where: { isHidden: false },
+            where: { isHidden: false, deletedAt: null },
             orderBy: { createdAt: 'asc' },
           },
         },
@@ -1725,6 +1727,7 @@ export class LearningController {
             userId,
             title: title.trim(),
             content: content.trim(),
+            visibility: 'COURSE',
           },
         });
         await enqueueQaQuestionCreatedOutbox(tx, {
@@ -1767,8 +1770,8 @@ export class LearningController {
     }
 
     try {
-      const question = await this.prisma.question.findUnique({
-        where: { id: questionId, courseId },
+      const question = await this.prisma.question.findFirst({
+        where: { id: questionId, courseId, visibility: 'COURSE', deletedAt: null },
       });
 
       if (!question || question.isHidden) {
@@ -1841,7 +1844,7 @@ export class LearningController {
     const reason = String((req.body as { reason?: unknown } | undefined)?.reason || '').trim();
     if (reason.length < 3) return res.status(400).json({ success: false, code: 400, message: 'Moderation reason is required', data: null, trace_id: traceId });
     const updated = await this.prisma.question.updateMany({
-      where: { id: req.params.questionId, courseId: req.params.courseId },
+      where: { id: req.params.questionId, courseId: req.params.courseId, visibility: 'COURSE', deletedAt: null },
       data: { isHidden: true, hiddenReason: reason },
     });
     if (updated.count === 0) return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });

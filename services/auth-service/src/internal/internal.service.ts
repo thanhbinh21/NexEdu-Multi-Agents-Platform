@@ -11,7 +11,7 @@ export class InternalService {
   async getUser(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, username: true, role: true },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
     });
     if (!user) {
       throw new HttpException(
@@ -60,12 +60,12 @@ export class InternalService {
     const limitedIds = userIds.slice(0, 100);
     const users = await this.prisma.user.findMany({
       where: { id: { in: limitedIds } },
-      select: { id: true, name: true, email: true, username: true, role: true },
+      select: { id: true, name: true, email: true, username: true, avatar: true, role: true },
     });
 
-    const usersMap: Record<string, { name: string; email: string; username: string | null; role: string }> = {};
+    const usersMap: Record<string, { name: string; email: string; username: string | null; avatar: string | null; role: string }> = {};
     for (const user of users) {
-      usersMap[user.id] = { name: user.name, email: user.email, username: user.username, role: user.role };
+      usersMap[user.id] = { name: user.name, email: user.email, username: user.username, avatar: user.avatar, role: user.role };
     }
 
     return { success: true, code: 200, message: 'OK', data: { users: usersMap }, trace_id: traceId } as ApiResponse<any>;

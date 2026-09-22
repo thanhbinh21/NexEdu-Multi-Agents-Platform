@@ -2,9 +2,11 @@
 
 import { cookies } from 'next/headers';
 import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
+import { callApi } from '@/lib/api-client';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const AUTH_REQUEST_TIMEOUT_MS = 12_000;
 
 interface AuthResponse {
   success: boolean;
@@ -42,12 +44,12 @@ function getAuthCookieOptions() {
   };
 }
 
-function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge: number) {
+function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge?: number) {
   const options = getAuthCookieOptions();
   if (options.domain) {
     cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
   }
-  cookieStore.set(name, value, { ...options, httpOnly: true, maxAge });
+  cookieStore.set(name, value, { ...options, httpOnly: true, ...(maxAge === undefined ? {} : { maxAge }) });
 }
 
 function clearAuthCookie(cookieStore: CookieStore, name: string) {
@@ -103,27 +105,32 @@ async function clearAuthCookies() {
   clearAuthCookie(cookieStore, 'userName');
   clearAuthCookie(cookieStore, 'userUsername');
   clearAuthCookie(cookieStore, 'userAvatar');
+  clearAuthCookie(cookieStore, 'authPersistence');
 }
 
-async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null }) {
+async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null; rememberMe?: boolean }) {
   const cookieStore = await cookies();
+  const rememberMe = params.rememberMe ?? cookieStore.get('authPersistence')?.value !== 'session';
+  const maxAge = rememberMe ? 7 * 24 * 60 * 60 : undefined;
+
+  setAuthCookie(cookieStore, 'authPersistence', rememberMe ? 'persistent' : 'session', maxAge);
 
   if (params.accessToken) {
-    setAuthCookie(cookieStore, 'accessToken', params.accessToken, 15 * 60);
+    setAuthCookie(cookieStore, 'accessToken', params.accessToken, rememberMe ? 15 * 60 : undefined);
   }
 
   if (params.refreshToken) {
-    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, 7 * 24 * 60 * 60);
+    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, maxAge);
   }
 
   if (params.userName) {
     // Luu ten de hydrate UI sau refresh token ma khong can goi them API profile.
-    setAuthCookie(cookieStore, 'userName', params.userName, 7 * 24 * 60 * 60);
+    setAuthCookie(cookieStore, 'userName', params.userName, maxAge);
   }
   
   if (params.userUsername !== undefined) {
     if (params.userUsername) {
-      setAuthCookie(cookieStore, 'userUsername', params.userUsername, 7 * 24 * 60 * 60);
+      setAuthCookie(cookieStore, 'userUsername', params.userUsername, maxAge);
     } else {
       clearAuthCookie(cookieStore, 'userUsername');
     }
@@ -131,7 +138,7 @@ async function writeAuthCookies(params: { accessToken?: string; refreshToken?: s
 
   if (params.userAvatar !== undefined) {
     if (params.userAvatar) {
-      setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, 7 * 24 * 60 * 60);
+      setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, maxAge);
     } else {
       clearAuthCookie(cookieStore, 'userAvatar');
     }
@@ -145,6 +152,7 @@ async function refreshWithToken(refreshToken: string): Promise<{ accessToken: st
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ refreshToken }),
+    signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
   });
 
   const result = await response.json();
@@ -189,6 +197,7 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(validated),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -203,11 +212,12 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
     // Extract data from backend response structure
     const { user, accessToken, refreshToken } = result.data;
 
-    await writeAuthCookies({ 
-      accessToken, 
-      refreshToken, 
+    await writeAuthCookies({
+      accessToken,
+      refreshToken,
       userName: user?.name,
-      userUsername: user?.username 
+      userUsername: user?.username,
+      rememberMe: validated.rememberMe,
     });
 
     return {
@@ -240,6 +250,7 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(registerData),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -410,7 +421,14 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
 
 export async function updateProfileAvatarAction(avatarUrl: string | null) {
   try {
-    await writeAuthCookies({ userAvatar: avatarUrl || null });
+    const result = await callApi<{ user: { avatar: string | null } }>('/auth/profile/avatar', {
+      method: 'PATCH',
+      body: JSON.stringify({ avatarUrl }),
+    }, true);
+    if (!result.success || !result.data) {
+      return { success: false, code: result.code, message: result.message || 'Không thể cập nhật ảnh đại diện' };
+    }
+    await writeAuthCookies({ userAvatar: result.data.user.avatar });
     return {
       success: true,
       code: 200,
@@ -438,6 +456,7 @@ export async function logoutAction(): Promise<{ success: boolean }> {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
         },
+        signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
       });
     }
 
@@ -456,6 +475,7 @@ export async function requestPasswordResetAction(email: string) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -477,6 +497,7 @@ export async function confirmPasswordResetAction(token: string, newPassword: str
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token, newPassword }),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const data = await res.json().catch(() => ({}));

@@ -1,9 +1,9 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { BookOpen, ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Star, Twitter, UserCircle, Youtube } from 'lucide-react';
 import { getInstructorBySlugAction } from '@/app/actions/instructor';
+import { getPublicCommunityUserAction } from '@/app/actions/community';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
@@ -16,9 +16,22 @@ export default async function InstructorProfilePublicPage({
   const { slug } = await params;
   const result = await getInstructorBySlugAction(slug);
 
-  if (!result.success || !result.data) notFound();
+  if (!result.success || !result.data) {
+    if (result.code === 404) notFound();
+    return (
+      <PublicPageShell>
+        <PublicState
+          variant="error"
+          title="Không tải được hồ sơ Creator"
+          description="Dịch vụ hồ sơ đang gặp sự cố. Bạn có thể thử lại hoặc quay về danh sách Creator."
+          action={<div className="flex gap-2"><Button asChild><Link href={`/instructors/${slug}`}>Thử lại</Link></Button><Button asChild variant="outline"><Link href="/instructors">Xem Creator</Link></Button></div>}
+        />
+      </PublicPageShell>
+    );
+  }
 
   const { profile, courseCount, averageRating, courses } = result.data;
+  const activity = await getPublicCommunityUserAction(profile.instructorId);
   const socialIcons: Record<string, ReactNode> = {
     website: <Globe className="size-4" />,
     youtube: <Youtube className="size-4" />,
@@ -40,7 +53,7 @@ export default async function InstructorProfilePublicPage({
         <div className="flex flex-col gap-6 md:flex-row md:items-start">
           <div className="relative mx-auto size-32 shrink-0 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:mx-0 md:size-40">
             {profile.avatar ? (
-              <Image src={profile.avatar} alt={profile.displayName} width={160} height={160} className="size-full object-cover" />
+              <img src={profile.avatar} alt={profile.displayName} className="size-full object-cover" />
             ) : (
               <UserCircle className="size-full text-primary/30" />
             )}
@@ -132,6 +145,29 @@ export default async function InstructorProfilePublicPage({
               </div>
             </div>
           </div>
+        </section>
+      ) : null}
+
+      {activity.success && activity.data ? (
+        <section className="space-y-4">
+          <div>
+            <h2 className="text-xl font-bold">Hoạt động Community công khai</h2>
+            <p className="text-sm font-medium text-muted-foreground">Các thảo luận được Creator này chia sẻ công khai trên NexEdu.</p>
+          </div>
+          {activity.data.threads.length === 0 ? (
+            <PublicState icon={UserCircle} title="Chưa có hoạt động công khai" description="Hoạt động Community mới sẽ xuất hiện ở đây khi Creator chia sẻ bài viết công khai." />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {activity.data.threads.slice(0, 4).map((thread) => (
+                <Link key={thread.id} href={`/community/threads/${thread.id}`} className="glass-panel rounded-2xl border-white/70 p-5 transition-colors hover:border-primary/40">
+                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{thread.kind === 'QUESTION' ? 'Question' : 'Discussion'}</p>
+                  <h3 className="mt-2 font-bold">{thread.title}</h3>
+                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{thread.content}</p>
+                  <p className="mt-3 text-xs font-semibold text-muted-foreground">{thread.replyCount} phản hồi · {new Date(thread.createdAt).toLocaleDateString('vi-VN')}</p>
+                </Link>
+              ))}
+            </div>
+          )}
         </section>
       ) : null}
 

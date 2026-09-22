@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, BookOpen, Clock3, Lock, PlayCircle, UserCircle } from 'lucide-react';
+import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
 import { getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
@@ -34,7 +34,14 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
   const { slug } = await params;
   const result = await getPublicCourseDetailAction(slug);
 
-  if (!result.success || !result.data) notFound();
+  if (!result.success || !result.data) {
+    if (result.code === 404) notFound();
+    return (
+      <PublicPageShell mainClassName="max-w-4xl py-10">
+        <PublicState icon={BookOpen} variant="error" title="Chưa tải được khóa học" description="Dịch vụ khóa học đang tạm thời không phản hồi. Bạn có thể thử lại mà không mất trang đang xem." action={<Link href={`/courses/${encodeURIComponent(slug)}`} className="font-semibold text-primary hover:underline">Thử lại</Link>} />
+      </PublicPageShell>
+    );
+  }
 
   const course = result.data;
   const totalLessons = course.chapters.reduce((acc, chapter) => acc + chapter.lessons.length, 0);
@@ -65,7 +72,10 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
           <ArrowLeft className="size-4" />
           Quay lại danh sách khóa học
         </Link>
-        <EnrollButton courseId={course.id} isEnrolled={isEnrolled} isFree={price === 0} price={price} />
+        <div className="flex flex-wrap items-center gap-3">
+          <EnrollButton courseId={course.id} isEnrolled={isEnrolled} isFree={price === 0} price={price} />
+          <Link href={`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
+        </div>
       </div>
 
       <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
@@ -166,7 +176,7 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           {lesson.isFree ? (
-                            <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Học thử</Badge>
+                            <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Bài học miễn phí sau khi ghi danh</Badge>
                           ) : null}
                           {isEnrolled ? <PlayCircle className="size-4 text-primary" /> : <Lock className="size-4 text-muted-foreground" />}
                         </div>

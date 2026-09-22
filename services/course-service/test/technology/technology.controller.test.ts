@@ -25,8 +25,8 @@ describe('TechnologyController', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    prisma = { technologyOpportunity: { create: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn() }, learningUnit: { count: vi.fn() }, goalLearningPackVersion: { findMany: vi.fn() } };
-    controller = new TechnologyController(prisma);
+    prisma = { technologyOpportunity: { create: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn() }, technologySource: { findMany: vi.fn(), update: vi.fn() }, learningUnit: { count: vi.fn() }, goalLearningPackVersion: { findMany: vi.fn() } };
+    controller = new TechnologyController(prisma, { refresh: vi.fn() } as any);
   });
 
   it('creates a draft without making it public', async () => {

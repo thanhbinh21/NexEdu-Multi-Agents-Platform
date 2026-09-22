@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 
 const gatewayUrl = process.env.GATEWAY_URL || 'http://localhost:8000';
 
 function safeReturnTo(value: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/dashboard';
-  return value;
+  return normalizeReturnIntent(value) || '/dashboard';
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -35,8 +35,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
     response.cookies.set('accessToken', data.accessToken, { ...options, maxAge: 15 * 60 });
     response.cookies.set('refreshToken', data.refreshToken, { ...options, maxAge: 7 * 24 * 60 * 60 });
+    response.cookies.set('authPersistence', 'persistent', { ...options, maxAge: 7 * 24 * 60 * 60 });
     if (data.user?.name) response.cookies.set('userName', data.user.name, { ...options, maxAge: 7 * 24 * 60 * 60 });
     if (data.user?.username) response.cookies.set('userUsername', data.user.username, { ...options, maxAge: 7 * 24 * 60 * 60 });
+    if (data.user?.avatar) response.cookies.set('userAvatar', data.user.avatar, { ...options, maxAge: 7 * 24 * 60 * 60 });
     return response;
   } catch {
     return NextResponse.redirect(new URL('/login?oauthError=callback_failed', request.url));

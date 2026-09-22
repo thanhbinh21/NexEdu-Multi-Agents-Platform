@@ -117,7 +117,14 @@ export default async function Home() {
           </Button>
         </div>
 
-        {featuredCourses.length === 0 ? (
+      {!publicCoursesResult.success ? (
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardContent className="space-y-3 p-8 text-center text-sm font-medium text-muted-foreground">
+            <p>Chưa tải được khóa học nổi bật. Bạn có thể thử lại sau.</p>
+            <Button asChild variant="outline" className="rounded-xl"><Link href="/">Thử lại</Link></Button>
+          </CardContent>
+        </Card>
+      ) : featuredCourses.length === 0 ? (
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardContent className="p-8 text-center text-sm font-medium text-muted-foreground">
               Hiện chưa có khóa học công khai.
