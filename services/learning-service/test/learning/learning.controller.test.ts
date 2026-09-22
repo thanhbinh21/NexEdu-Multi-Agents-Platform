@@ -48,6 +48,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       },
       question: {
         create: vi.fn(),
+        findFirst: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(),
       },
@@ -420,7 +421,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
   });
 
   it('notifies the question owner only when the instructor answers', async () => {
-    mockPrisma.question.findUnique.mockResolvedValue({
+    mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
     });
     mockPrisma.enrollment.findUnique.mockResolvedValue(null);

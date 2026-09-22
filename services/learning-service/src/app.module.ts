@@ -9,9 +9,10 @@ import { OperationsMetricsModule } from './observability/operations-metrics.modu
 import { FoundationModule } from './foundation/foundation.module.js';
 import { MetricsModule } from './metrics/metrics.module.js';
 import { PracticeCoachModule } from './coach/practice-coach.module.js';
+import { CommunityModule } from './community/community.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, MetricsModule, PracticeCoachModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, MetricsModule, PracticeCoachModule, CommunityModule],
   controllers: [HealthController],
 })
 export class AppModule {}

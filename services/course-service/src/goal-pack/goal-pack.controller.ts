@@ -732,6 +732,62 @@ export class GoalPackController {
     }
   }
 
+  @Get('api/public/goal-packs')
+  async listPublicPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    try {
+      const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
+      const versions = await this.prisma.goalLearningPackVersion.findMany({
+        where: { status: 'PUBLISHED', ...(goalId ? { goalId } : {}) },
+        orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
+        take: 50,
+        include: { pack: true, units: { where: { courseId: null }, orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+      });
+      return ok(res, trace, versions.map((version) => ({ versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units })));
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'listPublicGoalPacks');
+    }
+  }
+
+  @Get('api/public/goal-packs/:key')
+  async getPublicPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findFirst({
+        where: { status: 'PUBLISHED', pack: { key: req.params.key } },
+        orderBy: { version: 'desc' },
+        include: { pack: true, units: { where: { courseId: null }, orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+      });
+      if (!version) return fail(res, trace, 404, 'Published goal pack not found');
+      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units });
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'getPublicGoalPack');
+    }
+  }
+
+  @Get('api/public/learning-units/:unitId')
+  async getPublicLearningUnit(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    try {
+      const unit = await this.prisma.learningUnit.findFirst({
+        where: { id: req.params.unitId, packVersion: { status: 'PUBLISHED' } },
+        include: { packVersion: { include: { pack: true } } },
+      });
+      if (!unit) return fail(res, trace, 404, 'Public learning unit not found');
+      if (unit.courseId) return fail(res, trace, 403, 'Bạn cần đăng nhập và ghi danh course để mở learning unit này');
+      return ok(res, trace, {
+        id: unit.id, key: unit.key, title: unit.title, order: unit.order, conceptKey: unit.conceptKey, summary: unit.summary,
+        mentalModel: unit.mentalModel, examples: unit.examples, counterexamples: unit.counterexamples, misconceptions: unit.misconceptions,
+        tradeoffs: unit.tradeoffs, verificationCues: unit.verificationCues, prerequisiteKeys: strings(unit.prerequisiteKeys), sourceReferences: unit.sourceReferences,
+        freshnessAt: unit.freshnessAt, estimatedMinutes: unit.estimatedMinutes, courseId: null, courseVersionId: null, lessonVersionId: null, packVersionId: unit.packVersionId,
+        pack: { id: unit.packVersion.id, key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version, goalId: unit.packVersion.goalId, targetClaims: strings(unit.packVersion.targetClaims) },
+        courseVersion: null,
+      });
+    } catch (error) {
+      return handlePrismaError(error, res, trace, 'getPublicLearningUnit');
+    }
+  }
+
   @Get('api/goal-packs')
   @UseGuards(AuthGuard)
   async listPublishedPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {

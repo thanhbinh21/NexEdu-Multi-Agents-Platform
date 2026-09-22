@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getCurrentGoalPlanAction, getGoalLearningPacksAction, saveGoalPlanAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { hasPinnedGoalPack } from '@/lib/goal-journey';
+import { GUEST_GOAL_DRAFT_KEY } from '@/components/home/guest-goal-prompt';
 
 export type LearningGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
 type LearningTimeframe = 'FLEXIBLE' | 'ONE_MONTH' | 'THREE_MONTHS';
@@ -100,6 +101,25 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
   const [saving, setSaving] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const saveRequestRef = useRef(0);
+  const guestDraftPendingRef = useRef(false);
+
+  useEffect(() => {
+    if (!mounted) return;
+    try {
+      const raw = sessionStorage.getItem(GUEST_GOAL_DRAFT_KEY);
+      const draft = raw ? JSON.parse(raw) as { targetOutcome?: unknown } : null;
+      if (typeof draft?.targetOutcome === 'string' && draft.targetOutcome.trim()) {
+        guestDraftPendingRef.current = true;
+        const timer = window.setTimeout(() => {
+          setTargetOutcome(draft.targetOutcome as string);
+          setSelectionOverride(null);
+        }, 0);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      sessionStorage.removeItem(GUEST_GOAL_DRAFT_KEY);
+    }
+  }, [mounted]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -113,12 +133,12 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
         setTimeframe(next.timeframe);
         setExperience(next.experience);
         setTopicKey(next.topicKey ?? '');
-        setTargetOutcome(next.targetOutcome ?? '');
+        if (!guestDraftPendingRef.current) setTargetOutcome(next.targetOutcome ?? '');
         setWeeklyBudgetMinutes(String(next.weeklyBudgetMinutes ?? 120));
         setImplementationObstacle(next.implementationObstacle ?? '');
         setImplementationAction(next.implementationAction ?? '');
         setPackVersionId(result.data.packVersionId ?? '');
-        onGoalChange?.(next.goalId);
+        if (!guestDraftPendingRef.current) onGoalChange?.(next.goalId);
       }
     });
     return () => { active = false; };
@@ -173,6 +193,7 @@ export function GoalOnboarding({ userId, onGoalChange }: { userId: string; onGoa
         }
         setServerSelection(nextSelection);
         setSelectionOverride(nextSelection);
+        sessionStorage.removeItem(GUEST_GOAL_DRAFT_KEY);
         onGoalChange?.(nextSelection.goalId);
         setSyncMessage('Đã đồng bộ với tài khoản của bạn.');
       } else {

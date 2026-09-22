@@ -7,6 +7,7 @@ export interface UserSummary {
   name: string;
   email: string;
   username: string | null;
+  avatar?: string | null;
   role: string;
 }
 

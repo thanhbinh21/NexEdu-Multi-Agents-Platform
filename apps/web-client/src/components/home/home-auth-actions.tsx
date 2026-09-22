@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, Clapperboard, LayoutDashboard, PlayCircle } from 'lucide-react';
+import { Clapperboard, LayoutDashboard, PlayCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
+import { GuestGoalPrompt } from './guest-goal-prompt';
 
 interface HomeAuthActionsProps {
   context: 'hero' | 'cta';
@@ -26,12 +27,7 @@ export function HomeAuthActions({ context }: HomeAuthActionsProps) {
   if (!showRoleAware) {
     return (
       <>
-        <Button asChild size="lg" className="gap-2 rounded-xl font-semibold shadow-lg shadow-primary/20">
-          <Link href="/register">
-            Bắt đầu miễn phí
-            <ArrowRight className="size-4" />
-          </Link>
-        </Button>
+        <GuestGoalPrompt triggerLabel={context === 'hero' ? 'Nói mục tiêu của bạn' : 'Bắt đầu từ mục tiêu'} />
         <Button asChild size="lg" variant="outline" className="gap-2 rounded-xl bg-white/70 font-semibold">
           <Link href={context === 'hero' ? '/courses' : '/support'}>
             <PlayCircle className="size-4" />

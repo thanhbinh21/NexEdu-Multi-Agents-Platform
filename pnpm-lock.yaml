@@ -561,9 +561,15 @@ importers:
       '@nestjs/platform-express':
         specifier: ^11.0.0
         version: 11.1.26(@nestjs/common@11.1.26)(@nestjs/core@11.1.26)
+      '@nestjs/schedule':
+        specifier: ^5.0.0
+        version: 5.0.1(@nestjs/common@11.1.26)(@nestjs/core@11.1.26)
       '@prisma/client':
         specifier: ^6.6.0
         version: 6.19.3(prisma@6.19.3)(typescript@5.9.3)
+      fast-xml-parser:
+        specifier: ^5.7.2
+        version: 5.7.2
       helmet:
         specifier: ^8.1.0
         version: 8.1.0

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
   Clapperboard,
@@ -22,12 +22,14 @@ import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { cn } from '@/lib/utils';
 import { NotificationBell } from './notification-bell';
 import { useHydrated } from '@/hooks/use-hydrated';
+import { withReturnIntent } from '@/lib/return-intent';
 
 const navItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Khóa học', href: '/courses' },
-  { label: 'Cập nhật công nghệ', href: '/technology' },
+  { label: 'Tech News', href: '/technology' },
   { label: 'Creators', href: '/instructors' },
+  { label: 'Community', href: '/community' },
   { label: 'Hỗ trợ', href: '/support' },
 ];
 
@@ -52,6 +54,7 @@ function roleLabel(role?: string) {
 
 export function SharedNavbar() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
@@ -60,6 +63,9 @@ export function SharedNavbar() {
 
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
   const showRoleAware = mounted && isAuthenticated && user;
+  const returnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
+  const loginHref = withReturnIntent('/login', returnTo);
+  const registerHref = withReturnIntent('/register', returnTo);
 
   const normalizedRole = (user?.role || '').toUpperCase();
   const isCreator = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
@@ -140,7 +146,7 @@ export function SharedNavbar() {
                   <Button variant="ghost" className="h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70" aria-label="Mở menu tài khoản">
                     {user.avatar ? (
                       <span className="relative size-8 overflow-hidden rounded-full border border-primary/20 bg-primary/10">
-                        <Image src={user.avatar} alt={user.name || 'Ảnh đại diện'} width={32} height={32} className="size-full object-cover" />
+                        <img src={user.avatar} alt={user.name || 'Ảnh đại diện'} className="size-full object-cover" />
                       </span>
                     ) : (
                       <span className="flex size-8 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary">
@@ -185,10 +191,10 @@ export function SharedNavbar() {
           ) : (
             <>
               <Button asChild variant="ghost" className="font-semibold">
-                <Link href="/login">Đăng nhập</Link>
+                <Link href={loginHref}>Đăng nhập</Link>
               </Button>
               <Button asChild className="font-semibold shadow-md shadow-primary/20">
-                <Link href="/register">Đăng ký</Link>
+                <Link href={registerHref}>Đăng ký</Link>
               </Button>
             </>
           )}
@@ -253,10 +259,10 @@ export function SharedNavbar() {
             ) : (
               <>
                 <Button asChild variant="outline" className="w-full rounded-xl bg-white/70">
-                  <Link href="/login" onClick={closeMobileMenu}>Đăng nhập</Link>
+                  <Link href={loginHref} onClick={closeMobileMenu}>Đăng nhập</Link>
                 </Button>
                 <Button asChild className="w-full rounded-xl">
-                  <Link href="/register" onClick={closeMobileMenu}>Đăng ký</Link>
+                  <Link href={registerHref} onClick={closeMobileMenu}>Đăng ký</Link>
                 </Button>
               </>
             )}

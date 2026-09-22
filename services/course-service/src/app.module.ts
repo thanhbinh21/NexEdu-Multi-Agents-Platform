@@ -15,6 +15,7 @@ import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
 import { TechnologyModule } from './technology/technology.module.js';
 import { DraftAssistanceModule } from './draft-assistance/draft-assistance.module.js';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { DraftAssistanceModule } from './draft-assistance/draft-assistance.modul
     GoalPackModule,
     TechnologyModule,
     DraftAssistanceModule,
+    ScheduleModule.forRoot(),
   ],
   controllers: [HealthController],
 })

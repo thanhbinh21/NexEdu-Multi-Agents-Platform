@@ -427,7 +427,7 @@ export interface GoalLearningUnitDto {
   tradeoffs: string[];
   verificationCues: string[];
   prerequisiteKeys: string[];
-  assessmentBlueprint: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
+  assessmentBlueprint?: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
   sourceReferences: Array<{ title: string; uri: string; version: string; reviewedAt: string }>;
   freshnessAt: string | null;
   estimatedMinutes: number;
@@ -630,6 +630,11 @@ export async function getGoalLearningPacksAction(goalId?: string) {
   );
 }
 
+export async function getPublicGoalLearningPacksAction(goalId?: string) {
+  const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
+  return callApi<GoalLearningPackDto[]>(`/course/api/public/goal-packs${query}`, { method: 'GET' });
+}
+
 export async function getGoalLearningPackAction(key: string) {
   return callApi<GoalLearningPackDto>(
     `/course/api/goal-packs/${encodeURIComponent(key)}`,
@@ -638,12 +643,20 @@ export async function getGoalLearningPackAction(key: string) {
   );
 }
 
+export async function getPublicGoalLearningPackAction(key: string) {
+  return callApi<GoalLearningPackDto>(`/course/api/public/goal-packs/${encodeURIComponent(key)}`, { method: 'GET' });
+}
+
 export async function getLearningUnitAction(unitId: string) {
   return callApi<GoalLearningUnitDto>(
     `/course/api/learning-units/${encodeURIComponent(unitId)}`,
     { method: 'GET' },
     true,
   );
+}
+
+export async function getPublicLearningUnitAction(unitId: string) {
+  return callApi<GoalLearningUnitDto>(`/course/api/public/learning-units/${encodeURIComponent(unitId)}`, { method: 'GET' });
 }
 
 export async function getCurrentSkillGapsAction() {

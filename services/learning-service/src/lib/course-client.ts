@@ -21,6 +21,14 @@ export interface CourseBasicInfo {
   activeVersionNumber?: number | null;
 }
 
+export interface TechnologyOpportunityInfo {
+  id: string;
+  slug: string;
+  title: string;
+  sourceUrl: string;
+  contentType: string;
+}
+
 export interface LessonBasicInfo {
   id: string;
   courseId: string;
@@ -195,6 +203,21 @@ export async function getCourseById(courseId: string): Promise<CourseBasicInfo |
     return json?.data ?? null;
   } catch (err) {
     logger.warn({ err, courseId }, '[learning-service] getCourseById failed');
+    return null;
+  }
+}
+
+export async function getTechnologyOpportunityById(id: string): Promise<TechnologyOpportunityInfo | null> {
+  try {
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/technology-opportunities/${encodeURIComponent(id)}`, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: { 'x-internal-call': 'learning-service', 'x-internal-secret': INTERNAL_SERVICE_SECRET },
+    });
+    if (!res.ok) return null;
+    const json = await res.json() as { data?: TechnologyOpportunityInfo };
+    return json.data ?? null;
+  } catch (err) {
+    logger.warn({ err, id }, '[learning-service] getTechnologyOpportunityById failed');
     return null;
   }
 }

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Controller, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
@@ -7,6 +7,7 @@ import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchCreatorEligibility } from '../lib/auth-client.js';
+import { TechnologyIngestionService } from './technology-ingestion.service.js';
 
 const httpUrl = z.string().url().refine((value) => {
   const protocol = new URL(value).protocol;
@@ -36,6 +37,8 @@ const listQuerySchema = z.object({
   goalKey: z.string().trim().optional(),
   conceptKey: z.string().trim().optional(),
   technologyKey: z.string().trim().optional(),
+  topic: z.string().trim().max(80).optional(),
+  window: z.enum(['24h', '72h', '7d']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
 });
@@ -52,14 +55,22 @@ type OpportunityRecord = {
   goalKeys: unknown;
   conceptKeys: unknown;
   learningUnitIds: unknown;
-  impactSummary: string;
-  affectedAudience: string;
-  learningNeed: string;
+  impactSummary: string | null;
+  affectedAudience: string | null;
+  learningNeed: string | null;
   actionLabel: string | null;
   actionUrl: string | null;
   editorialLabel: string | null;
   status: string;
-  ownerId: string;
+  ownerId: string | null;
+  contentType: string;
+  sourceKind: string;
+  externalId: string | null;
+  canonicalUrl: string | null;
+  provenance: unknown;
+  lastFetchedAt: Date | null;
+  isHidden: boolean;
+  ingestionError: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -87,6 +98,11 @@ function present(record: OpportunityRecord, includeOperations = false) {
     actionLabel: record.actionLabel,
     actionUrl: record.actionUrl,
     editorialLabel: record.editorialLabel,
+    contentType: record.contentType,
+    sourceKind: record.sourceKind,
+    canonicalUrl: record.canonicalUrl,
+    provenance: record.provenance,
+    lastFetchedAt: record.lastFetchedAt,
   };
   return includeOperations
     ? {
@@ -101,7 +117,7 @@ function present(record: OpportunityRecord, includeOperations = false) {
 
 @Controller('api/technology-opportunities')
 export class TechnologyController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly ingestion: TechnologyIngestionService) {}
 
   @Get()
   async list(@Req() req: Request, @Res() res: Response) {
@@ -109,12 +125,16 @@ export class TechnologyController {
     const parsed = listQuerySchema.safeParse(req.query);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId });
     try {
-      const { goalKey, conceptKey, technologyKey, page, limit } = parsed.data;
+      const { goalKey, conceptKey, technologyKey, topic, window, page, limit } = parsed.data;
+      const windowHours = window === '24h' ? 24 : window === '72h' ? 72 : window === '7d' ? 168 : null;
+      const technologyFilter = topic || technologyKey;
       const where = {
         status: 'PUBLISHED',
+        isHidden: false,
         ...(goalKey ? { goalKeys: { array_contains: [goalKey] } } : {}),
         ...(conceptKey ? { conceptKeys: { array_contains: [conceptKey] } } : {}),
-        ...(technologyKey ? { technologyKeys: { array_contains: [technologyKey] } } : {}),
+        ...(technologyFilter ? { technologyKeys: { array_contains: [technologyFilter] } } : {}),
+        ...(windowHours ? { publishedAt: { gte: new Date(Date.now() - windowHours * 60 * 60 * 1000) } } : {}),
       } as any;
       const [rows, total] = await Promise.all([
         this.prisma.technologyOpportunity.findMany({ where, orderBy: { publishedAt: 'desc' }, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
@@ -164,11 +184,63 @@ export class TechnologyController {
     }
   }
 
+  @Get('sources')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async sources(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const rows = await this.prisma.technologySource.findMany({ orderBy: { name: 'asc' } });
+      return res.status(200).json({ success: true, code: 200, message: 'Technology sources fetched', data: rows, trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'listTechnologySources');
+    }
+  }
+
+  @Patch('sources/:key')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async updateSource(@Param('key') key: string, @Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const body = req.body as { enabled?: unknown };
+    const enabled = typeof body?.enabled === 'boolean' ? body.enabled : null;
+    if (enabled === null) return res.status(400).json({ success: false, code: 400, message: 'enabled must be boolean', data: null, trace_id: traceId });
+    try {
+      const row = await this.prisma.technologySource.update({ where: { key }, data: { enabled } });
+      return res.status(200).json({ success: true, code: 200, message: 'Technology source updated', data: row, trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, 'updateTechnologySource');
+    }
+  }
+
+  @Post('sources/refresh')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async refreshSources(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const result = await this.ingestion.refresh();
+    return res.status(200).json({ success: true, code: 200, message: 'Technology sources refreshed', data: result, trace_id: traceId });
+  }
+
+  @Post(':id/hide')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async hide(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    return this.setHidden(id, true, req, res);
+  }
+
+  @Post(':id/restore')
+  @Roles('admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async restore(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    return this.setHidden(id, false, req, res);
+  }
+
   @Get(':slug')
   async get(@Param('slug') slug: string, @Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
-      const row = await this.prisma.technologyOpportunity.findFirst({ where: { slug, status: 'PUBLISHED' } }) as OpportunityRecord | null;
+      const row = await this.prisma.technologyOpportunity.findFirst({ where: { slug, status: 'PUBLISHED', isHidden: false } }) as OpportunityRecord | null;
       if (!row) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
       const body: ApiResponse<unknown> = { success: true, code: 200, message: 'Technology opportunity fetched', data: present(row), trace_id: traceId };
       return res.status(200).json(body);
@@ -244,6 +316,16 @@ export class TechnologyController {
       return res.status(201).json({ success: true, code: 201, message: 'Da tao learning opportunity', data: present(created as unknown as OpportunityRecord, true), trace_id: traceId });
     } catch (error) {
       return handlePrismaError(error, res, traceId, update ? 'updateTechnologyOpportunity' : 'createTechnologyOpportunity');
+    }
+  }
+
+  private async setHidden(id: string, isHidden: boolean, req: Request, res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const row = await this.prisma.technologyOpportunity.update({ where: { id }, data: { isHidden } }) as unknown as OpportunityRecord;
+      return res.status(200).json({ success: true, code: 200, message: isHidden ? 'Technology item hidden' : 'Technology item restored', data: present(row, true), trace_id: traceId });
+    } catch (error) {
+      return handlePrismaError(error, res, traceId, isHidden ? 'hideTechnologyOpportunity' : 'restoreTechnologyOpportunity');
     }
   }
 }

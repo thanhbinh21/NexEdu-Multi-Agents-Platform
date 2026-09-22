@@ -40,6 +40,7 @@ describe('LearningController - student Q&A continuity', () => {
             answers: [],
           },
         ]),
+        findFirst: vi.fn(),
         findUnique: vi.fn(),
       },
     };
@@ -92,7 +93,7 @@ describe('LearningController - student Q&A continuity', () => {
   });
 
   it('returns an owned question as a deep-linkable thread with course and lesson context', async () => {
-    mockPrisma.question.findUnique.mockResolvedValue({
+    mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1',
       courseId: 'course-1',
       courseVersionId: 'version-1',
@@ -137,7 +138,7 @@ describe('LearningController - student Q&A continuity', () => {
   });
 
   it('does not expose a question thread to an unrelated learner', async () => {
-    mockPrisma.question.findUnique.mockResolvedValue({
+    mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1',
       courseId: 'course-1',
       userId: 'student-owner',

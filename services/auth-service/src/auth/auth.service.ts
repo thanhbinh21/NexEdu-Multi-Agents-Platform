@@ -30,6 +30,7 @@ const registerSchema = z.object({
 const loginSchema = z.object({
   email: z.string().email('Email khong hop le'),
   password: z.string().min(1, 'Vui long nhap mat khau'),
+  rememberMe: z.boolean().default(true),
 });
 
 const refreshSchema = z.object({
@@ -38,6 +39,10 @@ const refreshSchema = z.object({
 
 const forgotPasswordSchema = z.object({
   email: z.string().email('Email không hợp lệ'),
+});
+
+const avatarSchema = z.object({
+  avatarUrl: z.string().trim().url().max(2_000).refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'Avatar URL must use http or https').nullable(),
 });
 
 const resetPasswordSchema = z.object({
@@ -63,6 +68,7 @@ type OAuthUser = {
   email: string;
   name: string;
   username: string | null;
+  avatar: string | null;
   role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
   status: string;
 };
@@ -98,7 +104,7 @@ export class AuthService {
         email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
         username, role: parsed.data.accountType as any, sourceType: 'CREDENTIALS',
       },
-      select: { id: true, email: true, name: true, username: true, role: true, createdAt: true },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, createdAt: true },
     }));
 
     const env = getEnv();
@@ -118,7 +124,7 @@ export class AuthService {
     return {
       success: true, code: 201, message: 'Đăng ký thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username, role: user.role },
+        user: { id: user.id, email: user.email, name: user.name, username: user.username, avatar: user.avatar, role: user.role },
         accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
       },
       trace_id: traceId,
@@ -138,7 +144,7 @@ export class AuthService {
 
     const user = await withRetry(() => this.prisma.user.findUnique({
       where: { email: parsed.data.email },
-      select: { id: true, email: true, password: true, name: true, username: true, role: true, status: true },
+      select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
     }));
 
     if (!user) {
@@ -162,7 +168,7 @@ export class AuthService {
     const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, env.JWT_SECRET);
 
     const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + (parsed.data.rememberMe ? REFRESH_TOKEN_DAYS : 1));
 
     await withRetry(() => this.prisma.$transaction([
       this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
@@ -171,14 +177,14 @@ export class AuthService {
       }),
     ]));
 
-    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
+    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() }, parsed.data.rememberMe ? REFRESH_TOKEN_DAYS * 24 * 60 * 60 : 24 * 60 * 60);
 
     logger.info({ userId: user.id }, 'User logged in successfully');
 
     return {
       success: true, code: 200, message: 'Đăng nhập thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username ?? null, role: user.role },
+        user: { id: user.id, email: user.email, name: user.name, username: user.username ?? null, avatar: user.avatar, role: user.role },
         accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
       },
       trace_id: traceId,
@@ -232,7 +238,8 @@ export class AuthService {
       );
     }
 
-    if (storedToken.expiresAt < new Date()) {
+    const now = new Date();
+    if (storedToken.expiresAt < now) {
       await this.prisma.refreshToken.deleteMany({ where: { id: storedToken.id } });
       throw new HttpException(
         { success: false, code: 401, message: 'Refresh token has expired', data: null, trace_id: traceId } as ApiResponse<null>,
@@ -251,8 +258,9 @@ export class AuthService {
         env.JWT_SECRET,
       );
 
-      const refreshTokenExpiry = new Date();
-      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+      // Rotation must not silently turn a session-only login into a persistent
+      // session. Retain the expiry chosen at login.
+      const refreshTokenExpiry = storedToken.expiresAt;
 
       await tx.refreshToken.create({
         data: { token: hashRefreshToken(nextTokens.refreshToken), userId: storedToken.user.id, expiresAt: refreshTokenExpiry },
@@ -268,9 +276,10 @@ export class AuthService {
       );
     }
 
+    const remainingSessionSeconds = Math.max(1, Math.floor((storedToken.expiresAt.getTime() - now.getTime()) / 1000));
     await setSession(storedToken.user.id, {
       email: storedToken.user.email, role: storedToken.user.role, refreshedAt: new Date().toISOString(),
-    });
+    }, remainingSessionSeconds);
 
     logger.info({ userId: storedToken.user.id }, 'Token refreshed successfully');
 
@@ -320,6 +329,38 @@ export class AuthService {
       { success: false, code: 403, message: 'Instructor role requires an approved instructor request or a documented admin override', data: null, trace_id: traceId } as ApiResponse<null>,
       HttpStatus.FORBIDDEN,
     );
+  }
+
+  async updateAvatar(req: Request, body: { avatarUrl?: string | null }, traceId: string) {
+    const parsed = avatarSchema.safeParse({ avatarUrl: body?.avatarUrl ?? null });
+    if (!parsed.success) {
+      throw new HttpException(
+        { success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid avatar URL', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const userId = (req as Request & { userId?: string }).userId || String(req.headers['x-user-id'] || '');
+    if (!userId) {
+      throw new HttpException(
+        { success: false, code: 401, message: 'User identity is required', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { avatar: parsed.data.avatarUrl || null },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
+    });
+
+    return {
+      success: true,
+      code: 200,
+      message: parsed.data.avatarUrl ? 'Avatar updated successfully' : 'Avatar removed successfully',
+      data: { user },
+      trace_id: traceId,
+    } as ApiResponse<{ user: typeof user }>;
   }
 
   // ─── Password Recovery ────────────────────────────────────────────────────────
@@ -606,7 +647,7 @@ export class AuthService {
     handoff: string;
     traceId: string;
   }): Promise<ApiResponse<{
-    user: { id: string; email: string; name: string; username: string | null; role: string };
+    user: { id: string; email: string; name: string; username: string | null; avatar: string | null; role: string };
     accessToken: string;
     refreshToken: string;
     returnTo: string | null;
@@ -650,6 +691,7 @@ export class AuthService {
           email: result.user.email,
           name: result.user.name,
           username: result.user.username,
+          avatar: result.user.avatar,
           role: result.user.role,
         },
         accessToken: result.tokens.accessToken,
@@ -717,10 +759,19 @@ export class AuthService {
   }
 
   private safeOAuthReturnTo(value: string | undefined): string | null {
-    if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+    if (!value || value.length > 300 || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || value.includes('..')) return null;
     try {
       const parsed = new URL(value, 'http://nexedu.local');
-      return parsed.origin === 'http://nexedu.local' ? `${parsed.pathname}${parsed.search}${parsed.hash}` : null;
+      const normalized = `${parsed.pathname}${parsed.search}`;
+      const permitted = /^\/courses(?:\/[a-z0-9-]+)?(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || /^\/technology(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || /^\/instructors(?:\/[a-z0-9-]+)?(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || /^\/community(?:\/new|\/threads\/[a-z0-9_-]+)?(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || /^\/learning-packs(?:\/[a-z0-9-]+)?(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || /^\/learn\/(?:unit\/)?[0-9a-f-]{36}(?:\/lesson\/[0-9a-f-]{36})?(?:\?[^#\\]{0,240})?$/i.test(normalized)
+        || normalized === '/dashboard?resume=goal'
+        || /^\/dashboard\/orders(?:\/[0-9a-f-]{36})?$/.test(normalized);
+      return parsed.origin === 'http://nexedu.local' && permitted ? normalized : null;
     } catch {
       return null;
     }

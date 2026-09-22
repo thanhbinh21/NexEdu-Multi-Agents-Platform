@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard, TraceId } from '@lms/nestjs-common';
 import { AuthService } from './auth.service';
@@ -33,6 +33,12 @@ export class AuthController {
   @Post('become-educator')
   async becomeEducator(@Req() req: Request, @TraceId() traceId: string) {
     return this.authService.becomeEducator(req, traceId);
+  }
+
+  @Patch('profile/avatar')
+  @UseGuards(AuthGuard)
+  async updateAvatar(@Req() req: Request, @Body() body: { avatarUrl?: string | null }, @TraceId() traceId: string) {
+    return this.authService.updateAvatar(req, body, traceId);
   }
 
   @Post('forgot-password')

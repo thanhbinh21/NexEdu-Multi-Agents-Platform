@@ -541,20 +541,49 @@ model TechnologyOpportunity {
   goalKeys         Json     @default("[]") @map("goal_keys")
   conceptKeys      Json     @default("[]") @map("concept_keys")
   learningUnitIds  Json     @default("[]") @map("learning_unit_ids")
-  impactSummary    String   @map("impact_summary") @db.Text
-  affectedAudience String   @map("affected_audience") @db.Text
-  learningNeed     String   @map("learning_need") @db.Text
+  impactSummary    String?  @map("impact_summary") @db.Text
+  affectedAudience String?  @map("affected_audience") @db.Text
+  learningNeed     String?  @map("learning_need") @db.Text
   actionLabel      String?  @map("action_label")
   actionUrl        String?  @map("action_url")
   editorialLabel   String?  @map("editorial_label")
   status           String   @default("DRAFT")
-  ownerId          String   @map("owner_id")
+  contentType      String   @default("EDITORIAL") @map("content_type")
+  sourceKind       String   @default("MANUAL") @map("source_kind")
+  externalId       String?  @map("external_id")
+  canonicalUrl     String?  @map("canonical_url")
+  provenance       Json     @default("{}")
+  lastFetchedAt    DateTime? @map("last_fetched_at")
+  isHidden         Boolean  @default(false) @map("is_hidden")
+  ingestionError   String?  @map("ingestion_error") @db.Text
+  ownerId          String?  @map("owner_id")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
   @@index([status, publishedAt(sort: Desc)])
   @@index([ownerId, status])
+  @@index([contentType, isHidden, publishedAt(sort: Desc)])
+  @@index([sourceKind, externalId])
+  @@index([canonicalUrl])
   @@map("technology_opportunities")
+}
+
+model TechnologySource {
+  id            String   @id @default(uuid())
+  key           String   @unique
+  name          String
+  kind          String
+  endpoint      String
+  enabled       Boolean  @default(true)
+  config        Json     @default("{}")
+  lastFetchedAt DateTime? @map("last_fetched_at")
+  lastSuccessAt DateTime? @map("last_success_at")
+  lastError     String?  @map("last_error") @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([enabled, kind])
+  @@map("technology_sources")
 }
 
 // Phase 7.2: immutable, publishable competency language. Legacy Skill/SkillDomain

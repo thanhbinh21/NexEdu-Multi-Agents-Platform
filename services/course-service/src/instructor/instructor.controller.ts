@@ -26,19 +26,21 @@ const listCoursesQuerySchema = z.object({
   maxPrice: z.coerce.number().optional(),
 });
 
+const httpUrlSchema = z.string().url().refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use http or https');
+
 const socialLinksSchema = z.object({
-  website: z.string().url().optional().or(z.literal('')),
-  facebook: z.string().url().optional().or(z.literal('')),
-  youtube: z.string().url().optional().or(z.literal('')),
-  twitter: z.string().url().optional().or(z.literal('')),
-  linkedin: z.string().url().optional().or(z.literal('')),
+  website: httpUrlSchema.optional().or(z.literal('')),
+  facebook: httpUrlSchema.optional().or(z.literal('')),
+  youtube: httpUrlSchema.optional().or(z.literal('')),
+  twitter: httpUrlSchema.optional().or(z.literal('')),
+  linkedin: httpUrlSchema.optional().or(z.literal('')),
 });
 
 const instructorProfileSchema = z.object({
   displayName: z.string().trim().min(2, 'Ten hien thi toi thieu 2 ky tu').max(80, 'Ten hien thi toi da 80 ky tu'),
   headline: z.string().trim().max(160, 'Headline toi da 160 ky tu').optional().or(z.literal('')),
   bio: z.string().trim().max(3000, 'Gioi thieu toi da 3000 ky tu').optional().or(z.literal('')),
-  avatar: z.string().url('URL anh khong hop le').optional().or(z.literal('')),
+  avatar: httpUrlSchema.optional().or(z.literal('')),
   slug: z.string().trim().max(100, 'Slug toi da 100 ky tu').optional().or(z.literal('')),
   socialLinks: socialLinksSchema.optional(),
 });

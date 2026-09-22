@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Loader2, Target } from 'lucide-react';
-import { getGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
+import { getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 
 export default function LearningPackPage() {
@@ -15,7 +15,7 @@ export default function LearningPackPage() {
 
   useEffect(() => {
     let active = true;
-    void getGoalLearningPackAction(packKey).then((result) => {
+    void getPublicGoalLearningPackAction(packKey).then((result) => {
       if (!active) return;
       if (result.success && result.data) setPack(result.data);
       else setError(result.message || 'Không thể tải gói kiến thức.');
@@ -32,7 +32,7 @@ export default function LearningPackPage() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
-        <Link href="/dashboard" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Dashboard</Link>
+        <Link href="/learning-packs" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Gói kiến thức</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> Phần học theo mục tiêu</div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
@@ -57,5 +57,5 @@ export default function LearningPackPage() {
 }
 
 function PackState({ loading, message }: { loading?: boolean; message?: string }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/dashboard">Về dashboard</Link></Button></div>}</div>;
+  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><Button asChild variant="outline" className="mt-4"><Link href="/learning-packs">Xem gói kiến thức</Link></Button></div>}</div>;
 }

@@ -7,8 +7,9 @@ const footerGroups = [
     links: [
       { label: 'Giới thiệu', href: '/about' },
       { label: 'Khóa học', href: '/courses' },
-      { label: 'Cập nhật công nghệ', href: '/technology' },
+      { label: 'Tech News', href: '/technology' },
       { label: 'Creators', href: '/instructors' },
+      { label: 'Community', href: '/community' },
     ],
   },
   {

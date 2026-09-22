@@ -447,25 +447,39 @@ model AssessmentSession {
 
 model Question {
   id              String   @id @default(uuid())
-  courseId        String   @map("course_id")
+  courseId        String?  @map("course_id")
   courseVersionId String?  @map("course_version_id")
   lessonId        String?  @map("lesson_id")
-  enrollmentId    String   @map("enrollment_id")
+  enrollmentId    String?  @map("enrollment_id")
   userId          String   @map("user_id")
   title           String
   content         String   @db.Text
+  kind            String   @default("QUESTION")
+  visibility      String   @default("COURSE")
+  topicKey        String?  @map("topic_key")
+  tags            Json     @default("[]")
+  contextType     String?  @map("context_type")
+  contextId       String?  @map("context_id")
   isAnswered      Boolean  @default(false) @map("is_answered")
   isHidden        Boolean  @default(false) @map("is_hidden")
   hiddenReason    String?  @map("hidden_reason")
+  deletedAt       DateTime? @map("deleted_at")
+  deletedReason   String?   @map("deleted_reason")
+  lockedAt        DateTime? @map("locked_at")
+  lockedReason    String?   @map("locked_reason")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   answers    Answer[]
+  reports    CommunityReport[]
+  moderationActions CommunityModerationAction[]
 
-  @@index([courseId])
+  @@index([courseId, visibility, createdAt])
   @@index([lessonId])
   @@index([userId])
+  @@index([topicKey, createdAt])
+  @@index([contextType, contextId, createdAt])
   @@map("questions")
 }
 
@@ -479,6 +493,8 @@ model Answer {
   isInstructor Boolean  @default(false) @map("is_instructor")
   isHidden     Boolean  @default(false) @map("is_hidden")
   hiddenReason String?  @map("hidden_reason")
+  deletedAt    DateTime? @map("deleted_at")
+  deletedReason String?  @map("deleted_reason")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -488,6 +504,41 @@ model Answer {
   @@index([questionId])
   @@index([userId])
   @@map("answers")
+}
+
+model CommunityReport {
+  id           String    @id @default(uuid())
+  questionId   String    @map("question_id")
+  answerId     String?   @map("answer_id")
+  reporterId   String    @map("reporter_id")
+  reason       String    @db.Text
+  status       String    @default("OPEN")
+  resolvedById String?   @map("resolved_by_id")
+  resolvedAt   DateTime? @map("resolved_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([questionId, createdAt])
+  @@index([answerId, createdAt])
+  @@map("community_reports")
+}
+
+model CommunityModerationAction {
+  id         String   @id @default(uuid())
+  questionId String   @map("question_id")
+  actorId    String   @map("actor_id")
+  action     String
+  reason     String   @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("community_moderation_actions")
 }
 
 // Phase 2 learning foundation: learner goal, practice evidence and retention.

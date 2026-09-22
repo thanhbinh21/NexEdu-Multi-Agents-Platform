@@ -792,28 +792,60 @@ export class CourseController {
     try {
       const course = await this.prisma.course.findFirst({
         where: { slug: req.params.slug, status: 'PUBLISHED' },
-        include: {
+        select: {
+          id: true,
+          slug: true,
+          categoryId: true,
+          instructorId: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+          averageRating: true,
+          ratingCount: true,
+          enrollmentCount: true,
+          totalLessons: true,
+          totalDuration: true,
           category: { select: { name: true, slug: true } },
           versions: {
             where: { status: 'PUBLISHED' },
             orderBy: { versionNumber: 'desc' },
             take: 1,
-            include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
-          },
-          chapters: {
-            where: { lessons: { some: { isPublished: true } } },
-            orderBy: { order: 'asc' },
-            include: {
-              lessons: {
-                where: { isPublished: true },
+            select: {
+              id: true,
+              versionNumber: true,
+              title: true,
+              description: true,
+              thumbnail: true,
+              price: true,
+              level: true,
+              outcomes: true,
+              targetLearners: true,
+              prerequisites: true,
+              workload: true,
+              language: true,
+              completionSummary: true,
+              accessibilitySummary: true,
+              completionPolicy: true,
+              sections: {
                 orderBy: { order: 'asc' },
                 select: {
                   id: true,
                   title: true,
                   order: true,
-                  duration: true,
-                  isFree: true,
-                  videoUrl: true,
+                  lessons: {
+                    orderBy: { order: 'asc' },
+                    select: {
+                      id: true,
+                      title: true,
+                      order: true,
+                      duration: true,
+                      isFree: true,
+                      videoSource: true,
+                      type: true,
+                      isRequired: true,
+                      completionRule: true,
+                    },
+                  },
                 },
               },
             },
@@ -837,8 +869,23 @@ export class CourseController {
       if (!activeVersion) {
         return res.status(409).json({ success: false, code: 409, message: 'Published course version is unavailable', data: null, trace_id: traceId });
       }
+      // A public course detail must be an explicit projection.  `course.versions`
+      // contains authoring-only lesson fields (content, video URLs and media ids),
+      // so never spread the Prisma record into this response.
       const sanitizedCourse = {
-        ...serializeCourse(course),
+        id: course.id,
+        slug: course.slug,
+        categoryId: course.categoryId,
+        instructorId: course.instructorId,
+        status: course.status,
+        createdAt: course.createdAt,
+        updatedAt: course.updatedAt,
+        averageRating: course.averageRating,
+        ratingCount: course.ratingCount,
+        enrollmentCount: course.enrollmentCount,
+        totalLessons: course.totalLessons,
+        totalDuration: course.totalDuration,
+        category: course.category,
         title: activeVersion.title,
         description: activeVersion.description,
         thumbnail: activeVersion.thumbnail,

@@ -179,6 +179,18 @@ export class InternalController {
     }
   }
 
+  @Get('internal/technology-opportunities/:id')
+  @UseGuards(InternalGuard)
+  async getTechnologyOpportunityInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const row = await this.prisma.technologyOpportunity.findFirst({
+      where: { id: req.params.id, status: 'PUBLISHED', isHidden: false },
+      select: { id: true, slug: true, title: true, sourceUrl: true, contentType: true },
+    });
+    if (!row) return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
+    return res.status(200).json({ success: true, code: 200, message: 'OK', data: row, trace_id: traceId });
+  }
+
   @Get('internal/course-versions/:id')
   @UseGuards(InternalGuard)
   async getCourseVersionInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
