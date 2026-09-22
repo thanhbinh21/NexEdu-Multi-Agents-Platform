@@ -582,12 +582,15 @@ export class FoundationController {
   async getMastery(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
+      const evidence = await this.prisma.masteryEvidence.findMany({ where: { userId: userId(req) }, orderBy: { createdAt: 'desc' } });
+      const bySkill = new Map<string, typeof evidence>();
+      for (const item of evidence) bySkill.set(item.skillKey, [...(bySkill.get(item.skillKey) || []), item]);
       if (this.knowledgeState) {
         const state = await this.knowledgeState.getCurrent(userId(req));
         if (state.status === 'READY') {
           return ok(res, trace, {
-            evidence: [],
-            bySkill: [],
+            evidence,
+            bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })),
             projections: state.projections.map((projection) => ({
               skillKey: projection.claimKey,
               state: projection.state,
@@ -601,9 +604,6 @@ export class FoundationController {
           });
         }
       }
-      const evidence = await this.prisma.masteryEvidence.findMany({ where: { userId: userId(req) }, orderBy: { createdAt: 'desc' } });
-      const bySkill = new Map<string, typeof evidence>();
-      for (const item of evidence) bySkill.set(item.skillKey, [...(bySkill.get(item.skillKey) || []), item]);
       const projections = [...bySkill.entries()].map(([skillKey, items]) => projectMastery({
         skillKey,
         requiredLevel: 3,

@@ -379,5 +379,23 @@ describe('MediaController', () => {
       expect(prismaMock.mediaAsset.delete).toHaveBeenCalledWith({ where: { id: 'media-123' } });
       expect(res.status).toHaveBeenCalledWith(200);
     });
+
+    it('should accept the canonical uppercase ADMIN role from Gateway headers', async () => {
+      const req: any = { params: { id: 'media-123' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-admin', userRole: 'ADMIN' },
+      };
+
+      const mockAsset = { id: 'media-123', uploaderId: 'user-owner', storageKey: 'test-key' };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(mockAsset);
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(storageProviderMock.deleteFile).toHaveBeenCalledWith('test-key');
+      expect(prismaMock.mediaAsset.delete).toHaveBeenCalledWith({ where: { id: 'media-123' } });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
   });
 });

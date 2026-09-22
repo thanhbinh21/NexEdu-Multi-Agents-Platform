@@ -54,6 +54,10 @@
 | Technology Discovery / Course + Web | Implemented | Partial — Neon migration/seed and public list route verified; full Creator/Admin browser acceptance pending | Opportunity value not validated | Not available | [`TechnologyOpportunity model`](../../services/course-service/prisma/schema.prisma), [`technology controller`](../../services/course-service/src/technology/technology.controller.ts), [`Phase 16-F record`](../phases/phase-16-f/README.md); deterministic explicit mappings only, no trending/effectiveness claim | Phase 16 final / 17 |
 ## Reading rules
 
+## Full-system audit (2026-09-22)
+
+The current repository-wide inventory, validation record, capability dispositions and product stop-condition decision are documented in [`full-system-audit-2026-09-22.md`](../evidence/full-system-audit-2026-09-22.md) and [`FULL_SYSTEM_INVENTORY.md`](FULL_SYSTEM_INVENTORY.md). These documents supersede no historical phase record; they add a fresh development audit at revision `e4c1b47`.
+
 ## Phase 20 correction (2026-09-11)
 
 Phase 20 đã triển khai các lát policy/service/UI ban đầu nhưng chưa đạt runtime exit gate. Knowledge-state hiện loại decision bị explicit replacement, kiểm tra đủ item/rubric provenance, áp dụng `minScore` như hard boundary và giữ projection identity bất biến khi đọc lại cùng fingerprint. Knowledge-check retry xuyên attempt của cùng learner + assessment version tạo supersession chain; pinned pack `RETIRED` vẫn được learner đang học sử dụng.

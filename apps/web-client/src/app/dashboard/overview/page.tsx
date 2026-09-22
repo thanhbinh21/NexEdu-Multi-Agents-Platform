@@ -180,7 +180,7 @@ export default function DashboardOverviewPage() {
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span className="text-muted-foreground">Tiến độ</span>
-                        <span className={isRevoked ? 'text-rose-600' : isCompleted ? 'text-emerald-600' : 'text-primary'}>
+                        <span className={isRevoked ? 'text-rose-600' : isCompleted ? 'text-emerald-700' : 'text-primary'}>
                           {isRevoked ? 'Đã thu hồi' : `${course.progressPercent}%`}
                         </span>
                       </div>
