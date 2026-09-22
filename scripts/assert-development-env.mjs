@@ -26,6 +26,18 @@ for (const service of serviceNames) {
   if (env.NODE_ENV !== 'development') {
     throw new Error(`Refusing development workflow: ${service}-service/.env must set NODE_ENV=development.`);
   }
+  const connectionString = env.DIRECT_URL || env.DATABASE_URL;
+  if (!connectionString) throw new Error(`Refusing development workflow: ${service}-service has no database URL.`);
+  let parsed;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    throw new Error(`Refusing development workflow: ${service}-service database URL is invalid.`);
+  }
+  const target = `${parsed.hostname}/${parsed.pathname}`.toLowerCase();
+  if (/prod|production|shared|staging|main/.test(target)) {
+    throw new Error(`Refusing development workflow: ${service}-service target looks shared or non-development.`);
+  }
 }
 
 console.log('[development-env] verified owner-service targets are development environments.');

@@ -593,51 +593,6 @@ services:
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
-  - name: ops-evidence-service
-    url: http://host.docker.internal:3008
-    connect_timeout: 2000
-    read_timeout: 5000
-    write_timeout: 5000
-    retries: 0
-    routes:
-      - name: ops-evidence-protected-route
-        paths:
-          - /ops
-        strip_path: false
-        methods: [GET, POST, OPTIONS]
-        headers:
-          authorization:
-            - "~*.+"
-        plugins:
-          - name: rate-limiting
-            config:
-              minute: 60
-              policy: local
-          - name: jwt
-            config:
-              key_claim_name: type
-              claims_to_verify: [exp, nbf]
-              run_on_preflight: false
-              header_names: [authorization]
-              uri_param_names: []
-              cookie_names: []
-          - name: request-transformer
-            config:
-              remove:
-                headers:
-                  - x-user-id
-                  - x-user-role
-                  - x-user-email
-          - name: post-function
-            config:
-              access:
-                - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
-                  kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
-                  kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
-                  kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
-
 plugins:
   - name: cors
     config:

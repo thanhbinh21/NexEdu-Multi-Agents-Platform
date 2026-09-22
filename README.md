@@ -1,6 +1,6 @@
 # NexEdu LMS Platform
 
-NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và bảy backend service:
+NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và sáu backend service:
 
 | Thành phần | Vai trò | Port local |
 |---|---|---:|
@@ -11,7 +11,6 @@ NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web clie
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |
 | `learning-service` | Enrollment, progress, assessment, learning foundation and certificates | 3006 |
-| `ops-evidence-service` | Evidence, projection và anomaly queue Phase 4 (safe-off workers) | 3008 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
@@ -44,7 +43,7 @@ pnpm dev:reset
 pnpm test
 ```
 
-`pnpm dev:services` tái sử dụng Docker Compose hiện có cho Kafka/Kong, kiểm tra owner-service targets có `NODE_ENV=development`, rồi warm up database, deploy migration và generate Prisma clients cho auth/course/learning/media/notification/payment, build shared packages và khởi động sáu core service. `ops-evidence-service` là surface safe-off riêng và không bị mutate bởi core bootstrap.
+`pnpm dev:services` tái sử dụng Docker Compose hiện có cho Kafka/Kong, kiểm tra owner-service targets có `NODE_ENV=development`, rồi warm up database, deploy migration và generate Prisma clients cho sáu core service, build shared packages và khởi động sáu core service.
 
 `pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
 

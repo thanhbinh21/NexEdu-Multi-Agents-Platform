@@ -2,6 +2,7 @@ import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/gene
 import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { CANONICAL_GOAL_PACKS, type CanonicalGoalPack, type CanonicalLearningUnit } from './canonical-content.js';
+import { resolveCanonicalDraftVersion } from './canonical-version.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -310,10 +311,18 @@ async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse
     update: { title: pack.title, description: pack.description, ownerId },
     create: { key: pack.key, title: pack.title, description: pack.description, ownerId },
   });
-  const published = await course.goalLearningPackVersion.findFirst({ where: { packId: existing.id, status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { version: true } });
-  let draft = await course.goalLearningPackVersion.findFirst({ where: { packId: existing.id, status: 'DRAFT' }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
+  const versions = await course.goalLearningPackVersion.findMany({
+    where: { packId: existing.id },
+    select: { id: true, version: true, status: true },
+  });
+  // Version numbers remain occupied after publish/retire/archive; never derive a new
+  // draft from the published version alone or it can collide with another state.
+  const selection = resolveCanonicalDraftVersion(versions);
+  let draft = selection.kind === 'existing'
+    ? { id: selection.id, version: selection.version }
+    : null;
   if (!draft) {
-    const version = (published?.version || 0) + 1;
+    const version = selection.version;
     const versionId = `canonical-${packSlug}-v${version}`;
     draft = await course.goalLearningPackVersion.create({
       data: {

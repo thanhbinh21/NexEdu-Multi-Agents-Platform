@@ -6,7 +6,7 @@
 
 ## System shape
 
-NexEdu gồm Next.js Web, Kong Gateway, bảy NestJS service, bảy Prisma database owner, Kafka/outbox workers, shared packages và ops-evidence service. Inventory static đã quét 14 workspace, 7 backend service, 46 controller, 280 route declaration, 99 Prisma model, 85 migration directory, 16 Kafka topic, 79 page file, 10 compatibility/redirect page và 146 test file.
+NexEdu gồm Next.js Web, Kong Gateway, sáu NestJS service, sáu Prisma database owner, Kafka/outbox workers và shared packages. Inventory static đã quét 13 workspace, 6 backend service, 46 controller, 280 route declaration, 99 Prisma model, 85 migration directory, 16 Kafka topic, 79 page file, 10 compatibility/redirect page và 146 test file.
 
 ```text
 Web -> Kong JWT/route policy -> owner service -> service database

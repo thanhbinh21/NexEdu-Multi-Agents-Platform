@@ -8,7 +8,6 @@ const mediaServiceUrl = process.env.MEDIA_SERVICE_BASE_URL || 'http://localhost:
 const paymentServiceUrl = process.env.PAYMENT_SERVICE_BASE_URL || 'http://localhost:3003';
 const learningServiceUrl = process.env.LEARNING_SERVICE_BASE_URL || 'http://localhost:3006';
 const notificationServiceUrl = process.env.NOTIFICATION_SERVICE_BASE_URL || 'http://localhost:3005';
-const opsEvidenceServiceUrl = process.env.OPS_EVIDENCE_SERVICE_BASE_URL || 'http://localhost:3008';
 const runServiceHealthChecks = process.env.RUN_SERVICE_SMOKE === 'true';
 
 function expectApiFailure(body: Record<string, unknown>) {
@@ -98,9 +97,4 @@ describe('Gateway and service smoke tests', () => {
     expect(response.body.success).toBe(true);
   });
 
-  it.skipIf(!runServiceHealthChecks)('ops evidence service health should return ApiResponse success', async () => {
-    const response = await request(opsEvidenceServiceUrl).get('/health');
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
-  });
 });

@@ -854,67 +854,6 @@ importers:
         specifier: ^4.1.0
         version: 4.1.5(@types/node@20.19.39)(vite@8.0.10)
 
-  services/ops-evidence-service:
-    dependencies:
-      '@lms/kafka-client':
-        specifier: workspace:*
-        version: link:../../packages/kafka-client
-      '@lms/logger':
-        specifier: workspace:*
-        version: link:../../packages/logger
-      '@lms/nestjs-common':
-        specifier: workspace:*
-        version: link:../../packages/nestjs-common
-      '@lms/types':
-        specifier: workspace:*
-        version: link:../../packages/types
-      '@nestjs/common':
-        specifier: ^11.0.0
-        version: 11.1.26(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      '@nestjs/core':
-        specifier: ^11.0.0
-        version: 11.1.26(@nestjs/common@11.1.26)(@nestjs/platform-express@11.1.26)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      '@nestjs/platform-express':
-        specifier: ^11.0.0
-        version: 11.1.26(@nestjs/common@11.1.26)(@nestjs/core@11.1.26)
-      '@prisma/client':
-        specifier: ^6.19.3
-        version: 6.19.3(prisma@6.19.3)(typescript@5.9.3)
-      helmet:
-        specifier: ^8.1.0
-        version: 8.1.0
-      reflect-metadata:
-        specifier: ^0.2.2
-        version: 0.2.2
-      rxjs:
-        specifier: ^7.8.1
-        version: 7.8.2
-      zod:
-        specifier: ^3.22.4
-        version: 3.25.76
-    devDependencies:
-      '@nestjs/cli':
-        specifier: ^11.0.0
-        version: 11.0.23(@types/node@20.19.39)
-      '@types/express':
-        specifier: ^4.17.21
-        version: 4.17.25
-      '@types/node':
-        specifier: ^20.10.6
-        version: 20.19.39
-      prisma:
-        specifier: ^6.6.0
-        version: 6.19.3(typescript@5.9.3)
-      tsx:
-        specifier: ^4.7.0
-        version: 4.21.0
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.0
-        version: 4.1.5(@types/node@20.19.39)(vite@8.0.10)
-
   services/payment-service:
     dependencies:
       '@lms/env-validator':

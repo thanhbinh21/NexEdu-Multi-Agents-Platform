@@ -30,8 +30,8 @@ function run(script) {
   }
 }
 
-console.log(`[dev:seed] canonical content`);
-run('scripts/seed/development.ts');
+console.log(`[dev:seed] canonical 10-course catalog and development scenarios`);
+run('scripts/seed/canonical-development.ts');
 console.log(`[dev:seed] goal packs and learning definitions`);
 run('scripts/seed/canonical.ts');
 console.log(`[dev:seed] development data ready`);

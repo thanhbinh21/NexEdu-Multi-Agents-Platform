@@ -8,7 +8,7 @@ import process from 'node:process';
 
 // Kong owns 8000/8001 through Docker Compose. Killing the Docker proxy here can
 // stop the whole engine and makes the normal `pnpm dev` path lose Kafka/Kong.
-const DEFAULT_PORTS = [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3101];
+const DEFAULT_PORTS = [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3101];
 
 function getPorts() {
   const requested = process.argv

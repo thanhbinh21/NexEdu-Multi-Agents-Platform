@@ -3,11 +3,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 
 const { Client } = pg;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const serviceNames = ['auth', 'course', 'learning', 'media', 'notification', 'payment'];
+
+const guard = spawnSync(process.execPath, [path.join(root, 'scripts', 'assert-development-env.mjs')], { cwd: root, stdio: 'inherit', env: process.env });
+if (guard.status !== 0) process.exit(guard.status ?? 1);
 
 function parseEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return {};
