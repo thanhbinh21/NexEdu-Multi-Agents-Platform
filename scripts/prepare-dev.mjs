@@ -2,7 +2,7 @@
 /**
  * Prep local dev: free only the ports owned by the requested runtime scope and
  * remove the Next.js dev lock when the web scope is selected.
- * Usage: node scripts/prepare-dev.mjs [--scope web|services|ops-evidence|all]
+ * Usage: node scripts/prepare-dev.mjs [--scope web|services|all]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,8 +16,7 @@ const nextLock = path.join(root, 'apps', 'web-client', '.next', 'dev', 'lock');
 const PORT_SCOPES = {
   web: [3000],
   services: [3001, 3002, 3003, 3004, 3005, 3006],
-  'ops-evidence': [3008],
-  all: [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3101],
+  all: [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3101],
 };
 
 function getScope() {

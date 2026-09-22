@@ -14,7 +14,6 @@
     "dev:services": "node scripts/dev-services.mjs",
     "dev:all": "pnpm build:shared && node scripts/prepare-dev.mjs --scope all && turbo run dev --concurrency=7 --filter web-client --filter @lms/auth-service --filter @lms/course-service --filter @lms/learning-service --filter @lms/media-service --filter @lms/notification-service --filter @lms/payment-service",
     "dev:web": "node scripts/prepare-dev.mjs --scope web && pnpm --filter web-client dev",
-    "dev:ops-evidence": "node scripts/prepare-dev.mjs --scope ops-evidence && pnpm --filter @lms/ops-evidence-service dev",
     "build:shared": "pnpm --filter @lms/types build && pnpm --filter @lms/logger build && pnpm --filter @lms/env-validator build && pnpm --filter @lms/db-prisma build && pnpm --filter @lms/cache build && pnpm --filter @lms/kafka-client build && pnpm --filter @lms/nestjs-common build",
     "build": "turbo run build",
     "test": "pnpm test:unit && pnpm test:architecture && pnpm test:smoke && pnpm test:e2e",
@@ -47,6 +46,7 @@
     "dev:seed": "node scripts/dev-seed.mjs",
     "dev:reset": "node scripts/seed/reset-development.mjs && pnpm dev:seed -- --reset-runtime",
     "seed": "pnpm dev:seed",
+    "verify:development-seed": "pnpm exec tsx scripts/verify-development-seed.ts",
     "verify:canonical": "pnpm exec tsx scripts/verify-canonical.ts",
     "seed:dlq-demo": "pnpm --filter @lms/learning-service exec npx tsx ../../scripts/seed-dlq-demo.ts",
     "backfill:domain-data": "pnpm --filter @lms/course-service backfill:course-versions && pnpm --filter @lms/learning-service backfill:learning-state && pnpm --filter @lms/payment-service backfill:orders"

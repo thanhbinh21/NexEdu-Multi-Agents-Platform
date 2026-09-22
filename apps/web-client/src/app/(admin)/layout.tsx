@@ -124,12 +124,6 @@ const navGroups: NavGroup[] = [
         aliases: ['/admin/system'],
         icon: AlertTriangle,
       },
-      {
-        label: 'Anomalies',
-        description: 'Evidence reconciliation và repair preview',
-        href: '/admin/anomalies',
-        icon: AlertTriangle,
-      },
     ],
   },
 ];

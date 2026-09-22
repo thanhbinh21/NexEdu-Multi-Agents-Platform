@@ -10,7 +10,7 @@ pnpm dev:reset      # clear development owner-service databases, then reseed
 pnpm test           # unit, architecture, smoke and browser acceptance
 ```
 
-`dev:services` dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development` trong sáu owner-service `.env`, warm up database, deploy migration và generate Prisma clients cho core services, build shared packages và khởi động các backend service. Script không migrate hoặc khởi động `ops-evidence-service`; service đó vẫn là surface safe-off riêng.
+`dev:services` dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development` trong sáu owner-service `.env`, warm up database, deploy migration và generate Prisma clients cho sáu core service, build shared packages và khởi động các backend service.
 
 `dev:reset` là thao tác xoá dữ liệu có chủ đích. Nó chỉ chạy khi tất cả target `.env` khai báo `NODE_ENV=development`, giữ lại migration history, rồi gọi `pnpm dev:seed -- --reset-runtime`. Không dùng command này với shared hoặc production database.
 

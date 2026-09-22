@@ -176,7 +176,7 @@ Còn thiếu theo từng candidate:
 - Tool-level authorization, giới hạn calls và trace đủ để đánh giá.
 - Với debugging: hiện chưa thấy execution sandbox trong learning flow đã kiểm tra; không nên ngầm hứa Agent chạy code.
 
-Ops Evidence read tools hiện đọc **captured observation bundle**, không phải một live operational Agent đã tích hợp. [Source boundary](F:/khoaluan_final/nexedu/services/ops-evidence-service/src/research/research-read-tools-v2.ts:90).
+Ops Evidence là ranh giới operations nghiên cứu đã được retire khỏi runtime; các ghi chú captured observation bundle trong phần này chỉ mang tính lịch sử.
 
 Business truth tiếp tục thuộc owner service: entitlement, payment, published content, grade, mastery, completion và certificate. Agent chỉ giải thích, thu thập context được phép hoặc tạo proposal.
 

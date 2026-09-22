@@ -4,7 +4,7 @@
 
 ## Runtime topology
 
-The repository currently contains `apps/web-client`, six product services (`auth`, `course`, `payment`, `media`, `notification`, `learning`) and the separate `ops-evidence-service` research/operations boundary. Browser traffic goes through Kong. Internal HTTP requires `x-internal-secret`; service databases remain private to their owner.
+The repository currently contains `apps/web-client`, six product services (`auth`, `course`, `payment`, `media`, `notification`, `learning`). Browser traffic goes through Kong. Internal HTTP requires `x-internal-secret`; service databases remain private to their owner.
 
 ## Ownership
 
@@ -16,7 +16,6 @@ The repository currently contains `apps/web-client`, six product services (`auth
 | Payment | Orders, payment facts, earnings and payout safe-off boundary. |
 | Media | Upload intent and protected media delivery. |
 | Notification | In-app notification delivery and event dedupe. |
-| Ops Evidence | Read-only evidence/anomaly/replay-preview research boundary; optional to learner journeys. |
 
 ## Compatibility rules
 
