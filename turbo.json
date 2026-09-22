@@ -1,11 +1,20 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "cacheDir": ".cache/turbo",
+  "cacheMaxAge": "3d",
+  "cacheMaxSize": "2GB",
   "globalDependencies": ["**/.env"],
   "concurrency": "2",
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "build/**"]
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/dev/**",
+        "!.next/cache/**",
+        "build/**"
+      ]
     },
     "dev": {
       "cache": false,
@@ -20,7 +29,15 @@
     },
     "prisma:generate": {
       "cache": true,
-      "outputs": ["node_modules/@prisma/client/**", "src/generated/client/**"]
+      "outputs": ["node_modules/@prisma/client/**", "node_modules/.prisma/**", "src/generated/prisma/**"]
+    },
+    "dev:transcript-worker": {
+      "cache": false,
+      "persistent": true
+    },
+    "dev:enrollment-consumer": {
+      "cache": false,
+      "persistent": true
     }
   }
 }
