@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { PHASE22_CANONICAL_PACKS } from '../../../../scripts/phase22-canonical-content.js';
+import { CANONICAL_GOAL_PACKS } from '../../../../scripts/seed/canonical-content.js';
 
-describe('Phase 22 canonical editorial content', () => {
+describe('canonical editorial content', () => {
   it('defines the four roadmap packs with source-backed, non-template units', () => {
-    expect(PHASE22_CANONICAL_PACKS).toHaveLength(4);
-    expect(PHASE22_CANONICAL_PACKS.map((pack) => pack.key)).toEqual([
+    expect(CANONICAL_GOAL_PACKS).toHaveLength(4);
+    expect(CANONICAL_GOAL_PACKS.map((pack) => pack.key)).toEqual([
       'GOAL_BACKEND_RETRY_REASONING',
       'GOAL_AUTH_SESSION_BOUNDARIES',
       'GOAL_SQL_QUERY_REASONING',
       'GOAL_FRONTEND_ASYNC_RECOVERY',
     ]);
 
-    for (const pack of PHASE22_CANONICAL_PACKS) {
+    for (const pack of CANONICAL_GOAL_PACKS) {
       expect(pack.source.locator.length).toBeGreaterThan(10);
       expect(pack.units.length).toBeGreaterThanOrEqual(3);
       expect(new Set(pack.units.map((unit) => unit.key)).size).toBe(pack.units.length);
@@ -36,7 +36,7 @@ describe('Phase 22 canonical editorial content', () => {
   });
 
   it('eliminates 100% "A" bias with natural answer distribution and realistic choices', () => {
-    const allObjectives = PHASE22_CANONICAL_PACKS.flatMap((pack) => pack.units.map((unit) => unit.objective));
+    const allObjectives = CANONICAL_GOAL_PACKS.flatMap((pack) => pack.units.map((unit) => unit.objective));
     expect(allObjectives).toHaveLength(12);
 
     const keyCounts = allObjectives.reduce<Record<string, number>>((acc, obj) => {
@@ -64,7 +64,7 @@ describe('Phase 22 canonical editorial content', () => {
   });
 
   it('ensures unit keys are clean identifiers and never contain raw URLs or unnormalized paths', () => {
-    for (const pack of PHASE22_CANONICAL_PACKS) {
+    for (const pack of CANONICAL_GOAL_PACKS) {
       for (const unit of pack.units) {
         expect(unit.key).toMatch(/^[A-Z0-9_]+$/);
         expect(unit.key).not.toContain('http');
@@ -74,7 +74,7 @@ describe('Phase 22 canonical editorial content', () => {
   });
 
   it('validates comprehensive editorial criteria across all 12 units for independent review acceptance', () => {
-    for (const pack of PHASE22_CANONICAL_PACKS) {
+    for (const pack of CANONICAL_GOAL_PACKS) {
       expect(pack.title.length).toBeGreaterThan(15);
       expect(pack.description.length).toBeGreaterThan(25);
 

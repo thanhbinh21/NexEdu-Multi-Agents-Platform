@@ -1,29 +1,24 @@
-# Phase 7 browser gate
+# Core browser acceptance
 
-The suite runs through the real Web app and Kong-backed service boundary. It
-does not mock owner APIs or write database rows directly.
+The browser suites run through the real Web app and Kong-backed service boundaries. They do not mock owner APIs or write application rows directly.
 
-Required setup:
+Start the normal runtime first:
 
-1. Apply the existing service migrations to an approved development/pilot target.
-2. Run `pnpm seed:phase7:pilot` against that target. The seed includes the
-   Phase 7.2 framework, path, practical task and retrieval item.
-3. Start the existing services, Kong and Web app. Use `E2E_START_WEB=true` only
-   when the service stack is already running and only the Web process should be
-   started by Playwright.
-4. Set `E2E_BASE_URL`, `E2E_PASSWORD`, and the role email/course ID overrides if
-   the deterministic fixture identifiers are not used.
+```bash
+pnpm dev:services
+pnpm dev:web
+```
 
-Commands:
+`pnpm test:e2e` prepares canonical and development data automatically through the E2E global setup. It uses only the development target and resets the deterministic runtime state needed by the suite. You can skip that setup only when a test explicitly owns another fixture (`E2E_SKIP_SEED=true`).
 
-```text
+Useful commands:
+
+```bash
 pnpm test:e2e
-pnpm test:e2e -- tests/e2e/phase72.spec.ts
+pnpm test:e2e -- tests/e2e/core-learning-journey.spec.ts
+pnpm test:e2e -- tests/e2e/core-product-journeys.spec.ts
+pnpm test:e2e -- tests/e2e/access-recovery.spec.ts
 pnpm test:a11y
 ```
 
-The Phase 7.2 suite covers the full goal-to-next-action journey through Kong
-and role-complete Student/Instructor/Admin surfaces. The accessibility gate
-fails on `serious` or `critical` axe violations. Manual keyboard, focus order,
-200% zoom and screen-reader checks remain required for the critical journey
-matrix.
+The suites cover the goal-to-next-action journey, role boundaries, course publishing, commerce/access recovery, support, certificate completion, responsive behavior and accessibility smoke checks.

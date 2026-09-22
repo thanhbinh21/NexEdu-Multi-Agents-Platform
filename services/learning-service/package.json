@@ -6,7 +6,6 @@
   "scripts": {
     "postinstall": "node ../../scripts/prisma-postinstall.cjs",
     "dev": "nest start --watch",
-    "seed:phase16": "tsx src/scripts/seed-phase16-foundation.ts",
     "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",
     "start": "node dist/main.js",
     "test": "vitest run --exclude \"dist/**\"",
@@ -15,12 +14,11 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "node ../../scripts/prisma-migrate-retry.js",
     "prisma:migrate:status": "prisma migrate status",
-    "backfill:phase2": "tsx src/scripts/backfill-phase2.ts",
-    "metrics:phase2": "tsx src/scripts/collect-phase2-metrics.ts",
-    "metrics:phase7": "tsx src/scripts/collect-phase7-metrics.ts",
+    "backfill:learning-state": "tsx src/scripts/backfill-phase2.ts",
+    "metrics:baseline": "tsx src/scripts/collect-phase2-metrics.ts",
     "metrics:learning": "tsx src/scripts/metrics-learning.ts",
-    "evaluate:phase19": "tsx src/scripts/evaluate-phase19.ts",
-    "rehearse:phase18": "tsx src/scripts/rehearse-phase18.ts",
+    "evaluate:engineering": "tsx src/scripts/evaluate-phase19.ts",
+    "rehearse:engineering": "tsx src/scripts/rehearse-phase18.ts",
     "prisma:studio": "prisma studio"
   },
   "dependencies": {

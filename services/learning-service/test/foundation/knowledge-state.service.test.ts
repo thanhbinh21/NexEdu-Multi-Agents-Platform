@@ -197,7 +197,7 @@ describe('KnowledgeStateService', () => {
     expect(result.projections[0]).toMatchObject({ state: 'UNKNOWN', achievement: 'UNOBSERVED', missingCriteria: ['objective'] });
   });
 
-  it('aligns canonical phase22 retrieval itemVersion with pack definitionVersion', async () => {
+  it('aligns canonical retrieval itemVersion with pack definitionVersion', async () => {
     const upsert = vi.fn();
     const dueAt = new Date('2026-09-01T00:00:00.000Z');
     const db: any = {
@@ -211,7 +211,7 @@ describe('KnowledgeStateService', () => {
             conceptKeys: [],
             skillKeys: ['skill'],
             unitKeys: ['unit'],
-            definitionVersion: 'phase22-be-v1',
+            definitionVersion: 'canonical-backend-retry-v1',
             criteria: [{ key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['review-1'] }],
             verification: { requiresDelayedRecall: true },
           }],
@@ -255,7 +255,7 @@ describe('KnowledgeStateService', () => {
             conceptKeys: [],
             skillKeys: ['skill'],
             unitKeys: ['unit'],
-            definitionVersion: 'phase22-be-v1',
+            definitionVersion: 'canonical-backend-retry-v1',
             criteria: [{ key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['review-1'] }],
             verification: { requiresDelayedRecall: true },
           }],

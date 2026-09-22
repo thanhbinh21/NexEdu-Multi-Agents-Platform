@@ -1,39 +1,35 @@
-# Scripts runbook
+# Developer scripts
 
-Review the target environment and use placeholder/example configuration only in documentation. Scripts that mutate data, deploy or delete local artifacts are manual-only. Runtime work is sequential: start only the required scope, verify it, then clean it up before the next process.
+Daily development chỉ cần nhớ các command ở root:
 
-## Development helpers
+```bash
+pnpm dev:services   # infrastructure, database readiness, migrations, generated clients, backend services
+pnpm dev:web        # Next.js web client
+pnpm dev:seed       # canonical content + development/demo data (idempotent)
+pnpm dev:reset      # clear development owner-service databases, then reseed
+pnpm test           # unit, architecture, smoke and browser acceptance
+```
 
-| Script | Called by | Side effects / prerequisites |
+`dev:services` dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development` trong sáu owner-service `.env`, warm up database, deploy migration và generate Prisma clients cho core services, build shared packages và khởi động các backend service. Script không migrate hoặc khởi động `ops-evidence-service`; service đó vẫn là surface safe-off riêng.
+
+`dev:reset` là thao tác xoá dữ liệu có chủ đích. Nó chỉ chạy khi tất cả target `.env` khai báo `NODE_ENV=development`, giữ lại migration history, rồi gọi `pnpm dev:seed -- --reset-runtime`. Không dùng command này với shared hoặc production database.
+
+## Seed ownership
+
+| Path | Mục đích | Quy tắc |
 |---|---|---|
-| `prepare-dev.mjs` | `pnpm prepare:dev`, root dev commands | Frees configured development ports and clears a stale Next lock. Use `--scope web|services|ops-evidence|all` to terminate only matching local processes. |
-| `kill-dev-ports.mjs` | `pnpm dev:kill-ports` | Terminates application processes on fixed development ports; leaves Docker-owned Kong ports 8000/8001 running. |
-| `kill-dev-ports.ps1` | Manual Windows fallback | Same class of local process termination; verify ports first. |
-| `render-kong-config.mjs` | `pnpm docker:up`, production wrapper | Renders ignored Kong config from environment. `--check` validates without writing. Never commit rendered output. |
-| `docker compose` | `pnpm docker:up`, `pnpm docker:down`, `pnpm docker:health` | Default local infrastructure is Kafka KRaft + Kong only; stop the Compose project when the scenario ends. |
-| `warmup-neon-db.js` | `pnpm warmup:db`, `pnpm setup:db` | Opens database connections; requires configured service database URLs. |
-| `prisma-postinstall.cjs` | Service build/install scripts | Copies an existing generated Prisma client to service output; does not migrate data. |
+| `scripts/seed/development.ts` | Tài khoản Admin/Creator/Learner, course, version, enrollment, order, assessment, completion, certificate, support và moderation state để mở Web lên test ngay | Upsert theo domain key `nexedu-demo-*`; chạy lại không tạo duplicate; mặc định giữ runtime state của developer |
+| `scripts/seed/canonical-content.ts` | Bộ goal pack, source reference và learning unit chuẩn | Không chứa phase number hoặc fixture terminology |
+| `scripts/seed/canonical.ts` | Provision canonical goal-pack, assessment, practical và retrieval definitions vào owner services | Chạy sau development seed để có course access owner |
+| `tests/**` và service `test/**` | Test fixtures | Test tự tạo/reset state cần thiết; không phụ thuộc development seed |
+| `tests/e2e/global-setup.ts` | Browser baseline | Tự gọi `dev:seed -- --reset-runtime` trên development target trước browser suite; developer không phải seed theo phase |
 
-## Operations/deployment
+Các script `seed-phase*.ts`, `verify-phase*.ts`, benchmark và migration cũ vẫn được giữ trong repository để bảo toàn lịch sử. Chúng không còn là package script hoặc dependency của daily workflow. `seed-all.ts` cũng chỉ là historical/manual tool; dùng root `dev:reset` + `dev:seed` cho development hiện tại.
 
-| Script | Called by | Safety notes |
-|---|---|---|
-| `render-kong-production.sh` | production compose/deploy | Requires production environment values; writes ignored rendered config. Run in deployment environment. |
-| `deploy-lightsail.sh` | `pnpm deploy:lightsail` | External deployment mutation; review host/config and rollback procedure before use. |
-| `prisma-migrate-retry.js` | service migration workflows | Applies pending migrations with retry. Database-mutating; requires explicit migration authorization. |
+## Hỗ trợ khác
 
-## Data-mutating/manual scripts
-
-| Script | Invocation | Safety notes |
-|---|---|---|
-| `seed-all.ts` | `pnpm seed` | Creates/replaces demo-domain data and is not safe for production. Requires explicit seed authorization. |
-| `seed-phase7-pilot.ts` | `pnpm seed:phase7:pilot` | Idempotently upserts the small Phase 7.1 browser/metrics fixture set. Use only with approved development/pilot databases; never prints credentials. |
-| `seed-dlq-demo.ts` | `pnpm seed:dlq-demo` | Writes learning DLQ demo records. Use only in an approved demo/test database. |
-| `collect-phase7-metrics.ts` | `pnpm --filter @lms/learning-service metrics:phase7 [-- --from=<ISO> --to=<ISO>]` | Emits server-owned activation, first-practice, completion and retention snapshots for a bounded, reproducible cohort window. |
-| `test-cache.mjs` | Manual | Connects to configured cache and may write test keys; requires a local/test stack. |
-| `test-course-publish-flow.ts` | Manual | Exercises a course workflow and can mutate data; requires approved demo accounts/services. |
-| `test-learning-flow.ts` | Manual | Exercises enrollment/progress data; requires approved demo accounts/services. |
-| `clean-node-modules.ps1` | Manual only | Recursively deletes dependency folders under its intended workspace. Verify the resolved repository path and close running processes first; reinstall is the recovery path. |
-
-The audit did not execute deploy, migration, seed, data-flow or recursive-cleanup scripts.
-
+- `prepare-dev.mjs` dọn process/Next lock cho scope được chọn.
+- `render-kong-config.mjs` render ignored Kong config từ local environment.
+- `warmup-neon-db.js`, `prisma:migrate:deploy:core` và `prisma:generate:core` được `dev:services` gọi theo đúng thứ tự; các lệnh `:all` chỉ dành cho explicit workspace maintenance.
+- `docker:health`, `docker:logs`, `docker:down` dùng để kiểm tra và dọn infrastructure local.
+- Các script deploy, backfill, benchmark, metrics và evidence chỉ chạy khi người phát triển chủ động chọn đúng domain; chúng không nằm trong happy path hằng ngày.

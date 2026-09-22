@@ -1,3 +1,4 @@
+/** @deprecated Historical pilot seed retained for evidence only. Use `pnpm dev:seed`. */
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';

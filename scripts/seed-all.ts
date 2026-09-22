@@ -1,4 +1,5 @@
 /**
+ * @deprecated Historical bulk simulator. Daily development uses `pnpm dev:reset` and `pnpm dev:seed`.
  * Seed Script Tổng Hợp: Mô phỏng dữ liệu hệ thống hoạt động 1 tháng
  *
  * Chạy: pnpm seed
@@ -306,7 +307,7 @@ async function seedAccounts() {
     userIds.push(user.id);
   }
 
-  console.log(`✅ Đã tạo ${accounts.length} tài khoản thành công. (Mật khẩu mặc định: ${DEMO_PASSWORD})`);
+  console.log(`✅ Đã tạo ${accounts.length} tài khoản thành công. Credentials are configured by this historical script and are intentionally omitted from output.`);
   return accounts;
 }
 

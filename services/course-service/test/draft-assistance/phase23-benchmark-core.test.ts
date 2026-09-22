@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHASE22_CANONICAL_PACKS } from '../../../../scripts/phase22-canonical-content.js';
+import { CANONICAL_GOAL_PACKS } from '../../../../scripts/seed/canonical-content.js';
 import {
   P23_BUDGET,
   buildBenchmarkCases,
@@ -10,13 +10,13 @@ import {
 } from '../../../../scripts/phase23-benchmark-core.js';
 
 describe('Phase 23 benchmark protocol core', () => {
-  const cases = buildBenchmarkCases(PHASE22_CANONICAL_PACKS);
+  const cases = buildBenchmarkCases(CANONICAL_GOAL_PACKS);
 
   it('freezes 24 cases with an even development/held-out split per pack', () => {
     expect(cases).toHaveLength(24);
     expect(cases.filter((item) => item.split === 'development')).toHaveLength(16);
     expect(cases.filter((item) => item.split === 'held-out')).toHaveLength(8);
-    for (const pack of PHASE22_CANONICAL_PACKS) {
+    for (const pack of CANONICAL_GOAL_PACKS) {
       const packCases = cases.filter((item) => item.packKey === pack.key);
       expect(packCases).toHaveLength(6);
       expect(packCases.filter((item) => item.split === 'development')).toHaveLength(4);
