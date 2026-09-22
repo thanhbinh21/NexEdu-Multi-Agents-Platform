@@ -6,6 +6,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const cliArgs = new Set(process.argv.slice(2));
+const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
+
+function concurrency() {
+  const cliValue = process.argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
+  const value = Number(cliValue ?? process.env.NEXEDU_DEV_CONCURRENCY ?? 7);
+  return Number.isInteger(value) && value > 0 && value <= 7 ? value : 7;
+}
 
 function run(command, args) {
   console.log(`[dev:services] ${command} ${args.join(' ')}`);
@@ -20,10 +28,15 @@ run(process.execPath, ['scripts/assert-development-env.mjs']);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
 run(pnpm, ['docker:up']);
-run(pnpm, ['warmup:db']);
-run(pnpm, ['prisma:migrate:deploy:core']);
-run(pnpm, ['prisma:generate:core']);
-run(pnpm, ['build:shared']);
+if (bootstrap) {
+  console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
+  run(pnpm, ['warmup:db']);
+  run(pnpm, ['prisma:migrate:deploy:core']);
+  run(pnpm, ['prisma:generate:core']);
+  run(pnpm, ['build:shared']);
+} else {
+  console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
+}
 run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', 'services']);
 
 const filters = [
@@ -35,7 +48,7 @@ const filters = [
   '@lms/payment-service',
 ].flatMap((filter) => ['--filter', filter]);
 
-const child = spawn(pnpm, ['exec', 'turbo', 'run', 'dev', '--concurrency=7', ...filters], {
+const child = spawn(pnpm, ['exec', 'turbo', 'run', 'dev', `--concurrency=${concurrency()}`, ...filters], {
   cwd: root,
   stdio: 'inherit',
   env: process.env,

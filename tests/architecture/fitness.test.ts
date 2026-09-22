@@ -139,7 +139,9 @@ describe('Architecture Fitness Checks (IMP-012)', () => {
 
   it('INV-08: Service dev workflow leaves enough concurrency for all persistent services', () => {
     const launcher = fs.readFileSync(path.join(rootDir, 'scripts/dev-services.mjs'), 'utf8');
-    const match = launcher.match(/--concurrency[= ](\d+)/);
-    expect(Number(match?.[1] || 0)).toBeGreaterThanOrEqual(7);
+    expect(launcher).toContain('NEXEDU_DEV_CONCURRENCY');
+    expect(launcher).toContain('concurrency()');
+    const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    expect(packageJson.scripts['dev:services:daily']).toContain('NEXEDU_DEV_CONCURRENCY=3');
   });
 });

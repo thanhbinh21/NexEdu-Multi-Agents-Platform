@@ -3,14 +3,16 @@
 Daily development chỉ cần nhớ các command ở root:
 
 ```bash
-pnpm dev:services   # infrastructure, database readiness, migrations, generated clients, backend services
+pnpm dev:services           # daily start: infrastructure + backend services
+pnpm dev:services:bootstrap # first setup or after schema/dependency changes
+pnpm dev:services:daily     # daily start with lower RAM pressure (3 services at a time)
 pnpm dev:web        # Next.js web client
 pnpm dev:seed       # canonical content + development/demo data (idempotent)
 pnpm dev:reset      # clear development owner-service databases, then reseed
 pnpm test           # unit, architecture, smoke and browser acceptance
 ```
 
-`dev:services` dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development` trong sáu owner-service `.env`, warm up database, deploy migration và generate Prisma clients cho sáu core service, build shared packages và khởi động các backend service.
+`dev:services` chạy daily mode: dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development`, rồi khởi động backend mà không lặp lại warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency mới. `pnpm dev:services:daily` đặt Turbo concurrency ở mức 3 để giảm RAM.
 
 `dev:reset` là thao tác xoá dữ liệu có chủ đích. Nó chỉ chạy khi tất cả target `.env` khai báo `NODE_ENV=development`, giữ lại migration history, rồi gọi `pnpm dev:seed -- --reset-runtime`. Không dùng command này với shared hoặc production database.
 
@@ -30,6 +32,6 @@ Các script `seed-phase*.ts`, `verify-phase*.ts`, benchmark và migration cũ v�
 
 - `prepare-dev.mjs` dọn process/Next lock cho scope được chọn.
 - `render-kong-config.mjs` render ignored Kong config từ local environment.
-- `warmup-neon-db.js`, `prisma:migrate:deploy:core` và `prisma:generate:core` được `dev:services` gọi theo đúng thứ tự; các lệnh `:all` chỉ dành cho explicit workspace maintenance.
+- `warmup-neon-db.js`, `prisma:migrate:deploy:core` và `prisma:generate:core` chỉ chạy trong `dev:services:bootstrap`; các lệnh `:all` dành cho explicit workspace maintenance.
 - `docker:health`, `docker:logs`, `docker:down` dùng để kiểm tra và dọn infrastructure local.
 - Các script deploy, backfill, benchmark, metrics và evidence chỉ chạy khi người phát triển chủ động chọn đúng domain; chúng không nằm trong happy path hằng ngày.

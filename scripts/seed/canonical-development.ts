@@ -114,7 +114,47 @@ async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any,
   const sourceFingerprint = stableHash({ slug: definition.slug, sections: definition.sections, price: definition.price });
   const include = { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } };
   const existing = await course.courseVersion.findUnique({ where: { courseId_sourceFingerprint: { courseId: courseRow.id, sourceFingerprint } }, include });
-  if (existing) return existing;
+  const ensureVersionTranscripts = async (version: any) => {
+    for (const section of version.sections) {
+      for (const lessonVersion of section.lessons) {
+        if (lessonVersion.type !== 'VIDEO') continue;
+        const legacyLessonId = lessonVersion.stableLessonKey.replace(/^lesson:/, '');
+        const transcripts = await course.lessonTranscript.findMany({ where: { lessonId: legacyLessonId, lessonVersionId: null, status: 'READY', reviewStatus: 'APPROVED' } });
+        for (const transcript of transcripts) {
+          await course.lessonTranscript.upsert({
+            where: { id: `version-${lessonVersion.id}-${transcript.id}` },
+            update: {},
+            create: {
+              id: `version-${lessonVersion.id}-${transcript.id}`,
+              lessonId: legacyLessonId,
+              lessonVersionId: lessonVersion.id,
+              sourceType: transcript.sourceType,
+              contentKind: transcript.contentKind,
+              provider: transcript.provider,
+              language: transcript.language,
+              status: transcript.status,
+              reviewStatus: transcript.reviewStatus,
+              reviewedBy: transcript.reviewedBy,
+              reviewedAt: transcript.reviewedAt,
+              fullText: transcript.fullText,
+              segments: transcript.segments ?? undefined,
+              durationSec: transcript.durationSec,
+              fileSizeMb: transcript.fileSizeMb,
+              confidence: transcript.confidence,
+              contentHash: transcript.contentHash,
+              videoHash: transcript.videoHash,
+              jobId: transcript.jobId,
+              generatedAt: transcript.generatedAt,
+            },
+          });
+        }
+      }
+    }
+  };
+  if (existing) {
+    await ensureVersionTranscripts(existing);
+    return existing;
+  }
   await course.courseVersion.updateMany({ where: { courseId: courseRow.id, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
   const max = await course.courseVersion.aggregate({ where: { courseId: courseRow.id }, _max: { versionNumber: true } });
   const versionNumber = (max._max.versionNumber ?? 0) + 1;
@@ -147,7 +187,9 @@ async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any,
     completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2.0.0', requiredLessonKeys, requiredAssessmentKeys: assessmentIds, minPassScore: 70 }, publishedAt: day(12),
     sections: { create: sectionData },
   };
-  return course.courseVersion.create({ data, include });
+  const version = await course.courseVersion.create({ data, include });
+  await ensureVersionTranscripts(version);
+  return version;
 }
 
 async function seedAssessments(definition: CatalogCourse, courseId: string, index: number, creatorId: string) {
@@ -194,8 +236,9 @@ async function seedLearningFixtures(courseRows: any[], versions: any[], assessme
   await upsertEnrollment({ key: 'enrollment-retry', userId: learners[4].id, courseId: courseRows[1].id, courseVersionId: versions[1].id, orderId: `FREE-${id('javascript')}`, enrolledAt: day(6) });
   const firstVersionLesson = versions[0].sections.flatMap((section: any) => section.lessons)[0];
   await learning.lessonProgress.upsert({ where: { userId_lessonId: { userId: learners[0].id, lessonId: id('course-1-lesson-html-css-overview') } }, update: { courseId: courseRows[0].id, enrollmentId: freeEnrollment.id, isCompleted: false, lastWatched: 420 }, create: { id: id('progress-free'), userId: learners[0].id, lessonId: id('course-1-lesson-html-css-overview'), courseId: courseRows[0].id, enrollmentId: freeEnrollment.id, isCompleted: false, lastWatched: 420 } });
-  await learning.lessonResumeState.upsert({ where: { enrollmentId_lessonVersionId: { enrollmentId: freeEnrollment.id, lessonVersionId: firstVersionLesson.id } }, update: { stableLessonKey: firstVersionLesson.stableLessonKey, positionSec: 420, revision: 2 }, create: { id: id('resume-free'), enrollmentId: freeEnrollment.id, lessonVersionId: firstVersionLesson.id, stableLessonKey: firstVersionLesson.stableLessonKey, positionSec: 420, revision: 2 } });
-  await learning.lessonCompletionEvidence.upsert({ where: { enrollmentId_lessonVersionId: { enrollmentId: completedEnrollment.id, lessonVersionId: versions[4].sections.flatMap((section: any) => section.lessons)[0].id } }, update: { stableLessonKey: versions[4].sections.flatMap((section: any) => section.lessons)[0].stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) }, create: { id: id('lesson-evidence-completed'), enrollmentId: completedEnrollment.id, lessonVersionId: versions[4].sections.flatMap((section: any) => section.lessons)[0].id, stableLessonKey: versions[4].sections.flatMap((section: any) => section.lessons)[0].stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) } });
+  await learning.lessonResumeState.upsert({ where: { enrollmentId_lessonVersionId: { enrollmentId: freeEnrollment.id, lessonVersionId: firstVersionLesson.id } }, update: { stableLessonKey: firstVersionLesson.stableLessonKey, positionSec: 420, revision: 2 }, create: { id: id(`resume-free-${firstVersionLesson.id}`), enrollmentId: freeEnrollment.id, lessonVersionId: firstVersionLesson.id, stableLessonKey: firstVersionLesson.stableLessonKey, positionSec: 420, revision: 2 } });
+  const completedLesson = versions[4].sections.flatMap((section: any) => section.lessons)[0];
+  await learning.lessonCompletionEvidence.upsert({ where: { enrollmentId_lessonVersionId: { enrollmentId: completedEnrollment.id, lessonVersionId: completedLesson.id } }, update: { stableLessonKey: completedLesson.stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) }, create: { id: id(`lesson-evidence-completed-${completedLesson.id}`), enrollmentId: completedEnrollment.id, lessonVersionId: completedLesson.id, stableLessonKey: completedLesson.stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) } });
   const completedAssessment = assessments[4].versions[1];
   const completedAttempt = await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1 } }, update: { status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) }, create: { id: id('attempt-completed'), enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1, status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) } });
   for (let index = 1; index <= 4; index += 1) await learning.attemptAnswer.upsert({ where: { attemptId_itemKey: { attemptId: completedAttempt.id, itemKey: `Q${index}` } }, update: { selectedKey: 'A', revision: 1 }, create: { id: id(`answer-completed-${index}`), attemptId: completedAttempt.id, itemKey: `Q${index}`, selectedKey: 'A' } });

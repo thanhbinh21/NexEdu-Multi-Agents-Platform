@@ -29,6 +29,8 @@ Tạo các file local từ `.env.example` và `services/*/.env.example`; không 
 ```bash
 # Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
 pnpm dev:services
+pnpm dev:services:bootstrap   # first setup or after schema/dependency changes
+pnpm dev:services:daily       # daily start with lower RAM pressure
 
 # Terminal 2: Web
 pnpm dev:web
@@ -43,7 +45,7 @@ pnpm dev:reset
 pnpm test
 ```
 
-`pnpm dev:services` tái sử dụng Docker Compose hiện có cho Kafka/Kong, kiểm tra owner-service targets có `NODE_ENV=development`, rồi warm up database, deploy migration và generate Prisma clients cho sáu core service, build shared packages và khởi động sáu core service.
+`pnpm dev:services` chạy daily mode: dùng Docker Compose cho Kafka/Kong, kiểm tra target development rồi khởi động sáu core service mà không lặp warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency; `pnpm dev:services:daily` giới hạn Turbo concurrency ở mức 3 để giảm RAM.
 
 `pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
 
