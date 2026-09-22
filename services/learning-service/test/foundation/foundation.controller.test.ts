@@ -158,6 +158,38 @@ describe('FoundationController', () => {
     expect(res.body.data).toMatchObject({ action: 'NO_ACTION', reasonCode: 'NO_ELIGIBLE_ACTION' });
   });
 
+  it('preserves mastery evidence when the knowledge-state projection is ready', async () => {
+    const verifiedAt = new Date('2026-09-22T10:00:00.000Z');
+    prisma.masteryEvidence.findMany.mockResolvedValue([{
+      id: 'evidence-1',
+      userId: 'student-1',
+      sourceType: 'PRACTICAL_TASK',
+      skillKey: 'phase7-pilot.command-safety',
+      score: 85,
+      claimLevel: null,
+      verifiedAt,
+      createdAt: verifiedAt,
+    }]);
+    const readyController = new FoundationController(prisma, {
+      getCurrent: vi.fn().mockResolvedValue({ status: 'READY', projections: [] }),
+    } as any);
+    const res = response();
+
+    await readyController.getMastery(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'evidence-1', sourceType: 'PRACTICAL_TASK', verifiedAt }),
+    ]));
+    expect(res.body.data.bySkill).toEqual([
+      { skillKey: 'phase7-pilot.command-safety', items: expect.any(Array) },
+    ]);
+    expect(prisma.masteryEvidence.findMany).toHaveBeenCalledWith({
+      where: { userId: 'student-1' },
+      orderBy: { createdAt: 'desc' },
+    });
+  });
+
   it('archives the active goal and records a GOAL_SELECTED journey event atomically', async () => {
     const res = response();
 

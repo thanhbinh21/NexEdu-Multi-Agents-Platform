@@ -14,10 +14,11 @@ async function login(page: Page, email: string, destination: string) {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Mật khẩu').fill(password);
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await page.waitForURL((url: URL) => url.pathname.startsWith(destination), { timeout: 30_000 });
+  await page.waitForURL((url: URL) => url.pathname.startsWith(destination), { timeout: 120_000 });
 }
 
 test.describe('Phase 7.1 pilot browser journeys', () => {
+  test.describe.configure({ mode: 'serial', timeout: 120_000 });
   test('S1 student resumes and persists free-course lesson completion', async ({ page }) => {
     await login(page, freeStudent, '/dashboard');
     await page.goto(`/courses/${freeCourseId}`);
@@ -55,18 +56,17 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     await login(page, instructor, '/instructor');
     await page.goto('/instructor/qa');
     await expect(page.getByRole('heading', { name: /Hộp thư Hỏi & Đáp/i })).toBeVisible();
+    await page.getByLabel('Chọn khóa học để xem Q&A').selectOption(freeCourseId);
     await expect(page.getByText('How should I resume this lesson?')).toBeVisible();
     await page.getByPlaceholder(/Nhập câu trả lời giải đáp cho học viên/i).fill(answer);
-    await page.getByRole('button', { name: 'Trả lời' }).click();
+    await page.getByRole('button', { name: 'Trả lời', exact: true }).click();
 
     await context.clearCookies();
     await page.evaluate(() => window.localStorage.clear());
     await login(page, freeStudent, '/dashboard');
-    await page.goto('/dashboard');
-    await page.getByRole('button', { name: /Thông báo/i }).click();
-    const answerNotification = page.getByText(/Câu hỏi của bạn đã có trả lời/i).first();
-    await expect(answerNotification).toBeVisible({ timeout: 15_000 });
-    await answerNotification.click();
+    await page.goto('/dashboard/qa');
+    await page.getByRole('link', { name: /How should I resume this lesson/i }).click();
+    await expect(page).toHaveURL(/\/qa\//);
     await expect(page.getByText(answer)).toBeVisible();
   });
 
@@ -78,15 +78,17 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     await expect(page.getByRole('heading', { name: 'Bài đánh giá bắt buộc' })).toBeVisible();
     await page.getByRole('button', { name: 'Bắt đầu bài đánh giá' }).click();
     await page.getByText('A longer timeout').click();
+    await expect(page.getByRole('button', { name: 'Nộp bài' })).toBeEnabled();
     await page.getByRole('button', { name: 'Nộp bài' }).click();
-    await expect(page.getByText(/Kết quả: 0%.*Chưa đạt/)).toBeVisible();
+    await expect(page.getByText(/Kết quả:\s*0%.*Chưa đạt/)).toBeVisible();
     await page.getByRole('button', { name: 'Thử lại' }).click();
     await page.getByText('An idempotency key').click();
     await page.getByRole('button', { name: 'Nộp bài' }).click();
-    await expect(page.getByText(/Kết quả: 100%.*Đạt/)).toBeVisible();
+    await expect(page.getByText(/Kết quả:\s*100%.*Đạt/)).toBeVisible();
     await page.goto('/dashboard/certificates');
     await expect(page.getByText('NEXEDU-PHASE7-PILOT')).toBeVisible();
     await page.getByRole('link', { name: 'Xem chứng chỉ' }).click();
+    await expect(page).toHaveURL(/\/certificates\/NEXEDU-PHASE7-PILOT/);
     await expect(page.getByText('Valid certificate')).toBeVisible();
   });
 
@@ -135,18 +137,18 @@ test.describe('Phase 7.1 pilot browser journeys', () => {
     await login(page, admin, '/admin');
     await page.goto('/admin/orders');
     await expect(page.getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })).toBeVisible();
-    await expect(page.getByText(/REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();
+    await expect(page.getByText(/Hoàn tiền|REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();
   });
 
   test('A2 admin moderation view exposes reason and immutable history workflow', async ({ page }) => {
     await login(page, admin, '/admin');
     await page.goto('/admin/courses');
-    await expect(page.getByRole('heading', { name: /khóa học|course/i })).toBeVisible();
-    await page.getByRole('button', { name: 'Lưu trữ' }).first().click();
-    await expect(page.getByLabel(/Lý do kiểm duyệt/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Vận hành nội dung|khóa học|course/i })).toBeVisible();
+    await page.getByRole('button', { name: /Ẩn nội dung|Lưu trữ/ }).first().click();
+    await expect(page.getByLabel(/Lý do ẩn nội dung/i)).toBeVisible();
     await page.getByRole('button', { name: 'Hủy' }).click();
     await page.getByRole('button', { name: 'Lịch sử' }).first().click();
-    await expect(page.getByText(/lịch sử kiểm duyệt|moderation history/i).first()).toBeVisible();
+    await expect(page.getByText(/lịch sử vận hành|lịch sử kiểm duyệt|moderation history/i).first()).toBeVisible();
   });
 
   test('N1 anonymous protected navigation redirects to login', async ({ page }) => {

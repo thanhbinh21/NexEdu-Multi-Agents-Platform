@@ -261,6 +261,71 @@ async function main(): Promise<void> {
   const freeVersion = await upsertVersion(freeCourse.id, freeCourse.title, 0, `${PREFIX}-free-version-1`, freeCourse.lessonId);
   const paidVersion = await upsertVersion(paidCourse.id, paidCourse.title, 490000, `${PREFIX}-paid-version-1`, paidCourse.lessonId);
   const phase72 = await upsertPhase72Foundation({ adminId: admin.id, instructorId: instructor.id, freeCourseId: freeCourse.id, freeCourseVersionId: freeVersion.id, paidCourseId: paidCourse.id, paidCourseVersionId: paidVersion.id, freeStudentId: freeStudent.id });
+  const foundationPack = await course.goalLearningPack.upsert({
+    where: { key: `${PREFIX}-foundation-pack` },
+    update: {
+      title: 'Phase 7.2 Foundation Pack',
+      description: 'Published development pack for the Phase 7.2 goal-to-next-action journey.',
+      ownerId: instructor.id,
+    },
+    create: {
+      id: `${PREFIX}-foundation-pack`,
+      key: `${PREFIX}-foundation-pack`,
+      title: 'Phase 7.2 Foundation Pack',
+      description: 'Published development pack for the Phase 7.2 goal-to-next-action journey.',
+      ownerId: instructor.id,
+    },
+  });
+  const foundationPackVersion = await course.goalLearningPackVersion.upsert({
+    where: { id: `${PREFIX}-foundation-pack-v1` },
+    update: {
+      packId: foundationPack.id,
+      version: 1,
+      goalId: 'FOUNDATION',
+      title: 'Phase 7.2 Foundation Pack',
+      description: 'Published development pack for the Phase 7.2 goal-to-next-action journey.',
+      status: 'PUBLISHED',
+      targetClaims: [`${PREFIX}.command-safety`],
+      requirements: [{
+        claimKey: `${PREFIX}.command-safety`,
+        description: 'Explain a retry-safe command with reviewable evidence.',
+        conceptKeys: [`${PREFIX}.command-safety`],
+        skillKeys: [`${PREFIX}.command-safety`],
+        unitKeys: [],
+        criteria: [{ key: 'command-safety.practical', source: 'PRACTICAL', producerVersionId: phase72.task.id, rubricKeys: ['idempotency'], minScore: 70 }],
+        verification: { requiresDelayedRecall: false },
+        definitionVersion: `${PREFIX}-foundation-v1`,
+      }],
+      prerequisites: [],
+      sourceReferences: [{ title: 'NexEdu Phase 7.2 pilot fixture', uri: 'https://example.com/nexedu/phase-7.2-pilot', version: '2026-09-22' }],
+      ownerId: instructor.id,
+      publishedAt: new Date(),
+    },
+    create: {
+      id: `${PREFIX}-foundation-pack-v1`,
+      packId: foundationPack.id,
+      version: 1,
+      goalId: 'FOUNDATION',
+      title: 'Phase 7.2 Foundation Pack',
+      description: 'Published development pack for the Phase 7.2 goal-to-next-action journey.',
+      status: 'PUBLISHED',
+      targetClaims: [`${PREFIX}.command-safety`],
+      requirements: [{
+        claimKey: `${PREFIX}.command-safety`,
+        description: 'Explain a retry-safe command with reviewable evidence.',
+        conceptKeys: [`${PREFIX}.command-safety`],
+        skillKeys: [`${PREFIX}.command-safety`],
+        unitKeys: [],
+        criteria: [{ key: 'command-safety.practical', source: 'PRACTICAL', producerVersionId: phase72.task.id, rubricKeys: ['idempotency'], minScore: 70 }],
+        verification: { requiresDelayedRecall: false },
+        definitionVersion: `${PREFIX}-foundation-v1`,
+      }],
+      prerequisites: [],
+      sourceReferences: [{ title: 'NexEdu Phase 7.2 pilot fixture', uri: 'https://example.com/nexedu/phase-7.2-pilot', version: '2026-09-22' }],
+      ownerId: instructor.id,
+      publishedAt: new Date(),
+    },
+  });
 
   const pendingOrder = await upsertOrder({ id: `${PREFIX}-order-pending`, userId: freeStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'PENDING', createdAt: day(1) });
   const paidPendingOrder = await upsertOrder({ id: `${PREFIX}-order-paid-pending`, userId: paidStudent.id, courseId: paidCourse.id, courseVersionId: paidVersion.id, instructorId: instructor.id, courseTitle: paidCourse.title, amount: 490000, status: 'PENDING', createdAt: day(3) });
@@ -296,7 +361,7 @@ async function main(): Promise<void> {
 
   await course.courseModerationAction.upsert({ where: { id: `${PREFIX}-moderation-publish` }, update: { courseId: paidCourse.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Pilot course passed the canonical publish checklist.', traceId: `${PREFIX}:moderation:publish` }, create: { id: `${PREFIX}-moderation-publish`, courseId: paidCourse.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Pilot course passed the canonical publish checklist.', traceId: `${PREFIX}:moderation:publish` } });
 
-  console.log(JSON.stringify({ prefix: PREFIX, users: 5, courses: 2, versionedAssessments: 1, phase72: { frameworkVersion: phase72.frameworkVersion.id, pathVersion: phase72.path.id, practicalTask: phase72.task.id, retrievalItem: `${PREFIX}-retrieval-item` }, orders: { pending: pendingOrder.id, paidPending: paidPendingOrder.id, completed: completedOrder.id, refunded: refundedOrder.id }, enrollments: { free: freeEnrollment.id, completed: paidEnrollment.id, revoked: refundedEnrollment.id }, qnaQuestion: `${PREFIX}-question`, supportTicket: `${PREFIX}-support-payment` }));
+  console.log(JSON.stringify({ prefix: PREFIX, users: 5, courses: 2, versionedAssessments: 1, phase72: { frameworkVersion: phase72.frameworkVersion.id, pathVersion: phase72.path.id, practicalTask: phase72.task.id, retrievalItem: `${PREFIX}-retrieval-item`, foundationPackVersion: foundationPackVersion.id }, orders: { pending: pendingOrder.id, paidPending: paidPendingOrder.id, completed: completedOrder.id, refunded: refundedOrder.id }, enrollments: { free: freeEnrollment.id, completed: paidEnrollment.id, revoked: refundedEnrollment.id }, qnaQuestion: `${PREFIX}-question`, supportTicket: `${PREFIX}-support-payment` }));
 }
 
 main().catch((error) => {

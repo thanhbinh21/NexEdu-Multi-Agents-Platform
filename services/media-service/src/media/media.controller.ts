@@ -320,7 +320,7 @@ export class MediaController {
         return res.status(404).json(notFound);
       }
 
-      if (media.uploaderId !== userId && userRole !== 'admin') {
+      if (media.uploaderId !== userId && userRole.toUpperCase() !== 'ADMIN') {
         const forbidden: ApiResponse<null> = {
           success: false, code: 403,
           message: 'Forbidden - not your media asset',
