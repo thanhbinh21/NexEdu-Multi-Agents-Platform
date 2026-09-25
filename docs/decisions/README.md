@@ -24,7 +24,7 @@ PROPOSED → ACCEPTED → (SUPERSEDED by ADR-NNN | DEPRECATED)
 
 ## Template
 
-See `.claude/skills/documentation-and-adrs/SKILL.md` for the full ADR template.
+Use the concise format below and record accepted or superseded decisions without duplicating workflow instructions.
 
 Quick format:
 

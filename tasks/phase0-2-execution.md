@@ -1,7 +1,7 @@
 # Evidence log — thực thi `docs/discovery/00-strategic-master-plan.md`
 
 Ngày ghi nhận: 2026-08-29  
-Database runtime: các Neon database hiện hữu của từng service. Không dùng disposable database và không tắt Neon.
+Database runtime đã dùng: Neon development database hiện có của từng service; không dựng database local riêng.
 
 ## Phase 0 — Product Truth & Acceptance Recovery
 
@@ -61,15 +61,8 @@ Lệnh tái tạo metric snapshot:
 pnpm --filter @lms/learning-service exec tsx src/scripts/collect-phase2-metrics.ts --baseline-before=2026-08-29T14:00:00.000Z
 ```
 
-## Runtime handoff sau Kafka optimization (2026-08-29)
+## Runtime handoff sau Kafka optimization (2026-08-29, historical)
 
 Phase 2 vẫn mở với status **Implementation PASS; exit gate metrics CHƯA PASS** và các blocker hiện có ở trên. Task tối ưu runtime này **không resume Phase 2, không thu thập metrics, không chạy migration/seed/browser acceptance và không thay đổi product evidence**.
 
-Khi tiếp tục Phase 2, áp dụng runtime assumptions mới:
-
-1. Dọn process/container cũ, sau đó chạy `pnpm docker:up` (chỉ Kafka KRaft + Kong).
-2. Chạy `pnpm docker:health`; chỉ khi Kafka/Kong healthy mới start từng service cần cho scenario.
-3. Chạy narrow test/smoke trước, smoke API/event luôn đi qua Kong; mở rộng verification tuần tự sau khi PASS.
-4. Chạy `pnpm docker:down` và `pnpm dev:kill-ports` ngay khi scenario kết thúc.
-
-Không quay lại Kafka/ZooKeeper topology, Kafka UI mặc định, `docker-compose` command cũ hoặc workflow mở toàn bộ service/process. Global Working Rule trong `AGENTS.md` và `CLAUDE.md` là mặc định cho mọi phase tiếp theo.
+Record Phase 2 khi bàn giao: runtime dùng Kafka KRaft và Kong, không dùng ZooKeeper hoặc Kafka UI mặc định. Các lệnh và quy trình cũ bên trên không còn là workflow bắt buộc; dùng `AGENTS.md` cho công việc hiện tại.

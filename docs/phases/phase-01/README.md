@@ -78,7 +78,7 @@ Các assumption còn phải được reviewer xác nhận:
 | Media upload/read | `services/media-service/src/upload/upload.controller.ts`, `media/media.controller.ts`, `storage/*`, `prisma/schema.prisma`, `kong.yml`, `kong.local.yml` |
 | Payout | `services/payment-service/src/payout/payout.controller.ts`, `earnings/earnings.controller.ts`, `prisma/schema.prisma` và tests cùng thư mục |
 | Product surfaces/return intent | `apps/web-client/src/components/shared/*`, auth forms, `courses/[slug]/enroll-button.tsx`, Community/Q&A routes/actions, settings/profile panels, admin system config |
-| Contract/delivery | `kong.yml`, `kong.local.yml`, `scripts/render-kong-config.mjs`, env examples, deploy/seed scripts, `tests/integration/phase-smoke.test.ts`, `tests/architecture/fitness.test.ts`, `.github/workflows` |
+| Contract/delivery | `kong.yml`, `kong.local.yml`, `scripts/render-kong-config.mjs`, env examples, deploy/seed scripts, `tests/integration/gateway-smoke.test.ts`, `tests/architecture/service-database-isolation.test.ts`, `.github/workflows` |
 
 ## 3. Current state và target state
 

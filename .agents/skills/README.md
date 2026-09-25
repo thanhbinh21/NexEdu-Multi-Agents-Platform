@@ -18,7 +18,6 @@ AGENTS.md là nguồn chuẩn cho workflow và kiến trúc NexEdu. Chỉ nạp 
 - database-prisma-workflow
 - express-to-nestjs-migration, chỉ khi được yêu cầu migrate service
 - frontend-nextjs-workflow
-- security-hardening-audit
 - service-integration-workflow
 - spec-driven-development, chỉ khi work item cần contract viết rõ trước implementation
 

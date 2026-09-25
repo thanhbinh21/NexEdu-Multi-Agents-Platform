@@ -12,7 +12,7 @@ Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ
 
 Ưu tiên normal development path: service hiện có, Docker/Compose, Kong và Neon serverless development database. Agent được phép start/stop/restart service; seed, sửa, reset hoặc xóa development data; apply, sửa, squash, xóa hoặc tạo lại migration khi task cần.
 
-Không tạo database, service, stack hoặc test harness riêng nếu development environment hiện tại đủ kiểm chứng. Hỏi trước khi tác động production/shared data, đổi machine-wide setting hoặc phá hủy dữ liệu ngoài phạm vi repository.
+Không tạo database, service, stack hoặc test harness riêng nếu development environment hiện tại đủ kiểm chứng. Hỏi trước khi tác động production/shared data, đổi machine-wide setting hoặc phá hủy dữ liệu ngoài development scope hiện tại.
 
 ## Test và Browser
 
@@ -26,6 +26,7 @@ Chạy check liên quan hẹp nhất trước; chỉ mở rộng khi risk hoặc
 
 - Client gọi backend qua Kong. Kong xác minh JWT và inject x-user-id, x-user-role.
 - Protected route tin identity header do Gateway inject. Route dưới /internal/* yêu cầu x-internal-secret.
+- Validate input không tin cậy; kiểm tra actor/resource ownership ở service và signature/idempotency cho payment webhook.
 - Service không đọc database của service khác. Mỗi service sở hữu Prisma schema và migration.
 - Kafka consumer phải idempotent. Payment-critical event dùng transactional outbox, retry và DLQ khi phù hợp.
 - API response giữ ApiResponse<T>: success, code, message, data và trace_id.
