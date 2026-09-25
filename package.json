@@ -20,7 +20,7 @@
     "build": "turbo run build",
     "test": "pnpm test:unit && pnpm test:architecture && pnpm test:smoke && pnpm test:e2e",
     "test:unit": "turbo run test",
-    "test:architecture": "vitest run tests/architecture/fitness.test.ts",
+    "test:architecture": "vitest run tests/architecture tests/seed tests/tooling",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
     "test:a11y": "playwright test --config tests/e2e/playwright.config.ts --grep @a11y",

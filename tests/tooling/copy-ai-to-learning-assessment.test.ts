@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { transformAiQuizToAssessmentSession } from './copy-ai-to-learning-assessment.js';
+import { transformAiQuizToAssessmentSession } from '../../scripts/migrations/copy-ai-to-learning-assessment.js';
 
-describe('AI to Learning Assessment Session Data Migration Transformer (IMP-022)', () => {
-  it('should map AiQuizSession fields to AssessmentSession correctly without data loss', () => {
+describe('AI to Learning Assessment Session Data Migration Transformer', () => {
+  it('maps session data without loss', () => {
     const rawAiSession = {
       id: 'session-uuid-1',
       user_id: 'user-uuid-1',
@@ -40,7 +40,7 @@ describe('AI to Learning Assessment Session Data Migration Transformer (IMP-022)
     expect(transformed.submittedAt).toEqual(new Date('2026-08-15T12:00:00Z'));
   });
 
-  it('should handle null lesson_id and null submitted_at for pending session', () => {
+  it('preserves pending state and nullable fields', () => {
     const rawAiSession = {
       id: 'session-uuid-2',
       user_id: 'user-uuid-1',
