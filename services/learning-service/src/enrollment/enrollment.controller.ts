@@ -53,6 +53,16 @@ export class EnrollmentController {
         where: { userId_courseId: { userId, courseId } },
       });
       if (existing) {
+        if (existing.revokedAt) {
+          const response: ApiResponse<null> = {
+            success: false,
+            code: 409,
+            message: 'Enrollment đã bị thu hồi — vui lòng liên hệ hỗ trợ để khôi phục quyền truy cập',
+            data: null,
+            trace_id: traceId,
+          };
+          return res.status(409).json(response);
+        }
         const response: ApiResponse<null> = {
           success: true, code: 200, message: 'Bạn đã ghi danh khóa học này', data: null, trace_id: traceId,
         };

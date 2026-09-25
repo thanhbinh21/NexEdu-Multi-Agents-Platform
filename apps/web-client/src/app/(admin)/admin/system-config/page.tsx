@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import type { ReactNode } from 'react';
-import { Bell, CreditCard, Loader2, Lock, Percent, RotateCcw, Save, Wallet } from 'lucide-react';
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
-import { AdminStatCard } from '@/components/admin/AdminStatCard';
+import { Bell, CreditCard, Database, DollarSign, Lock, Percent, RotateCcw, Save, Settings2, Wallet } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { LoadingState } from '@/components/ui/empty-state';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import {
   getAdminSystemConfigsAction,
@@ -320,58 +322,52 @@ export default function AdminSystemConfigPage() {
   }
 
   return (
-    <div className="workspace-page space-y-6">
-      <AdminPageHeader
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Hệ thống"
         title="Cấu hình hệ thống"
-        description="Quản lý các tham số vận hành quan trọng bằng trường nhập có validation rõ ràng. Mọi thay đổi được ghi audit log."
+        description="Quản lý các tham số vận hành nghiệp vụ cốt lõi. Mọi thay đổi đều được ghi nhật ký kiểm toán."
+        variant="workspace"
         actions={
-          <Button variant="outline" className="gap-2" onClick={() => void loadConfigs()} disabled={loading}>
-            <RotateCcw className="size-4" />
+          <Button variant="outline" className="rounded-xl font-semibold gap-2 bg-white/70 shadow-xs" onClick={() => void loadConfigs()} disabled={loading}>
+            <RotateCcw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
             Tải lại
           </Button>
         }
       />
 
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
-          {error}
-        </div>
-      )}
-
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStatCard label="Setting có định nghĩa" value={DEFINITIONS.length} hint="Được nhóm theo nghiệp vụ" />
-        <AdminStatCard label="Đã cấu hình trong DB" value={loading ? '...' : configuredCount} hint="Còn lại dùng giá trị mặc định" />
-        <AdminStatCard label="Phí nền tảng" value={loading ? '...' : `${platformFee}%`} hint="platform_fee_pct" tone="success" />
-        <AdminStatCard label="Số tiền rút tối thiểu" value={loading ? '...' : payoutMin.toLocaleString('vi-VN')} hint="VND" />
+        <MetricCard label="Tham số định nghĩa" value={DEFINITIONS.length} hint="Nhóm theo nghiệp vụ" icon={<Settings2 className="size-5" />} tone="default" />
+        <MetricCard label="Đã lưu trong DB" value={loading ? '...' : configuredCount} hint="Còn lại dùng giá trị mặc định" icon={<Database className="size-5" />} tone="primary" />
+        <MetricCard label="Phí nền tảng" value={loading ? '...' : `${platformFee}%`} hint="platform_fee_pct" icon={<Percent className="size-5" />} tone="success" />
+        <MetricCard label="Rút tối thiểu" value={loading ? '...' : `${payoutMin.toLocaleString('vi-VN')} đ`} hint="Ngưỡng payout tối thiểu" icon={<DollarSign className="size-5" />} tone="default" />
       </div>
 
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
+
       {changedCount > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800">
-          Có {changedCount} cấu hình đã chỉnh trên màn hình nhưng chưa lưu.
+        <div className="rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 text-xs font-semibold text-amber-900 shadow-xs">
+          Có <strong>{changedCount}</strong> cấu hình đã chỉnh sửa trên màn hình nhưng chưa lưu.
         </div>
       )}
 
       {loading ? (
-        <div className="space-y-4">
-          {[1, 2, 3].map((item) => (
-            <div key={item} className="h-40 animate-pulse rounded-xl bg-white/50" />
-          ))}
-        </div>
+        <LoadingState title="Đang tải cấu hình hệ thống..." />
       ) : (
         SETTING_GROUPS.map((group) => (
-          <Card key={group.id} className="glass-panel rounded-xl border-white/60">
-            <CardHeader>
+          <Card key={group.id} className="glass-panel rounded-2xl border-white/70">
+            <CardHeader className="border-b border-white/50 pb-4">
               <div className="flex items-start gap-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                   {group.icon}
                 </div>
                 <div>
-                  <CardTitle className="text-lg">{group.title}</CardTitle>
-                  <CardDescription>{group.description}</CardDescription>
+                  <CardTitle className="text-base font-bold text-foreground">{group.title}</CardTitle>
+                  <CardDescription className="text-xs text-muted-foreground">{group.description}</CardDescription>
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 pt-5">
               {group.settings.map((definition) => {
                 const currentValue = values[definition.key] ?? normalizeValue(undefined, definition);
                 const persistedValue = normalizeValue(configMap.get(definition.key)?.value, definition);
@@ -380,52 +376,48 @@ export default function AdminSystemConfigPage() {
                 const saving = savingKey === definition.key;
 
                 return (
-                  <div key={definition.key} className="rounded-xl border border-white/60 bg-white/45 p-4">
+                  <div key={definition.key} className="rounded-xl border border-white/70 bg-white/50 p-4 shadow-xs">
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(220px,320px)_auto] lg:items-start">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-semibold">{definition.label}</h3>
-                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-600">
+                          <h3 className="font-bold text-sm text-foreground">{definition.label}</h3>
+                          <span className="rounded-md border border-white/80 bg-white/80 px-2 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">
                             {definition.type}
                           </span>
                           {definition.unit && (
-                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase text-primary">
+                            <span className="rounded-md border border-primary/20 bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase text-primary">
                               {definition.unit}
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-sm text-muted-foreground">{definition.description}</p>
-                        <p className="mt-2 font-mono text-xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-muted-foreground">{definition.description}</p>
+                        <p className="mt-2 font-mono text-[11px] text-muted-foreground">
                           Key: {definition.key} · Mặc định: {String(definition.defaultValue)}
                         </p>
                       </div>
 
                       <div className="space-y-2">
                         {definition.type === 'boolean' ? (
-                          <label className="flex h-10 items-center gap-3 rounded-md border border-input bg-background px-3 text-sm">
+                          <label className="flex h-10 items-center gap-3 rounded-xl border border-white/70 bg-white/80 px-3 text-xs font-semibold text-foreground cursor-pointer">
                             <input
                               type="checkbox"
                               checked={currentValue === 'true'}
                               onChange={(event) =>
                                 setValues((current) => ({ ...current, [definition.key]: String(event.target.checked) }))
                               }
+                              className="rounded border-zinc-300"
                             />
                             {currentValue === 'true' ? 'Đang bật' : 'Đang tắt'}
                           </label>
                         ) : definition.type === 'select' ? (
-                          <select
+                          <Select
+                            aria-label={definition.label}
                             value={currentValue}
                             onChange={(event) =>
                               setValues((current) => ({ ...current, [definition.key]: event.target.value }))
                             }
-                            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                          >
-                            {(definition.options ?? []).map((option) => (
-                              <option key={option.value} value={option.value}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
+                            options={definition.options ?? []}
+                          />
                         ) : (
                           <Input
                             type={definition.type === 'number' ? 'number' : 'text'}
@@ -433,26 +425,27 @@ export default function AdminSystemConfigPage() {
                             max={definition.max}
                             step={definition.step}
                             value={currentValue}
+                            className="h-10 rounded-xl"
                             onChange={(event) =>
                               setValues((current) => ({ ...current, [definition.key]: event.target.value }))
                             }
                           />
                         )}
-                        {validationError && <p className="text-xs font-medium text-red-600">{validationError}</p>}
+                        {validationError && <p className="text-xs font-semibold text-destructive">{validationError}</p>}
                       </div>
 
                       <div className="flex gap-2 lg:justify-end">
-                        <Button variant="outline" size="sm" onClick={() => resetToDefault(definition)} disabled={saving}>
+                        <Button variant="outline" size="sm" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" onClick={() => resetToDefault(definition)} disabled={saving}>
                           Mặc định
                         </Button>
                         <Button
                           size="sm"
-                          className="gap-2"
+                          className="rounded-xl text-xs font-bold gap-1.5 shadow-xs"
                           disabled={!dirty || Boolean(validationError) || saving}
                           onClick={() => openSaveConfirm(definition)}
                         >
-                          {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                          Lưu
+                          <Save className="size-3.5" />
+                          {saving ? 'Đang lưu...' : 'Lưu'}
                         </Button>
                       </div>
                     </div>
@@ -473,7 +466,7 @@ export default function AdminSystemConfigPage() {
         title="Lưu cấu hình hệ thống"
         message={
           confirmDialog.definition
-            ? `Bạn có chắc muốn lưu "${confirmDialog.definition.label}"? Thay đổi này có thể ảnh hưởng trực tiếp đến vận hành và sẽ được ghi audit log.`
+            ? `Bạn có chắc muốn lưu "${confirmDialog.definition.label}"? Thay đổi này ảnh hưởng trực tiếp đến vận hành và sẽ được ghi vào nhật ký kiểm toán.`
             : ''
         }
         confirmLabel="Lưu cấu hình"

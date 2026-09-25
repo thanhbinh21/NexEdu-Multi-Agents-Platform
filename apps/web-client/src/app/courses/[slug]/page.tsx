@@ -56,14 +56,15 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
 
   const progressRes = await getCourseProgressAction(course.id);
   const isEnrolled = progressRes.success && progressRes.code === 200;
-  const completedLessons =
-    isEnrolled && Array.isArray(progressRes.data)
-      ? progressRes.data.filter((item) => item?.isCompleted).length
-      : 0;
-  const hasUnmigratedLegacyProgress =
-    isEnrolled && Array.isArray(progressRes.data) && progressRes.data.some((item) => item?.source === 'LEGACY');
+  const progressData = isEnrolled && progressRes.data ? progressRes.data : null;
+  const lessonList = progressData?.lessons ?? [];
+  const completedLessons = lessonList.filter((item) => item?.isCompleted).length;
+  const hasUnmigratedLegacyProgress = lessonList.some((item) => item?.source === 'LEGACY');
+  // Dùng authoritative completion decision từ backend thay vì tự tính từ lesson count.
+  // Tự tính dùng totalLessons từ public version mới (không phải pinned enrolled version),
+  // không xét assessment requirement, và không đọc decision của evaluator.
   const isCourseCompleted =
-    isEnrolled && !hasUnmigratedLegacyProgress && totalLessons > 0 && completedLessons >= totalLessons;
+    isEnrolled && progressData?.completionDecision?.outcome === 'COMPLETED';
 
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-8 py-8">

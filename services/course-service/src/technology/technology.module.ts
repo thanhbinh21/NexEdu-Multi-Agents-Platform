@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
-import { AuthGuard, RoleGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, RoleGuard } from '@lms/nestjs-common';
 import { TechnologyController } from './technology.controller.js';
+import { TechnologyInternalController } from './technology-internal.controller.js';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';
+import { TechnologyRetentionService } from './technology-retention.service.js';
 
 @Module({
-  controllers: [TechnologyController],
-  providers: [AuthGuard, RoleGuard, TechnologyIngestionService],
-  exports: [TechnologyIngestionService],
+  controllers: [TechnologyController, TechnologyInternalController],
+  providers: [AuthGuard, RoleGuard, InternalGuard, TechnologyIngestionService, TechnologyRetentionService],
+  exports: [TechnologyIngestionService, TechnologyRetentionService],
 })
 export class TechnologyModule {}

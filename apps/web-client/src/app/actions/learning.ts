@@ -473,8 +473,19 @@ export async function getLearnDataAction(courseId: string) {
   );
 }
 
+export interface CompletionDecisionSummary {
+  outcome: 'COMPLETED' | 'INELIGIBLE';
+  missingRequirements: string[];
+  evaluatedAt: string;
+}
+
+export interface CourseProgressResponse {
+  lessons: LessonProgressDto[];
+  completionDecision: CompletionDecisionSummary | null;
+}
+
 export async function getCourseProgressAction(courseId: string) {
-  return callApi<LessonProgressDto[]>(
+  return callApi<CourseProgressResponse>(
     `${LEARNING_API_PREFIX}/courses/${courseId}/progress`,
     { method: 'GET' },
     true,

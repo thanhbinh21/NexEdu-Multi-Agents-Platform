@@ -34,6 +34,8 @@ const opportunitySchema = z.object({
 });
 
 const listQuerySchema = z.object({
+  tab: z.enum(['trending', 'latest']).default('trending'),
+  type: z.enum(['REPOSITORY', 'MODEL_RELEASE', 'LIBRARY_RELEASE', 'ARTICLE', 'PAPER', 'TOOL']).optional(),
   goalKey: z.string().trim().optional(),
   conceptKey: z.string().trim().optional(),
   technologyKey: z.string().trim().optional(),
@@ -51,6 +53,31 @@ type OpportunityRecord = {
   sourceName: string;
   sourceUrl: string;
   publishedAt: Date;
+  itemType?: string;
+  externalKey?: string | null;
+  vendor?: string | null;
+  repository?: string | null;
+  stars?: number | null;
+  starsDelta24h?: number | null;
+  forks?: number | null;
+  primaryLanguage?: string | null;
+  rankScore?: number | null;
+  starsDelta7d?: number | null;
+  whatItDoes?: string | null;
+  whyTrending?: string | null;
+  keyFeatures?: unknown;
+  releaseType?: string | null;
+  releaseChannel?: string | null;
+  significance?: string | null;
+  affectedAreas?: unknown;
+  notableChanges?: unknown;
+  primaryFinding?: string | null;
+  sourceTitle?: string | null;
+  displayTitle?: string | null;
+  sourceSummary?: string | null;
+  displaySummary?: string | null;
+  releaseGroupKey?: string | null;
+  aggregatedVersions?: unknown;
   technologyKeys: unknown;
   goalKeys: unknown;
   conceptKeys: unknown;
@@ -58,6 +85,8 @@ type OpportunityRecord = {
   impactSummary: string | null;
   affectedAudience: string | null;
   learningNeed: string | null;
+  useCases?: unknown;
+  limitations?: unknown;
   actionLabel: string | null;
   actionUrl: string | null;
   editorialLabel: string | null;
@@ -69,6 +98,7 @@ type OpportunityRecord = {
   canonicalUrl: string | null;
   provenance: unknown;
   lastFetchedAt: Date | null;
+  lastSeenAt?: Date | null;
   isHidden: boolean;
   ingestionError: string | null;
   createdAt: Date;
@@ -80,14 +110,42 @@ function jsonStringArray(value: unknown): string[] {
 }
 
 function present(record: OpportunityRecord, includeOperations = false) {
+  const displayTitle = record.displayTitle || record.title;
+  const displaySummary = record.displaySummary || record.whatItDoes || record.summary;
+  const sourceTitle = record.sourceTitle || record.title;
+  const sourceSummary = record.sourceSummary || record.summary;
+
   const payload = {
     id: record.id,
     slug: record.slug,
-    title: record.title,
-    summary: record.summary,
+    title: displayTitle,
+    displayTitle,
+    sourceTitle,
+    summary: displaySummary,
+    displaySummary,
+    sourceSummary,
     sourceName: record.sourceName,
     sourceUrl: record.sourceUrl,
     publishedAt: record.publishedAt,
+    itemType: record.itemType || 'ARTICLE',
+    vendor: record.vendor || null,
+    repository: record.repository || null,
+    stars: typeof record.stars === 'number' ? record.stars : 0,
+    starsDelta24h: typeof record.starsDelta24h === 'number' ? record.starsDelta24h : 0,
+    starsDelta7d: typeof record.starsDelta7d === 'number' ? record.starsDelta7d : 0,
+    forks: typeof record.forks === 'number' ? record.forks : 0,
+    primaryLanguage: record.primaryLanguage || null,
+    whatItDoes: record.whatItDoes || null,
+    whyTrending: record.whyTrending || null,
+    keyFeatures: jsonStringArray(record.keyFeatures),
+    releaseType: record.releaseType || null,
+    releaseChannel: record.releaseChannel || null,
+    significance: record.significance || 'MEDIUM',
+    affectedAreas: jsonStringArray(record.affectedAreas),
+    aggregatedVersions: jsonStringArray(record.aggregatedVersions),
+    notableChanges: jsonStringArray(record.notableChanges),
+    primaryFinding: record.primaryFinding || null,
+    rankScore: typeof record.rankScore === 'number' ? record.rankScore : 0,
     technologyKeys: jsonStringArray(record.technologyKeys),
     goalKeys: jsonStringArray(record.goalKeys),
     conceptKeys: jsonStringArray(record.conceptKeys),
@@ -95,6 +153,8 @@ function present(record: OpportunityRecord, includeOperations = false) {
     impactSummary: record.impactSummary,
     affectedAudience: record.affectedAudience,
     learningNeed: record.learningNeed,
+    useCases: jsonStringArray(record.useCases),
+    limitations: jsonStringArray(record.limitations),
     actionLabel: record.actionLabel,
     actionUrl: record.actionUrl,
     editorialLabel: record.editorialLabel,
@@ -103,6 +163,7 @@ function present(record: OpportunityRecord, includeOperations = false) {
     canonicalUrl: record.canonicalUrl,
     provenance: record.provenance,
     lastFetchedAt: record.lastFetchedAt,
+    lastSeenAt: record.lastSeenAt || null,
   };
   return includeOperations
     ? {
@@ -125,21 +186,46 @@ export class TechnologyController {
     const parsed = listQuerySchema.safeParse(req.query);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId });
     try {
-      const { goalKey, conceptKey, technologyKey, topic, window, page, limit } = parsed.data;
+      const { tab, type, goalKey, conceptKey, technologyKey, topic, window, page, limit } = parsed.data;
       const windowHours = window === '24h' ? 24 : window === '72h' ? 72 : window === '7d' ? 168 : null;
       const technologyFilter = topic || technologyKey;
       const where = {
         status: 'PUBLISHED',
         isHidden: false,
+        ...(type ? { itemType: type } : {}),
         ...(goalKey ? { goalKeys: { array_contains: [goalKey] } } : {}),
         ...(conceptKey ? { conceptKeys: { array_contains: [conceptKey] } } : {}),
         ...(technologyFilter ? { technologyKeys: { array_contains: [technologyFilter] } } : {}),
         ...(windowHours ? { publishedAt: { gte: new Date(Date.now() - windowHours * 60 * 60 * 1000) } } : {}),
       } as any;
-      const [rows, total] = await Promise.all([
-        this.prisma.technologyOpportunity.findMany({ where, orderBy: { publishedAt: 'desc' }, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
-        this.prisma.technologyOpportunity.count({ where }),
-      ]);
+      const orderBy = tab === 'latest'
+        ? [{ publishedAt: 'desc' as const }, { id: 'desc' as const }]
+        : [{ rankScore: 'desc' as const }, { publishedAt: 'desc' as const }, { id: 'desc' as const }];
+
+      let rows: OpportunityRecord[];
+      let total: number;
+
+      try {
+        const whereWithSignificance = {
+          ...where,
+          significance: { not: 'LOW' },
+        };
+        [rows, total] = await Promise.all([
+          this.prisma.technologyOpportunity.findMany({ where: whereWithSignificance, orderBy, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
+          this.prisma.technologyOpportunity.count({ where: whereWithSignificance }),
+        ]);
+      } catch (err) {
+        // Fallback gracefully if running in-memory Prisma client has not reloaded schema
+        if (err && typeof err === 'object' && 'name' in err && err.name === 'PrismaClientValidationError') {
+          [rows, total] = await Promise.all([
+            this.prisma.technologyOpportunity.findMany({ where, orderBy, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
+            this.prisma.technologyOpportunity.count({ where }),
+          ]);
+          rows = rows.filter((r) => r.significance !== 'LOW');
+        } else {
+          throw err;
+        }
+      }
       const items = rows.map((row) => present(row));
       const body: ApiResponse<unknown> = { success: true, code: 200, message: 'Technology opportunities fetched', data: { items, total, page, limit }, trace_id: traceId };
       return res.status(200).json(body);

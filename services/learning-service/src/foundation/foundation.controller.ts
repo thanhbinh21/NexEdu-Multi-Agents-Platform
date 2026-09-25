@@ -4,7 +4,6 @@ import { of, type Observable } from 'rxjs';
 import { z } from 'zod';
 import {
   buildCuratedPathProjection,
-  projectMastery,
   projectSkillGap,
   recommendNextAction,
   type ApiResponse,
@@ -425,6 +424,12 @@ export class FoundationController {
     try {
       if (this.knowledgeState) {
         const state = await this.knowledgeState.getCurrent(userId(req));
+        if (state.status !== 'READY') {
+          return ok(res, trace, {
+            evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })),
+            projections: [], knowledgeState: state,
+          });
+        }
         if (state.status === 'READY') {
           return ok(res, trace, {
             goalPlanId: state.goalPlanId,
@@ -561,7 +566,42 @@ export class FoundationController {
       const candidates: RecommendationCandidate[] = plan ? [] : [{ action: 'SET_GOAL', targetType: 'GOAL', targetId: 'goal', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true }];
       if (plan && !goalAchieved && activeTask) candidates.push({ action: 'NEEDS_REVISION', targetType: 'PRACTICAL_SUBMISSION', targetId: activeTask.id, estimatedMinutes: 15, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
       if (plan && !goalAchieved && dueReviews && !dueReviews.outcomeItem) candidates.push({ action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: dueReviews.id, estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: [dueReviews.itemVersion || 'v1', dueReviews.schedulerVersion || 'fixed-v1'] });
-      if (plan && !goalAchieved && activeEnrollment) candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+      if (plan && !goalAchieved && activeEnrollment) {
+        // T5: RESUME_UNIT chỉ add khi enrollment phục vụ goal hiện tại.
+        // Nếu plan có packVersionId, lấy courseIds goal yêu cầu từ pack units.
+        // Nếu enrollment.courseId không nằm trong tập đó → bỏ qua (enrollment
+        // là từ khóa học khác, không liên quan đến goal hiện tại).
+        let enrollmentServesGoal = false;
+        const goalCourseIds = new Set<string>();
+        if (plan.packVersionId) {
+          try {
+            const packSnapshotForGoal = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
+            for (const unit of packSnapshotForGoal?.units ?? []) {
+              const courseId = (unit as { courseId?: unknown }).courseId;
+              if (typeof courseId === 'string') goalCourseIds.add(courseId);
+            }
+          } catch {
+            // Không đủ dữ liệu scope thì không tạo recommendation sai goal.
+          }
+        } else if (plan.pathVersionId) {
+          try {
+            // Path projection items do not own courseId; resolve scope from the pinned
+            // published path definition instead of trusting a derived learner snapshot.
+            const pathDefinitionForGoal = await getLearningPathVersionSnapshot(plan.pathVersionId);
+            if (pathDefinitionForGoal?.status === 'PUBLISHED') {
+              for (const item of pathDefinitionForGoal.items) {
+                if (typeof item.courseId === 'string') goalCourseIds.add(item.courseId);
+              }
+            }
+          } catch {
+            // Không đủ dữ liệu scope thì không tạo recommendation sai goal.
+          }
+        }
+        enrollmentServesGoal = goalCourseIds.has(activeEnrollment.courseId);
+        if (enrollmentServesGoal) {
+          candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
+        }
+      }
       const persistedGaps = (gapRows as Array<{ skillKey: string; gapStatus: string }>).filter((gap) => gap.gapStatus === 'GAP' || gap.gapStatus === 'UNKNOWN');
       if (plan && !goalAchieved && persistedGaps[0]) candidates.push({ action: 'BLOCKING_GAP', targetType: 'SKILL', targetId: persistedGaps[0].skillKey, blockingSkillIds: [persistedGaps[0].skillKey], authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
       const pathItems = (pathSnapshot?.snapshot as { items?: Array<{ id: string; eligibility?: string; estimatedMinutes?: number; definitionVersions?: string[] }> } | null)?.items ?? [];
@@ -604,28 +644,11 @@ export class FoundationController {
           });
         }
       }
-      const projections = [...bySkill.entries()].map(([skillKey, items]) => projectMastery({
-        skillKey,
-        requiredLevel: 3,
-        evidence: items.map((item) => ({
-          sourceType: item.sourceType === 'PRACTICAL_TASK' ? 'PRACTICAL_REVIEW' as const : item.sourceType === 'ASSESSMENT' ? 'ASSESSMENT' as const : item.sourceType === 'DELAYED_RECALL' ? 'DELAYED_RECALL' as const : 'LESSON' as const,
-          evidenceRef: item.id,
-          evidenceLevel: item.claimLevel === null || item.claimLevel === undefined ? toProficiencyLevel(item.score ?? 0) : toProficiencyLevel(item.claimLevel * 25),
-          verified: Boolean(item.verifiedAt),
-        })),
-        delayedRecallPassed: items.some((item) => item.sourceType === 'DELAYED_RECALL' && Boolean(item.verifiedAt)),
-      }, 'mastery-v1'));
-      const computedAt = new Date();
-      if (this.prisma.masteryProjection?.upsert) {
-        for (const projection of projections) {
-          await this.prisma.masteryProjection.upsert({
-            where: { userId_skillKey_policyVersion: { userId: userId(req), skillKey: projection.skillKey, policyVersion: projection.policyVersion } },
-            update: { state: projection.state, observedLevel: projection.observedLevel, confidence: projection.confidence, evidenceRefs: projection.evidenceRefs, computedAt },
-            create: { userId: userId(req), skillKey: projection.skillKey, state: projection.state, observedLevel: projection.observedLevel, confidence: projection.confidence, evidenceRefs: projection.evidenceRefs, policyVersion: projection.policyVersion, computedAt },
-          });
-        }
-      }
-      return ok(res, trace, { evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })), projections });
+      // Evidence remains visible; only the mapped knowledge policy can assert mastery.
+      return ok(res, trace, {
+        evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })),
+        projections: [], knowledgeState: { status: 'UNAVAILABLE', projections: [] },
+      });
     } catch {
       return fail(res, trace, 500, 'Không thể tải mastery evidence');
     }

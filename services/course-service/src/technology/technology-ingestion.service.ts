@@ -1,255 +1,496 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { XMLParser } from 'fast-xml-parser';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type {
+  CanonicalItemCandidate,
+  FetchContext,
+  FetchResult,
+  TechnologySourceAdapter,
+  TechnologySourceRecord,
+} from './types/technology.types.js';
+import { createDefaultAdapters } from './adapters/index.js';
+import { cleanCanonicalUrl, computeContentHash } from './pipeline/deduplicator.js';
+import { slugify } from './pipeline/normalizer.js';
+import { calculateRankScore } from './pipeline/ranking.js';
+import { enrichCandidate } from './pipeline/enricher.js';
 
-type SourceKind = 'GITHUB_RELEASE' | 'RSS' | 'ARXIV';
-type SourceDefinition = {
-  key: string;
-  name: string;
-  kind: SourceKind;
-  endpoint: string;
-  technologyKeys: string[];
-};
+const ALLOWED_HOSTS = new Set([
+  'api.github.com',
+  'huggingface.co',
+  'export.arxiv.org',
+  'openai.com',
+  'www.anthropic.com',
+  'blog.google',
+  'deepmind.google',
+  'github.com',
+  'feeds.feedburner.com',
+]);
 
-type IngestedItem = {
-  externalId: string;
-  title: string;
-  summary: string;
-  sourceUrl: string;
-  publishedAt: Date;
-};
+const LOCK_KEY = 'nexedu:technology-ingestion:v2';
 
-const SOURCE_DEFINITIONS: SourceDefinition[] = [
-  { key: 'github-nodejs', name: 'Node.js GitHub Releases', kind: 'GITHUB_RELEASE', endpoint: 'https://api.github.com/repos/nodejs/node/releases?per_page=10', technologyKeys: ['Node.js', 'JavaScript'] },
-  { key: 'github-nextjs', name: 'Next.js GitHub Releases', kind: 'GITHUB_RELEASE', endpoint: 'https://api.github.com/repos/vercel/next.js/releases?per_page=10', technologyKeys: ['Next.js', 'React'] },
-  { key: 'github-typescript', name: 'TypeScript GitHub Releases', kind: 'GITHUB_RELEASE', endpoint: 'https://api.github.com/repos/microsoft/TypeScript/releases?per_page=10', technologyKeys: ['TypeScript', 'JavaScript'] },
-  { key: 'huggingface-blog', name: 'Hugging Face Blog', kind: 'RSS', endpoint: 'https://huggingface.co/blog/feed.xml', technologyKeys: ['Hugging Face', 'AI', 'Machine Learning'] },
-  { key: 'arxiv-cs-ai', name: 'arXiv cs.AI', kind: 'ARXIV', endpoint: 'https://export.arxiv.org/api/query?search_query=cat:cs.AI&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending', technologyKeys: ['arXiv', 'AI'] },
-  { key: 'arxiv-cs-cl', name: 'arXiv cs.CL', kind: 'ARXIV', endpoint: 'https://export.arxiv.org/api/query?search_query=cat:cs.CL&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending', technologyKeys: ['arXiv', 'NLP'] },
+const SEED_SOURCES = [
+  {
+    key: 'github-nodejs',
+    name: 'Node.js Releases',
+    kind: 'GITHUB_RELEASE',
+    endpoint: 'https://api.github.com/repos/nodejs/node/releases?per_page=10',
+    trustLevel: 'PRIMARY',
+    config: { repository: 'nodejs/node', vendor: 'Node.js', technologyKeys: ['Node.js', 'JavaScript', 'Backend'] },
+  },
+  {
+    key: 'github-nextjs',
+    name: 'Next.js Releases',
+    kind: 'GITHUB_RELEASE',
+    endpoint: 'https://api.github.com/repos/vercel/next.js/releases?per_page=10',
+    trustLevel: 'PRIMARY',
+    config: { repository: 'vercel/next.js', vendor: 'Vercel', technologyKeys: ['Next.js', 'React', 'Frontend'] },
+  },
+  {
+    key: 'github-typescript',
+    name: 'TypeScript Releases',
+    kind: 'GITHUB_RELEASE',
+    endpoint: 'https://api.github.com/repos/microsoft/TypeScript/releases?per_page=10',
+    trustLevel: 'PRIMARY',
+    config: { repository: 'microsoft/TypeScript', vendor: 'Microsoft', technologyKeys: ['TypeScript', 'JavaScript'] },
+  },
+  {
+    key: 'github-trending',
+    name: 'GitHub Trending Repositories',
+    kind: 'GITHUB_TRENDING',
+    endpoint: 'https://api.github.com/search/repositories?q=stars:>500+pushed:>2026-09-01&sort=stars&order=desc&per_page=15',
+    trustLevel: 'SECONDARY',
+    config: { technologyKeys: ['Open Source', 'Trending'] },
+  },
+  {
+    key: 'openai-blog',
+    name: 'OpenAI Official News',
+    kind: 'AI_OFFICIAL',
+    endpoint: 'https://openai.com/news/rss.xml',
+    trustLevel: 'PRIMARY',
+    config: { vendor: 'OpenAI', technologyKeys: ['OpenAI', 'AI', 'Models'] },
+  },
+  {
+    key: 'anthropic-news',
+    name: 'Anthropic Research & News',
+    kind: 'AI_OFFICIAL',
+    endpoint: 'https://www.anthropic.com/feed.xml',
+    trustLevel: 'PRIMARY',
+    config: { vendor: 'Anthropic', technologyKeys: ['Anthropic', 'Claude', 'AI'] },
+  },
+  {
+    key: 'huggingface-blog',
+    name: 'Hugging Face Blog',
+    kind: 'RSS',
+    endpoint: 'https://huggingface.co/blog/feed.xml',
+    trustLevel: 'SECONDARY',
+    config: { technologyKeys: ['Hugging Face', 'AI', 'Machine Learning'] },
+  },
+  {
+    key: 'arxiv-cs-ai',
+    name: 'arXiv cs.AI',
+    kind: 'ARXIV',
+    endpoint: 'https://export.arxiv.org/api/query?search_query=cat:cs.AI&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
+    trustLevel: 'SECONDARY',
+    config: { technologyKeys: ['arXiv', 'AI', 'Research'] },
+  },
 ];
-
-const ALLOWED_HOSTS = new Set(['api.github.com', 'huggingface.co', 'export.arxiv.org']);
-const MAX_RESPONSE_BYTES = 1_000_000;
-const LOCK_KEY = 'nexedu:technology-ingestion:v1';
-const xmlParser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', processEntities: false });
-
-function asString(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-function firstString(...values: unknown[]): string {
-  return values.map(asString).find(Boolean) || '';
-}
-
-function stripMarkup(value: string): string {
-  return value.replace(/<[^>]*>/g, ' ').replace(/&(?:amp|lt|gt|quot|#39|apos);/g, (entity) => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'" }[entity] || entity)).replace(/\s+/g, ' ').trim();
-}
-
-function shortSummary(value: string, fallback: string): string {
-  const clean = stripMarkup(value) || fallback;
-  return clean.length > 700 ? `${clean.slice(0, 697).trimEnd()}...` : clean;
-}
-
-function parseDate(value: unknown): Date {
-  const parsed = new Date(asString(value));
-  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-}
-
-function slugPart(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'item';
-}
-
-function canonicalUrl(value: string, base: string): string {
-  try {
-    const url = new URL(value, base);
-    return ['http:', 'https:'].includes(url.protocol) ? url.toString() : base;
-  } catch {
-    return base;
-  }
-}
-
-function parseGithubItems(body: unknown): IngestedItem[] {
-  if (!Array.isArray(body)) return [];
-  return body.flatMap((raw) => {
-    if (!raw || typeof raw !== 'object') return [];
-    const item = raw as Record<string, unknown>;
-    const externalId = firstString(item.id, item.tag_name, item.name);
-    const title = firstString(item.name, item.tag_name);
-    const sourceUrl = firstString(item.html_url, item.url);
-    return externalId && title && sourceUrl ? [{ externalId, title, summary: shortSummary(asString(item.body), title), sourceUrl, publishedAt: parseDate(item.published_at || item.created_at) }] : [];
-  });
-}
-
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : value ? [value] : [];
-}
-
-function parseFeedItems(body: string, kind: SourceKind): IngestedItem[] {
-  const parsed = xmlParser.parse(body) as Record<string, any>;
-  const entries = kind === 'ARXIV'
-    ? asArray(parsed.feed?.entry)
-    : asArray(parsed.rss?.channel?.item || parsed.feed?.entry);
-  return entries.flatMap((raw) => {
-    if (!raw || typeof raw !== 'object') return [];
-    const item = raw as Record<string, any>;
-    const id = firstString(item.id, item.guid, item.link?.['#text'], item.link);
-    const link = typeof item.link === 'object' ? firstString(item.link?.['@_href'], item.link?.['#text']) : firstString(item.link);
-    const title = stripMarkup(firstString(item.title));
-    const summary = firstString(item.summary, item.description, item['content:encoded']);
-    const published = firstString(item.published, item.updated, item.pubDate, item['dc:date']);
-    const sourceUrl = canonicalUrl(link || id, 'https://export.arxiv.org');
-    return id && title && sourceUrl ? [{ externalId: id, title, summary: shortSummary(summary, title), sourceUrl, publishedAt: parseDate(published) }] : [];
-  });
-}
 
 @Injectable()
 export class TechnologyIngestionService implements OnModuleInit {
   private readonly logger = new Logger(TechnologyIngestionService.name);
+  private readonly adapters: TechnologySourceAdapter[] = createDefaultAdapters();
   private running = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
     try {
-      for (const definition of SOURCE_DEFINITIONS) {
+      for (const def of SEED_SOURCES) {
         await this.prisma.technologySource.upsert({
-          where: { key: definition.key },
-          create: { key: definition.key, name: definition.name, kind: definition.kind, endpoint: definition.endpoint, config: {} },
-          update: { name: definition.name, kind: definition.kind, endpoint: definition.endpoint },
+          where: { key: def.key },
+          create: {
+            key: def.key,
+            name: def.name,
+            kind: def.kind,
+            endpoint: def.endpoint,
+            trustLevel: def.trustLevel,
+            config: def.config,
+            enabled: true,
+          },
+          update: {
+            name: def.name,
+            kind: def.kind,
+            endpoint: def.endpoint,
+            trustLevel: def.trustLevel,
+          },
         });
       }
     } catch (error) {
-      this.logger.warn(`Technology source catalog unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Technology sources bootstrap skipped: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
   }
 
   @Cron(CronExpression.EVERY_HOUR)
   async scheduledRefresh(): Promise<void> {
+    const isEnabled = process.env.TECH_RADAR_ENABLED !== 'false';
+    if (!isEnabled) return;
     await this.refresh();
   }
 
-  async refresh(): Promise<{ sources: number; items: number; failedSources: string[]; skipped: boolean }> {
-    if (this.running) return { sources: 0, items: 0, failedSources: [], skipped: true };
+  async refresh(targetSourceKey?: string): Promise<{
+    sources: number;
+    items: number;
+    failedSources: string[];
+    skipped: boolean;
+  }> {
+    if (this.running) {
+      return { sources: 0, items: 0, failedSources: [], skipped: true };
+    }
     this.running = true;
+
     let locked = false;
     try {
-      const lockRows = await this.prisma.$queryRaw<Array<{ locked: boolean }>>`SELECT pg_try_advisory_lock(hashtext(${LOCK_KEY})) AS locked`;
+      // Concurrency protection via Postgres advisory lock
+      const lockRows = await this.prisma.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT pg_try_advisory_lock(hashtext(${LOCK_KEY})) AS locked
+      `;
       locked = Boolean(lockRows[0]?.locked);
-      if (!locked) return { sources: 0, items: 0, failedSources: [], skipped: true };
-
-      let itemCount = 0;
-      const failedSources: string[] = [];
-      for (const definition of SOURCE_DEFINITIONS) {
-        const result = await this.refreshSource(definition);
-        itemCount += result.items;
-        if (result.failed) failedSources.push(definition.key);
+      if (!locked) {
+        return { sources: 0, items: 0, failedSources: [], skipped: true };
       }
-      return { sources: SOURCE_DEFINITIONS.length, items: itemCount, failedSources, skipped: false };
+
+      const whereClause = targetSourceKey
+        ? { key: targetSourceKey, enabled: true }
+        : { enabled: true };
+
+      const sources = await this.prisma.technologySource.findMany({
+        where: whereClause,
+        orderBy: { key: 'asc' },
+      });
+
+      let totalIngested = 0;
+      const failedSources: string[] = [];
+      const now = new Date();
+
+      // Sequential bounded execution (concurrency = 1) per repository rules
+      for (const source of sources) {
+        const result = await this.processSingleSource(source as TechnologySourceRecord, now);
+        totalIngested += result.itemCount;
+        if (result.failed) {
+          failedSources.push(source.key);
+        }
+      }
+
+      this.logger.log(
+        `Technology radar ingestion: processed ${sources.length} sources, ${totalIngested} items ingested/updated, ${failedSources.length} failed`,
+      );
+
+      return {
+        sources: sources.length,
+        items: totalIngested,
+        failedSources,
+        skipped: false,
+      };
     } catch (error) {
-      this.logger.warn(`Technology ingestion skipped: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.error(`Technology radar ingestion error: ${error instanceof Error ? error.message : 'unknown error'}`);
       return { sources: 0, items: 0, failedSources: [], skipped: true };
     } finally {
-      if (locked) await this.prisma.$queryRaw`SELECT pg_advisory_unlock(hashtext(${LOCK_KEY}))`;
+      if (locked) {
+        await this.prisma.$queryRaw`SELECT pg_advisory_unlock(hashtext(${LOCK_KEY}))`;
+      }
       this.running = false;
     }
   }
 
-  private async refreshSource(definition: SourceDefinition): Promise<{ items: number; failed: boolean }> {
-    const source = await this.prisma.technologySource.upsert({
-      where: { key: definition.key },
-      create: { key: definition.key, name: definition.name, kind: definition.kind, endpoint: definition.endpoint, config: {} },
-      update: { name: definition.name, kind: definition.kind, endpoint: definition.endpoint },
-    });
-    if (!source.enabled) return { items: 0, failed: false };
+  private async processSingleSource(
+    source: TechnologySourceRecord,
+    now: Date,
+  ): Promise<{ itemCount: number; failed: boolean }> {
+    const adapter = this.adapters.find((a) => a.supports(source.kind));
+    if (!adapter) {
+      this.logger.warn(`No adapter found for source kind: ${source.kind} (${source.key})`);
+      return { itemCount: 0, failed: false };
+    }
 
-    const fetchedAt = new Date();
+    const context: FetchContext = {
+      fetchAllowed: (endpoint, config) => this.fetchAllowed(endpoint, config),
+      now,
+    };
+
     try {
-      const response = await this.fetchAllowed(source.endpoint, source.config);
-      if (response.notModified) {
-        await this.prisma.technologySource.update({ where: { id: source.id }, data: { lastFetchedAt: fetchedAt } });
-        return { items: 0, failed: false };
+      const candidates = await adapter.fetch(source, context);
+      let ingestedCount = 0;
+
+      for (const candidate of candidates) {
+        await this.upsertCanonicalCandidate(source, candidate, now);
+        ingestedCount += 1;
       }
-      const items = definition.kind === 'GITHUB_RELEASE'
-        ? parseGithubItems(JSON.parse(response.body))
-        : parseFeedItems(response.body, definition.kind);
-      for (const item of items) await this.upsertItem(definition, item, fetchedAt);
+
+      // Record source success
       await this.prisma.technologySource.update({
         where: { id: source.id },
-        data: { lastFetchedAt: fetchedAt, lastSuccessAt: fetchedAt, lastError: null, config: { ...(source.config as Record<string, unknown>), etag: response.etag, lastModified: response.lastModified } },
+        data: {
+          lastFetchedAt: now,
+          lastSuccessAt: now,
+          lastError: null,
+          lastErrorCode: null,
+          consecutiveFailures: 0,
+        },
       });
-      return { items: items.length, failed: false };
+
+      return { itemCount: ingestedCount, failed: false };
     } catch (error) {
-      await this.prisma.technologySource.update({ where: { id: source.id }, data: { lastFetchedAt: fetchedAt, lastError: error instanceof Error ? error.message.slice(0, 500) : 'Unknown ingestion error' } });
-      this.logger.warn(`Technology source ${definition.key} failed`);
-      return { items: 0, failed: true };
+      const errorMessage = error instanceof Error ? error.message.slice(0, 500) : 'Ingestion failed';
+      this.logger.warn(`Source ${source.key} failed: ${errorMessage}`);
+
+      await this.prisma.technologySource.update({
+        where: { id: source.id },
+        data: {
+          lastFetchedAt: now,
+          lastError: errorMessage,
+          lastErrorCode: 'FETCH_ERROR',
+          consecutiveFailures: { increment: 1 },
+        },
+      });
+
+      return { itemCount: 0, failed: true };
     }
   }
 
-  private async upsertItem(definition: SourceDefinition, item: IngestedItem, fetchedAt: Date): Promise<void> {
-    const canonical = canonicalUrl(item.sourceUrl, definition.endpoint);
-    const existing = await this.prisma.technologyOpportunity.findFirst({ where: { sourceKind: definition.kind, externalId: item.externalId } });
-    const slug = `tech-${slugPart(definition.key)}-${slugPart(item.externalId)}-${createHash('sha1').update(canonical).digest('hex').slice(0, 8)}`.slice(0, 120);
-    const data = {
-      slug,
-      title: item.title.slice(0, 180),
-      summary: item.summary,
-      sourceName: definition.name,
-      sourceUrl: canonical,
-      publishedAt: item.publishedAt,
-      technologyKeys: definition.technologyKeys,
-      goalKeys: [],
-      conceptKeys: [],
-      learningUnitIds: [],
-      impactSummary: null,
-      affectedAudience: null,
-      learningNeed: null,
-      actionLabel: 'Đọc nguồn',
-      actionUrl: canonical,
-      editorialLabel: 'Tech News',
-      contentType: 'INGESTED',
-      sourceKind: definition.kind,
-      externalId: item.externalId,
-      canonicalUrl: canonical,
-      provenance: { sourceKey: definition.key, fetchedAt: fetchedAt.toISOString(), language: 'original' },
-      lastFetchedAt: fetchedAt,
-      ingestionError: null,
-      status: 'PUBLISHED',
-      ownerId: null,
-    };
+  private async upsertCanonicalCandidate(
+    source: TechnologySourceRecord,
+    candidate: CanonicalItemCandidate,
+    now: Date,
+  ): Promise<void> {
+    const canonicalUrl = cleanCanonicalUrl(candidate.canonicalUrl);
+    const contentHash = computeContentHash(canonicalUrl, candidate.title, candidate.summary);
+
+    const rankScore = calculateRankScore(
+      {
+        itemType: candidate.itemType,
+        publishedAt: candidate.publishedAt,
+        trustLevel: source.trustLevel,
+        starsDelta24h: candidate.starsDelta24h,
+        starsDelta7d: candidate.starsDelta7d,
+        stars: candidate.stars,
+        tags: candidate.tags,
+      },
+      now,
+    );
+
+    // Look for existing item by externalKey, or fallback to canonicalUrl or (sourceKind, externalId)
+    const existing = await this.prisma.technologyOpportunity.findFirst({
+      where: {
+        OR: [
+          { externalKey: candidate.externalKey },
+          { canonicalUrl },
+          { sourceKind: source.kind, externalId: candidate.externalKey },
+        ],
+      },
+    });
+
     if (existing) {
-      await this.prisma.technologyOpportunity.update({ where: { id: existing.id }, data });
-    } else {
-      await this.prisma.technologyOpportunity.create({ data });
+      // Check if both contentHash and readmeHash (for repositories) are unchanged
+      const isReadmeUnchanged = !candidate.readmeHash || (existing.readmeHash === candidate.readmeHash);
+      const isContentUnchanged = existing.contentHash === contentHash;
+
+      if (isContentUnchanged && isReadmeUnchanged) {
+        // Only update current metrics, lastSeenAt, and rankScore. No history row or re-summarize!
+        await this.prisma.technologyOpportunity.update({
+          where: { id: existing.id },
+          data: {
+            lastSeenAt: now,
+            stars: candidate.stars ?? existing.stars,
+            starsDelta24h: candidate.starsDelta24h ?? existing.starsDelta24h,
+            starsDelta7d: candidate.starsDelta7d ?? existing.starsDelta7d,
+            forks: candidate.forks ?? existing.forks,
+            rankScore,
+          },
+        });
+        return;
+      }
+
+      // Content or README changed: update row in-place, keeping canonical id
+      const enriched = await enrichCandidate(candidate);
+      const displayTitle = candidate.displayTitle || candidate.title;
+      const displaySummary = candidate.displaySummary || candidate.whatItDoes || enriched.summary;
+
+      await this.prisma.technologyOpportunity.update({
+        where: { id: existing.id },
+        data: {
+          title: displayTitle.slice(0, 180),
+          displayTitle: displayTitle.slice(0, 180),
+          sourceTitle: candidate.sourceTitle || existing.sourceTitle,
+          summary: displaySummary,
+          displaySummary,
+          sourceSummary: candidate.sourceSummary || existing.sourceSummary,
+          whatItDoes: candidate.whatItDoes || existing.whatItDoes || enriched.summary,
+          whyTrending: candidate.whyTrending || existing.whyTrending,
+          keyFeatures: (candidate.keyFeatures && candidate.keyFeatures.length > 0 ? candidate.keyFeatures : existing.keyFeatures) as any,
+          releaseType: candidate.releaseType || existing.releaseType,
+          releaseChannel: candidate.releaseChannel || existing.releaseChannel,
+          significance: candidate.significance || existing.significance,
+          affectedAreas: (candidate.affectedAreas && candidate.affectedAreas.length > 0 ? candidate.affectedAreas : existing.affectedAreas) as any,
+          releaseGroupKey: candidate.releaseGroupKey || existing.releaseGroupKey,
+          aggregatedVersions: (candidate.aggregatedVersions && candidate.aggregatedVersions.length > 0 ? candidate.aggregatedVersions : existing.aggregatedVersions) as any,
+          notableChanges: (candidate.notableChanges && candidate.notableChanges.length > 0 ? candidate.notableChanges : existing.notableChanges) as any,
+          primaryFinding: candidate.primaryFinding || existing.primaryFinding,
+          readmeHash: candidate.readmeHash || existing.readmeHash,
+          impactSummary: existing.impactSummary || candidate.whyTrending || enriched.whyItMatters,
+          useCases: (candidate.useCases && candidate.useCases.length > 0 ? candidate.useCases : enriched.useCases) as any,
+          limitations: enriched.limitations as any,
+          canonicalUrl,
+          contentHash,
+          publishedAt: candidate.publishedAt,
+          stars: candidate.stars ?? existing.stars,
+          starsDelta24h: candidate.starsDelta24h ?? existing.starsDelta24h,
+          starsDelta7d: candidate.starsDelta7d ?? existing.starsDelta7d,
+          forks: candidate.forks ?? existing.forks,
+          rankScore,
+          lastSeenAt: now,
+          lastFetchedAt: now,
+        },
+      });
+      return;
     }
+
+    // Coalesce consecutive releases from same project/channel/bucket if not HIGH significance
+    if (candidate.itemType === 'LIBRARY_RELEASE' && candidate.releaseGroupKey && candidate.significance !== 'HIGH') {
+      const existingGroup = await this.prisma.technologyOpportunity.findFirst({
+        where: {
+          releaseGroupKey: candidate.releaseGroupKey,
+          status: 'PUBLISHED',
+        },
+      });
+
+      if (existingGroup) {
+        const prevVersions = Array.isArray(existingGroup.aggregatedVersions)
+          ? (existingGroup.aggregatedVersions as string[])
+          : [];
+        const currentVersion = candidate.aggregatedVersions?.[0] || candidate.sourceTitle || candidate.title;
+        const mergedVersions = Array.from(new Set([...prevVersions, currentVersion]));
+
+        const prevChanges = Array.isArray(existingGroup.notableChanges)
+          ? (existingGroup.notableChanges as string[])
+          : [];
+        const mergedChanges = Array.from(new Set([...prevChanges, ...(candidate.notableChanges || [])])).slice(0, 5);
+
+        const projectName = candidate.repository?.split('/')[1] || candidate.vendor || 'Dự án';
+        const channelLabel = candidate.releaseChannel === 'CANARY' ? 'Canary' : candidate.releaseChannel === 'LTS' ? 'LTS' : 'Release';
+        const groupTitle = `${projectName} ${channelLabel} — ${mergedVersions.length} cập nhật mới trong 24 giờ`;
+
+        await this.prisma.technologyOpportunity.update({
+          where: { id: existingGroup.id },
+          data: {
+            title: groupTitle,
+            displayTitle: groupTitle,
+            notableChanges: mergedChanges as any,
+            aggregatedVersions: mergedVersions as any,
+            lastSeenAt: now,
+            rankScore,
+          },
+        });
+        return;
+      }
+    }
+
+    // New canonical item
+    const enriched = await enrichCandidate(candidate);
+    const slugBase = `tech-${slugify(source.key)}-${slugify(candidate.title.slice(0, 50))}`;
+    const hashSuffix = createHash('sha1').update(candidate.externalKey).digest('hex').slice(0, 8);
+    const slug = `${slugBase}-${hashSuffix}`.slice(0, 120);
+
+    const displayTitle = candidate.displayTitle || candidate.title;
+    const displaySummary = candidate.displaySummary || candidate.whatItDoes || enriched.summary;
+
+    await this.prisma.technologyOpportunity.create({
+      data: {
+        slug,
+        title: displayTitle.slice(0, 180),
+        displayTitle: displayTitle.slice(0, 180),
+        sourceTitle: candidate.sourceTitle || candidate.title,
+        summary: displaySummary,
+        displaySummary,
+        sourceSummary: candidate.sourceSummary || candidate.summary,
+        whatItDoes: candidate.whatItDoes || enriched.summary,
+        whyTrending: candidate.whyTrending,
+        keyFeatures: (candidate.keyFeatures || []) as any,
+        releaseType: candidate.releaseType,
+        releaseChannel: candidate.releaseChannel,
+        significance: candidate.significance || 'MEDIUM',
+        affectedAreas: (candidate.affectedAreas || []) as any,
+        releaseGroupKey: candidate.releaseGroupKey,
+        aggregatedVersions: (candidate.aggregatedVersions || []) as any,
+        notableChanges: (candidate.notableChanges || []) as any,
+        primaryFinding: candidate.primaryFinding,
+        readmeHash: candidate.readmeHash,
+        impactSummary: candidate.whyTrending || enriched.whyItMatters,
+        useCases: (candidate.useCases && candidate.useCases.length > 0 ? candidate.useCases : enriched.useCases) as any,
+        limitations: enriched.limitations as any,
+        sourceName: source.name,
+        sourceUrl: canonicalUrl,
+        canonicalUrl,
+        contentHash,
+        externalKey: candidate.externalKey,
+        itemType: candidate.itemType,
+        vendor: candidate.vendor,
+        repository: candidate.repository,
+        publishedAt: candidate.publishedAt,
+        technologyKeys: candidate.tags,
+        goalKeys: [],
+        conceptKeys: [],
+        learningUnitIds: [],
+        actionLabel: 'Đọc nguồn',
+        actionUrl: canonicalUrl,
+        editorialLabel: 'Tech Radar',
+        contentType: 'INGESTED',
+        sourceKind: source.kind,
+        externalId: candidate.externalKey,
+        status: 'PUBLISHED',
+        stars: candidate.stars ?? 0,
+        starsDelta24h: candidate.starsDelta24h ?? 0,
+        starsDelta7d: candidate.starsDelta7d ?? 0,
+        forks: candidate.forks ?? 0,
+        primaryLanguage: candidate.primaryLanguage,
+        rankScore,
+        provenance: candidate.provenance,
+        lastSeenAt: now,
+        lastFetchedAt: now,
+      },
+    });
   }
 
-  private async fetchAllowed(endpoint: string, config: unknown, redirectCount = 0): Promise<{ body: string; etag?: string; lastModified?: string; notModified?: boolean }> {
+  private async fetchAllowed(endpoint: string, config: unknown, redirectCount = 0): Promise<FetchResult> {
     if (redirectCount > 3) throw new Error('Source redirect limit exceeded');
     const initial = new URL(endpoint);
     if (!['http:', 'https:'].includes(initial.protocol)) throw new Error('Source protocol is not allowed');
-    if (!ALLOWED_HOSTS.has(initial.hostname)) throw new Error('Source host is not allowlisted');
-    const stored = config && typeof config === 'object' ? config as Record<string, unknown> : {};
-    const headers: Record<string, string> = { accept: 'application/json, application/atom+xml, application/rss+xml, application/xml, text/xml', 'user-agent': 'NexEdu-TechNews/1.0' };
+    if (!ALLOWED_HOSTS.has(initial.hostname)) throw new Error(`Source host is not allowlisted: ${initial.hostname}`);
+
+    const stored = config && typeof config === 'object' ? (config as Record<string, unknown>) : {};
+    const headers: Record<string, string> = {
+      accept: 'application/json, application/atom+xml, application/rss+xml, application/xml, text/xml',
+      'user-agent': 'NexEdu-TechRadar/1.0',
+    };
     if (typeof stored.etag === 'string') headers['if-none-match'] = stored.etag;
     if (typeof stored.lastModified === 'string') headers['if-modified-since'] = stored.lastModified;
+
     const response = await fetch(initial, { headers, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
     if (response.status === 304) return { body: '', notModified: true };
+
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
-      if (!location) throw new Error('Source redirect has no location');
-      const redirected = new URL(location, initial);
-      if (!ALLOWED_HOSTS.has(redirected.hostname)) throw new Error('Source redirect host is not allowlisted');
-      return this.fetchAllowed(redirected.toString(), config, redirectCount + 1);
+      if (!location) throw new Error('Redirect without location header');
+      return this.fetchAllowed(new URL(location, initial).toString(), config, redirectCount + 1);
     }
-    if (!response.ok) throw new Error(`Source returned HTTP ${response.status}`);
-    const length = Number(response.headers.get('content-length') || 0);
-    if (length > MAX_RESPONSE_BYTES) throw new Error('Source response is too large');
+
+    if (!response.ok) throw new Error(`HTTP error ${response.status}`);
     const body = await response.text();
-    if (Buffer.byteLength(body, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('Source response is too large');
-    return { body, etag: response.headers.get('etag') || undefined, lastModified: response.headers.get('last-modified') || undefined };
+
+    return {
+      body,
+      etag: response.headers.get('etag') || undefined,
+      lastModified: response.headers.get('last-modified') || undefined,
+    };
   }
 }
-
-export { parseFeedItems };

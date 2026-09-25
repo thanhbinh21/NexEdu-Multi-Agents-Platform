@@ -43,6 +43,12 @@ export class CompletionService {
           enrollmentId,
           isPassed: true,
           assessmentVersionId: { in: policy.requiredAssessmentKeys },
+          // Enforce minPassScore khi policy yêu cầu — isPassed từ grader có thể dùng
+          // passScore của AssessmentVersion, không phải policy.minPassScore của Course.
+          // Filter thêm để đảm bảo score đáp ứng ngưỡng Course đã công bố.
+          ...(policy.minPassScore !== undefined && policy.minPassScore !== null
+            ? { percentage: { gte: policy.minPassScore } }
+            : {}),
         },
         select: { assessmentVersionId: true },
       }),

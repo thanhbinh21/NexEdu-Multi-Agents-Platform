@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, BookOpen, TrendingUp, Users, Wallet } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { LoadingState, EmptyState } from '@/components/ui/empty-state';
 import {
   getInstructorCoursesAction,
   getInstructorEarningsAction,
@@ -117,84 +120,92 @@ export default function InstructorAnalyticsPage() {
   const platformFeePct = earnings[0]?.platformFeePct ? Math.round(earnings[0].platformFeePct * 100) : 30;
 
   return (
-    <div className="workspace-page">
-      <div className="workspace-page-header">
-        <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-          <BarChart3 className="size-3.5" />
-          Analytics
-        </div>
-        <h1 className="workspace-page-title">Phân tích kênh</h1>
-        <p className="workspace-page-description">
-          Theo dõi học viên, đơn hàng và doanh thu thực tế từ các API hiện có. Trang này không hiển thị số liệu giả.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Analytics"
+        title="Phân tích kênh"
+        description="Theo dõi học viên, đơn hàng và doanh thu thực tế từ các API hiện có. Trang này không hiển thị số liệu giả."
+        variant="workspace"
+      />
 
       {errorMessage && (
-        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm font-semibold text-amber-800">
           {errorMessage}
         </div>
       )}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Thu nhập khả dụng', value: formatVND(availableBalance), note: 'Có thể rút tại Kênh thanh toán', icon: Wallet, highlight: true },
-          { label: 'Tổng thu nhập', value: formatVND(totalEarned), note: `Sau khi trừ phí nền tảng ${platformFeePct}%`, icon: TrendingUp },
-          { label: 'Đơn hàng', value: (summary?.totalOrders ?? 0).toLocaleString('vi-VN'), note: 'Đơn đã hoàn tất', icon: BarChart3 },
-          { label: 'Học viên', value: totalStudents.toLocaleString('vi-VN'), note: 'Tổng lượt ghi danh từ course API', icon: Users },
-        ].map((row) => (
-          <Card key={row.label} className={`rounded-2xl border-white/60 bg-white/50 backdrop-blur-md ${row.highlight ? 'border-emerald-200/70' : ''}`}>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardDescription className="text-[11px] font-bold uppercase tracking-[0.15em]">{row.label}</CardDescription>
-              <div className={`flex size-8 items-center justify-center rounded-lg ${row.highlight ? 'bg-emerald-100 text-emerald-600' : 'bg-primary/10 text-primary'}`}>
-                <row.icon className="size-4" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <p className="text-2xl font-bold">{loading ? '...' : row.value}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">{loading ? 'Đang tải' : row.note}</p>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label="Thu nhập khả dụng"
+          value={loading ? '...' : formatVND(availableBalance)}
+          hint="Có thể rút tại Kênh thanh toán"
+          icon={<Wallet className="size-5" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Tổng thu nhập"
+          value={loading ? '...' : formatVND(totalEarned)}
+          hint={`Sau khi trừ phí nền tảng ${platformFeePct}%`}
+          icon={<TrendingUp className="size-5" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Đơn hàng"
+          value={loading ? '...' : (summary?.totalOrders ?? 0).toLocaleString('vi-VN')}
+          hint="Đơn đã hoàn tất"
+          icon={<BarChart3 className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Học viên"
+          value={loading ? '...' : totalStudents.toLocaleString('vi-VN')}
+          hint="Tổng lượt ghi danh từ course API"
+          icon={<Users className="size-5" />}
+          tone="default"
+        />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr_0.9fr]">
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className="text-base">Doanh thu 6 tháng gần nhất</CardTitle>
-            <CardDescription className="text-xs">
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="text-base font-bold text-foreground">Doanh thu 6 tháng gần nhất</CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">
               {earnings.length > 0
                 ? `Dựa trên ${earnings.length} earning đã ghi nhận. Biểu đồ dùng net amount sau phí nền tảng.`
                 : 'Chưa có earning nào. Khi học viên thanh toán khóa học, dữ liệu sẽ xuất hiện tại đây.'}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-5">
             {loading ? (
-              <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">Đang tải biểu đồ...</div>
+              <LoadingState title="Đang tải biểu đồ doanh thu..." />
             ) : (
               <SimpleBarChart data={chartData} maxValue={maxValue} />
             )}
           </CardContent>
         </Card>
 
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className="text-base">Khóa học bán chạy</CardTitle>
-            <CardDescription className="text-xs">Xếp hạng theo net earning từ đơn hàng thực tế.</CardDescription>
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="text-base font-bold text-foreground">Khóa học bán chạy</CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">Xếp hạng theo net earning từ đơn hàng thực tế.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-3 pt-5">
             {loading ? (
-              <p className="text-sm text-muted-foreground">Đang tải khóa học...</p>
+              <LoadingState title="Đang tải danh sách khóa học..." />
             ) : topCourses.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border bg-white/40 p-5 text-sm text-muted-foreground">
-                Chưa có doanh thu theo khóa học. Đây là trạng thái bình thường nếu bạn chưa có đơn hàng hoàn tất.
-              </div>
+              <EmptyState
+                icon={BookOpen}
+                compact
+                title="Chưa có doanh thu theo khóa học"
+                description="Đây là trạng thái bình thường nếu bạn chưa có đơn hàng hoàn tất."
+              />
             ) : (
               topCourses.map((course, index) => (
-                <div key={course.courseId} className="rounded-xl border border-slate-200/70 bg-white/60 p-3">
+                <div key={course.courseId} className="glass-panel rounded-xl border-white/70 p-3.5 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold">{index + 1}. {courseNameById.get(course.courseId) || `Khóa ${course.courseId.slice(0, 8)}`}</p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">{course.orders} đơn hàng</p>
+                      <p className="truncate text-sm font-bold text-foreground">{index + 1}. {courseNameById.get(course.courseId) || `Khóa ${course.courseId.slice(0, 8)}`}</p>
+                      <p className="mt-1 text-xs font-semibold text-muted-foreground">{course.orders} đơn hàng</p>
                     </div>
                     <p className="shrink-0 text-sm font-bold text-emerald-600">{formatVND(course.revenue)}</p>
                   </div>
@@ -205,23 +216,23 @@ export default function InstructorAnalyticsPage() {
         </Card>
       </div>
 
-      <Card className="mt-6 rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
           <div className="flex items-center gap-2">
             <BookOpen className="size-4 text-primary" />
-            <CardTitle className="text-base">Tín hiệu nội dung</CardTitle>
+            <CardTitle className="text-base font-bold text-foreground">Tín hiệu nội dung</CardTitle>
           </div>
-          <CardDescription className="text-xs">Dữ liệu khóa học lấy từ Course Service, không suy diễn ngoài API.</CardDescription>
+          <CardDescription className="text-xs text-muted-foreground">Dữ liệu khóa học lấy từ Course Service, không suy diễn ngoài API.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-3">
+        <CardContent className="grid gap-3 pt-5 md:grid-cols-3">
           {[
             { label: 'Tổng khóa học', value: courses.length },
             { label: 'Đã xuất bản', value: courses.filter((course) => course.status === 'PUBLISHED').length },
             { label: 'Bản nháp', value: courses.filter((course) => (course.status || 'DRAFT') === 'DRAFT').length },
           ].map((item) => (
-            <div key={item.label} className="rounded-xl border border-slate-200/70 bg-white/60 p-3">
+            <div key={item.label} className="glass-panel rounded-xl border-white/70 p-4">
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{item.label}</p>
-              <p className="mt-1 text-xl font-bold">{loading ? '...' : item.value.toLocaleString('vi-VN')}</p>
+              <p className="mt-1 text-xl font-bold text-foreground">{loading ? '...' : item.value.toLocaleString('vi-VN')}</p>
             </div>
           ))}
         </CardContent>

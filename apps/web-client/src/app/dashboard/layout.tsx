@@ -6,6 +6,7 @@ import { Loader2 } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
 import { useHydrated } from '@/hooks/use-hydrated';
+import { AppShell } from '@/components/layout/AppShell';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -35,13 +36,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="glass-page flex min-h-screen text-foreground">
-      <DashboardNav />
-      <main className="min-h-screen flex-1 overflow-x-hidden pb-20 pt-16 md:pt-0">
-        <div className="mx-auto w-full max-w-7xl px-4 py-8 md:px-8 space-y-6 relative z-10">
-          {children}
-        </div>
-      </main>
-    </div>
+    <AppShell variant="workspace" sidebar={<DashboardNav />}>
+      {children}
+    </AppShell>
   );
 }

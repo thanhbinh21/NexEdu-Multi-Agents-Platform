@@ -2,11 +2,22 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { StatusBadge } from '@/components/admin/StatusBadge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import { getAdminCourseModerationHistory, getAdminCourses, updateAdminCourseStatus } from '@/app/actions/admin';
@@ -150,27 +161,27 @@ export default function AdminCoursesPage() {
   }
 
   return (
-    <div className="workspace-page">
-      <div className="workspace-page-header">
-          <h1 className="workspace-page-title">Vận hành nội dung</h1>
-        <p className="workspace-page-description">
-          Theo dõi nội dung do Creator publish; Admin chỉ can thiệp khi cần ẩn hoặc archive theo policy.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Nội dung"
+        title="Vận hành nội dung"
+        description="Theo dõi nội dung do Creator publish; Admin chỉ can thiệp khi cần ẩn hoặc archive theo policy."
+        variant="workspace"
+      />
 
-      {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <CardTitle className="text-lg">Danh sách khóa học</CardTitle>
+            <CardTitle className="text-base font-bold text-foreground">Danh sách khóa học</CardTitle>
             {selectedCourseIds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm text-muted-foreground">Đã chọn {selectedCourseIds.length}</span>
-                <Button size="sm" variant="destructive" className="text-xs" disabled={bulkLoading} onClick={handleBulkArchive}>
+                <span className="text-xs font-semibold text-muted-foreground">Đã chọn {selectedCourseIds.length}</span>
+                <Button size="sm" variant="destructive" className="rounded-xl text-xs font-bold shadow-xs" disabled={bulkLoading} onClick={handleBulkArchive}>
                   Ẩn đã chọn
                 </Button>
-                <Button size="sm" variant="ghost" className="text-xs" onClick={clearSelection}>
+                <Button size="sm" variant="ghost" className="rounded-xl text-xs font-semibold" onClick={clearSelection}>
                   Bỏ chọn
                 </Button>
               </div>
@@ -179,94 +190,103 @@ export default function AdminCoursesPage() {
           <div className="mt-4 flex flex-col gap-3 sm:flex-row">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder="Tìm theo tên khóa học..." className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <Input placeholder="Tìm theo tên khóa học..." className="h-10 rounded-xl pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
             </div>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tất cả trạng thái</option>
-              <option value="DRAFT">Bản nháp</option>
-              <option value="PUBLISHED">Đã xuất bản</option>
-              <option value="ARCHIVED">Đã lưu trữ</option>
-            </select>
+            <div className="w-full sm:w-56">
+              <Select
+                aria-label="Lọc theo trạng thái"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                options={[
+                  { label: 'Tất cả trạng thái', value: '' },
+                  { label: 'Bản nháp', value: 'DRAFT' },
+                  { label: 'Đã xuất bản', value: 'PUBLISHED' },
+                  { label: 'Đã lưu trữ', value: 'ARCHIVED' },
+                ]}
+              />
+            </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, index) => (
-                <div key={index} className="h-12 animate-pulse rounded-lg bg-zinc-100" />
-              ))}
-            </div>
+            <LoadingState title="Đang tải danh sách khóa học..." />
           ) : courses.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Không tìm thấy khóa học nào.</p>
+            <EmptyState
+              icon={BookOpen}
+              title="Không tìm thấy khóa học nào"
+              description="Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="w-10">
                       <input
                         type="checkbox"
                         checked={courses.length > 0 && selectedCourseIds.length === courses.length}
                         onChange={toggleSelectAll}
                         aria-label="Chọn tất cả khóa học"
+                        className="rounded border-zinc-300"
                       />
-                    </th>
-                    <th className="pb-3 pr-4">Tiêu đề</th>
-                    <th className="pb-3 pr-4">Danh mục</th>
-                    <th className="pb-3 pr-4">Trạng thái</th>
-                    <th className="pb-3 pr-4">Giá</th>
-                    <th className="pb-3 pr-4">Ghi danh</th>
-                    <th className="pb-3 pr-4">Ngày tạo</th>
-                    <th className="pb-3">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Tiêu đề</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Danh mục</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Giá</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ghi danh</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
+                    <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {courses.map((course) => (
-                    <tr key={course.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                      <td className="py-3 pr-4 align-top">
+                    <TableRow key={course.id} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell className="align-middle">
                         <input
                           type="checkbox"
                           checked={selectedCourseIds.includes(course.id)}
                           onChange={() => toggleCourseSelection(course.id)}
                           aria-label={`Chọn khóa học ${course.title}`}
+                          className="rounded border-zinc-300"
                         />
-                      </td>
-                      <td className="max-w-50 truncate py-3 pr-4 font-medium">{course.title}</td>
-                      <td className="py-3 pr-4 text-muted-foreground">{typeof course.category === 'string' ? course.category : course.category?.name ?? '-'}</td>
-                      <td className="py-3 pr-4"><StatusBadge status={course.status || 'DRAFT'} /></td>
-                      <td className="py-3 pr-4 text-muted-foreground">{formatPrice(course.price)}</td>
-                      <td className="py-3 pr-4 text-muted-foreground">{course._count?.enrollments ?? course.enrollmentCount ?? 0}</td>
-                      <td className="py-3 pr-4 text-muted-foreground">{new Date(course.createdAt).toLocaleDateString('vi-VN')}</td>
-                      <td className="py-3">
-                        <div className="flex items-center gap-2">
+                      </TableCell>
+                      <TableCell className="max-w-60 truncate font-bold text-foreground">{course.title}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{typeof course.category === 'string' ? course.category : course.category?.name ?? '-'}</TableCell>
+                      <TableCell><StatusBadge status={course.status || 'DRAFT'} size="sm" /></TableCell>
+                      <TableCell className="text-xs font-semibold text-foreground">{formatPrice(course.price)}</TableCell>
+                      <TableCell className="text-xs font-bold text-foreground">{course._count?.enrollments ?? course.enrollmentCount ?? 0}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{new Date(course.createdAt).toLocaleDateString('vi-VN')}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-2">
                           {course.status !== 'ARCHIVED' && (
-                            <Button variant="destructive" size="sm" className="text-xs" disabled={actionLoading} onClick={() => handleArchive(course.id, course.title)}>
-                              Ẩn nội dung
+                            <Button variant="destructive" size="sm" className="rounded-xl text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => handleArchive(course.id, course.title)}>
+                              Ẩn
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" className="text-xs" onClick={() => void viewModerationHistory(course)}>
+                          <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" onClick={() => void viewModerationHistory(course)}>
                             Lịch sử
                           </Button>
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
+              <p className="text-xs font-semibold text-muted-foreground">
                 Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
               </p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
-                  <ChevronLeft className="size-4" /> Trước
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
+                  <ChevronLeft className="size-4 mr-1" /> Trước
                 </Button>
-                <Button variant="outline" size="sm" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
-                  Sau <ChevronRight className="size-4" />
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
+                  Sau <ChevronRight className="size-4 ml-1" />
                 </Button>
               </div>
             </div>
@@ -275,24 +295,24 @@ export default function AdminCoursesPage() {
       </Card>
 
       {historyCourse && (
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader className="flex flex-row items-start justify-between gap-3">
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-white/50 pb-4">
             <div>
-              <CardTitle className="text-base">Lịch sử vận hành: {historyCourse.title}</CardTitle>
+              <CardTitle className="text-base font-bold text-foreground">Lịch sử vận hành: {historyCourse.title}</CardTitle>
               <p className="text-xs text-muted-foreground">Lịch sử archive/hide từ course-service, có actor và trace để đối soát.</p>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setHistoryCourse(null)}>Đóng</Button>
+            <Button variant="ghost" size="sm" className="rounded-xl" onClick={() => setHistoryCourse(null)}>Đóng</Button>
           </CardHeader>
-          <CardContent>
-            {historyLoading ? <p className="text-sm text-muted-foreground">Đang tải lịch sử…</p> : moderationHistory.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có action vận hành.</p> : (
+          <CardContent className="pt-5">
+            {historyLoading ? <LoadingState title="Đang tải lịch sử…" /> : moderationHistory.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có action vận hành.</p> : (
               <div className="space-y-3">
                 {moderationHistory.map((action) => (
-                  <div key={action.id} className="rounded-xl border border-border/60 bg-white/60 p-3 text-sm">
+                  <div key={action.id} className="rounded-xl border border-white/70 bg-white/70 p-3.5 text-sm shadow-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold">{action.fromStatus} → {action.toStatus}</span>
+                      <span className="font-bold text-foreground">{action.fromStatus} → {action.toStatus}</span>
                       <span className="text-xs text-muted-foreground">{new Date(action.createdAt).toLocaleString('vi-VN')}</span>
                     </div>
-                    <p className="mt-1 text-muted-foreground">{action.reason}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{action.reason}</p>
                     <p className="mt-2 text-[11px] text-muted-foreground">Actor: {action.actorId} · {action.actorRole}</p>
                   </div>
                 ))}

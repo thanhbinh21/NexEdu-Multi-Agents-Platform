@@ -28,6 +28,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
+import { AppShell } from '@/components/layout/AppShell';
 
 interface NavLink {
   label: string;
@@ -199,57 +200,60 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   if (user.role !== 'ADMIN') return null;
 
   return (
-    <div className="glass-page flex min-h-screen text-foreground">
-      <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-        <Link href="/" className="flex items-center gap-2">
-          <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={28} height={28} />
-          <span className="text-sm font-bold">NexEdu Admin</span>
-        </Link>
-        <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen((prev) => !prev)}>
-          {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-        </Button>
-      </div>
-
-      {mobileOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" role="button" tabIndex={0} aria-label="Đóng menu quản trị" onClick={() => setMobileOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }} />}
-
-      <aside
-        id="admin-navigation"
-        aria-label="Điều hướng quản trị"
-        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:w-72 md:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div className="flex h-full flex-col p-5 pt-20 md:pt-5">
-          <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
-            <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={32} height={32} />
-            <div className="min-w-0">
-              <p className="truncate text-base font-bold">NexEdu Admin</p>
-              <p className="text-xs text-muted-foreground">Bảng vận hành LMS</p>
-            </div>
-          </Link>
-
-          <AdminNav pathname={pathname} onNavigate={() => setMobileOpen(false)} />
-
-          <div className="mt-4 space-y-4 border-t border-border pt-4">
-            <Button variant="outline" className="w-full justify-start gap-2 font-bold" onClick={() => router.push('/dashboard')}>
-              <ArrowLeft className="size-4" /> Thoát Admin
+    <AppShell
+      variant="workspace"
+      sidebar={
+        <>
+          <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
+            <Link href="/" className="flex items-center gap-2">
+              <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={28} height={28} />
+              <span className="text-sm font-bold">NexEdu Admin</span>
+            </Link>
+            <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen((prev) => !prev)}>
+              {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </Button>
-            <div className="flex items-center gap-3 rounded-xl bg-white/40 p-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/20 font-bold text-primary">
-                {user.name?.charAt(0) || 'A'}
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold">{user.name}</p>
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{user.role}</p>
+          </div>
+
+          {mobileOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" role="button" tabIndex={0} aria-label="Đóng menu quản trị" onClick={() => setMobileOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }} />}
+
+          <aside
+            id="admin-navigation"
+            aria-label="Điều hướng quản trị"
+            className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:w-72 md:translate-x-0 ${
+              mobileOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            <div className="flex h-full flex-col p-5 pt-20 md:pt-5">
+              <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
+                <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={32} height={32} />
+                <div className="min-w-0">
+                  <p className="truncate text-base font-bold">NexEdu Admin</p>
+                  <p className="text-xs text-muted-foreground">Bảng vận hành LMS</p>
+                </div>
+              </Link>
+
+              <AdminNav pathname={pathname} onNavigate={() => setMobileOpen(false)} />
+
+              <div className="mt-4 space-y-4 border-t border-border pt-4">
+                <Button variant="outline" className="w-full justify-start gap-2 font-bold" onClick={() => router.push('/dashboard')}>
+                  <ArrowLeft className="size-4" /> Thoát Admin
+                </Button>
+                <div className="flex items-center gap-3 rounded-xl bg-white/40 p-3">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/20 font-bold text-primary">
+                    {user.name?.charAt(0) || 'A'}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold">{user.name}</p>
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{user.role}</p>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      </aside>
-
-      <main className="min-h-screen flex-1 overflow-x-hidden pb-20 pt-16 md:pt-0">
-        <div className="workspace-shell">{children}</div>
-      </main>
-    </div>
+          </aside>
+        </>
+      }
+    >
+      {children}
+    </AppShell>
   );
 }

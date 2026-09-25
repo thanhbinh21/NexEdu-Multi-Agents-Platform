@@ -18,6 +18,8 @@ export interface PublicCourseCardData {
   ratingCount?: number | null;
   enrollmentCount?: number | null;
   category?: { name: string; slug?: string } | null;
+  promise?: { outcomes?: string[] | null } | null;
+  firstOutcome?: string | null;
 }
 
 const LEVEL_LABELS: Record<string, string> = {
@@ -96,6 +98,11 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
             </h3>
             {course.description ? (
               <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{course.description}</p>
+            ) : null}
+            {(course.firstOutcome || course.promise?.outcomes?.[0]) ? (
+              <p className="line-clamp-1 text-xs font-semibold text-primary/80">
+                ✓ {course.firstOutcome || course.promise?.outcomes?.[0]}
+              </p>
             ) : null}
           </div>
 

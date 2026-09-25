@@ -2,9 +2,21 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { ChevronLeft, ChevronRight, Flag, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flag, MessageSquare, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import { getAdminReviews, flagAdminReview, deleteAdminReview } from '@/app/actions/admin';
@@ -108,87 +120,88 @@ export default function AdminReviewsPage() {
   };
 
   return (
-    <div className="workspace-page">
-      <div className="workspace-page-header">
-        <h1 className="workspace-page-title">Quản lý đánh giá</h1>
-        <p className="workspace-page-description">
-          Kiểm duyệt, gắn cờ và xóa các đánh giá vi phạm.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Kiểm duyệt"
+        title="Quản lý đánh giá"
+        description="Kiểm duyệt, gắn cờ và xóa các đánh giá vi phạm chính sách nền tảng."
+        variant="workspace"
+      />
 
-      {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
-          <CardTitle className="text-lg">Danh sách đánh giá</CardTitle>
-          <div className="mt-4">
-            <select
-              className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-              value={flagFilter}
-              onChange={(e) => setFlagFilter(e.target.value)}
-            >
-              <option value="">Tất cả</option>
-              <option value="true">Đã gắn cờ</option>
-              <option value="false">Chưa gắn cờ</option>
-            </select>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <CardTitle className="text-base font-bold text-foreground">Danh sách đánh giá</CardTitle>
+            <div className="w-full sm:w-56">
+              <Select
+                aria-label="Lọc đánh giá gắn cờ"
+                value={flagFilter}
+                onChange={(e) => setFlagFilter(e.target.value)}
+                options={[
+                  { label: 'Tất cả đánh giá', value: '' },
+                  { label: 'Đã gắn cờ', value: 'true' },
+                  { label: 'Chưa gắn cờ', value: 'false' },
+                ]}
+              />
+            </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded-lg bg-zinc-100" />
-              ))}
-            </div>
+            <LoadingState title="Đang tải danh sách đánh giá..." />
           ) : reviews.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Không tìm thấy đánh giá nào.</p>
+            <EmptyState
+              icon={MessageSquare}
+              title="Không tìm thấy đánh giá nào"
+              description="Hiện tại không có đánh giá nào phù hợp với bộ lọc."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">Khóa học</th>
-                    <th className="pb-3 pr-4">Người đánh giá</th>
-                    <th className="pb-3 pr-4">Điểm</th>
-                    <th className="pb-3 pr-4">Nội dung</th>
-                    <th className="pb-3 pr-4">Gắn cờ</th>
-                    <th className="pb-3 pr-4">Ngày</th>
-                    <th className="pb-3">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="font-bold text-muted-foreground">Khóa học</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Người đánh giá</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Điểm</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Nội dung</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Gắn cờ</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ngày</TableHead>
+                    <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {reviews.map((r) => (
-                    <tr key={r.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                      <td className="max-w-[160px] truncate py-3 pr-4 font-medium">
+                    <TableRow key={r.id} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell className="max-w-44 truncate font-bold text-foreground">
                         {r.course?.title || r.courseTitle || '—'}
-                      </td>
-                      <td className="py-3 pr-4 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
                         {r.user?.name || r.userName || '—'}
-                      </td>
-                      <td className="py-3 pr-4">
+                      </TableCell>
+                      <TableCell>
                         <StarRating rating={r.rating} />
-                      </td>
-                      <td className="max-w-[200px] truncate py-3 pr-4 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="max-w-64 truncate text-xs text-foreground font-medium">
                         {r.comment || '—'}
-                      </td>
-                      <td className="py-3 pr-4">
+                      </TableCell>
+                      <TableCell>
                         {r.isFlagged ? (
-                          <span className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide bg-amber-100 text-amber-700">
-                            Gắn cờ
-                          </span>
+                          <StatusBadge status="FLAGGED" size="sm" />
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
-                      </td>
-                      <td className="py-3 pr-4 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
                         {new Date(r.createdAt).toLocaleDateString('vi-VN')}
-                      </td>
-                      <td className="py-3">
-                        <div className="flex items-center gap-2">
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-2">
                           <Button
                             variant={r.isFlagged ? 'outline' : 'secondary'}
                             size="sm"
-                            className="text-xs"
+                            className="rounded-xl text-xs font-semibold gap-1 bg-white/70 shadow-xs"
                             onClick={() => handleToggleFlag(r.id, r.isFlagged)}
                           >
                             <Flag className="size-3" />
@@ -197,41 +210,44 @@ export default function AdminReviewsPage() {
                           <Button
                             variant="destructive"
                             size="sm"
-                            className="text-xs"
+                            className="rounded-xl text-xs font-bold shadow-xs"
                             onClick={() => handleDelete(r.id)}
+                            aria-label="Xóa đánh giá"
                           >
                             <Trash2 className="size-3" />
                           </Button>
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
+              <p className="text-xs font-semibold text-muted-foreground">
                 Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
               </p>
               <div className="flex gap-2">
                 <Button
                   variant="outline"
                   size="sm"
+                  className="rounded-xl text-xs bg-white/70 shadow-xs"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => p - 1)}
                 >
-                  <ChevronLeft className="size-4" /> Trước
+                  <ChevronLeft className="size-4 mr-1" /> Trước
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
+                  className="rounded-xl text-xs bg-white/70 shadow-xs"
                   disabled={page >= pagination.totalPages}
                   onClick={() => setPage((p) => p + 1)}
                 >
-                  Sau <ChevronRight className="size-4" />
+                  Sau <ChevronRight className="size-4 ml-1" />
                 </Button>
               </div>
             </div>

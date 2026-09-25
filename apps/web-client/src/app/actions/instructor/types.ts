@@ -197,14 +197,15 @@ export interface InstructorProfileDto {
 }
 
 export interface CreatorCredibilityDto {
-  status: 'APPROVED';
+  status: 'REVIEWED' | 'APPROVED';
   applicationId: string;
   expertise: string;
   specialization: string;
   experienceYears: number;
   currentJob?: string | null;
   bio: string;
-  proofOfWork: Array<{ label: string; url: string }>;
+  proofOfWork: Array<{ label: string; url: string; evidenceType?: 'PROOF_LINK' }>;
+  selfReportedFields?: string[];
   reviewedAt?: string | null;
 }
 
