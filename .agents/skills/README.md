@@ -1,21 +1,25 @@
-# Skills Catalog
+# Skills dự án
 
-Invoke repository-local skills with `$skill-name` or Markdown-link syntax:
+AGENTS.md là nguồn chuẩn cho workflow và kiến trúc NexEdu. Chỉ nạp skill khi task cần; không nối chuỗi skill theo mặc định.
 
-```txt
-[$backend-service-workflow](.agents/skills/backend-service-workflow/SKILL.md)
-```
+## Workflow
 
-| Skill | Path | Purpose |
-|---|---|---|
-| resource-constrained-execution | `.agents/skills/resource-constrained-execution/SKILL.md` | Mandatory base flow for sequential, scoped, resource-safe execution and cleanup on every task. |
-| using-agent-skills | `.agents/skills/using-agent-skills/SKILL.md` | Mandatory Codex router that selects the smallest applicable repository-local skill stack. |
-| general-task-workflow | `.agents/skills/general-task-workflow/SKILL.md` | General inspect-plan-implement-validate workflow. |
-| frontend-nextjs-workflow | `.agents/skills/frontend-nextjs-workflow/SKILL.md` | Next.js App Router, Server Actions, UI states, forms, accessibility, and role-aware UI workflow. |
-| backend-service-workflow | `.agents/skills/backend-service-workflow/SKILL.md` | Backend API, controller, service, validation, response contract, cleanup, and bug fix workflow. |
-| database-prisma-workflow | `.agents/skills/database-prisma-workflow/SKILL.md` | Prisma schema review, migration planning, indexes, constraints, transactions, and idempotency workflow. |
-| service-integration-workflow | `.agents/skills/service-integration-workflow/SKILL.md` | Kong, internal API, Kafka, outbox, retry, DLQ, Redis cache, and BFF composition workflow. |
-| security-hardening-audit | `.agents/skills/security-hardening-audit/SKILL.md` | Security audit and hardening workflow for auth, authorization, IDOR, payment trust boundary, logs, and secrets. |
-| testing-quality-gate | `.agents/skills/testing-quality-gate/SKILL.md` | Test creation, validation, CI quality gate, smoke test, and load-test guidance workflow. |
-| documentation-output-workflow | `.agents/skills/documentation-output-workflow/SKILL.md` | Documentation, README, runbook, ADR, migration plan, bug RCA, report, and summary workflow. |
-| express-to-nestjs-migration | `.agents/skills/express-to-nestjs-migration/SKILL.md` | One-service-at-a-time Express/Fastify to NestJS migration workflow. |
+- planning-and-task-breakdown: plan ngắn về dependency và priority; không tạo plan file nếu chưa được yêu cầu.
+- incremental-implementation: chia thay đổi thành phần nhỏ, có ý nghĩa.
+- test-driven-development: giữ test tập trung vào behavior và contract quan trọng.
+- code-review-and-quality: rà diff cuối về correctness, risk và scope.
+- git-workflow-and-versioning: dùng branch/worktree khi cần isolation; không commit tự động.
+- playwright-skill: dùng MCP Playground / Playwright MCP để kiểm tra browser thật; giữ regression E2E trong tests/e2e.
+
+## Domain NexEdu
+
+- api-and-interface-design
+- backend-service-workflow
+- database-prisma-workflow
+- express-to-nestjs-migration, chỉ khi được yêu cầu migrate service
+- frontend-nextjs-workflow
+- security-hardening-audit
+- service-integration-workflow
+- spec-driven-development, chỉ khi work item cần contract viết rõ trước implementation
+
+Ưu tiên skill và MCP tool đã có. Không giữ bản local chỉ bọc lại generic workflow hoặc one-off helper.
