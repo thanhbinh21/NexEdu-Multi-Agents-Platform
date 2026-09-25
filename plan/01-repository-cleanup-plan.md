@@ -184,11 +184,11 @@ Inventory ngày 2026-08-14 từ source code:
 ### CLN-031 — Execute safe obsolete-schema migration
 
 - **WHY:** schema dead vẫn tăng cognitive/migration burden, nhưng destructive drop cần staged evidence.
-- **WHAT:** phase A stop writes/read dependency; phase B backup/export and observe; phase C explicit Prisma migration drop; never edit historical migrations.
+- **WHAT:** remove obsolete schema from the configured Neon development database after checking live callers and required data. Edit, squash, or recreate development migration history when needed to establish its baseline; use forward migrations for production/shared targets.
 - **AFFECTED AREA:** candidate models/enums/indexes only, generated client, dependent controllers.
 - **RISK:** irreversible data loss.
-- **DEPENDENCY:** CLN-030 plus user approval to run migration.
-- **VERIFICATION:** pre/post counts, backup restore rehearsal, `prisma generate`, migration deploy on disposable copy, service/admin smoke tests.
+- **DEPENDENCY:** CLN-030; use the existing development database. Production/shared changes remain out of scope.
+- **VERIFICATION:** pre/post counts, `prisma generate`, migration deploy on Neon development, and focused service/admin smoke tests. Use a separate copy only if the existing database cannot provide the required clean state.
 
 ### CLN-032 — Audit migration history and schema drift without mutation
 

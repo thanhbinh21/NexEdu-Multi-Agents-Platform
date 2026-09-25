@@ -408,7 +408,7 @@ Không thay đổi API/schema trong lượt này. Khi capability được promot
 
 - **Runtime handoff (2026-08-29):** local Kafka chạy KRaft single-node (`apache/kafka-native:4.3.1`), không có ZooKeeper và không có Kafka UI trong default runtime. Production dùng `apache/kafka:4.3.1` với cùng topology KRaft; replication factor/min ISR của development là `1`.
 - **Gateway/acceptance:** Kong vẫn là gateway bắt buộc cho local smoke và browser acceptance; không chuyển verification sang direct-service để né Kong. Default Compose chỉ khởi động Kafka và Kong.
-- **Execution discipline:** mọi phase tuân Global Working Rule trong `AGENTS.md` và `CLAUDE.md`: làm tuần tự, narrow test trước broad verification, cleanup process/container ngay khi xong, và kiểm soát RAM/CPU để tránh OOM.
+- **Execution discipline:** mọi phase theo workflow hiện hành trong `AGENTS.md`; ưu tiên normal development path và check liên quan trực tiếp.
 - **Historical execution handoff:** ghi nhận Phase 2 của roadmap trước đây vẫn đang thực thi dở với các exit-gate metrics tại thời điểm chụp; dòng này được giữ làm provenance và không tạo một sub-phase Phase 7 mới.
 - Chọn **Education-first weighting**.
 - Chỉ có Student, Instructor và Admin.

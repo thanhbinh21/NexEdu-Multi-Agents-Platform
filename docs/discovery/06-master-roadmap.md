@@ -16,7 +16,7 @@
 - Product AI và reliability agent là hai workstream khác nhau. Product AI không còn nằm trên critical path của khóa luận.
 - Agent chỉ dùng read-only, bounded, redacted evidence tools và tạo diagnosis/proposal; không sở hữu payment, grading, completion, certificate hoặc recovery mutation.
 - MCP, full production observability, full refund/replay automation và broad UI polish là optional/post-thesis, không phải phase bắt buộc.
-- Roadmap approval không tự mở implementation, package install, migration hoặc deployment.
+- Roadmap approval không tự mở production deployment hoặc package installation. Implementation và development database theo scope task cùng `AGENTS.md`.
 - Mọi idea/capability/feature mới phải qua **technology discovery** trước khi vào implementation phase; không tự xây lại capability phổ biến khi đã có solution phù hợp để reuse, adapt hoặc compose.
 
 #### 0.1.1 Technology discovery gate
@@ -85,7 +85,7 @@ Detailed plan đã được đối chiếu với live source tại [`../phases/p
 **Scope bắt buộc:**
 
 - khôi phục clean-install/build/test reproducibility và ghi supported toolchain;
-- chứng minh empty migration trên disposable stack; chỉ chạy legacy backfill/checksum/application rollback nếu `LEGACY_PARTIAL` được giữ làm primary evaluated family;
+- kiểm chứng empty migration qua normal development path; chỉ dùng isolated stack nếu existing target không thể cung cấp clean state; chỉ chạy legacy backfill/checksum/application rollback nếu `LEGACY_PARTIAL` được giữ làm primary evaluated family;
 - chạy hai hero journey owner→outbox/Kafka→evidence qua Kong/runtime phù hợp;
 - hoàn thiện bounded fault harness cho missing, duplicate, delayed, reorder và evidence-degraded cases;
 - freeze read-only evidence tool schema, invariant oracle, output schema, scorer, case split và D0 deterministic baseline;
@@ -386,7 +386,7 @@ Detailed implementation plan để review nằm tại [`../phases/phase-01/READM
 
 - Produce approved PayoutAllocation schema/transition ADR and data-state audit query plan.
 - Decide handling of existing PENDING earnings/payouts and bank-data protection.
-- Prepare additive migration, dry-run verification and rollback; do not execute without approval.
+- Prepare additive migration, dry-run verification and rollback. Planning-only request thì không execute; implementation task dùng Neon development target. Production/shared migration cần explicit approval.
 
 **Verification gate:** invariant tests prove no earning can belong to two payouts or exceed available amount.
 
@@ -477,5 +477,5 @@ Nếu review làm thay đổi assumption hoặc scope, cập nhật phase plan/c
 ### 8.4 Copy-ready request contract
 
 ```text
-Lấy Phase [N] từ docs/discovery/06-master-roadmap.md. Dùng Reusable phase extraction protocol trong chính tài liệu này và Phase 1 làm reference. Đọc canonical docs/findings liên quan, đối chiếu live source/schema/routes/config/tests/Git state và sửa assumption drift. Với mọi capability/feature mới, thực hiện technology discovery theo §0.1.1, đánh giá library/framework/open-source tool/API/managed service và chốt verdict REUSE/ADAPT/COMPOSE/BUILD trước khi tạo implementation task. Sau đó tạo/update docs/phases/phase-NN/README.md. Planning-only cho tới review; sau approval implement đúng plan đến khi DoD/Exit Gate pass, cập nhật findings/docs, đóng Phase rồi mới chuyển Phase tiếp theo. Không scope creep và không chạy migration nếu chưa được approve riêng.
+Lấy Phase [N] từ docs/discovery/06-master-roadmap.md. Dùng Reusable phase extraction protocol và Phase 1 làm reference. Đọc canonical docs/findings liên quan, đối chiếu live source/schema/routes/config/tests/Git state và sửa assumption drift. Với capability/feature mới, làm technology discovery khi lựa chọn chưa rõ; ưu tiên solution hiện có. Tạo detailed phase plan chỉ khi cần handoff hoặc contract. Chỉ dừng sau plan khi request planning-only; với implementation task, workflow và development authority theo `AGENTS.md`.
 ```

@@ -62,7 +62,7 @@ pnpm --filter @lms/learning-service test
 pnpm --filter web-client build
 ```
 
-Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Không chạy migration trên database nào nếu chưa có target, backup/rollback plan và approval riêng.
+Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Agent được phép kiểm tra và chạy migration trên Neon development database hiện tại, kể cả reset development data hoặc dựng lại migration baseline khi task cần. Không chạy thao tác này trên production/shared database nếu chưa được yêu cầu rõ.
 
 ## Documentation
 

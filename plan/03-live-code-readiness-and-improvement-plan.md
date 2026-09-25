@@ -142,10 +142,10 @@ W2 và W3 chỉ được chạy song song nếu chúng ở các branch/worktree 
 **Acceptance criteria:**
 
 - [ ] Learning importer trong lockfile có `zod` đúng specifier/version.
-- [ ] Frozen install chạy được trên disposable/CI environment.
+- [ ] Frozen install chạy được trong CI hiện có hoặc workspace hiện tại.
 - [ ] Không có package update ngoài dependency đã khai báo.
 
-**Verification:** `pnpm install --frozen-lockfile --ignore-scripts` trên clean/disposable checkout; root build/test. Việc refresh lockfile cần user cho phép package operation.
+**Verification:** dùng CI hiện có để kiểm tra frozen install; chỉ tạo clean checkout nếu môi trường hiện tại không thể xác nhận lockfile. Việc refresh lockfile cần user cho phép package operation.
 
 **Dependencies:** none.  
 **Likely files:** `pnpm-lock.yaml`, có thể `.github/workflows/ci.yml`.  
@@ -270,12 +270,12 @@ W2 và W3 chỉ được chạy song song nếu chúng ở các branch/worktree 
 **Acceptance criteria:**
 
 - [ ] Migration SQL được review về table/index/default/nullability.
-- [ ] Deploy trên Neon branch/database cô lập và `prisma generate` thành công.
+- [ ] Deploy trên Neon development database hiện có và `prisma generate` thành công.
 - [ ] Rollback/forward-fix strategy được ghi rõ.
 
-**Verification:** `prisma validate`; migration diff/review; deploy trên Neon branch/database cô lập; schema contract test.
+**Verification:** `prisma validate`; migration diff/review; deploy trên Neon development database; schema contract test. Chỉ tạo Neon branch/database riêng nếu target hiện tại không thể cung cấp clean state cần thiết.
 
-**Dependencies:** IMP-020; explicit user approval trước khi tạo/chạy migration.  
+**Dependencies:** IMP-020; development migration không cần approval riêng. Production/shared migration cần yêu cầu rõ.
 **Likely files:** Learning Prisma schema/migration.  
 **Scope:** S.
 
@@ -288,11 +288,11 @@ W2 và W3 chỉ được chạy song song nếu chúng ở các branch/worktree 
 - [ ] Idempotent khi chạy lại.
 - [ ] Count/checksum/parity theo status/quizType khớp source.
 - [ ] Không log connection string, correct answers hoặc personal data.
-- [ ] Có rehearsal và rollback procedure trên các Neon branch/database cô lập.
+- [ ] Có rehearsal và rollback procedure trên Neon development database hiện có.
 
-**Verification:** Neon fixture branches/databases; duplicate/resume/interruption tests; pre/post report.
+**Verification:** canonical fixture trên Neon development; duplicate/resume/interruption tests; pre/post report. Dùng branch/database riêng chỉ khi cần clean state không thể tạo bằng runtime hiện tại.
 
-**Dependencies:** IMP-021; explicit database authorization.  
+**Dependencies:** IMP-021; development database nằm trong quyền thao tác của task. Production/shared data cần yêu cầu rõ.
 **Likely files:** `scripts/migrations/*`, runbook/tests.  
 **Scope:** M.
 
@@ -420,7 +420,7 @@ W2 và W3 chỉ được chạy song song nếu chúng ở các branch/worktree 
 
 #### IMP-042 — Run architecture failure drills and publish evidence
 
-**Description:** chạy E2E correctness, outage và rollback drills trên approved disposable/integration environment.
+**Description:** chạy E2E correctness, outage và rollback drills qua integration runtime hiện có và Neon development database.
 
 **Acceptance criteria:**
 
@@ -428,6 +428,8 @@ W2 và W3 chỉ được chạy song song nếu chúng ở các branch/worktree 
 - [ ] Kafka, Redis và retired-AI outage scenarios có expected behavior.
 - [ ] Zero unauthorized internal route.
 - [ ] Recovery time/data divergence nằm trong threshold đã thống nhất.
+
+Chỉ tạo environment riêng nếu runtime development hiện có không thể cung cấp isolation hoặc clean state cần thiết.
 
 **Verification:** fresh full gates, Kong smoke, failure injection, rollback rehearsal; lưu command/result/time/environment, không lưu secret.
 

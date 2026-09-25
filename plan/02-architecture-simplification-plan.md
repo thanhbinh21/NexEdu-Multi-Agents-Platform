@@ -123,7 +123,7 @@ Learning: local deterministic invariant evaluation; no AI-service HTTP hop
 - **AFFECTED AREA:** deployment/runbook/config documentation.
 - **RISK:** flag itself creates divergent behavior.
 - **DEPENDENCY:** ARC-002.
-- **VERIFICATION:** tabletop rollback and one disposable-environment rehearsal; no production migration executed here.
+- **VERIFICATION:** rehearse rollback on the normal development runtime; use an isolated environment only if the current runtime cannot provide the required clean state. No production migration in this work item.
 
 ## Phase 1 — Consolidate AI/assessment into Learning
 
@@ -148,11 +148,11 @@ Learning: local deterministic invariant evaluation; no AI-service HTTP hop
 ### ARC-112 — Add target schema with additive migration
 
 - **WHY:** Learning must own assessment state before runtime routing can move.
-- **WHAT:** add equivalent session table/model in Learning via new migration; preserve source IDs/timestamps/status/json fields and constraints. Do not edit historical migrations.
+- **WHAT:** add equivalent session table/model in Learning via migration; preserve source IDs/timestamps/status/json fields and constraints. Development migration history may be edited, squashed, or recreated when needed to establish the Neon baseline.
 - **AFFECTED AREA:** Learning Prisma schema/migration/generated client.
 - **RISK:** name collision, JSON/enum/default mismatch, deploy ordering.
-- **DEPENDENCY:** ARC-111; explicit migration approval before execution.
-- **VERIFICATION:** migration on disposable DB; schema diff; round-trip fixture parity; `prisma generate`; rollback tested before data copy.
+- **DEPENDENCY:** ARC-111; use the existing Neon development database. Production/shared migration is out of scope.
+- **VERIFICATION:** migration on Neon development; schema diff; round-trip fixture parity; `prisma generate`; use a separate database only when the existing target cannot provide required isolation or clean state.
 
 ### ARC-113 — Implement a one-off audited data-copy utility
 
@@ -193,7 +193,7 @@ Learning: local deterministic invariant evaluation; no AI-service HTTP hop
 ### ARC-117 — Retire AI service and database safely
 
 - **WHY:** merge yields value only after eliminating its deployable, Redis/env/routing and DB operational burden.
-- **WHAT:** observe no calls/writes for agreed soak period; take final export; disable then remove service from compose/workspaces/Kong; retain recovery archive per policy; drop DB only under separate explicit approval.
+- **WHAT:** observe no calls/writes for agreed soak period; take final export when retention needs it; disable then remove service from compose/workspaces/Kong. Development database cleanup follows the task scope; production/shared database retention or deletion requires explicit approval.
 - **AFFECTED AREA:** AI workspace, compose, root scripts, Kong, env examples, deployment/runbook.
 - **RISK:** hidden caller or late write; irreversible data loss.
 - **DEPENDENCY:** ARC-113–116, rollback criteria satisfied.
