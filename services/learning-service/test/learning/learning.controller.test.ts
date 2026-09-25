@@ -192,7 +192,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 200 });
-    expect(response.data).toEqual([
+    expect(response.data.lessons).toEqual([
       expect.objectContaining({
         lessonId: 'lesson-1',
         lessonVersionId: 'lesson-version-1',
@@ -229,8 +229,8 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       user: { userId: 'learner-1', userRole: 'STUDENT' },
     });
 
-    expect(response.data).toHaveLength(1);
-    expect(response.data[0]).toMatchObject({ lessonVersionId: 'lesson-version-2', isCompleted: true });
+    expect(response.data.lessons).toHaveLength(1);
+    expect(response.data.lessons[0]).toMatchObject({ lessonVersionId: 'lesson-version-2', isCompleted: true });
   });
 
   it('returns complete ApiResponse envelopes from internal completion endpoints', async () => {
@@ -313,7 +313,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       user: { userId: 'learner-1', userRole: 'STUDENT' },
     });
 
-    expect(response.data).toEqual([
+    expect(response.data.lessons).toEqual([
       expect.objectContaining({
         lessonId: 'legacy-lesson-1',
         isCompleted: true,

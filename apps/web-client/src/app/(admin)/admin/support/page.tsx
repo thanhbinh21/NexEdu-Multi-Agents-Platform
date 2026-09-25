@@ -2,10 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Headphones, Loader2, Search, Send } from 'lucide-react';
+import { Headphones, Search, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
 import {
@@ -94,115 +99,137 @@ export default function AdminSupportPage() {
   }
 
   return (
-    <div className="workspace-page">
-      <div className="workspace-page-header">
-        <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-          <Headphones className="size-3.5" />
-          Hỗ trợ
-        </div>
-        <h1 className="workspace-page-title">Quản lý hỗ trợ</h1>
-        <p className="workspace-page-description">
-          Theo dõi và phản hồi các yêu cầu hỗ trợ từ học viên và Creator.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Vận hành"
+        title="Quản lý yêu cầu hỗ trợ"
+        description="Theo dõi, phân loại và phản hồi trực tiếp các thắc mắc từ học viên và Creator."
+        variant="workspace"
+      />
 
-      {message && <div className="mb-4"><StatusMessage type={message.type} message={message.text} /></div>}
+      {message && <StatusMessage type={message.type} message={message.text} />}
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
-          <CardTitle className="text-lg">Danh sách ticket</CardTitle>
-          <CardDescription>Lọc theo trạng thái, nhóm vấn đề hoặc nội dung tìm kiếm.</CardDescription>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">Lọc theo trạng thái, nhóm vấn đề hoặc từ khóa tìm kiếm.</CardDescription>
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_180px_180px_auto]">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="pl-9" />
+              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
             </div>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tất cả trạng thái</option>
-              {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-              <option value="">Tất cả nhóm</option>
-              {Object.entries(CATEGORY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <Button variant="outline" onClick={loadTickets}>Tìm kiếm</Button>
+            <Select
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              options={[
+                { label: 'Tất cả trạng thái', value: '' },
+                ...Object.entries(STATUS_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
+              ]}
+            />
+            <Select
+              aria-label="Lọc theo nhóm"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              options={[
+                { label: 'Tất cả nhóm', value: '' },
+                ...Object.entries(CATEGORY_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
+              ]}
+            />
+            <Button variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={loadTickets}>Tìm kiếm</Button>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-muted-foreground">
-              <Loader2 className="mr-2 size-5 animate-spin" />
-              Đang tải...
-            </div>
+            <LoadingState title="Đang tải danh sách yêu cầu hỗ trợ..." />
           ) : tickets.length === 0 ? (
-            <p className="py-16 text-center text-sm text-muted-foreground">Không có ticket phù hợp.</p>
+            <EmptyState
+              icon={Headphones}
+              title="Không có yêu cầu hỗ trợ nào"
+              description="Hiện tại không có ticket hỗ trợ nào phù hợp với bộ lọc."
+            />
           ) : (
-            <div className="grid gap-4 xl:grid-cols-[360px_1fr]">
+            <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
               <div className="space-y-2">
                 {tickets.map((ticket) => (
                   <button
                     key={ticket.id}
                     type="button"
                     onClick={() => setSelectedId(ticket.id)}
-                    className={`w-full rounded-xl border px-4 py-3 text-left text-sm transition ${
-                      selectedTicket?.id === ticket.id ? 'border-primary/30 bg-primary/10' : 'border-slate-200 bg-white/60 hover:bg-white'
+                    className={`w-full rounded-xl border p-4 text-left text-sm transition-all duration-normal ${
+                      selectedTicket?.id === ticket.id
+                        ? 'border-primary/40 bg-primary/10 shadow-xs ring-1 ring-primary/20'
+                        : 'border-white/70 bg-white/50 hover:bg-white/80'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="line-clamp-2 font-semibold">{ticket.subject}</p>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                        {STATUS_LABEL[ticket.status]}
-                      </span>
+                      <p className="line-clamp-2 font-bold text-foreground text-xs leading-snug">{ticket.subject}</p>
+                      <StatusBadge status={ticket.status} size="sm" />
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {ticket.userName || ticket.userEmail || ticket.userId.slice(0, 8)} - {CATEGORY_LABEL[ticket.category]}
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      {ticket.userName || ticket.userEmail || ticket.userId.slice(0, 8)} · {CATEGORY_LABEL[ticket.category]}
                     </p>
                   </button>
                 ))}
               </div>
 
               {selectedTicket && (
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-white/70 p-5">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div className="space-y-5 rounded-2xl border border-white/70 bg-white/60 p-6 shadow-xs">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between border-b border-white/50 pb-4">
                     <div>
-                      <h2 className="text-lg font-bold">{selectedTicket.subject}</h2>
+                      <h2 className="text-base font-bold text-foreground">{selectedTicket.subject}</h2>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} - {CATEGORY_LABEL[selectedTicket.category]} - {new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}
+                        {selectedTicket.userName || selectedTicket.userEmail || selectedTicket.userId} · {CATEGORY_LABEL[selectedTicket.category]} · {new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {(['IN_PROGRESS', 'RESOLVED', 'CLOSED'] as const).map((status) => (
-                        <Button key={status} size="sm" variant={selectedTicket.status === status ? 'default' : 'outline'} onClick={() => updateTicket(status)}>
+                        <Button
+                          key={status}
+                          size="sm"
+                          variant={selectedTicket.status === status ? 'default' : 'outline'}
+                          className="rounded-xl text-xs font-semibold shadow-xs"
+                          onClick={() => updateTicket(status)}
+                        >
                           {STATUS_LABEL[status]}
                         </Button>
                       ))}
                     </div>
                   </div>
 
-                  <p className="whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm">{selectedTicket.description}</p>
+                  <div className="rounded-xl border border-white/70 bg-white/70 p-4 text-xs text-foreground leading-relaxed shadow-xs">
+                    {selectedTicket.description}
+                  </div>
 
                   <div className="space-y-3">
-                    {selectedTicket.replies.map((reply) => (
-                      <div key={reply.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-                        <p className="text-xs font-bold text-muted-foreground">
-                          {reply.authorRole === 'ADMIN' ? 'Admin' : reply.authorName || reply.authorEmail || 'Người dùng'} - {new Date(reply.createdAt).toLocaleString('vi-VN')}
-                        </p>
-                        <p className="mt-1 whitespace-pre-wrap text-sm">{reply.message}</p>
-                      </div>
-                    ))}
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Lịch sử phản hồi</p>
+                    {selectedTicket.replies.length === 0 ? (
+                      <p className="text-xs text-muted-foreground italic">Chưa có phản hồi nào.</p>
+                    ) : (
+                      selectedTicket.replies.map((reply) => (
+                        <div key={reply.id} className="rounded-xl border border-white/70 bg-white/80 p-3.5 shadow-xs">
+                          <p className="text-xs font-bold text-foreground">
+                            {reply.authorRole === 'ADMIN' ? 'Admin' : reply.authorName || reply.authorEmail || 'Người dùng'}
+                            <span className="ml-2 font-normal text-muted-foreground text-[11px]">{new Date(reply.createdAt).toLocaleString('vi-VN')}</span>
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap text-xs text-foreground/90 leading-relaxed">{reply.message}</p>
+                        </div>
+                      ))
+                    )}
                   </div>
 
                   {selectedTicket.status !== 'CLOSED' && (
-                    <div className="space-y-2">
-                      <label htmlFor="admin-support-reply" className="text-sm font-semibold">Phản hồi</label>
-                      <textarea
+                    <div className="space-y-2.5 border-t border-white/50 pt-4">
+                      <label htmlFor="admin-support-reply" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Phản hồi yêu cầu</label>
+                      <Textarea
                         id="admin-support-reply"
-                        className="min-h-28 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        className="min-h-24 rounded-xl text-xs"
+                        placeholder="Nhập nội dung phản hồi cho học viên/creator..."
                         value={replyMessage}
                         onChange={(event) => setReplyMessage(event.target.value)}
                       />
-                      <Button className="rounded-xl font-bold" disabled={replyMessage.trim().length < 2} onClick={submitReply}>
-                        <Send className="mr-2 size-4" />
+                      <Button className="rounded-xl font-bold shadow-xs text-xs gap-1.5" disabled={replyMessage.trim().length < 2} onClick={submitReply}>
+                        <Send className="size-3.5" />
                         Gửi phản hồi
                       </Button>
                     </div>
@@ -213,16 +240,13 @@ export default function AdminSupportPage() {
           )}
         </CardContent>
       </Card>
-      <div className="mt-6">
-        <SupportEvidencePanel
-          key={selectedTicket?.id || 'no-ticket'}
-          selectedUserId={selectedTicket?.userId}
-          selectedCourseId={selectedTicket?.courseId}
-          selectedOrderId={selectedTicket?.orderId}
-        />
-      </div>
+
+      <SupportEvidencePanel
+        key={selectedTicket?.id || 'no-ticket'}
+        selectedUserId={selectedTicket?.userId}
+        selectedCourseId={selectedTicket?.courseId}
+        selectedOrderId={selectedTicket?.orderId}
+      />
     </div>
   );
 }
-
-

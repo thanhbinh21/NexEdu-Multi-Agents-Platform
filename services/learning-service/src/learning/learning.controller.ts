@@ -278,7 +278,7 @@ export class LearningController {
         ? new Set(version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id))
         : null;
 
-      const [resumeStates, evidence, legacyProgress] = await Promise.all([
+      const [resumeStates, evidence, legacyProgress, latestDecision] = await Promise.all([
         this.prisma.lessonResumeState.findMany({
           where: { enrollmentId: enrollment.id },
           orderBy: { updatedAt: 'desc' },
@@ -290,6 +290,13 @@ export class LearningController {
               where: { userId, courseId },
               orderBy: { updatedAt: 'desc' },
             }),
+        enrollment.courseVersionId
+          ? this.prisma.completionDecision.findFirst({
+              where: { enrollmentId: enrollment.id, courseVersionId: enrollment.courseVersionId },
+              orderBy: { evaluatedAt: 'desc' },
+              select: { outcome: true, missingRequirements: true, evaluatedAt: true },
+            })
+          : Promise.resolve(null),
       ]);
       const visibleResumeStates = versionLessonIds
         ? resumeStates.filter((state) => versionLessonIds.has(state.lessonVersionId))
@@ -358,11 +365,16 @@ export class LearningController {
         (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime(),
       );
 
-      const response: ApiResponse<typeof progressList> = {
+      const responseData = {
+        lessons: progressList,
+        completionDecision: latestDecision ?? null,
+      };
+
+      const response: ApiResponse<typeof responseData> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: progressList,
+        data: responseData,
         trace_id: traceId,
       };
       return res.status(200).json(response);

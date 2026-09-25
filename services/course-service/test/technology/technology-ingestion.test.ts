@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { parseFeedItems } from '../../src/technology/technology-ingestion.service.js';
+import { GenericRssAdapter } from '../../src/technology/adapters/generic-rss.adapter.js';
 
 describe('Technology ingestion feed parsing', () => {
-  it('parses RSS metadata without copying the full article body', () => {
-    const items = parseFeedItems(`
+  const adapter = new GenericRssAdapter();
+  const fixedNow = new Date('2026-09-24T12:00:00.000Z');
+
+  it('parses RSS metadata without copying the full article body', async () => {
+    const rawRss = `
       <rss><channel><item>
         <guid>release-1</guid>
         <title>Release &amp; notes</title>
@@ -11,27 +14,59 @@ describe('Technology ingestion feed parsing', () => {
         <description><![CDATA[<p>Short <strong>summary</strong></p>]]></description>
         <pubDate>Tue, 22 Sep 2026 08:00:00 GMT</pubDate>
       </item></channel></rss>
-    `, 'RSS');
+    `;
 
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      externalId: 'release-1',
+    const candidates = await adapter.fetch(
+      {
+        id: 's1',
+        key: 'test-rss',
+        name: 'Test RSS',
+        kind: 'RSS',
+        endpoint: 'https://example.com/rss.xml',
+        enabled: true,
+        config: {},
+      },
+      {
+        fetchAllowed: async () => ({ body: rawRss }),
+        now: fixedNow,
+      },
+    );
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
       title: 'Release & notes',
       summary: 'Short summary',
-      sourceUrl: 'https://example.com/releases/1',
+      canonicalUrl: 'https://example.com/releases/1',
+      itemType: 'ARTICLE',
     });
   });
 
-  it('normalizes Atom entries and ignores malformed items', () => {
-    const items = parseFeedItems(`
+  it('normalizes Atom entries and ignores malformed items', async () => {
+    const rawAtom = `
       <feed xmlns="http://www.w3.org/2005/Atom">
         <entry><id>http://arxiv.org/abs/1</id><title>Paper one</title><link href="http://arxiv.org/abs/1" /><published>2026-09-22T08:00:00Z</published><summary>Abstract</summary></entry>
         <entry><title>Missing id</title></entry>
       </feed>
-    `, 'ARXIV');
+    `;
 
-    expect(items).toHaveLength(1);
-    expect(items[0]?.externalId).toBe('http://arxiv.org/abs/1');
-    expect(items[0]?.sourceUrl).toBe('http://arxiv.org/abs/1');
+    const candidates = await adapter.fetch(
+      {
+        id: 's2',
+        key: 'test-arxiv',
+        name: 'arXiv Test',
+        kind: 'ARXIV',
+        endpoint: 'https://export.arxiv.org/api/query',
+        enabled: true,
+        config: {},
+      },
+      {
+        fetchAllowed: async () => ({ body: rawAtom }),
+        now: fixedNow,
+      },
+    );
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].canonicalUrl).toBe('https://arxiv.org/abs/1');
+    expect(candidates[0].itemType).toBe('PAPER');
   });
 });

@@ -76,6 +76,9 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = lesson.videoUrl ? 'VIDEO' as const : 'ARTICLE' as const;
+      if (type === 'ARTICLE' && !lesson.content?.trim()) {
+        throw new UnprocessableEntityException(`Lesson ${lesson.id} requires text content before publish`);
+      }
       if (type === 'VIDEO' && !(lesson.transcripts?.length) && !allowLegacyIncompleteTranscript) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires an approved verbatim transcript before publish`);
       }
@@ -286,6 +289,8 @@ export class CourseVersionService {
         data: {
           status: 'PUBLISHED',
           thumbnail: snapshot.thumbnail,
+          // Sync Course.price với snapshot price để listing và detail dùng cùng nguồn
+          price: snapshot.price,
           totalLessons: snapshot.sections.reduce((total, section) => total + section.lessons.length, 0),
           totalDuration: snapshot.sections.flatMap((section) => section.lessons).reduce((total, lesson) => total + lesson.duration, 0),
         },

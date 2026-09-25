@@ -1,51 +1,111 @@
-# Todo — NexEdu Roadmap Execution
+# Todo — NexEdu Product Foundation Audit T2–T7
 
-## Phase 5: Core LMS Correctness & Runtime Closure (CLOSED)
+_T1 đã hoàn thành. File này track T2–T7._
 
-- [x] **5.1 Assessment Binding Contract (Course ↔ Learning)**
-  - [x] Thêm endpoint `GET /learning/internal/assessment-versions/:id` (InternalGuard, `x-internal-secret`) trong `learning-service`.
-  - [x] Thêm validation check trong `course-version.service.ts` / publish flow gọi Learning internal API để verify `requiredAssessmentKeys`.
-  - [x] Viết unit/contract test từ chối publish nếu assessment không tồn tại, sai course hoặc chưa `PUBLISHED`.
-- [x] **5.2 Unified Progress & Completion Truth**
-  - [x] Chuẩn hóa `GET /learning/api/my-enrollments` tính toán % tiến độ và completed count từ `LessonCompletionEvidence` + `CourseVersion`.
-  - [x] Thêm test verify tiến độ của enrollment gắn đúng với versioned truth.
-- [x] **5.3 Certificate State & Public Verification Fix**
-  - [x] Đảm bảo `GET /learning/public/certificates/:certificateNumber/verify` trả đúng chuẩn `ApiResponse<T>`, che PII tên học viên.
-  - [x] Cập nhật frontend `web-client` loại bỏ copy "tạm dừng cấp chứng chỉ", phản ánh đúng auto-issue lifecycle.
-- [x] **5.4 Q&A Lesson Pinned-Version Integrity**
-  - [x] Xác thực `lessonId` trong API tạo câu hỏi Q&A thuộc về `CourseVersion` mà learner đang enroll.
-  - [x] Thêm test từ chối câu hỏi với lessonId không thuộc version của khóa học.
-- [x] **5.5 Notification Consumer & Phase 5 Test Suite Verification**
-  - [x] Viết integration/unit tests cho Notification consumer xử lý idempotent các event payment, enrollment, completion, cert, QA.
-  - [x] Chạy kiểm thử toàn bộ services (`course-service`, `learning-service`, `payment-service`, `auth-service`, `notification-service`).
+## Phase T2: Creator Trust + Publish Quality Gate
 
----
+### T2.1 — Creator credibility projection: thêm evidenceType label
 
-## Phase 6: Role-complete LMS Usability (CLOSED)
+- [x] `services/auth-service/src/internal/internal.service.ts`: thêm `evidenceType` vào mỗi proofOfWork item trong projection
+- [x] Phân biệt: `SELF_REPORTED` (expertise/years/currentJob/bio), `PROOF_LINK` (github/linkedin/website/youtube), `REVIEWED` (approval context)
 
-- [x] **6.1 Instructor Learner Report & Gradebook**
-  - [x] API `GET /learning/api/instructor/courses/:courseId/learners` phân trang, tổng hợp tiến độ, quiz đã đạt, chứng chỉ đã cấp.
-  - [x] Màn hình UI `instructor/courses/[courseId]/learners` hiển thị Gradebook chi tiết và tính năng xuất dữ liệu ra file CSV.
-- [x] **6.2 Instructor Q&A Inbox (Course-scoped)**
-  - [x] API hỗ trợ filter câu hỏi chưa trả lời (`unanswered=true`) kèm làm giàu thông tin tên và role người dùng.
-  - [x] UI `instructor/qa` cho phép chọn khóa học, lọc câu hỏi chưa trả lời, xem thread và trả lời trực tiếp kèm link tới bài học.
-- [x] **6.3 Unified Publish Checklist & Preview**
-  - [x] Hợp nhất publish guard và backend snapshot validation, bổ sung nút Preview trực tiếp đến chi tiết khóa học.
-- [x] **6.4 Shell Routes Clean-up & Usability/A11y**
-  - [x] Cập nhật navigation menu giảng viên (Sidebar studio), đảm bảo các route đều có outcome thực tế và vượt qua toàn bộ build/test gates.
+### T2.2 — Instructor profile UI: hiển thị label nguồn
+
+- [x] `apps/web-client/src/app/instructors/[slug]/page.tsx`: thêm badge/label bên cạnh proof links và khai báo chuyên môn
+- [x] Label: "Tự khai báo" cho expertise/years/bio; "Liên kết tự cung cấp" cho proof links; "Hồ sơ đã được xem xét" thay "đã được duyệt"
+
+### T2.3 — Publish guard: chặn ARTICLE lesson rỗng
+
+- [x] `services/course-service/src/course/course.controller.ts` `validateCourseBeforePublish`: thêm query lấy lesson content; chặn nếu ARTICLE lesson có `videoUrl=null` và `content` null/rỗng
+
+### T2.4 — Build check
+
+- [x] `pnpm --filter @lms/auth-service build` passes
+- [x] `pnpm --filter course-service build` passes
+- [x] `pnpm --filter web-client build` passes
 
 ---
 
-## Phase 7: Reliability, Security & Pilot Readiness (CLOSED)
+## Phase T3: Semantic Coverage Verify (đọc source, ghi kết quả)
 
-- [x] **7.1 Hashed Refresh Token & PII Sanitization**
-  - [x] Áp dụng băm SHA-256 (`hashRefreshToken`) cho `RefreshToken` trước khi lưu database, bảo vệ secret khi bị lộ DB dump.
-  - [x] Loại bỏ PII (email, credential details) khỏi application info logs trong `auth-service`.
-- [x] **7.2 Gateway Isolation & Security Boundary Matrix**
-  - [x] Xác thực kiến trúc fitness checks (`fitness.test.ts`): Cách ly database giữa các service, Kong deny envelope chuẩn `ApiResponse<T>`, media signing check.
-- [x] **7.3 Admin-Assisted Refund & Earning Reversal**
-  - [x] Thêm endpoint `POST /payment/api/admin/orders/:orderId/refund` xử lý event `ORDER_REFUNDED` an toàn, đảo ngược `InstructorEarning` và lưu audit trail.
-  - [x] Viết unit tests kiểm tra tái tạo trạng thái `REFUNDED` từ event sourcing stream.
-- [x] **7.4 CI Quality Gate & Full Verification**
-  - [x] Chạy full test suite monorepo (16 tasks PASS) và full monorepo build (15 packages PASS).
+### T3.1 — Verify completion evaluator
 
+- [x] Đọc `services/learning-service/src/learning/completion-evaluator.ts`
+- [x] Xác nhận không suy mastery từ watch evidence đơn thuần
+- [x] **Kết quả**: Clean. Completion chỉ dùng `completedLessonKeys` + `passedAssessmentKeys`.
+
+### T3.2 — Verify knowledge state separation
+
+- [x] Đọc `services/learning-service/src/foundation/knowledge-state.service.ts`
+- [x] Xác nhận UNKNOWN/INSUFFICIENT/DEMONSTRATED/VERIFIED phân biệt rõ
+- [x] **Kết quả**: Clean. States phân biệt đúng; self-report không dùng làm primary evidence.
+
+---
+
+## Phase T4: Discovery + Commercial Decision
+
+### T4.1 — Pack detail: auth-aware API call
+
+- [x] `apps/web-client/src/app/learning-packs/[packKey]/page.tsx`: thử `getGoalLearningPackAction` (authenticated) trước; nếu fail/401 fallback về `getPublicGoalLearningPackAction`
+
+### T4.2 — Pack unit: gated badge cho course-linked units
+
+- [x] `apps/web-client/src/app/learning-packs/[packKey]/page.tsx`: unit có `courseId` → hiển thị badge "Cần ghi danh khóa học" và disable link; unit không có `courseId` → link bình thường
+
+### T4.3 — Course card: thêm first outcome
+
+- [x] `apps/web-client/src/components/shared/public-course-card.tsx`: thêm `firstOutcome?: string | null` vào interface; hiển thị dưới description nếu có
+
+### T4.4 — Payment UI: polling enrollment status
+
+- [x] `apps/web-client/src/app/courses/[slug]/enroll-button.tsx`: poll `getCourseProgressAction` mỗi 5s sau khi QR hiển thị; khi enrollment active (success), show "Đã ghi danh" + "Bắt đầu học ngay"; timeout 2 phút
+
+### T4.5 — Build check
+
+- [x] `pnpm --filter web-client build` passes
+
+---
+
+## Phase T5: Recommendation Scope Fix
+
+### T5.1 — nextRecommendation: RESUME_UNIT chỉ add khi enrollment phục vụ goal
+
+- [x] `services/learning-service/src/foundation/foundation.controller.ts` `nextRecommendation`: filter `RESUME_UNIT` — resolve course IDs from pinned published pack/path scope; chỉ add khi `activeEnrollment.courseId` nằm trong goalCourseIds; thiếu scope hoặc fetch lỗi thì fail-closed, không add recommendation
+
+### T5.2 — Build check
+
+- [x] `pnpm --filter learning-service build` passes
+
+---
+
+## Phase T6: Completion Summary Display
+
+### T6.1 — Course detail: hiển thị completionSummary từ promise
+
+- [x] **Verify**: `completionSummary` đã hiển thị tại line 143 `apps/web-client/src/app/courses/[slug]/page.tsx`. Không cần code change.
+
+---
+
+## Phase T7: AI Non-authority Verify
+
+### T7.1 — Verify draft-assistance service
+
+- [x] Đọc `services/course-service/src/draft-assistance/draft-assistance.service.ts`
+- [x] **Kết quả**: Clean. `createProposal` → `status: 'PROPOSED'` (không authoritative). `applyProposal` chỉ update 7 content fields (summary/mentalModel/examples/counterexamples/misconceptions/tradeoffs/verificationCues). Không thao tác publish, entitlement, mastery, completion. Prompt (line 114-115) explicitly cấm: "Never invent... permissions, assessment keys, or publish commands."
+
+---
+
+## Checkpoint Final
+
+- [x] `pnpm --filter @lms/auth-service build` passes
+- [x] `pnpm --filter course-service build` passes
+- [x] `pnpm --filter learning-service build` passes
+- [x] `pnpm --filter web-client build` passes
+
+---
+
+## Ghi chú
+
+- Không commit tự động
+- Không install package mới
+- Không run migration

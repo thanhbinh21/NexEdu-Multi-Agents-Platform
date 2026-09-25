@@ -17,6 +17,8 @@ export interface TechnologyOpportunityDto {
   impactSummary: string | null;
   affectedAudience: string | null;
   learningNeed: string | null;
+  useCases?: string[];
+  limitations?: string[];
   actionLabel?: string | null;
   actionUrl?: string | null;
   editorialLabel?: string | null;
@@ -26,9 +28,33 @@ export interface TechnologyOpportunityDto {
   updatedAt?: string;
   contentType?: 'EDITORIAL' | 'INGESTED' | string;
   sourceKind?: string;
+  itemType?: 'REPOSITORY' | 'MODEL_RELEASE' | 'LIBRARY_RELEASE' | 'ARTICLE' | 'PAPER' | 'TOOL' | string;
+  vendor?: string | null;
+  repository?: string | null;
+  stars?: number;
+  starsDelta24h?: number;
+  starsDelta7d?: number;
+  forks?: number;
+  primaryLanguage?: string | null;
+  whatItDoes?: string | null;
+  whyTrending?: string | null;
+  keyFeatures?: string[];
+  sourceTitle?: string | null;
+  displayTitle?: string | null;
+  sourceSummary?: string | null;
+  displaySummary?: string | null;
+  releaseType?: string | null;
+  releaseChannel?: 'STABLE' | 'LTS' | 'CANARY' | 'BETA' | 'RC' | 'SECURITY' | string | null;
+  significance?: 'LOW' | 'MEDIUM' | 'HIGH' | string;
+  affectedAreas?: string[];
+  aggregatedVersions?: string[];
+  notableChanges?: string[];
+  primaryFinding?: string | null;
+  rankScore?: number;
   canonicalUrl?: string | null;
   provenance?: Record<string, unknown>;
   lastFetchedAt?: string | null;
+  lastSeenAt?: string | null;
 }
 
 export interface TechnologyAuthoringOption {
@@ -53,6 +79,8 @@ export interface TechnologySourceDto {
 }
 
 export async function listTechnologyOpportunitiesAction(params?: {
+  tab?: 'trending' | 'latest';
+  type?: string;
   goalKey?: string;
   conceptKey?: string;
   technologyKey?: string;

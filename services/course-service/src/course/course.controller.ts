@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Controller, Get, Post, Put, Delete, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Req, Res, UseGuards, UnprocessableEntityException } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
@@ -114,6 +114,8 @@ interface PublishGuardState {
   priceValidForPaidCourse: boolean;
   lessonCount: number;
   paidLessonCount: number;
+  // ARTICLE lesson không có video và content rỗng → không có gì để học
+  emptyArticleLessonTitles: string[];
 }
 
 interface RatingStatItem {
@@ -227,9 +229,16 @@ export class CourseController {
   }
 
   private async computePublishGuard(courseId: string, thumbnail: string, price: number): Promise<PublishGuardState> {
-    const [lessonCount, paidLessonCount] = await this.prisma.$transaction([
+    const [lessonCount, paidLessonCount, articleLessons] = await this.prisma.$transaction([
       this.prisma.lesson.count({ where: { chapter: { courseId } } }),
       this.prisma.lesson.count({ where: { chapter: { courseId }, isFree: false } }),
+      this.prisma.lesson.findMany({
+        where: {
+          chapter: { courseId },
+          OR: [{ videoUrl: null }, { videoUrl: '' }],
+        },
+        select: { title: true, content: true },
+      }),
     ]);
 
     const hasThumbnail = Boolean(thumbnail.trim());
@@ -242,6 +251,7 @@ export class CourseController {
       priceValidForPaidCourse,
       lessonCount,
       paidLessonCount,
+      emptyArticleLessonTitles: articleLessons.filter((lesson) => !lesson.content?.trim()).map((lesson) => lesson.title),
     };
   }
 
@@ -273,6 +283,19 @@ export class CourseController {
         success: false,
         code: 400,
         message: 'Khoa hoc co bai hoc tra phi thi gia phai lon hon 0',
+        data: null,
+        trace_id: traceId,
+      };
+    }
+
+    // Chặn ARTICLE lesson không có video và không có content: Learner không có gì để học
+    if (guard.emptyArticleLessonTitles.length > 0) {
+      const titles = guard.emptyArticleLessonTitles.slice(0, 3).join(', ');
+      const more = guard.emptyArticleLessonTitles.length > 3 ? ` và ${guard.emptyArticleLessonTitles.length - 3} bài khác` : '';
+      return {
+        success: false,
+        code: 400,
+        message: `Không thể xuất bản khi có bài học chưa có nội dung: ${titles}${more}. Thêm video hoặc nội dung văn bản trước khi xuất bản.`,
         data: null,
         trace_id: traceId,
       };
@@ -1587,6 +1610,19 @@ export class CourseController {
         return res.status(409).json(conflict);
       }
 
+      // Block price update trên PUBLISHED course — phải unpublish trước khi đổi giá
+      const priceChanging = courseChanges.price !== undefined && Number(courseChanges.price) !== Number(course.price);
+      if (priceChanging && course.status === 'PUBLISHED') {
+        const conflict: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Không thể thay đổi giá sau khi đã phát hành — unpublish khóa học rồi cập nhật giá và publish lại',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(conflict);
+      }
+
       let slug = course.slug;
       if (validated.title && validated.title !== course.title) {
         slug = await this.generateUniqueSlug(validated.title, course.id);
@@ -1742,6 +1778,12 @@ export class CourseController {
           trace_id: traceId,
         };
         return res.status(400).json(bad);
+      }
+      if (err instanceof UnprocessableEntityException) {
+        const response: ApiResponse<null> = {
+          success: false, code: 422, message: err.message, data: null, trace_id: traceId,
+        };
+        return res.status(422).json(response);
       }
       return handlePrismaError(err, res, traceId, 'publishCourse');
     }

@@ -19,6 +19,19 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { StatusMessage } from '@/components/ui/status-message';
 import {
   getInstructorCourseLearnersAction,
@@ -110,172 +123,160 @@ export default function InstructorCourseLearnersPage() {
   const certifiedCount = learners.filter((l) => Boolean(l.certificateNumber)).length;
 
   return (
-    <div className="workspace-page space-y-6">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-3">
-          <Link href="/instructor/courses">
-            <Button variant="ghost" size="icon" className="rounded-xl" aria-label="Quay lại danh sách khóa học">
-              <ArrowLeft className="size-5" />
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Gradebook"
+        title="Báo cáo học viên & Tiến độ"
+        description={data?.courseTitle || 'Đang tải khóa học...'}
+        variant="workspace"
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              className="rounded-xl font-semibold gap-2 bg-white/70 shadow-xs"
+              onClick={() => loadLearners(page)}
+              disabled={loading}
+            >
+              <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+              Làm mới
             </Button>
-          </Link>
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/10 px-3 py-0.5 text-xs font-bold uppercase tracking-wide text-primary">
-              <GraduationCap className="size-3.5" />
-              Gradebook
-            </div>
-            <h1 className="workspace-page-title mt-1">Báo cáo học viên & Tiến độ</h1>
-            <p className="text-sm font-medium text-muted-foreground">
-              {data?.courseTitle || 'Đang tải khóa học...'}
-            </p>
+            <Button
+              variant="default"
+              className="rounded-xl font-bold gap-2 shadow-xs"
+              onClick={handleExportCSV}
+              disabled={loading || learners.length === 0}
+            >
+              <Download className="size-4" />
+              Xuất file CSV
+            </Button>
           </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            className="rounded-xl font-semibold gap-2"
-            onClick={() => loadLearners(page)}
-            disabled={loading}
-          >
-            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
-            Làm mới
-          </Button>
-          <Button
-            variant="default"
-            className="rounded-xl font-semibold gap-2 shadow-md"
-            onClick={handleExportCSV}
-            disabled={loading || learners.length === 0}
-          >
-            <Download className="size-4" />
-            Xuất file CSV
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
       {errorMessage && <StatusMessage type="error" message={errorMessage} />}
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardDescription className="text-[11px] font-bold uppercase tracking-wider">Tổng học viên</CardDescription>
-            <Users className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold">{data?.totalLearners ?? 0}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">Đã ghi danh khóa học</p>
-          </CardContent>
-        </Card>
-
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardDescription className="text-[11px] font-bold uppercase tracking-wider">Đã hoàn thành</CardDescription>
-            <CheckCircle2 className="size-4 text-emerald-600" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-emerald-700">{completedCount}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">Đạt đủ yêu cầu bài học & quiz</p>
-          </CardContent>
-        </Card>
-
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardDescription className="text-[11px] font-bold uppercase tracking-wider">Đã cấp chứng chỉ</CardDescription>
-            <Award className="size-4 text-amber-600" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-amber-700">{certifiedCount}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">Chứng chỉ hợp lệ được ghi nhận</p>
-          </CardContent>
-        </Card>
+        <MetricCard
+          label="Tổng học viên"
+          value={loading ? '...' : (data?.totalLearners ?? 0).toLocaleString('vi-VN')}
+          hint="Đã ghi danh khóa học"
+          icon={<Users className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Đã hoàn thành"
+          value={loading ? '...' : completedCount.toLocaleString('vi-VN')}
+          hint="Đạt đủ yêu cầu bài học & quiz"
+          icon={<CheckCircle2 className="size-5" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Đã cấp chứng chỉ"
+          value={loading ? '...' : certifiedCount.toLocaleString('vi-VN')}
+          hint="Chứng chỉ hợp lệ được ghi nhận"
+          icon={<Award className="size-5" />}
+          tone="primary"
+        />
       </div>
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md shadow-sm">
-        <CardHeader>
-          <CardTitle className="text-base">Danh sách học viên theo phiên bản nội dung</CardTitle>
-          <CardDescription className="text-xs">
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Danh sách học viên theo phiên bản nội dung</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">
             Tiến độ tính toán trung thực theo versioned LessonCompletionEvidence và chính sách hoàn thành (CompletionPolicy).
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="mb-5 grid gap-3 rounded-xl border border-border/60 bg-white/40 p-3 md:grid-cols-[minmax(0,1fr)_180px_180px_auto] md:items-end">
+        <CardContent className="pt-5">
+          <div className="mb-5 grid gap-3 rounded-xl border border-white/70 bg-white/60 p-3.5 md:grid-cols-[minmax(0,1fr)_180px_180px_auto] md:items-end">
             <div className="space-y-1.5">
-              <label htmlFor="learner-search" className="text-xs font-bold text-muted-foreground">Tìm theo tên, email hoặc user ID</label>
+              <label htmlFor="learner-search" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tìm theo tên, email hoặc user ID</label>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input id="learner-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ví dụ: vana@example.com" className="h-10 rounded-lg pl-9" />
+                <Input id="learner-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ví dụ: vana@example.com" className="h-10 rounded-xl pl-9" />
               </div>
             </div>
-            <label className="space-y-1.5 text-xs font-bold text-muted-foreground">
-              Trạng thái
-              <select aria-label="Lọc trạng thái học viên" value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-medium text-foreground">
-                <option value="all">Tất cả</option>
-                <option value="in-progress">Đang học</option>
-                <option value="stalled">Bị ngắt quãng</option>
-                <option value="assessment-needed">Thiếu assessment</option>
-                <option value="completed">Hoàn thành</option>
-                <option value="revoked">Đã thu hồi</option>
-              </select>
-            </label>
-            <label className="space-y-1.5 text-xs font-bold text-muted-foreground">
-              Attention
-              <select aria-label="Lọc attention học viên" value={attention} onChange={(event) => setAttention(event.target.value)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-medium text-foreground">
-                <option value="all">Tất cả</option>
-                <option value="stalled">Bị ngắt quãng</option>
-                <option value="assessment-needed">Thiếu assessment</option>
-              </select>
-            </label>
-            {(search || status !== 'all' || attention !== 'all') && <Button type="button" variant="ghost" className="h-10 rounded-lg" onClick={() => { setSearch(''); setStatus('all'); setAttention('all'); }}>Xóa lọc</Button>}
+            <div className="space-y-1.5">
+              <label htmlFor="learner-status" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Trạng thái</label>
+              <Select
+                id="learner-status"
+                aria-label="Lọc trạng thái học viên"
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+                options={[
+                  { label: 'Tất cả', value: 'all' },
+                  { label: 'Đang học', value: 'in-progress' },
+                  { label: 'Bị ngắt quãng', value: 'stalled' },
+                  { label: 'Thiếu assessment', value: 'assessment-needed' },
+                  { label: 'Hoàn thành', value: 'completed' },
+                  { label: 'Đã thu hồi', value: 'revoked' },
+                ]}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="learner-attention" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Attention</label>
+              <Select
+                id="learner-attention"
+                aria-label="Lọc attention học viên"
+                value={attention}
+                onChange={(event) => setAttention(event.target.value)}
+                options={[
+                  { label: 'Tất cả', value: 'all' },
+                  { label: 'Bị ngắt quãng', value: 'stalled' },
+                  { label: 'Thiếu assessment', value: 'assessment-needed' },
+                ]}
+              />
+            </div>
+            {(search || status !== 'all' || attention !== 'all') && (
+              <Button type="button" variant="ghost" className="h-10 rounded-xl font-semibold hover:bg-white/60" onClick={() => { setSearch(''); setStatus('all'); setAttention('all'); }}>
+                Xóa lọc
+              </Button>
+            )}
           </div>
           {loading ? (
-            <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-              <Loader2 className="mb-3 size-8 animate-spin text-primary" />
-              <p className="text-sm font-medium">Đang tải dữ liệu học tập...</p>
-            </div>
+            <LoadingState title="Đang tải dữ liệu học tập..." />
           ) : learners.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-white/40 py-12 text-center">
-              <UserCheck className="mb-3 size-10 text-muted-foreground/50" />
-              <p className="text-base font-bold">Chưa có học viên nào ghi danh</p>
-              <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-                Khi học viên ghi danh và bắt đầu học khóa học này, tiến độ và kết quả bài kiểm tra sẽ được hiển thị chi tiết tại đây.
-              </p>
-            </div>
+            <EmptyState
+              icon={UserCheck}
+              title="Chưa có học viên nào ghi danh"
+              description="Khi học viên ghi danh và bắt đầu học khóa học này, tiến độ và kết quả bài kiểm tra sẽ được hiển thị chi tiết tại đây."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border/60 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    <th className="pb-3 pr-4">Học viên</th>
-                    <th className="pb-3 pr-4">Phiên bản</th>
-                    <th className="pb-3 pr-4">Bài học</th>
-                    <th className="pb-3 pr-4">Tiến độ</th>
-                    <th className="pb-3 pr-4">Quiz đạt</th>
-                    <th className="pb-3 pr-4">Trạng thái</th>
-                    <th className="pb-3 pr-4">Chứng chỉ</th>
-                    <th className="pb-3">Hoạt động cuối</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/40 font-medium">
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="font-bold text-muted-foreground">Học viên</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Phiên bản</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Bài học</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Tiến độ</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Quiz đạt</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Chứng chỉ</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Hoạt động cuối</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {learners.map((learner) => (
-                    <tr key={learner.enrollmentId} className="hover:bg-white/40 transition-colors">
-                      <td className="py-3.5 pr-4">
+                    <TableRow key={learner.enrollmentId} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell>
                         <p className="font-bold text-foreground">{learner.name}</p>
                         <p className="text-xs text-muted-foreground">{learner.email}</p>
-                      </td>
-                      <td className="py-3.5 pr-4">
-                        <span className="rounded-md bg-secondary/80 px-2 py-0.5 text-xs font-semibold">
+                      </TableCell>
+                      <TableCell>
+                        <span className="rounded-md bg-secondary/80 px-2 py-0.5 text-xs font-semibold text-foreground">
                           V{learner.versionNumber ?? 1}
                         </span>
-                      </td>
-                      <td className="py-3.5 pr-4 text-xs">
+                      </TableCell>
+                      <TableCell className="text-xs font-medium">
                         <span className="font-bold text-foreground">{learner.completedLessons}</span>
                         <span className="text-muted-foreground"> / {learner.totalRequiredLessons}</span>
-                      </td>
-                      <td className="py-3.5 pr-4">
+                      </TableCell>
+                      <TableCell>
                         <div className="w-28 space-y-1">
                           <div className="flex justify-between text-[11px] font-bold">
                             <span>{learner.progressPercent}%</span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary/60">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                             <div
                               className={`h-full rounded-full transition-all ${
                                 learner.progressPercent === 100 ? 'bg-emerald-500' : 'bg-primary'
@@ -284,26 +285,23 @@ export default function InstructorCourseLearnersPage() {
                             />
                           </div>
                         </div>
-                      </td>
-                      <td className="py-3.5 pr-4 text-xs font-bold text-foreground">
+                      </TableCell>
+                      <TableCell className="text-xs font-bold text-foreground">
                         {learner.passedAssessmentCount}
-                      </td>
-                      <td className="py-3.5 pr-4">
-                        {learner.completionOutcome === 'REVOKED' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
-                            <Clock className="size-3" /> Đã thu hồi
-                          </span>
-                        ) : learner.completionOutcome === 'COMPLETED' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                            <CheckCircle2 className="size-3" /> Hoàn thành
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                            <Clock className="size-3" /> Đang học
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 pr-4">
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          status={
+                            learner.completionOutcome === 'REVOKED'
+                              ? 'REVOKED'
+                              : learner.completionOutcome === 'COMPLETED'
+                                ? 'COMPLETED'
+                                : 'IN_PROGRESS'
+                          }
+                          size="sm"
+                        />
+                      </TableCell>
+                      <TableCell>
                         {learner.certificateNumber ? (
                           <Link
                             href={`/certificates/${encodeURIComponent(learner.certificateNumber)}`}
@@ -316,19 +314,19 @@ export default function InstructorCourseLearnersPage() {
                         ) : (
                           <span className="text-xs text-muted-foreground/60">—</span>
                         )}
-                      </td>
-                      <td className="py-3.5 text-xs text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
                         {new Date(learner.lastActivityAt).toLocaleDateString('vi-VN')}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {data && data.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4 text-xs font-semibold">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4 text-xs font-semibold">
               <span className="text-muted-foreground">
                 Trang {data.page} / {data.totalPages} ({data.totalLearners} học viên)
               </span>
@@ -336,7 +334,7 @@ export default function InstructorCourseLearnersPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="rounded-lg text-xs"
+                  className="rounded-xl text-xs bg-white/70 shadow-xs"
                   disabled={page <= 1 || loading}
                   onClick={() => loadLearners(page - 1)}
                 >
@@ -345,7 +343,7 @@ export default function InstructorCourseLearnersPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="rounded-lg text-xs"
+                  className="rounded-xl text-xs bg-white/70 shadow-xs"
                   disabled={page >= data.totalPages || loading}
                   onClick={() => loadLearners(page + 1)}
                 >

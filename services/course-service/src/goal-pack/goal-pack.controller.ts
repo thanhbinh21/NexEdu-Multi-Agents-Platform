@@ -741,7 +741,7 @@ export class GoalPackController {
         where: { status: 'PUBLISHED', ...(goalId ? { goalId } : {}) },
         orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
         take: 50,
-        include: { pack: true, units: { where: { courseId: null }, orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
       return ok(res, trace, versions.map((version) => ({ versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units })));
     } catch (error) {
@@ -756,7 +756,7 @@ export class GoalPackController {
       const version = await this.prisma.goalLearningPackVersion.findFirst({
         where: { status: 'PUBLISHED', pack: { key: req.params.key } },
         orderBy: { version: 'desc' },
-        include: { pack: true, units: { where: { courseId: null }, orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
       if (!version) return fail(res, trace, 404, 'Published goal pack not found');
       return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units });

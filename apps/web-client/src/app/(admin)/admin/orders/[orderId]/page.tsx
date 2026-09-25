@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
-  Loader2,
   Receipt,
   XCircle,
   AlertTriangle,
@@ -19,11 +18,13 @@ import {
   ShieldCheck,
   Link2,
 } from 'lucide-react';
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { LoadingState } from '@/components/ui/empty-state';
+import { Card, CardContent } from '@/components/ui/card';
 import { getAdminOrderEventHistoryAction, type OrderEventItemDto, type OrderEventHistoryDto } from '@/app/actions/admin';
 
-// Cau hinh hien thi cho tung event type
 const EVENT_CONFIG: Record<string, { label: string; icon: React.ElementType; color: string; bgColor: string; borderColor: string }> = {
   ORDER_CREATED: {
     label: 'Đơn hàng được tạo',
@@ -83,22 +84,6 @@ const EVENT_CONFIG: Record<string, { label: string; icon: React.ElementType; col
   },
 };
 
-const STATUS_STYLES: Record<string, string> = {
-  PENDING:   'bg-amber-100 text-amber-700 border-amber-200',
-  COMPLETED: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  FAILED:    'bg-red-100 text-red-700 border-red-200',
-  EXPIRED:   'bg-slate-100 text-slate-600 border-slate-200',
-  REFUNDED:  'bg-purple-100 text-purple-700 border-purple-200',
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  PENDING:   'Chờ thanh toán',
-  COMPLETED: 'Hoàn tất',
-  FAILED:    'Thất bại',
-  EXPIRED:   'Hết hạn',
-  REFUNDED:  'Hoàn tiền',
-};
-
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString('vi-VN', {
     day: '2-digit', month: '2-digit', year: 'numeric',
@@ -123,7 +108,7 @@ function JsonBlock({ data }: { data: unknown }) {
         {open ? 'Ẩn' : 'Xem'} payload
       </button>
       {open && (
-        <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/5 p-3 text-[11px] leading-relaxed text-foreground/80">
+        <pre className="mt-1.5 overflow-x-auto rounded-xl border border-white/70 bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100 shadow-xs">
           {json}
         </pre>
       )}
@@ -143,31 +128,28 @@ function EventCard({ event, isLast }: { event: OrderEventItemDto; isLast: boolea
 
   return (
     <div className="relative flex gap-4">
-      {/* Timeline line */}
       {!isLast && (
-        <div className="absolute left-5 top-10 bottom-0 w-0.5 bg-border" />
+        <div className="absolute left-5 top-10 bottom-0 w-0.5 bg-border/60" />
       )}
 
-      {/* Icon dot */}
-      <div className={`relative z-10 mt-1 flex size-10 shrink-0 items-center justify-center rounded-full border-2 ${cfg.bgColor} ${cfg.borderColor}`}>
+      <div className={`relative z-10 mt-1 flex size-10 shrink-0 items-center justify-center rounded-full border-2 ${cfg.bgColor} ${cfg.borderColor} shadow-xs`}>
         <Icon className={`size-5 ${cfg.color}`} />
       </div>
 
-      {/* Content */}
       <div className="flex-1 pb-8">
         <div className="flex flex-wrap items-start gap-2">
           <div>
-            <p className={`text-sm font-semibold ${cfg.color}`}>{cfg.label}</p>
+            <p className={`text-sm font-bold ${cfg.color}`}>{cfg.label}</p>
             <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">{event.type}</p>
           </div>
           <div className="ml-auto shrink-0 text-right">
-            <span className="rounded-full bg-white/60 border border-white/80 px-2 py-0.5 text-[11px] font-bold text-muted-foreground">
+            <span className="rounded-full bg-white/80 border border-white/80 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground shadow-xs">
               v{event.version}
             </span>
           </div>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">{formatDate(event.occurredAt)}</p>
-        <div className="mt-2 rounded-xl border border-white/60 bg-white/40 p-3">
+        <div className="mt-2.5 rounded-xl border border-white/70 bg-white/50 p-3 shadow-xs">
           <JsonBlock data={event.payload} />
           {event.metadata != null && (
             <div className="mt-1">
@@ -181,68 +163,65 @@ function EventCard({ event, isLast }: { event: OrderEventItemDto; isLast: boolea
 }
 
 function CurrentStateCard({ state, totalEvents }: { state: OrderEventHistoryDto['currentState']; totalEvents: number }) {
-  const statusCls = STATUS_STYLES[state.status] ?? 'bg-gray-100 text-gray-600 border-gray-200';
-  const statusLabel = STATUS_LABELS[state.status] ?? state.status;
-
   return (
-    <div className="glass-panel rounded-2xl border border-white/60 p-5">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="flex-1">
-          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Trạng thái hiện tại</p>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <span className={`inline-flex items-center rounded-full border px-3 py-1 text-sm font-bold ${statusCls}`}>
-              {statusLabel}
-            </span>
-            <span className="text-sm font-semibold text-foreground">{formatVnd(state.amount)}</span>
-            <span className="text-xs text-muted-foreground">{state.currency}</span>
+    <Card className="glass-panel rounded-2xl border-white/70">
+      <CardContent className="p-6">
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="flex-1">
+            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Trạng thái hiện tại</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <StatusBadge status={state.status} />
+              <span className="text-base font-bold text-foreground">{formatVnd(state.amount)}</span>
+              <span className="text-xs font-semibold text-muted-foreground">{state.currency}</span>
+            </div>
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="text-xs font-semibold text-muted-foreground">Phiên bản</p>
+            <p className="text-xl font-black text-foreground">v{state.version}</p>
+            <p className="text-xs text-muted-foreground">{totalEvents} sự kiện</p>
           </div>
         </div>
-        <div className="shrink-0 text-right">
-          <p className="text-xs text-muted-foreground">Version</p>
-          <p className="text-lg font-black text-foreground">v{state.version}</p>
-          <p className="text-xs text-muted-foreground">{totalEvents} events</p>
-        </div>
-      </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-        <div>
-          <p className="font-semibold text-muted-foreground">User ID</p>
-          <p className="mt-0.5 truncate font-mono text-foreground">{state.userId}</p>
-        </div>
-        <div>
-          <p className="font-semibold text-muted-foreground">Course ID</p>
-          <p className="mt-0.5 truncate font-mono text-foreground">{state.courseId}</p>
-        </div>
-        <div>
+        <div className="mt-5 grid grid-cols-2 gap-4 border-t border-white/50 pt-4 text-xs sm:grid-cols-3">
+          <div>
+            <p className="font-semibold text-muted-foreground">User ID</p>
+            <p className="mt-0.5 truncate font-mono font-semibold text-foreground">{state.userId}</p>
+          </div>
+          <div>
+            <p className="font-semibold text-muted-foreground">Course ID</p>
+            <p className="mt-0.5 truncate font-mono font-semibold text-foreground">{state.courseId}</p>
+          </div>
+          <div>
             <p className="font-semibold text-muted-foreground">Payment code</p>
-            <p className="mt-0.5 truncate font-mono text-foreground">{state.paymentCode}</p>
+            <p className="mt-0.5 truncate font-mono font-semibold text-foreground">{state.paymentCode}</p>
+          </div>
+          {state.providerTransactionId && (
+            <div>
+              <p className="font-semibold text-muted-foreground">Provider transaction</p>
+              <p className="mt-0.5 truncate font-mono font-semibold text-foreground">{state.providerTransactionId}</p>
+            </div>
+          )}
+          {state.providerResponseCode && (
+            <div>
+              <p className="font-semibold text-muted-foreground">Response Code</p>
+              <p className="mt-0.5 font-mono font-semibold text-foreground">{state.providerResponseCode}</p>
+            </div>
+          )}
+          {state.paidAt && (
+            <div>
+              <p className="font-semibold text-muted-foreground">Thanh toán lúc</p>
+              <p className="mt-0.5 font-semibold text-foreground">{formatDate(state.paidAt)}</p>
+            </div>
+          )}
+          {state.expiresAt && (
+            <div>
+              <p className="font-semibold text-muted-foreground">Hết hạn lúc</p>
+              <p className="mt-0.5 font-semibold text-foreground">{formatDate(state.expiresAt)}</p>
+            </div>
+          )}
         </div>
-        {state.providerTransactionId && (
-          <div>
-            <p className="font-semibold text-muted-foreground">Provider transaction</p>
-            <p className="mt-0.5 truncate font-mono text-foreground">{state.providerTransactionId}</p>
-          </div>
-        )}
-        {state.providerResponseCode && (
-          <div>
-            <p className="font-semibold text-muted-foreground">Response Code</p>
-            <p className="mt-0.5 font-mono text-foreground">{state.providerResponseCode}</p>
-          </div>
-        )}
-        {state.paidAt && (
-          <div>
-            <p className="font-semibold text-muted-foreground">Thanh toán lúc</p>
-            <p className="mt-0.5 text-foreground">{formatDate(state.paidAt)}</p>
-          </div>
-        )}
-        {state.expiresAt && (
-          <div>
-            <p className="font-semibold text-muted-foreground">Hết hạn lúc</p>
-            <p className="mt-0.5 text-foreground">{formatDate(state.expiresAt)}</p>
-          </div>
-        )}
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -259,46 +238,40 @@ export default function AdminOrderEventPage({ params }: PageProps) {
   useEffect(() => {
     return scheduleTask(() => {
       setLoading(true);
-    getAdminOrderEventHistoryAction(orderId).then((result) => {
-      if (result.success && result.data) {
-        setData(result.data);
-        setError('');
-      } else {
-        setError(result.message || 'Không thể tải event history.');
-      }
-      setLoading(false);
-    });
+      getAdminOrderEventHistoryAction(orderId).then((result) => {
+        if (result.success && result.data) {
+          setData(result.data);
+          setError('');
+        } else {
+          setError(result.message || 'Không thể tải event history.');
+        }
+        setLoading(false);
+      });
     });
   }, [orderId]);
 
   return (
-    <div className="workspace-page space-y-6">
+    <div className="space-y-8">
       <div className="flex items-center gap-3">
         <Link href="/admin/orders">
-          <Button variant="ghost" size="sm" className="gap-1.5 text-sm">
+          <Button variant="ghost" size="sm" className="rounded-xl gap-1.5 text-xs font-semibold">
             <ArrowLeft className="size-4" />
-            Đơn hàng
+            Quay lại danh sách đơn hàng
           </Button>
         </Link>
       </div>
 
-      <AdminPageHeader
-        eyebrow={
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <Receipt className="size-3.5" />
-            Event Timeline · Payment Order
-          </div>
-        }
-        title={`Lịch sử sự kiện đơn hàng`}
-        description={orderId}
+      <PageHeader
+        eyebrow="Tài chính · Event Sourcing"
+        title="Lịch sử sự kiện đơn hàng"
+        description={`Mã đơn: ${orderId}`}
+        variant="workspace"
       />
 
-
-      {/* Phân biệt 3 loại log */}
       <div className="grid gap-3 sm:grid-cols-3">
         {[
           {
-            title: '📋 Event Sourcing (đây)',
+            title: '📋 Event Sourcing (đang xem)',
             desc: 'Lifecycle trạng thái của từng payment order: ORDER_CREATED → COMPLETED/FAILED/EXPIRED',
             active: true,
           },
@@ -309,25 +282,25 @@ export default function AdminOrderEventPage({ params }: PageProps) {
             href: '/admin/audit-log',
           },
           {
-            title: '☠️ DLQ',
+            title: '⚡ Sự kiện lỗi hệ thống',
             desc: 'Kafka event xử lý lỗi — retry hoặc resolve failed event',
             active: false,
-            href: '/admin/dlq',
+            href: '/admin/system',
           },
         ].map((item) => (
           <div
             key={item.title}
-            className={`rounded-xl border p-3 text-xs ${
+            className={`rounded-2xl border p-4 text-xs shadow-xs ${
               item.active
-                ? 'border-primary/30 bg-primary/10 text-primary'
-                : 'border-white/60 bg-white/40 text-muted-foreground'
+                ? 'border-primary/40 bg-primary/10 text-primary font-semibold'
+                : 'glass-panel border-white/70 text-muted-foreground'
             }`}
           >
             <p className="font-bold">{item.title}</p>
             <p className="mt-1 leading-relaxed">{item.desc}</p>
             {item.href && (
-              <Link href={item.href} className="mt-1.5 inline-block underline hover:text-foreground">
-                Xem →
+              <Link href={item.href} className="mt-2 inline-block font-semibold text-primary underline hover:text-foreground">
+                Xem ngay →
               </Link>
             )}
           </div>
@@ -335,42 +308,38 @@ export default function AdminOrderEventPage({ params }: PageProps) {
       </div>
 
       {loading && (
-        <div className="flex items-center justify-center py-16 text-muted-foreground">
-          <Loader2 className="mr-2 size-5 animate-spin" />
-          Đang tải event history…
-        </div>
+        <LoadingState title="Đang tải lịch sử sự kiện..." />
       )}
 
       {error && !loading && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+        <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">
           {error}
         </div>
       )}
 
       {data && !loading && (
         <div className="space-y-6">
-          {/* Current State projection */}
           <CurrentStateCard state={data.currentState} totalEvents={data.totalEvents} />
 
-          {/* Separator */}
           <div className="flex items-center gap-3">
-            <div className="h-px flex-1 bg-border" />
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="h-px flex-1 bg-border/60" />
+            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
               Event Stream · {data.totalEvents} sự kiện
             </span>
-            <div className="h-px flex-1 bg-border" />
+            <div className="h-px flex-1 bg-border/60" />
           </div>
 
-          {/* Timeline */}
-          <div className="glass-panel rounded-2xl border border-white/60 p-5">
-            {data.events.map((event, idx) => (
-              <EventCard
-                key={event.id}
-                event={event}
-                isLast={idx === data.events.length - 1}
-              />
-            ))}
-          </div>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardContent className="p-6">
+              {data.events.map((event, idx) => (
+                <EventCard
+                  key={event.id}
+                  event={event}
+                  isLast={idx === data.events.length - 1}
+                />
+              ))}
+            </CardContent>
+          </Card>
         </div>
       )}
     </div>

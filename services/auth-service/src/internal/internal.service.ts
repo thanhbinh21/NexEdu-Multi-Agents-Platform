@@ -107,19 +107,26 @@ export class InternalService {
         ...user,
         creatorCredibility: application
           ? {
-              status: 'APPROVED',
+              // Hồ sơ đã được xem xét khi duyệt quyền publish — không đồng nghĩa
+              // từng professional fact đã được verify độc lập.
+              status: 'REVIEWED',
               applicationId: application.id,
+              // Các field dưới đây là tự khai báo (SELF_REPORTED):
+              // không có cơ chế verify từng fact, chỉ được xem xét ở mức hồ sơ.
               expertise: application.expertise,
               specialization: application.specialization,
               experienceYears: application.experienceYears,
               currentJob: application.currentJob,
               bio: application.bio,
               proofOfWork: [
-                application.github ? { label: 'GitHub', url: application.github } : null,
-                application.linkedin ? { label: 'LinkedIn', url: application.linkedin } : null,
-                application.website ? { label: 'Website', url: application.website } : null,
-                application.youtube ? { label: 'Kênh demo', url: application.youtube } : null,
+                // evidenceType: PROOF_LINK — liên kết tự cung cấp, không verify ownership/fact
+                application.github ? { label: 'GitHub', url: application.github, evidenceType: 'PROOF_LINK' } : null,
+                application.linkedin ? { label: 'LinkedIn', url: application.linkedin, evidenceType: 'PROOF_LINK' } : null,
+                application.website ? { label: 'Website', url: application.website, evidenceType: 'PROOF_LINK' } : null,
+                application.youtube ? { label: 'Kênh demo', url: application.youtube, evidenceType: 'PROOF_LINK' } : null,
               ].filter(Boolean),
+              // selfReportedFields: các field có giá trị nhưng chỉ dựa trên khai báo của Creator
+              selfReportedFields: ['expertise', 'specialization', 'experienceYears', 'currentJob', 'bio'],
               reviewedAt: application.reviewedAt,
             }
           : null,

@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, BookOpen, Clock3, Loader2, Target } from 'lucide-react';
-import { getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
+import { ArrowLeft, BookOpen, Clock3, Lock, Loader2, Target } from 'lucide-react';
+import { getGoalLearningPackAction, getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 
 export default function LearningPackPage() {
@@ -15,8 +15,18 @@ export default function LearningPackPage() {
 
   useEffect(() => {
     let active = true;
-    void getPublicGoalLearningPackAction(packKey).then((result) => {
+    // Thử authenticated endpoint trước (nếu đã đăng nhập thì nhận đúng entitlement);
+    // nếu 401 hoặc fail, fallback về public endpoint.
+    void getGoalLearningPackAction(packKey).then((result) => {
       if (!active) return;
+      if (result.success && result.data) {
+        setPack(result.data);
+        return;
+      }
+      // 401 hoặc không có session → dùng public endpoint
+      return getPublicGoalLearningPackAction(packKey);
+    }).then((result) => {
+      if (!active || !result) return;
       if (result.success && result.data) setPack(result.data);
       else setError(result.message || 'Không thể tải gói kiến thức.');
     });
@@ -44,12 +54,36 @@ export default function LearningPackPage() {
         </header>
         <section aria-labelledby="learning-units-title" className="space-y-3">
           <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Các phần kiến thức</h2></div>
-          {pack.units.map((unit) => (
-            <Link key={unit.id} href={`/learn/unit/${unit.id}`} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
-              <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
-              <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
-            </Link>
-          ))}
+          {pack.units.map((unit) => {
+            // Unit có courseId là course-gated: hiển thị outline nhưng không cho vào detail
+            // Learner cần ghi danh khóa học tương ứng để truy cập nội dung đầy đủ.
+            const isGated = Boolean(unit.courseId);
+            if (isGated) {
+              return (
+                <div key={unit.id} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm opacity-80">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p>
+                      <h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-700">
+                        <Lock className="size-3" /> Cần ghi danh khóa học
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
+                </div>
+              );
+            }
+            return (
+              <Link key={unit.id} href={`/learn/unit/${unit.id}`} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
+              </Link>
+            );
+          })}
         </section>
       </div>
     </main>

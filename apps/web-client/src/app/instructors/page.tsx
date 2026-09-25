@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { AlertCircle, UserCircle, GraduationCap, ShieldCheck, Star } from 'lucide-react';
+import { UserCircle, GraduationCap, ShieldCheck, Star } from 'lucide-react';
 import { listInstructorsAction } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { InstructorAvatar } from '@/components/shared/instructor-avatar';
 import { InstructorFilters } from '@/components/shared/instructor-filters';
+import { ErrorState } from '@/components/ui/empty-state';
 
 export default async function InstructorsPage({
   searchParams,
@@ -28,39 +29,32 @@ export default async function InstructorsPage({
         description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
       />
 
-      {/* Bộ lọc tìm kiếm và sắp xếp - Client Component quản lý trạng thái URL */}
+      {/* Bộ lọc tìm kiếm và sắp xếp */}
       <InstructorFilters initialQ={q} initialSortBy={sortBy} />
 
       {q ? (
-        <p className="text-sm font-medium text-muted-foreground">
-          Kết quả tìm kiếm cho <span className="font-bold text-foreground">&ldquo;{q}&rdquo;</span>
+        <p className="text-sm font-semibold text-muted-foreground">
+          Kết quả tìm kiếm cho <span className="text-foreground">&ldquo;{q}&rdquo;</span>
         </p>
       ) : null}
 
-      {/* TRẠNG THÁI 1: Lỗi gọi API kết nối hệ thống */}
+      {/* Lỗi gọi API kết nối hệ thống */}
       {!result.success ? (
-        <div className="glass-panel rounded-2xl border-red-200/50 bg-red-50/10 p-10 text-center max-w-md mx-auto space-y-4">
-          <div className="mx-auto size-12 rounded-full bg-red-100 flex items-center justify-center text-red-600">
-            <AlertCircle className="size-6" />
-          </div>
-          <h2 className="text-lg font-bold text-foreground">Không thể tải danh sách Creator</h2>
-          <p className="text-sm text-muted-foreground">
-            {result.message || 'Đã xảy ra sự cố kết nối tới máy chủ. Vui lòng tải lại hoặc thử lại sau.'}
-          </p>
-          <Button asChild className="rounded-xl font-semibold shadow-md shadow-primary/10">
-            <Link href="/instructors">Thử lại</Link>
-          </Button>
-        </div>
+        <ErrorState
+          title="Không thể tải danh sách Creator"
+          description={result.message || 'Đã xảy ra sự cố kết nối tới máy chủ. Vui lòng tải lại hoặc thử lại sau.'}
+          retryLabel="Tải lại trang"
+        />
       ) : null}
 
-      {/* TRẠNG THÁI 2: Không có dữ liệu Creator */}
+      {/* Không có dữ liệu Creator */}
       {result.success && items.length === 0 ? (
         <PublicState
           icon={UserCircle}
           title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
           description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NexEdu.'}
           action={
-            <Button asChild className="rounded-xl font-semibold">
+            <Button asChild className="rounded-xl font-semibold shadow-xs">
               <Link href="/register/creator">
                 <GraduationCap className="mr-2 size-4" />
                 Trở thành Creator
@@ -70,15 +64,14 @@ export default async function InstructorsPage({
         />
       ) : null}
 
-      {/* TRẠNG THÁI 3: Hiển thị danh sách Creator thành công */}
+      {/* Hiển thị danh sách Creator thành công */}
       {result.success && items.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {items.map((instructor) => (
             <Link key={instructor.id} href={`/instructors/${instructor.slug}`} className="group">
-              <article className="glass-panel glass-card-hover h-full rounded-2xl border-white/70 p-6 flex flex-col justify-between">
+              <article className="glass-panel glass-card-hover h-full rounded-2xl border-white/70 p-6 flex flex-col justify-between transition-all duration-normal hover:-translate-y-1 hover:shadow-glass">
                 <div className="flex flex-col items-center text-center">
-                  {/* Sử dụng InstructorAvatar Client Component để chống crash lỗi ảnh */}
-                  <div className="relative size-24 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm flex items-center justify-center">
+                  <div className="relative size-24 overflow-hidden rounded-full border-4 border-white bg-white shadow-xs flex items-center justify-center">
                     <InstructorAvatar
                       src={instructor.avatar}
                       alt={instructor.displayName}
@@ -86,16 +79,19 @@ export default async function InstructorsPage({
                       fallbackClassName="size-full text-primary/30"
                     />
                   </div>
-                  <h2 className="mt-4 line-clamp-1 text-lg font-bold transition-colors group-hover:text-primary">{instructor.displayName}</h2>
-                  {instructor.creatorCredibility?.status === 'APPROVED' ? (
-                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700"><ShieldCheck className="size-3.5" /> Hồ sơ đã duyệt</span>
+                  <h2 className="mt-4 line-clamp-1 text-base font-bold text-foreground transition-colors group-hover:text-primary">
+                    {instructor.displayName}
+                  </h2>
+                  {(instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED') ? (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      <ShieldCheck className="size-3.5" /> Hồ sơ đã được xem xét
+                    </span>
                   ) : null}
-                  <p className="mt-1 line-clamp-2 min-h-10 text-xs font-bold text-primary tracking-wide uppercase">
+                  <p className="mt-1 line-clamp-2 min-h-8 text-xs font-bold uppercase tracking-wide text-primary">
                     {instructor.headline || 'Creator NexEdu'}
                   </p>
-                  
-                  {/* Phần giới thiệu ngắn - bio */}
-                  <p className="mt-2 line-clamp-3 text-xs text-muted-foreground/80 min-h-[3rem] text-justify leading-relaxed">
+
+                  <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground min-h-[3rem]">
                     {instructor.bio || 'Chưa có thông tin giới thiệu chi tiết.'}
                   </p>
                 </div>
@@ -103,23 +99,22 @@ export default async function InstructorsPage({
                 <div className="mt-5">
                   <div className="grid grid-cols-2 gap-3 border-t border-white/60 pt-4 text-center">
                     <div>
-                      <p className="text-lg font-extrabold">{instructor.courseCount}</p>
-                      <p className="text-[11px] font-semibold uppercase text-muted-foreground">Khóa học</p>
+                      <p className="text-lg font-extrabold text-foreground">{instructor.courseCount}</p>
+                      <p className="text-overline text-muted-foreground">Khóa học</p>
                     </div>
                     <div>
                       <p className="inline-flex items-center justify-center gap-1 text-lg font-extrabold text-amber-600">
                         <Star className="size-4 fill-current" />
                         {instructor.averageRating.toFixed(1)}
                       </p>
-                      <p className="text-[11px] font-semibold uppercase text-muted-foreground">Đánh giá</p>
+                      <p className="text-overline text-muted-foreground">Đánh giá</p>
                     </div>
                   </div>
-                  
-                  {/* Nút Xem hồ sơ kích hoạt hiệu ứng hover cùng Card */}
+
                   <div className="mt-5 w-full">
                     <Button
                       variant="outline"
-                      className="w-full h-10 rounded-xl text-xs font-bold tracking-wide transition-all group-hover:bg-primary group-hover:text-primary-foreground group-hover:border-primary shadow-sm"
+                      className="w-full h-10 rounded-xl text-xs font-bold tracking-wide transition-all group-hover:bg-primary group-hover:text-primary-foreground group-hover:border-primary shadow-xs"
                     >
                       Xem hồ sơ
                     </Button>

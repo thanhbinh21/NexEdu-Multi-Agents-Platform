@@ -8,6 +8,9 @@ import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, Eye, FileEdit, List, XCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import {
   getCourseByIdAction,
@@ -119,12 +122,22 @@ export default function InstructorCourseDetailPage() {
   }, [selectedLessonId]);
 
   if (loading) {
-    return <div className="p-8 text-muted-foreground">Đang tải chi tiết khóa học...</div>;
+    return (
+      <div className="space-y-8">
+        <PageHeader
+          eyebrow="Chi tiết khóa học"
+          title="Đang tải khóa học..."
+          description="Trang chi tiết đầy đủ dành cho Creator."
+          variant="workspace"
+        />
+        <LoadingState title="Đang tải chi tiết khóa học..." />
+      </div>
+    );
   }
 
   if (!course || !curriculum) {
     return (
-      <div className="p-8">
+      <div className="space-y-8">
         <StatusMessage type="error" message={statusMessage || 'Không tìm thấy khóa học.'} />
       </div>
     );
@@ -182,53 +195,55 @@ export default function InstructorCourseDetailPage() {
   const allPass = passCount === checklist.length;
 
   return (
-    <div className="p-8 space-y-6">
+    <div className="space-y-8">
       <Link href="/instructor/courses" className="flex items-center text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors w-fit">
         <ArrowLeft className="w-4 h-4 mr-2" /> Quay lại danh sách
       </Link>
 
       {statusMessage && <StatusMessage type={statusType} message={statusMessage} />}
 
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="workspace-page-title">{course.title}</h1>
-          <p className="text-muted-foreground mt-1 text-sm font-medium">Trang chi tiết đầy đủ dành cho Creator.</p>
-        </div>
-        <div className="flex gap-3">
-          <Button variant="outline" onClick={() => router.push(`/instructor/courses/${courseId}?step=2`)}>
-            <FileEdit className="w-4 h-4 mr-2" /> Cấu hình
-          </Button>
-          <Button variant="outline" onClick={() => router.push(`/instructor/courses/${courseId}?step=3`)}>
-            <List className="w-4 h-4 mr-2" /> Chương trình
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Preview & Checklist"
+        title={course.title}
+        description="Trang chi tiết đầy đủ dành cho Creator: kiểm tra tính sẵn sàng trước khi xuất bản."
+        variant="workspace"
+        actions={
+          <div className="flex gap-2">
+            <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => router.push(`/instructor/courses/${courseId}?step=2`)}>
+              <FileEdit className="w-4 h-4 mr-2" /> Cấu hình
+            </Button>
+            <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => router.push(`/instructor/courses/${courseId}?step=3`)}>
+              <List className="w-4 h-4 mr-2" /> Chương trình
+            </Button>
+          </div>
+        }
+      />
 
       <div
-        className={`rounded-2xl border p-5 ${
+        className={`glass-panel rounded-2xl border p-5 ${
           allPass
-            ? 'border-green-200 bg-green-50'
+            ? 'border-emerald-300/80 bg-emerald-50/50'
             : passCount >= checklist.length - 2
-            ? 'border-amber-200 bg-amber-50'
-            : 'border-red-100 bg-red-50/50'
+            ? 'border-amber-300/80 bg-amber-50/50'
+            : 'border-rose-300/80 bg-rose-50/40'
         }`}
       >
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className={`font-bold text-base ${allPass ? 'text-green-800' : 'text-amber-800'}`}>
+            <h2 className={`font-bold text-base ${allPass ? 'text-emerald-800' : 'text-amber-800'}`}>
               Kiểm tra sẵn sàng xuất bản
             </h2>
-            <p className="text-sm text-muted-foreground mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               {passCount}/{checklist.length} điều kiện đã đạt
             </p>
           </div>
           {allPass ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-700">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Sẵn sàng
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
               <XCircle className="w-3.5 h-3.5" />
               Cần bổ sung
             </span>
@@ -236,13 +251,13 @@ export default function InstructorCourseDetailPage() {
         </div>
         <div className="grid sm:grid-cols-2 gap-2">
           {checklist.map((item, i) => (
-            <div key={i} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${item.ok ? 'bg-white/60' : 'bg-white/80'}`}>
+            <div key={i} className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${item.ok ? 'bg-white/70' : 'bg-white/80'}`}>
               {item.ok ? (
-                <CheckCircle2 className="w-4 h-4 text-green-600 mt-0.5 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
               ) : (
-                <XCircle className="w-4 h-4 text-red-500 mt-0.5 shrink-0" />
+                <XCircle className="w-4 h-4 text-rose-500 mt-0.5 shrink-0" />
               )}
-              <span className={item.ok ? 'text-green-800 font-medium' : 'text-red-700'}>
+              <span className={item.ok ? 'text-emerald-900 font-medium' : 'text-rose-800'}>
                 {item.label}
                 {item.action && (
                   <span className="block text-xs text-muted-foreground font-normal mt-0.5">{item.action}</span>
@@ -254,69 +269,77 @@ export default function InstructorCourseDetailPage() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2 rounded-2xl border-white/60 bg-white/70 backdrop-blur-xl shadow-sm">
-          <CardHeader>
-            <CardTitle>Thông tin khóa học</CardTitle>
+        <Card className="glass-panel lg:col-span-2 rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="text-base font-bold text-foreground">Thông tin khóa học</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4 text-sm">
+          <CardContent className="space-y-4 pt-5 text-sm">
             <div className="grid md:grid-cols-2 gap-4">
               <div>
-                <p className="text-slate-500 font-semibold">Trạng thái</p>
-                <p className="font-bold">{course.status || 'DRAFT'}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Trạng thái</p>
+                <div className="mt-1">
+                  <StatusBadge status={course.status || 'DRAFT'} size="sm" />
+                </div>
               </div>
               <div>
-                <p className="text-slate-500 font-semibold">Level</p>
-                <p className="font-bold">{course.level}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Level</p>
+                <p className="mt-1 font-bold text-foreground">{course.level}</p>
               </div>
               <div>
-                <p className="text-slate-500 font-semibold">Giá</p>
-                <p className="font-bold">{Number(course.price).toLocaleString('vi-VN')} đ</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Giá</p>
+                <p className="mt-1 font-bold text-foreground">{Number(course.price).toLocaleString('vi-VN')} đ</p>
               </div>
               <div>
-                <p className="text-slate-500 font-semibold">Tổng bài học</p>
-                <p className="font-bold">{totalLessons}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tổng bài học</p>
+                <p className="mt-1 font-bold text-foreground">{totalLessons}</p>
               </div>
               <div>
-                <p className="text-slate-500 font-semibold">Ngày tạo</p>
-                <p className="font-bold">{new Date(course.createdAt).toLocaleString('vi-VN')}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Ngày tạo</p>
+                <p className="mt-1 font-bold text-foreground">{new Date(course.createdAt).toLocaleString('vi-VN')}</p>
               </div>
               <div>
-                <p className="text-slate-500 font-semibold">Cập nhật gần nhất</p>
-                <p className="font-bold">{course.updatedAt ? new Date(course.updatedAt).toLocaleString('vi-VN') : '-'}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Cập nhật gần nhất</p>
+                <p className="mt-1 font-bold text-foreground">{course.updatedAt ? new Date(course.updatedAt).toLocaleString('vi-VN') : '-'}</p>
               </div>
             </div>
 
-            <div>
-              <p className="text-slate-500 font-semibold">Mô tả</p>
-              <p className="font-medium text-slate-700 whitespace-pre-line">{course.description || 'Chưa có mô tả.'}</p>
+            <div className="pt-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Mô tả</p>
+              <p className="mt-1.5 font-medium text-foreground whitespace-pre-line rounded-xl bg-white/60 p-3.5 border border-white/70">{course.description || 'Chưa có mô tả.'}</p>
             </div>
 
             {course.thumbnail ? (
-              <div>
-                <p className="text-slate-500 font-semibold mb-2">Thumbnail</p>
-                <Image src={course.thumbnail} alt="thumbnail" width={1280} height={720} className="w-full max-h-85 rounded-xl object-cover border border-slate-200" />
+              <div className="pt-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">Thumbnail</p>
+                <Image src={course.thumbnail} alt="thumbnail" width={1280} height={720} className="w-full max-h-85 rounded-xl object-cover border border-white/70 shadow-xs" />
               </div>
             ) : null}
           </CardContent>
         </Card>
 
-        <Card className="rounded-2xl border-white/60 bg-white/70 backdrop-blur-xl shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><Eye className="w-4 h-4" /> Danh sách bài học</CardTitle>
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground"><Eye className="w-4 h-4 text-primary" /> Danh sách bài học</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3 max-h-155 overflow-auto">
+          <CardContent className="space-y-2.5 pt-5 max-h-155 overflow-auto">
             {lessons.length === 0 ? (
               <p className="text-sm text-muted-foreground">Chưa có bài học nào.</p>
             ) : (
               lessons.map((item) => (
                 <button
                   key={item.lesson.id}
-                  className={`w-full text-left p-3 rounded-xl border transition-colors ${selected?.lesson.id === item.lesson.id ? 'border-primary bg-primary/5' : 'border-slate-200 hover:border-primary/40'}`}
+                  className={`w-full text-left p-3.5 rounded-xl border transition-all duration-normal ${selected?.lesson.id === item.lesson.id ? 'border-primary/50 bg-primary/10 shadow-xs' : 'border-white/70 bg-white/60 hover:bg-white hover:shadow-glass'}`}
                   onClick={() => setSelectedLessonId(item.lesson.id)}
                 >
-                  <p className="text-xs text-slate-500 font-semibold">{item.chapterTitle}</p>
-                  <p className="font-bold text-sm text-slate-800">{item.lesson.title}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">{item.lesson.sourceType} • {item.lesson.isPublished ? 'PUBLISHED' : 'DRAFT'} • {item.lesson.isFree ? 'FREE' : 'PAID'}</p>
+                  <p className="text-xs text-muted-foreground font-semibold">{item.chapterTitle}</p>
+                  <p className="font-bold text-sm text-foreground mt-0.5">{item.lesson.title}</p>
+                  <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-2">
+                    <span>{item.lesson.sourceType}</span>
+                    <span>•</span>
+                    <StatusBadge status={item.lesson.isPublished ? 'PUBLISHED' : 'DRAFT'} size="sm" />
+                    <span>•</span>
+                    <span>{item.lesson.isFree ? 'FREE' : 'PAID'}</span>
+                  </p>
                 </button>
               ))
             )}
@@ -324,11 +347,11 @@ export default function InstructorCourseDetailPage() {
         </Card>
       </div>
 
-      <Card className="rounded-2xl border-white/60 bg-white/70 backdrop-blur-xl shadow-sm">
-        <CardHeader>
-          <CardTitle>Video bài học</CardTitle>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Video bài học</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-3 pt-5">
           {!selected ? (
             <p className="text-muted-foreground">Chưa chọn bài học.</p>
           ) : !selected.lesson.videoUrl ? (
@@ -338,7 +361,7 @@ export default function InstructorCourseDetailPage() {
               <iframe
                 title={`preview-${selected.lesson.id}`}
                 src={getYoutubeEmbedUrl(selected.lesson.videoUrl) || undefined}
-                className={`w-full rounded-xl border border-slate-200 ${isPreviewExpanded ? 'h-130' : 'h-75'}`}
+                className={`w-full rounded-xl border border-white/70 ${isPreviewExpanded ? 'h-130' : 'h-75'}`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
               />
@@ -349,7 +372,7 @@ export default function InstructorCourseDetailPage() {
             <video
               controls
               preload="metadata"
-              className={`w-full rounded-xl border border-slate-200 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`}
+              className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`}
               src={selected.lesson.videoUrl}
             >
               Trình duyệt không hỗ trợ phát video.
@@ -357,7 +380,7 @@ export default function InstructorCourseDetailPage() {
           )}
 
           {selected?.lesson.videoUrl ? (
-            <Button variant="outline" size="sm" onClick={() => setIsPreviewExpanded((prev) => !prev)}>
+            <Button variant="outline" size="sm" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => setIsPreviewExpanded((prev) => !prev)}>
               {isPreviewExpanded ? 'Thu nhỏ' : 'Phóng to'}
             </Button>
           ) : null}

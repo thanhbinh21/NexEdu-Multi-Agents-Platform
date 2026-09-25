@@ -85,4 +85,17 @@ describe('CourseController draft revision', () => {
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { draftRevision: 3 } });
   });
+
+  it('rejects changing the price of a published course without writing', async () => {
+    prisma.course.findUnique.mockResolvedValue({ ...courseFixture(), status: 'PUBLISHED', price: 100 });
+    const { response, state } = responseRecorder();
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-price' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
+      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' }, body: { price: 200, expectedRevision: 2 },
+    }, response);
+    expect(state.status).toBe(409);
+    expect(state.body).toMatchObject({ success: false, code: 409, data: null, trace_id: 'trace-price' });
+    expect(prisma.course.updateMany).not.toHaveBeenCalled();
+    expect(prisma.course.update).not.toHaveBeenCalled();
+  });
 });

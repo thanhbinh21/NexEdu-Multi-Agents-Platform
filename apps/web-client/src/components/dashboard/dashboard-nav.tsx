@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType } from 'react';
 import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageCircle, Wallet, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAppSelector } from '@/lib/redux/hooks';
 
 type TabId = 'overview' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
 
@@ -59,6 +60,7 @@ interface DashboardNavProps {
 export function DashboardNav({ activeTab }: DashboardNavProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const { user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -73,7 +75,7 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
   return (
     <>
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-        <Link href="/dashboard" className="text-sm font-bold">NexEdu Dashboard</Link>
+        <Link href="/dashboard" className="text-sm font-bold text-foreground">NexEdu Dashboard</Link>
         <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>
@@ -81,7 +83,7 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
 
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/30 md:hidden"
+          className="fixed inset-0 z-30 bg-slate-900/30 backdrop-blur-xs md:hidden"
           onClick={() => setMobileOpen(false)}
           role="button"
           tabIndex={0}
@@ -99,14 +101,14 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
       >
         <div className="flex h-full flex-col overflow-y-auto overscroll-contain p-5 pt-20 [scrollbar-width:thin] md:pt-6">
           <div className="mb-6">
-            <h2 className="text-lg font-bold">Dashboard học viên</h2>
+            <h2 className="text-base font-bold text-foreground">Dashboard học viên</h2>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Theo dõi học tập, đơn hàng và hỗ trợ trong một nơi.</p>
           </div>
 
           <nav className="space-y-4" aria-label="Điều hướng dashboard">
             {NAV_GROUPS.map((group) => (
               <div key={group.title}>
-                <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground/70">{group.title}</p>
+                <p className="mb-2 px-1 text-overline text-muted-foreground/80">{group.title}</p>
                 <div className="space-y-1">
                   {group.items.map((item) => {
                     const Icon = item.icon;
@@ -117,8 +119,8 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
                           aria-current={isActive ? 'page' : undefined}
                           className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                             isActive
-                              ? 'border-primary/20 bg-primary/10 text-primary shadow-sm'
-                              : 'border-transparent bg-transparent text-muted-foreground hover:border-white/30 hover:bg-white/30 hover:text-foreground'
+                              ? 'border-primary/20 bg-primary/10 text-primary shadow-xs'
+                              : 'border-transparent bg-transparent text-muted-foreground hover:border-white/40 hover:bg-white/40 hover:text-foreground'
                           }`}
                         >
                           <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-primary/15' : 'bg-black/5'}`}>
@@ -137,10 +139,21 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
             ))}
           </nav>
 
-          <div className="mt-auto border-t border-white/20 pt-4">
-            <Button variant="outline" className="w-full justify-start gap-2 text-sm font-semibold" onClick={() => router.push('/')}>
+          <div className="mt-auto space-y-3 border-t border-white/30 pt-4">
+            <Button variant="outline" className="w-full justify-start gap-2 text-sm font-semibold rounded-xl" onClick={() => router.push('/')}>
               <ArrowLeft className="size-4" /> Về trang chủ
             </Button>
+            {user && (
+              <div className="flex items-center gap-3 rounded-xl border border-white/50 bg-white/40 p-2.5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary">
+                  {user.name?.charAt(0) || 'U'}
+                </div>
+                <div className="min-w-0 overflow-hidden">
+                  <p className="truncate text-xs font-bold text-foreground">{user.name}</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Học viên</p>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </aside>

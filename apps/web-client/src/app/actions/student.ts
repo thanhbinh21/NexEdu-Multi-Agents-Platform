@@ -2,7 +2,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/api-client';
-import type { LessonProgressDto, MyCourseSummary } from './learning';
+import type { LessonProgressDto, MyCourseSummary, CourseProgressResponse } from './learning';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
@@ -80,9 +80,9 @@ export async function getMyEnrollmentsAction(): Promise<ApiResponse<MyCourseSumm
   }
 }
 
-export async function getCourseProgressAction(courseId: string): Promise<ApiResponse<LessonProgressDto[]>> {
+export async function getCourseProgressAction(courseId: string): Promise<ApiResponse<CourseProgressResponse>> {
   try {
-    const res = await callApi<LessonProgressDto[]>(
+    const res = await callApi<CourseProgressResponse>(
       `${LEARNING_API_PREFIX}/courses/${courseId}/progress`,
       { method: 'GET' },
       true

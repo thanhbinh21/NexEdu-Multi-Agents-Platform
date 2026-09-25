@@ -117,6 +117,29 @@ describe('CourseVersionService.publish', () => {
     expect(prisma.tx.courseVersion.create).toHaveBeenCalledTimes(1);
   });
 
+  it.each([null, '', '   \n\t', '\u00a0'])('rejects empty article content %j without retiring the published version', async (content) => {
+    const first = await service.publish('course-1', { promise });
+    const course = courseFixture();
+    course.chapters[0].lessons[1].content = content;
+    prisma.course.set(course);
+
+    await expect(service.publish('course-1', { promise })).rejects.toThrow('requires text content before publish');
+    expect(prisma.versions).toHaveLength(1);
+    expect(first.status).toBe('PUBLISHED');
+  });
+
+  it('allows a one-article course without a duration quota', async () => {
+    const course = courseFixture();
+    course.price = 0;
+    course.chapters[0].lessons = [course.chapters[0].lessons[1]];
+    prisma.course.set(course);
+
+    const version = await service.publish('course-1', { promise });
+    expect(version.sections[0].lessons).toHaveLength(1);
+    expect(version.sections[0].lessons[0].duration).toBe(0);
+    expect(version.status).toBe('PUBLISHED');
+  });
+
   it('allows an explicitly marked legacy partial snapshot without inventing a transcript', async () => {
     const course = courseFixture();
     course.chapters[0].lessons[0].transcripts = [];

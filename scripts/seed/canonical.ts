@@ -411,7 +411,7 @@ async function ensureOpportunity(pack: CanonicalGoalPack, ownerId: string, unitI
       actionLabel: 'Đọc nguồn nền tảng',
       actionUrl: pack.source.uri,
       editorialLabel: 'Source-backed editorial review',
-      status: 'DRAFT',
+      status: 'PUBLISHED',
       ownerId,
     },
     create: {
@@ -431,7 +431,7 @@ async function ensureOpportunity(pack: CanonicalGoalPack, ownerId: string, unitI
       actionLabel: 'Đọc nguồn nền tảng',
       actionUrl: pack.source.uri,
       editorialLabel: 'Source-backed editorial review',
-      status: 'DRAFT',
+      status: 'PUBLISHED',
       ownerId,
     },
   });

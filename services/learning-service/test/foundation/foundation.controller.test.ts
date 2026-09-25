@@ -5,7 +5,7 @@ vi.mock('../../src/lib/course-client.js', () => ({
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
 import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
-import { getGoalLearningPackVersionSnapshot } from '../../src/lib/course-client.js';
+import { getGoalLearningPackVersionSnapshot, getLearningPathVersionSnapshot } from '../../src/lib/course-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -143,6 +143,55 @@ describe('FoundationController', () => {
     }));
   });
 
+  it('does not recommend an unrelated enrollment as RESUME_UNIT for a pinned goal pack', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-1',
+      status: 'ACTIVE',
+      packVersionId: 'pack-version-1',
+      requirementSnapshot: [],
+    });
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    prisma.enrollment.findFirst.mockResolvedValue({ courseId: 'unrelated-course', id: 'enrollment-1' });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-version-1', packKey: 'FOUNDATION', title: 'Foundation', description: null,
+      goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: null,
+      targetClaims: [], prerequisites: [], sourceReferences: [], requirements: [],
+      units: [{ id: 'unit-1', courseId: 'goal-course' }],
+    });
+    const res = response();
+
+    await controller.nextRecommendation(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.action).not.toBe('RESUME_UNIT');
+  });
+
+  it('recommends a matching enrollment as RESUME_UNIT for a pinned goal path', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-1',
+      status: 'ACTIVE',
+      pathVersionId: 'path-version-1',
+      requirementSnapshot: [],
+    });
+    prisma.practicalSubmission.findFirst.mockResolvedValue(null);
+    prisma.enrollment.findFirst.mockResolvedValue({ courseId: 'goal-course', id: 'enrollment-1' });
+    vi.mocked(getLearningPathVersionSnapshot).mockResolvedValue({
+      id: 'path-version-1', pathKey: 'FOUNDATION', version: 1, goalId: 'FOUNDATION',
+      topicKey: null, status: 'PUBLISHED', frameworkVersionId: 'framework-1', frameworkVersion: 1,
+      items: [{
+        id: 'path-item-1', courseId: 'goal-course', courseVersionId: null, order: 1,
+        purpose: 'FOUNDATION', skillKeys: [], prerequisiteKeys: [], outcomes: [],
+        evidenceMapping: [], estimatedMinutes: 20, courseVersion: null,
+      }],
+    });
+    const res = response();
+
+    await controller.nextRecommendation(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({ action: 'RESUME_UNIT', targetId: 'goal-course' });
+  });
+
   it('returns no learning action after the active goal is achieved', async () => {
     prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-1', status: 'ACTIVE', requirementSnapshot: [] });
     prisma.practicalSubmission.findFirst.mockResolvedValue(null);
@@ -188,6 +237,22 @@ describe('FoundationController', () => {
       where: { userId: 'student-1' },
       orderBy: { createdAt: 'desc' },
     });
+  });
+
+  it('does not infer mastery from unscoped evidence when published requirements are missing', async () => {
+    prisma.masteryEvidence.findMany.mockResolvedValue([{
+      id: 'legacy-evidence', skillKey: 'retry', sourceType: 'ASSESSMENT', score: 100,
+      claimLevel: 4, verifiedAt: new Date(),
+    }]);
+    const scopedController = new FoundationController(prisma, {
+      getCurrent: vi.fn().mockResolvedValue({ status: 'NEEDS_PUBLISHED_PACK', projections: [] }),
+    } as any);
+    const res = response();
+    await scopedController.getMastery(request(undefined), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.evidence).toHaveLength(1);
+    expect(res.body.data.projections).toEqual([]);
+    expect(res.body.data.knowledgeState.status).toBe('NEEDS_PUBLISHED_PACK');
   });
 
   it('archives the active goal and records a GOAL_SELECTED journey event atomically', async () => {

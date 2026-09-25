@@ -67,9 +67,9 @@ export default async function InstructorProfilePublicPage({
               className="py-0"
             />
 
-            {profile.creatorCredibility?.status === 'APPROVED' ? (
+            {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
               <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
-                <ShieldCheck className="size-4" /> Hồ sơ Creator đã được duyệt
+                <ShieldCheck className="size-4" /> Hồ sơ Creator đã được xem xét
               </div>
             ) : null}
 
@@ -121,21 +121,21 @@ export default async function InstructorProfilePublicPage({
         </section>
       ) : null}
 
-      {profile.creatorCredibility?.status === 'APPROVED' ? (
+      {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
         <section className="space-y-4">
           <div>
             <h2 className="text-xl font-bold">Vì sao bạn có thể tham khảo Creator này?</h2>
-            <p className="text-sm font-medium text-muted-foreground">Đây là thông tin Creator đã cung cấp và được xem xét khi duyệt hồ sơ; không phải điểm uy tín tổng hợp.</p>
+            <p className="text-sm font-medium text-muted-foreground">Thông tin Creator đã khai báo và được xem xét khi duyệt hồ sơ. Các liên kết là tự cung cấp — không được xác minh độc lập.</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="glass-panel rounded-2xl border-white/70 p-5">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Chuyên môn</p>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Chuyên môn <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-normal normal-case text-slate-500">Tự khai báo</span></p>
               <p className="mt-2 text-base font-semibold">{profile.creatorCredibility.expertise}</p>
               {profile.creatorCredibility.specialization ? <p className="mt-1 text-sm text-muted-foreground">{profile.creatorCredibility.specialization}</p> : null}
               {profile.creatorCredibility.experienceYears > 0 ? <p className="mt-3 text-sm text-muted-foreground">{profile.creatorCredibility.experienceYears} năm kinh nghiệm được khai báo</p> : null}
             </div>
             <div className="glass-panel rounded-2xl border-white/70 p-5">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Proof-of-work công khai</p>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Proof-of-work <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-normal normal-case text-slate-500">Liên kết tự cung cấp</span></p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {profile.creatorCredibility.proofOfWork.length > 0 ? profile.creatorCredibility.proofOfWork.map((proof) => (
                   <a key={`${proof.label}-${proof.url}`} href={proof.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-white/70 px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-primary">

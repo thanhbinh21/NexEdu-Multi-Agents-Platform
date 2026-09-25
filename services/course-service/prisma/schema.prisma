@@ -544,6 +544,8 @@ model TechnologyOpportunity {
   impactSummary    String?  @map("impact_summary") @db.Text
   affectedAudience String?  @map("affected_audience") @db.Text
   learningNeed     String?  @map("learning_need") @db.Text
+  useCases         Json     @default("[]") @map("use_cases")
+  limitations      Json     @default("[]") @map("limitations")
   actionLabel      String?  @map("action_label")
   actionUrl        String?  @map("action_url")
   editorialLabel   String?  @map("editorial_label")
@@ -551,9 +553,39 @@ model TechnologyOpportunity {
   contentType      String   @default("EDITORIAL") @map("content_type")
   sourceKind       String   @default("MANUAL") @map("source_kind")
   externalId       String?  @map("external_id")
+  externalKey      String?  @unique @map("external_key")
+  itemType         String   @default("ARTICLE") @map("item_type")
   canonicalUrl     String?  @map("canonical_url")
+  contentHash      String?  @map("content_hash")
+  vendor           String?
+  repository       String?
+  stars            Int?     @default(0)
+  starsDelta24h    Int?     @default(0) @map("stars_delta_24h")
+  starsDelta7d     Int?     @default(0) @map("stars_delta_7d")
+  forks            Int?     @default(0)
+  primaryLanguage  String?  @map("primary_language")
+  readmeHash       String?  @map("readme_hash")
+  whatItDoes       String?  @map("what_it_does") @db.Text
+  whyTrending      String?  @map("why_trending") @db.Text
+  keyFeatures      Json     @default("[]") @map("key_features")
+  releaseType      String?  @map("release_type")
+  releaseChannel   String?  @map("release_channel")
+  significance     String   @default("MEDIUM")
+  affectedAreas    Json     @default("[]") @map("affected_areas")
+  notableChanges   Json     @default("[]") @map("notable_changes")
+  primaryFinding   String?  @map("primary_finding") @db.Text
+  sourceTitle      String?  @map("source_title")
+  displayTitle     String?  @map("display_title")
+  sourceSummary    String?  @map("source_summary") @db.Text
+  displaySummary   String?  @map("display_summary") @db.Text
+  releaseGroupKey  String?  @map("release_group_key")
+  aggregatedVersions Json   @default("[]") @map("aggregated_versions")
+  relevanceScore   Float    @default(0) @map("relevance_score")
+  trendScore       Float    @default(0) @map("trend_score")
+  rankScore        Float    @default(0) @map("rank_score")
   provenance       Json     @default("{}")
   lastFetchedAt    DateTime? @map("last_fetched_at")
+  lastSeenAt       DateTime? @map("last_seen_at")
   isHidden         Boolean  @default(false) @map("is_hidden")
   ingestionError   String?  @map("ingestion_error") @db.Text
   ownerId          String?  @map("owner_id")
@@ -563,24 +595,34 @@ model TechnologyOpportunity {
   @@index([status, publishedAt(sort: Desc)])
   @@index([ownerId, status])
   @@index([contentType, isHidden, publishedAt(sort: Desc)])
+  @@index([status, isHidden, rankScore(sort: Desc)])
+  @@index([itemType, status, isHidden])
   @@index([sourceKind, externalId])
   @@index([canonicalUrl])
+  @@index([lastSeenAt])
+  @@index([releaseGroupKey])
+  @@index([significance])
   @@map("technology_opportunities")
 }
 
 model TechnologySource {
-  id            String   @id @default(uuid())
-  key           String   @unique
-  name          String
-  kind          String
-  endpoint      String
-  enabled       Boolean  @default(true)
-  config        Json     @default("{}")
-  lastFetchedAt DateTime? @map("last_fetched_at")
-  lastSuccessAt DateTime? @map("last_success_at")
-  lastError     String?  @map("last_error") @db.Text
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid())
+  key                    String    @unique
+  name                   String
+  kind                   String
+  endpoint               String
+  baseUrl                String?   @map("base_url")
+  enabled                Boolean   @default(true)
+  trustLevel             String    @default("SECONDARY") @map("trust_level")
+  refreshIntervalMinutes Int       @default(60) @map("refresh_interval_minutes")
+  config                 Json      @default("{}")
+  lastFetchedAt          DateTime? @map("last_fetched_at")
+  lastSuccessAt          DateTime? @map("last_success_at")
+  lastError              String?   @map("last_error") @db.Text
+  lastErrorCode          String?   @map("last_error_code")
+  consecutiveFailures    Int       @default(0) @map("consecutive_failures")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   @@index([enabled, kind])
   @@map("technology_sources")

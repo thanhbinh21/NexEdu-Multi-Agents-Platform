@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
   enrollCourseAction,
+  getCourseProgressAction,
   getCourseReviewsAction,
   getMyCourseReviewAction,
   upsertCourseReviewAction,
@@ -13,11 +14,13 @@ import {
   type MyCourseReviewDto,
 } from '@/app/actions/student';
 import { createOrderAction, type PaymentInfo } from '@/app/actions/payment';
-import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
+import { CheckCircle2, Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
-import { useEffect } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { withReturnIntent } from '@/lib/return-intent';
+
+const PAYMENT_POLL_INTERVAL_MS = 5_000;
+const PAYMENT_POLL_TIMEOUT_MS = 2 * 60 * 1_000; // 2 phút
 
 interface EnrollButtonProps {
   courseId: string;
@@ -32,9 +35,51 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
   const [isLoading, setIsLoading] = useState(false);
   const [errorStr, setErrorStr] = useState<string>('');
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
+  const [enrollmentConfirmed, setEnrollmentConfirmed] = useState(false);
+  const [paymentTimedOut, setPaymentTimedOut] = useState(false);
+
+  // Ref để cleanup interval và timeout sau khi unmount hoặc enrollment confirmed
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopPolling = () => {
+    if (pollIntervalRef.current) { clearInterval(pollIntervalRef.current); pollIntervalRef.current = null; }
+    if (pollTimeoutRef.current) { clearTimeout(pollTimeoutRef.current); pollTimeoutRef.current = null; }
+  };
+
+  // Bắt đầu polling khi paymentInfo được set
+  useEffect(() => {
+    if (!paymentInfo) return;
+    if (enrollmentConfirmed) return;
+
+    let pollingActive = true;
+    const checkEnrollment = async () => {
+      const progressRes = await getCourseProgressAction(courseId);
+      if (pollingActive && progressRes.success && progressRes.code === 200 && progressRes.data) {
+        stopPolling();
+        setEnrollmentConfirmed(true);
+      }
+    };
+
+    // Poll ngay lần đầu sau 5s, sau đó mỗi 5s
+    pollIntervalRef.current = setInterval(() => { void checkEnrollment(); }, PAYMENT_POLL_INTERVAL_MS);
+
+    // Timeout 2 phút — dừng polling, không chuyển trang
+    pollTimeoutRef.current = setTimeout(() => {
+      pollingActive = false;
+      stopPolling();
+      setPaymentTimedOut(true);
+    }, PAYMENT_POLL_TIMEOUT_MS);
+
+    return () => {
+      pollingActive = false;
+      stopPolling();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentInfo, courseId]);
 
   const handleClick = async () => {
-    if (isEnrolled) {
+    if (isEnrolled || enrollmentConfirmed) {
       router.push(`/learn/${courseId}`);
       return;
     }
@@ -81,12 +126,24 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
       return;
     }
 
+    setPaymentTimedOut(false);
     setPaymentInfo(orderRes.data.paymentInfo);
   };
 
   if (isEnrolled) {
     return (
       <Button onClick={() => router.push(`/learn/${courseId}`)}>Vào học ngay</Button>
+    );
+  }
+
+  if (enrollmentConfirmed) {
+    return (
+      <div className="flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-700">
+          <CheckCircle2 className="size-4" /> Đã ghi danh — quyền học đã được kích hoạt
+        </div>
+        <Button onClick={() => router.push(`/learn/${courseId}`)}>Bắt đầu học ngay</Button>
+      </div>
     );
   }
 
@@ -107,7 +164,14 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
           <p>{paymentInfo.accountName}</p>
           <p>Số tiền: {paymentInfo.amount.toLocaleString('vi-VN')}đ</p>
           <p>Nội dung: <span className="font-mono font-semibold">{paymentInfo.paymentCode}</span></p>
-          <p className="mt-1 text-slate-500">Quyền truy cập được cập nhật sau khi webhook xác nhận thanh toán.</p>
+          <p className="mt-1 text-slate-500">Trang sẽ tự động cập nhật sau khi thanh toán xác nhận.</p>
+          {paymentTimedOut ? (
+            <p className="mt-2 text-amber-700">Chưa nhận được xác nhận sau 2 phút. Nếu bạn đã chuyển khoản, hãy kiểm tra lại sau ít phút hoặc liên hệ hỗ trợ.</p>
+          ) : (
+            <div className="mt-2 flex items-center gap-1.5 text-slate-500">
+              <Loader2 className="size-3 animate-spin" /> Đang chờ xác nhận thanh toán...
+            </div>
+          )}
         </div>
       )}
       {errorStr && <p className="text-xs text-red-500 font-semibold">{errorStr}</p>}
