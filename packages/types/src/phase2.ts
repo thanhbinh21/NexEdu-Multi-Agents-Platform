@@ -6,11 +6,22 @@ export type LessonType = 'VIDEO' | 'ARTICLE';
 
 export type VideoSource = 'UPLOAD' | 'YOUTUBE';
 
+export interface CourseWorkloadBreakdown {
+  mediaDurationSeconds: number;
+  mediaDurationSource: 'LESSON_VERSION_VIDEO_DURATION_SUM';
+  guidedLearningMinutes: number | null;
+  guidedLearningSource: 'CREATOR_ESTIMATE' | 'UNKNOWN';
+  optionalPracticeMinutes: number | null;
+  optionalPracticeSource: 'CREATOR_ESTIMATE' | 'UNKNOWN';
+}
+
 export interface CoursePromise {
   outcomes: string[];
   targetLearners: string[];
   prerequisites: string[];
   workload: string;
+  guidedLearningMinutes?: number | null;
+  optionalPracticeMinutes?: number | null;
   language: string;
   completionSummary: string;
   accessibilitySummary?: string;
@@ -26,6 +37,8 @@ export interface CourseOutcomeMapping {
   lessonKeys: string[];
   /** Published COURSE_COMPLETION assessments; their pinned pass policy is the criterion. */
   assessmentVersionIds: string[];
+  /** Exact assessment items that demonstrate this outcome, grouped by immutable version. */
+  assessmentEvidence?: Array<{ assessmentVersionId: string; itemKeys: string[] }>;
 }
 
 export interface CompletionPolicySnapshot {

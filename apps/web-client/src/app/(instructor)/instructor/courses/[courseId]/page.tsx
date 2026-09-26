@@ -339,6 +339,8 @@ export default function CourseWizardPage() {
   const [targetLearnersText, setTargetLearnersText] = useState('');
   const [prerequisitesText, setPrerequisitesText] = useState('');
   const [workload, setWorkload] = useState('');
+  const [guidedLearningMinutes, setGuidedLearningMinutes] = useState('');
+  const [optionalPracticeMinutes, setOptionalPracticeMinutes] = useState('');
   const [completionSummary, setCompletionSummary] = useState('');
   const [accessibilitySummary, setAccessibilitySummary] = useState('');
   const [requiredAssessmentKeys, setRequiredAssessmentKeys] = useState<string[]>([]);
@@ -487,6 +489,8 @@ export default function CourseWizardPage() {
       setTargetLearnersText(c.promise.targetLearners.join('\n'));
       setPrerequisitesText(c.promise.prerequisites.join('\n'));
       setWorkload(c.promise.workload || '');
+      setGuidedLearningMinutes(c.promise.workloadBreakdown?.guidedLearningMinutes?.toString() ?? '');
+      setOptionalPracticeMinutes(c.promise.workloadBreakdown?.optionalPracticeMinutes?.toString() ?? '');
       setCompletionSummary(c.promise.completionSummary || '');
       setAccessibilitySummary(c.promise.accessibilitySummary || '');
       if (c.promise.language) setLanguage(c.promise.language);
@@ -1016,6 +1020,8 @@ export default function CourseWizardPage() {
         targetLearners: toLines(targetLearnersText),
         prerequisites: toLines(prerequisitesText),
         workload: workload.trim(),
+        guidedLearningMinutes: guidedLearningMinutes.trim() ? Number(guidedLearningMinutes) : null,
+        optionalPracticeMinutes: optionalPracticeMinutes.trim() ? Number(optionalPracticeMinutes) : null,
         language,
         completionSummary: completionSummary.trim(),
         accessibilitySummary: accessibilitySummary.trim() || undefined,
@@ -1065,7 +1071,9 @@ export default function CourseWizardPage() {
     && publishGuard.priceValidForPaidCourse && coursePromiseReady
     && outcomesText.split('\n').map((item) => item.trim()).filter(Boolean).every((outcome) => {
       const mapping = outcomeMappings.find((item) => item.outcome === outcome);
-      return Boolean(mapping?.lessonKeys.length && mapping.assessmentVersionIds.length);
+      return Boolean(mapping?.lessonKeys.length && mapping.assessmentVersionIds.length
+        && (mapping.assessmentEvidence ?? []).length === mapping.assessmentVersionIds.length
+        && mapping.assessmentEvidence?.every((evidence) => evidence.itemKeys.length > 0));
     });
 
   return (
@@ -1696,9 +1704,21 @@ export default function CourseWizardPage() {
                       <textarea id="course-prerequisites" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={prerequisitesText} onChange={(event) => setPrerequisitesText(event.target.value)} placeholder="Kiến thức cơ bản về..." />
                     </div>
                     <div>
-                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold">Ước tính thời gian học và thực hành *</label>
+                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold">Mô tả thời lượng khóa học *</label>
                       <input id="course-workload" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={workload} onChange={(event) => setWorkload(event.target.value)} placeholder="4 tuần, 3 giờ mỗi tuần" />
-                      <p className="mt-1.5 text-xs text-muted-foreground">Khai báo tổng thời gian học và thực hành. Thời lượng video được cộng riêng từ thời lượng từng bài.</p>
+                      <p className="mt-1.5 text-xs text-muted-foreground">Media duration lấy từ CourseVersion video lessons. Guided learning và practice estimates được lưu riêng bên dưới.</p>
+                    </div>
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div>
+                        <label htmlFor="guided-learning-minutes" className="mb-1.5 block text-sm font-semibold">Guided learning estimate (phút)</label>
+                        <input id="guided-learning-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={guidedLearningMinutes} onChange={(event) => setGuidedLearningMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
+                        <p className="mt-1 text-xs text-muted-foreground">Có số thì provenance là Creator estimate; để trống thì hiển thị Unknown.</p>
+                      </div>
+                      <div>
+                        <label htmlFor="optional-practice-minutes" className="mb-1.5 block text-sm font-semibold">Optional practice estimate (phút)</label>
+                        <input id="optional-practice-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={optionalPracticeMinutes} onChange={(event) => setOptionalPracticeMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
+                        <p className="mt-1 text-xs text-muted-foreground">Không cộng phần thực hành tự chọn vào guided learning.</p>
+                      </div>
                     </div>
                   </div>
                   <div>

@@ -190,7 +190,7 @@ export class AssessmentAttemptService {
   async getAssessmentVersionInternal(assessmentVersionId: string) {
     const version = await this.prisma.assessmentVersion.findUnique({
       where: { id: assessmentVersionId },
-      include: { assessment: true },
+      include: { assessment: true, items: { orderBy: { order: 'asc' }, select: { itemKey: true } } },
     });
     if (!version) {
       throw new NotFoundException('Assessment version not found');
@@ -210,6 +210,7 @@ export class AssessmentAttemptService {
       skillKeys: version.skillKeys,
       definitionVersion: version.definitionVersion,
       sourceReferences: version.sourceReferences,
+      itemKeys: version.items.map((item) => item.itemKey),
     };
   }
 

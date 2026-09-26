@@ -846,6 +846,7 @@ export class CourseController {
               targetLearners: true,
               prerequisites: true,
               workload: true,
+              workloadBreakdown: true,
               language: true,
               completionSummary: true,
               accessibilitySummary: true,
@@ -922,6 +923,7 @@ export class CourseController {
           targetLearners: activeVersion.targetLearners,
           prerequisites: activeVersion.prerequisites,
           workload: activeVersion.workload,
+          workloadBreakdown: activeVersion.workloadBreakdown,
           language: activeVersion.language,
           completionSummary: activeVersion.completionSummary,
           accessibilitySummary: activeVersion.accessibilitySummary,
@@ -1000,13 +1002,55 @@ export class CourseController {
           totalDuration: true, level: true,
           updatedAt: true, createdAt: true,
           _count: { select: { chapters: true } },
+          versions: {
+            where: { status: 'PUBLISHED' },
+            orderBy: { versionNumber: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              versionNumber: true,
+              outcomes: true,
+              targetLearners: true,
+              prerequisites: true,
+              workload: true,
+              workloadBreakdown: true,
+              language: true,
+              completionSummary: true,
+              accessibilitySummary: true,
+              completionPolicy: true,
+              sections: {
+                orderBy: { order: 'asc' },
+                select: { lessons: { orderBy: { order: 'asc' }, select: { id: true, stableLessonKey: true, title: true } } },
+              },
+            },
+          },
         },
         orderBy: { updatedAt: 'desc' },
       }));
 
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Instructor courses fetched',
-        data: courses.map(serializeCourse), trace_id: traceId,
+        data: courses.map((course) => {
+          const { versions, ...summary } = course;
+          const activeVersion = versions[0];
+          return {
+            ...serializeCourse(summary),
+            activeVersionId: activeVersion?.id ?? null,
+            activeVersionNumber: activeVersion?.versionNumber ?? null,
+            completionPolicy: activeVersion?.completionPolicy ?? null,
+            promise: activeVersion ? {
+              outcomes: activeVersion.outcomes,
+              targetLearners: activeVersion.targetLearners,
+              prerequisites: activeVersion.prerequisites,
+              workload: activeVersion.workload,
+              workloadBreakdown: activeVersion.workloadBreakdown,
+              language: activeVersion.language,
+              completionSummary: activeVersion.completionSummary,
+              accessibilitySummary: activeVersion.accessibilitySummary,
+            } : null,
+            publishedVersionLessons: activeVersion?.sections.flatMap((section) => section.lessons) ?? [],
+          };
+        }), trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
@@ -1049,6 +1093,7 @@ export class CourseController {
             targetLearners: course.versions[0].targetLearners,
             prerequisites: course.versions[0].prerequisites,
             workload: course.versions[0].workload,
+            workloadBreakdown: course.versions[0].workloadBreakdown,
             language: course.versions[0].language,
             completionSummary: course.versions[0].completionSummary,
             accessibilitySummary: course.versions[0].accessibilitySummary,

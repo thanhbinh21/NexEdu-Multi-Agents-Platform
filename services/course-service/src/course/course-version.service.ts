@@ -121,10 +121,18 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     const unique = (keys: string[]) => keys.length > 0 && new Set(keys).size === keys.length;
     if (outcomes.size !== promise.outcomes.length || mappings.length !== outcomes.size
       || new Set(mappings.map((mapping) => mapping.outcome)).size !== outcomes.size
-      || mappings.some((mapping) => !outcomes.has(mapping.outcome)
-        || !unique(mapping.lessonKeys) || mapping.lessonKeys.some((key) => !requiredLessonKeys.includes(key))
-        || !unique(mapping.assessmentVersionIds)
-        || mapping.assessmentVersionIds.some((id) => !input.requiredAssessmentKeys?.includes(id)))) {
+      || mappings.some((mapping) => {
+        const evidence = mapping.assessmentEvidence ?? [];
+        return !outcomes.has(mapping.outcome)
+          || !unique(mapping.lessonKeys) || mapping.lessonKeys.some((key) => !requiredLessonKeys.includes(key))
+          || !unique(mapping.assessmentVersionIds)
+          || mapping.assessmentVersionIds.some((id) => !input.requiredAssessmentKeys?.includes(id))
+          || evidence.length === 0
+          || !unique(evidence.map((entry) => entry.assessmentVersionId))
+          || evidence.length !== mapping.assessmentVersionIds.length
+          || mapping.assessmentVersionIds.some((id) => !evidence.some((entry) => entry.assessmentVersionId === id))
+          || evidence.some((entry) => !unique(entry.itemKeys));
+      })) {
       throw new UnprocessableEntityException('Every outcome requires unique content and published assessment mappings');
     }
   }
@@ -138,6 +146,19 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     outcomeMappings: input.outcomeMappings,
   });
 
+  const guidedLearningMinutes = promise.guidedLearningMinutes ?? null;
+  const optionalPracticeMinutes = promise.optionalPracticeMinutes ?? null;
+  const workloadBreakdown = {
+    mediaDurationSeconds: sections.flatMap((section) => section.lessons)
+      .filter((lesson) => lesson.type === 'VIDEO')
+      .reduce((total, lesson) => total + lesson.duration, 0),
+    mediaDurationSource: 'LESSON_VERSION_VIDEO_DURATION_SUM' as const,
+    guidedLearningMinutes,
+    guidedLearningSource: guidedLearningMinutes === null ? 'UNKNOWN' as const : 'CREATOR_ESTIMATE' as const,
+    optionalPracticeMinutes,
+    optionalPracticeSource: optionalPracticeMinutes === null ? 'UNKNOWN' as const : 'CREATOR_ESTIMATE' as const,
+  };
+
   const definition = {
     courseId: course.id,
     title: course.title,
@@ -146,6 +167,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     price: Number(course.price),
     level: course.level,
     promise,
+    workloadBreakdown,
     completionPolicy,
     sections,
   };
@@ -201,6 +223,7 @@ export class CourseVersionService {
     }
 
     if (input.requiredAssessmentKeys && input.requiredAssessmentKeys.length > 0) {
+      const assessmentsById = new Map<string, Awaited<ReturnType<typeof fetchInternalAssessmentVersion>>>();
       for (const assessmentVersionId of input.requiredAssessmentKeys) {
         const assessment = await fetchInternalAssessmentVersion(assessmentVersionId);
         if (!assessment) {
@@ -220,6 +243,19 @@ export class CourseVersionService {
         }
         if (input.definitionQuality !== 'LEGACY_PARTIAL' && assessment.purpose !== 'COURSE_COMPLETION') {
           throw new UnprocessableEntityException(`Required assessment version ${assessmentVersionId} must produce course completion evidence`);
+        }
+        assessmentsById.set(assessmentVersionId, assessment);
+      }
+      if (input.definitionQuality !== 'LEGACY_PARTIAL') {
+        for (const mapping of input.outcomeMappings ?? []) {
+          for (const evidence of mapping.assessmentEvidence ?? []) {
+            const assessment = assessmentsById.get(evidence.assessmentVersionId);
+            const availableItems = new Set(assessment?.itemKeys ?? []);
+            const missingItems = evidence.itemKeys.filter((key) => !availableItems.has(key));
+            if (!assessment || missingItems.length > 0) {
+              throw new UnprocessableEntityException(`Outcome "${mapping.outcome}" references missing assessment items: ${missingItems.join(', ') || evidence.itemKeys.join(', ')}`);
+            }
+          }
         }
       }
     }
@@ -267,6 +303,7 @@ export class CourseVersionService {
           targetLearners: snapshot.promise.targetLearners,
           prerequisites: snapshot.promise.prerequisites,
           workload: snapshot.promise.workload,
+          workloadBreakdown: snapshot.workloadBreakdown as Prisma.InputJsonValue,
           language: snapshot.promise.language,
           completionSummary: snapshot.promise.completionSummary,
           accessibilitySummary: snapshot.promise.accessibilitySummary,
@@ -337,7 +374,7 @@ export class CourseVersionService {
           // Sync Course.price với snapshot price để listing và detail dùng cùng nguồn
           price: snapshot.price,
           totalLessons: snapshot.sections.reduce((total, section) => total + section.lessons.length, 0),
-          totalDuration: snapshot.sections.flatMap((section) => section.lessons).reduce((total, lesson) => total + lesson.duration, 0),
+          totalDuration: snapshot.workloadBreakdown.mediaDurationSeconds,
         },
       });
       await tx.chapter.updateMany({ where: { courseId }, data: { isPublished: true } });

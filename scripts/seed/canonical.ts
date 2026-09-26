@@ -1,14 +1,14 @@
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
+import { GoalPackController } from '../../services/course-service/src/goal-pack/goal-pack.controller.js';
 import { CANONICAL_GOAL_PACKS, type CanonicalGoalPack, type CanonicalLearningUnit } from './canonical-content.js';
 import { resolveCanonicalDraftVersion } from './canonical-version.js';
 import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
+import crypto from 'node:crypto';
 
 const developmentTargets = resolveDevelopmentTargets();
 const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
-const OWNER_FALLBACK = 'nexedu-demo-instructor';
-const ACCESS_COURSE_SLUG = process.env.NEXEDU_ACCESS_COURSE_SLUG || 'nexedu-demo-free-course';
 const sourceReviewDate = new Date('2026-09-20T00:00:00.000Z');
 
 function databaseUrl(service: string): string {
@@ -20,6 +20,7 @@ function databaseUrl(service: string): string {
 const auth = new AuthPrisma({ datasources: { db: { url: databaseUrl('auth') } } }) as any;
 const course = new CoursePrisma({ datasources: { db: { url: databaseUrl('course') } } }) as any;
 const learning = new LearningPrisma({ datasources: { db: { url: databaseUrl('learning') } } }) as any;
+const goalPackPublisher = new GoalPackController(course as never);
 
 function sourceReferences(pack: CanonicalGoalPack, unit: CanonicalLearningUnit) {
   return [unit.source, ...(unit.source.uri === pack.source.uri ? [] : [pack.source])];
@@ -38,13 +39,14 @@ function producerIds(pack: CanonicalGoalPack, unit: CanonicalLearningUnit) {
   };
 }
 
-function requirements(pack: CanonicalGoalPack, retrievalIds?: Map<string, string>) {
+function requirements(pack: CanonicalGoalPack, retrievalIds?: Map<string, string>, seedFingerprint?: string) {
   const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
   return pack.units.map((unit) => {
     const ids = producerIds(pack, unit);
     const retrievalId = retrievalIds?.get(unit.key) || ids.retrieval;
     return {
       claimKey: unit.claimKey,
+      courseOutcome: unit.courseOutcome,
       description: unit.summary,
       conceptKeys: [unit.conceptKey],
       skillKeys: [unit.practical.skillKey],
@@ -56,18 +58,56 @@ function requirements(pack: CanonicalGoalPack, retrievalIds?: Map<string, string
       ],
       verification: { requiresDelayedRecall: true },
       definitionVersion: `canonical-${packSlug}-v1`,
+      ...(seedFingerprint ? { seedFingerprint } : {}),
     };
   });
 }
 
-async function findAccessCourse() {
-  const version = await course.courseVersion.findFirst({
-    where: { status: 'PUBLISHED', course: { slug: ACCESS_COURSE_SLUG, status: 'PUBLISHED', price: 0 } },
+async function resolveCourseOutcomePin(unit: CanonicalLearningUnit) {
+  const versions = await course.courseVersion.findMany({
+    where: { status: 'PUBLISHED', course: { slug: unit.courseSlug, status: 'PUBLISHED' } },
     orderBy: { versionNumber: 'desc' },
-    select: { id: true, courseId: true, course: { select: { id: true, instructorId: true, title: true } } },
+    take: 10,
+    include: {
+      course: { select: { id: true, instructorId: true } },
+      sections: { include: { lessons: { select: { id: true, stableLessonKey: true } } } },
+    },
   });
-  if (!version) throw new Error(`No published free access course found for ${ACCESS_COURSE_SLUG}; refusing fallback content.`);
-  return version;
+  const match = versions.map((version: any) => {
+    const policy = version.completionPolicy && typeof version.completionPolicy === 'object'
+      ? version.completionPolicy as { outcomeMappings?: Array<{ outcome?: string; lessonKeys?: string[] }> }
+      : {};
+    const mapping = policy.outcomeMappings?.find((entry) => entry.outcome === unit.courseOutcome);
+    const lessonKeys = Array.isArray(mapping?.lessonKeys) ? mapping.lessonKeys : [];
+    const lessons = version.sections.flatMap((section: any) => section.lessons)
+      .filter((lesson: any) => lessonKeys.includes(lesson.stableLessonKey));
+    return { version, lessonKeys, lessons };
+  }).find(({ lessonKeys, lessons }: { lessonKeys: string[]; lessons: any[] }) =>
+    lessonKeys.length > 0 && lessonKeys.length === lessons.length
+      && lessonKeys.length === new Set(lessonKeys).size
+      && lessonKeys.length === 1,
+  );
+  if (!match) throw new Error(`Canonical Goal Pack unit ${unit.key} cannot resolve ${unit.courseSlug} outcome "${unit.courseOutcome}" to exactly one lesson in a published CourseVersion.`);
+  const lesson = match.lessons[0];
+  return {
+    courseId: match.version.courseId,
+    courseVersionId: match.version.id,
+    lessonVersionId: lesson.id,
+    ownerId: match.version.course.instructorId,
+  };
+}
+
+async function publishGoalPackVersion(versionId: string, ownerId: string) {
+  const result: any = { statusCode: 0, body: null };
+  result.status = (code: number) => { result.statusCode = code; return result; };
+  result.json = (body: unknown) => { result.body = body; return body; };
+  await goalPackPublisher.publishPack({
+    params: { versionId },
+    headers: { 'x-user-id': ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `canonical-goal-pack:${versionId}` },
+  } as any, result);
+  if (result.statusCode !== 200 || result.body?.success !== true || result.body?.data?.status !== 'PUBLISHED') {
+    throw new Error(`Canonical Goal Pack publisher rejected ${versionId}: ${JSON.stringify(result.body?.data ?? result.body)}`);
+  }
 }
 
 async function ensureCreatorEligibility(ownerId: string) {
@@ -295,8 +335,19 @@ async function ensureProducers(pack: CanonicalGoalPack, unit: CanonicalLearningU
   return { retrievalId };
 }
 
-async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse: { id: string; courseId: string }) {
+async function ensurePack(pack: CanonicalGoalPack) {
   const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
+  const pinnedUnits = await Promise.all(pack.units.map(async (unit) => ({ unit, pin: await resolveCourseOutcomePin(unit) })));
+  const ownerId = pinnedUnits[0]?.pin.ownerId;
+  if (!ownerId) throw new Error(`Canonical Goal Pack ${pack.key} has no verified Course owner.`);
+  await ensureCreatorEligibility(ownerId);
+  const seedFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+    key: pack.key,
+    goalId: pack.goalId,
+    title: pack.title,
+    description: pack.description,
+    units: pinnedUnits.map(({ unit, pin }) => ({ ...unit, ...pin })),
+  })).digest('hex');
   const existing = await course.goalLearningPack.upsert({
     where: { key: pack.key },
     update: { title: pack.title, description: pack.description, ownerId },
@@ -304,8 +355,14 @@ async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse
   });
   const versions = await course.goalLearningPackVersion.findMany({
     where: { packId: existing.id },
-    select: { id: true, version: true, status: true },
+    orderBy: { version: 'desc' },
+    include: { units: { orderBy: { order: 'asc' }, select: { id: true } } },
   });
+  const published = versions.find((version: any) => version.status === 'PUBLISHED'
+    && Array.isArray(version.requirements)
+    && version.requirements.some((requirement: any) => requirement?.seedFingerprint === seedFingerprint));
+  if (published) return { packId: existing.id, versionId: published.id, draftVersion: published.version, ownerId, units: published.units };
+
   // Version numbers remain occupied after publish/retire/archive; never derive a new
   // draft from the published version alone or it can collide with another state.
   const selection = resolveCanonicalDraftVersion(versions);
@@ -325,7 +382,7 @@ async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse
         description: pack.description,
         status: 'DRAFT',
         targetClaims: pack.units.map((unit) => unit.claimKey),
-        requirements: requirements(pack),
+        requirements: requirements(pack, undefined, seedFingerprint),
         prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'],
         sourceReferences: [pack.source],
         ownerId,
@@ -333,24 +390,24 @@ async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse
     });
   } else {
     await course.goalLearningPackVersion.update({
-      where: { id: draft.id },
+      where: { id: draft!.id },
       data: {
         goalId: pack.goalId,
         title: pack.title,
         description: pack.description,
         targetClaims: pack.units.map((unit) => unit.claimKey),
-        requirements: requirements(pack),
+        requirements: requirements(pack, undefined, seedFingerprint),
         prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'],
         sourceReferences: [pack.source],
         ownerId,
       },
     });
   }
-  await course.learningUnit.deleteMany({ where: { packVersionId: draft.id } });
-  for (const [order, unit] of pack.units.entries()) {
+  await course.learningUnit.deleteMany({ where: { packVersionId: draft!.id } });
+  for (const [order, { unit, pin }] of pinnedUnits.entries()) {
     await course.learningUnit.create({
       data: {
-        packVersionId: draft.id,
+        packVersionId: draft!.id,
         key: unit.key,
         title: unit.title,
         order,
@@ -367,19 +424,24 @@ async function ensurePack(pack: CanonicalGoalPack, ownerId: string, accessCourse
         sourceReferences: sourceReferences(pack, unit),
         freshnessAt: sourceReviewDate,
         estimatedMinutes: unit.estimatedMinutes,
-        courseId: accessCourse.courseId,
-        courseVersionId: accessCourse.id,
-        lessonVersionId: null,
+        courseId: pin.courseId,
+        courseVersionId: pin.courseVersionId,
+        lessonVersionId: pin.lessonVersionId,
       },
     });
   }
   const retrievalIds = new Map<string, string>();
-  for (const unit of pack.units) {
-    const producer = await ensureProducers(pack, unit, ownerId, accessCourse.courseId, draft.id);
+  for (const { unit, pin } of pinnedUnits) {
+    const producer = await ensureProducers(pack, unit, ownerId, pin.courseId, draft!.id);
     retrievalIds.set(unit.key, producer.retrievalId);
   }
-  await course.goalLearningPackVersion.update({ where: { id: draft.id }, data: { requirements: requirements(pack, retrievalIds) } });
-  return { packId: existing.id, draftVersionId: draft.id, draftVersion: draft.version };
+  await course.goalLearningPackVersion.update({ where: { id: draft!.id }, data: { requirements: requirements(pack, retrievalIds, seedFingerprint) } });
+  await publishGoalPackVersion(draft!.id, ownerId);
+  const publishedVersion = await course.goalLearningPackVersion.findUniqueOrThrow({
+    where: { id: draft!.id },
+    include: { units: { orderBy: { order: 'asc' }, select: { id: true } } },
+  });
+  return { packId: existing.id, versionId: publishedVersion.id, draftVersion: publishedVersion.version, ownerId, units: publishedVersion.units };
 }
 
 async function ensureOpportunity(pack: CanonicalGoalPack, ownerId: string, unitIds: string[]) {
@@ -430,17 +492,13 @@ async function ensureOpportunity(pack: CanonicalGoalPack, ownerId: string, unitI
 
 async function main() {
   await verifyDevelopmentTargets(developmentTargets);
-  const accessCourse = await findAccessCourse();
-  const ownerId = accessCourse.course.instructorId || OWNER_FALLBACK;
-  await ensureCreatorEligibility(ownerId);
   const results = [];
   for (const pack of CANONICAL_GOAL_PACKS) {
-    const result = await ensurePack(pack, ownerId, { id: accessCourse.id, courseId: accessCourse.courseId });
-    const units = await course.learningUnit.findMany({ where: { packVersionId: result.draftVersionId }, orderBy: { order: 'asc' }, select: { id: true } });
-    await ensureOpportunity(pack, ownerId, units.map((unit: { id: string }) => unit.id));
-    results.push({ key: pack.key, ...result, unitCount: units.length });
+    const result = await ensurePack(pack);
+    await ensureOpportunity(pack, result.ownerId, result.units.map((unit: { id: string }) => unit.id));
+    results.push({ key: pack.key, ...result, units: undefined, unitCount: result.units.length });
   }
-  console.log(JSON.stringify({ status: 'OK', ownerId, accessCourseId: accessCourse.courseId, sourceReviewDate: sourceReviewDate.toISOString(), packs: results }, null, 2));
+  console.log(JSON.stringify({ status: 'OK', sourceReviewDate: sourceReviewDate.toISOString(), packs: results }, null, 2));
 }
 
 main()

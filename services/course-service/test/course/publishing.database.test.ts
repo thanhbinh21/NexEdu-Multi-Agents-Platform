@@ -27,6 +27,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the 
     vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValue({
       id: assessmentVersionId, assessmentId: randomUUID(), courseId, status: 'PUBLISHED',
       purpose: 'COURSE_COMPLETION', passScore: 80, attemptLimit: 3, timeLimitSec: 1800, versionNumber: 1,
+      itemKeys: ['Q1'],
     });
     await prisma.course.create({ data: {
       id: courseId, title: 'Publishing regression fixture', slug: `test-${courseId}`, instructorId: courseId,
@@ -45,7 +46,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the 
 
   it('rejects a blank republish and preserves the prior version', async () => {
     const publisher = new CourseVersionService(prisma);
-    const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: [`lesson:${lessonId}`], assessmentVersionIds: [assessmentVersionId] }];
+    const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: [`lesson:${lessonId}`], assessmentVersionIds: [assessmentVersionId], assessmentEvidence: [{ assessmentVersionId, itemKeys: ['Q1'] }] }];
     const publishInput = { promise, outcomeMappings, requiredAssessmentKeys: [assessmentVersionId] };
     const published = await publisher.publish(courseId, publishInput);
     await prisma.lesson.update({ where: { id: lessonId }, data: { content: ' \n\t' } });

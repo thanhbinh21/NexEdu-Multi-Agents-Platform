@@ -50,12 +50,12 @@ export interface CreatorGoalPackDraftInput {
 
 export interface CreatorGoalPackPreflightDto {
   status: 'READY' | 'BLOCKED';
-  blockers: Array<{ source: string; referenceId: string | null; reason: string }>;
+  blockers: Array<{ source: string; referenceId: string | null; code?: string; reason: string }>;
   local: { status: 'READY' | 'BLOCKED' };
   producer: {
     available: boolean;
     status: string;
-    blockers: Array<{ source: string; referenceId: string; reason: string }>;
+    blockers: Array<{ source: string; referenceId: string; code?: string; reason: string }>;
     resolved: { objective: string[]; practical: string[]; retrieval: string[] };
   };
 }

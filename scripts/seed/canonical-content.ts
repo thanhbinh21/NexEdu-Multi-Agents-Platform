@@ -8,6 +8,8 @@ export type CanonicalSourceReference = {
 
 export type CanonicalLearningUnit = {
   key: string;
+  courseSlug: string;
+  courseOutcome: string;
   title: string;
   conceptKey: string;
   claimKey: string;
@@ -114,6 +116,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
     units: [
       {
         key: 'RETRY_MENTAL_MODEL',
+        courseSlug: 'nexedu-node-express-api',
+        courseOutcome: 'Thiết kế error và retry boundary',
         title: 'Phân loại failure trước khi retry',
         conceptKey: 'RETRY_REASONING',
         claimKey: 'goal_backend_retry_reasoning.retry_reasoning',
@@ -133,6 +137,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'IDEMPOTENCY_BOUNDARY',
+        courseSlug: 'nexedu-node-express-api',
+        courseOutcome: 'Thiết kế error và retry boundary',
         title: 'Idempotency boundary cho operation có side effect',
         conceptKey: 'IDEMPOTENCY',
         claimKey: 'goal_backend_retry_reasoning.idempotency',
@@ -152,6 +158,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'ERROR_REASONING',
+        courseSlug: 'nexedu-node-express-api',
+        courseOutcome: 'Thiết kế error và retry boundary',
         title: 'Đọc lỗi và kiểm chứng retry behavior',
         conceptKey: 'ERROR_REASONING',
         claimKey: 'goal_backend_retry_reasoning.error_reasoning',
@@ -180,6 +188,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
     units: [
       {
         key: 'AUTH_IDENTITY_SESSION',
+        courseSlug: 'nexedu-fullstack-jwt',
+        courseOutcome: 'Thiết kế login/refresh flow',
         title: 'Identity khác session như thế nào',
         conceptKey: 'AUTH_IDENTITY_SESSION',
         claimKey: 'goal_auth_session_boundaries.identity_session',
@@ -199,6 +209,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'AUTHORIZATION_RESOURCE_BOUNDARY',
+        courseSlug: 'nexedu-fullstack-jwt',
+        courseOutcome: 'Bảo vệ route bằng role',
         title: 'Authorization theo resource và owner',
         conceptKey: 'AUTHORIZATION_BOUNDARY',
         claimKey: 'goal_auth_session_boundaries.authorization',
@@ -218,6 +230,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'AUTH_SESSION_FAILURES',
+        courseSlug: 'nexedu-fullstack-jwt',
+        courseOutcome: 'Thiết kế login/refresh flow',
         title: 'Kiểm chứng session hết hạn và bị thu hồi',
         conceptKey: 'SESSION_RECOVERY',
         claimKey: 'goal_auth_session_boundaries.session_recovery',
@@ -246,6 +260,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
     units: [
       {
         key: 'SQL_QUERY_SHAPE',
+        courseSlug: 'nexedu-postgresql-querying',
+        courseOutcome: 'Viết query join và aggregate',
         title: 'Đọc query shape trước khi tối ưu',
         conceptKey: 'SQL_QUERY_REASONING',
         claimKey: 'goal_sql_query_reasoning.query_shape',
@@ -265,6 +281,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'SQL_INDEX_SELECTIVITY',
+        courseSlug: 'nexedu-postgresql-querying',
+        courseOutcome: 'Đọc kế hoạch truy vấn để tìm bottleneck',
         title: 'Index và selectivity',
         conceptKey: 'SQL_INDEXES',
         claimKey: 'goal_sql_query_reasoning.index_selectivity',
@@ -284,6 +302,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'SQL_TRANSACTION_BOUNDARY',
+        courseSlug: 'nexedu-postgresql-querying',
+        courseOutcome: 'Chọn transaction boundary và giải thích giới hạn atomicity liên service',
         title: 'Transaction boundary có thể kiểm chứng',
         conceptKey: 'SQL_TRANSACTIONS',
         claimKey: 'goal_sql_query_reasoning.transaction_boundary',
@@ -312,6 +332,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
     units: [
       {
         key: 'ASYNC_STATE_MACHINE',
+        courseSlug: 'nexedu-react-hooks',
+        courseOutcome: 'Xử lý loading, error và empty state',
         title: 'Loading không phải là một boolean',
         conceptKey: 'ASYNC_STATE',
         claimKey: 'goal_frontend_async_recovery.async_state',
@@ -331,6 +353,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'ASYNC_REQUEST_RACE',
+        courseSlug: 'nexedu-react-hooks',
+        courseOutcome: 'Bảo vệ UI khỏi response async không còn thuộc context hiện hành',
         title: 'Request race và stale response',
         conceptKey: 'REQUEST_RACE',
         claimKey: 'goal_frontend_async_recovery.request_race',
@@ -350,6 +374,8 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
       },
       {
         key: 'ASYNC_ERROR_RECOVERY',
+        courseSlug: 'nexedu-react-hooks',
+        courseOutcome: 'Xử lý loading, error và empty state',
         title: 'Retry mà không mất input',
         conceptKey: 'ERROR_RECOVERY',
         claimKey: 'goal_frontend_async_recovery.error_recovery',

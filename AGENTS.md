@@ -14,6 +14,7 @@ Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ
 
 Không tạo database, service, stack hoặc test harness riêng nếu development environment hiện tại đủ kiểm chứng. Hỏi trước khi tác động production/shared data, đổi machine-wide setting hoặc phá hủy dữ liệu ngoài development scope hiện tại.
 
+ENV / Credential rule: Khi integration bị chặn bởi ENV, API key, OAuth credential, webhook secret hoặc provider config, Agent phải tự kiểm tra config hiện có trước. Nếu vẫn cần giá trị bên ngoài thì hỏi người dùng trực tiếp; không tự bỏ qua integration chỉ vì lý do bảo mật. Development/test credential được phép cập nhật và sử dụng để test. Không commit, log hoặc ghi secret vào tài liệu. Chỉ đánh dấu BLOCKED sau khi đã hỏi mà chưa có credential/config phù hợp.
 ## Test và Browser
 
 Giữ ít test nhưng bảo vệ behavior, invariant và API contract quan trọng. Bỏ test obsolete, duplicate, trivial hoặc không thuộc normal test path. Ưu tiên chạy qua service, database, API và UI thật khi development runtime hỗ trợ.

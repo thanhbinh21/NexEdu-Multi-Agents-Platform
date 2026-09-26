@@ -6,6 +6,8 @@ export const CoursePromiseSchema = z.object({
   targetLearners: z.array(z.string().min(1)).min(1, 'Phải có ít nhất 1 đối tượng người học'),
   prerequisites: z.array(z.string()).default([]),
   workload: z.string().min(1, 'Phải nêu rõ thời lượng ước tính'),
+  guidedLearningMinutes: z.number().int().min(0).nullable().optional(),
+  optionalPracticeMinutes: z.number().int().min(0).nullable().optional(),
   language: z.string().default('vi'),
   completionSummary: z.string().min(5, 'Phải có tóm tắt điều kiện hoàn thành'),
   accessibilitySummary: z.string().optional(),
@@ -20,6 +22,10 @@ export const CourseOutcomeMappingSchema = z.object({
   outcome: z.string().trim().min(1),
   lessonKeys: z.array(z.string().trim().min(1)).min(1),
   assessmentVersionIds: z.array(z.string().trim().min(1)).min(1),
+  assessmentEvidence: z.array(z.object({
+    assessmentVersionId: z.string().trim().min(1),
+    itemKeys: z.array(z.string().trim().min(1)).min(1),
+  })).default([]),
 });
 
 export const CompletionPolicySnapshotSchema = z.object({
