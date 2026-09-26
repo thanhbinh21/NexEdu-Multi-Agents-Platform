@@ -122,10 +122,10 @@ export async function registerYoutubeMediaAction(params: {
   );
 }
 
-export async function getLessonPlaybackAction(lessonId: string, requireAuth = false) {
-  return callApi<{ lessonId: string; courseId: string; videoUrl: string; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
-    `/course/api/lessons/${lessonId}/playback`,
+export async function getLessonPlaybackAction(courseVersionId: string, lessonVersionId: string) {
+  return callApi<{ lessonId: string; lessonVersionId: string; courseId: string; courseVersionId: string; videoUrl: string | null; mediaAssetId: string | null; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
+    `/course/api/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/playback`,
     { method: 'GET' },
-    requireAuth,
+    true,
   );
 }

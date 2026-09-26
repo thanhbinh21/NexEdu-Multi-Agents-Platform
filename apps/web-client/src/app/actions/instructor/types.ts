@@ -79,7 +79,7 @@ export interface CourseDto {
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
   promise?: CourseCurriculumDto['promise'] | null;
-  completionPolicy?: { requiredAssessmentKeys?: string[] } | null;
+  completionPolicy?: { requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   _count?: {
     chapters: number;
     enrollments: number;
@@ -99,6 +99,7 @@ export interface LessonDto {
   title: string;
   order: number;
   duration: number;
+  type?: 'VIDEO' | 'ARTICLE';
   videoUrl?: string | null;
   mediaAssetId?: string | null;
   content?: string | null;

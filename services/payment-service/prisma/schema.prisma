@@ -60,6 +60,8 @@ model Order {
   instructorId  String        @map("instructor_id")
   courseTitle   String?       @map("course_title")
   amount        Decimal       @db.Decimal(12, 2)
+  revenueSharePct Decimal     @db.Decimal(5, 4) @default(0.7000) @map("revenue_share_pct")
+  platformFeePct  Decimal     @db.Decimal(5, 4) @default(0.3000) @map("platform_fee_pct")
   currency      String        @default("VND")
   status        OrderStatus   @default(PENDING)
   paymentMethod PaymentMethod @default(SEPAY) @map("payment_method")

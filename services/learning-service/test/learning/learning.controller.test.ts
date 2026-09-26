@@ -32,6 +32,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         findUnique: vi.fn(),
         create: vi.fn(),
         findMany: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       completionDecision: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -363,6 +364,10 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(mockPrisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ actorId: 'admin-1', action: 'REVOKE_ENROLLMENT', idempotencyKey: 'revoke:key-1' }),
     }));
+    expect(mockPrisma.certificate.updateMany).toHaveBeenCalledWith({
+      where: { enrollmentId: 'enrollment-1', status: 'ISSUED' },
+      data: expect.objectContaining({ status: 'REVOKED', revokeReason: 'Access recovery fixture' }),
+    });
   });
 
   it('replays a prior revoke command without updating enrollment again', async () => {

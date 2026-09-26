@@ -3,27 +3,18 @@ import { PrismaClient as CoursePrisma } from '../../services/course-service/src/
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
 import { CANONICAL_GOAL_PACKS, type CanonicalGoalPack, type CanonicalLearningUnit } from './canonical-content.js';
 import { resolveCanonicalDraftVersion } from './canonical-version.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 
-const ROOT = process.cwd();
+const developmentTargets = resolveDevelopmentTargets();
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 const OWNER_FALLBACK = 'nexedu-demo-instructor';
 const ACCESS_COURSE_SLUG = process.env.NEXEDU_ACCESS_COURSE_SLUG || 'nexedu-demo-free-course';
 const sourceReviewDate = new Date('2026-09-20T00:00:00.000Z');
 
-function readEnv(service: string, key: string): string | undefined {
-  const file = path.join(ROOT, 'services', `${service}-service`, '.env');
-  if (!fs.existsSync(file)) return undefined;
-  const line = fs.readFileSync(file, 'utf8').split(/\r?\n/).find((value) => value.trim().startsWith(`${key}=`));
-  return line?.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '');
-}
-
 function databaseUrl(service: string): string {
-  const url = process.env[`DATABASE_URL_${service.toUpperCase()}`]
-    || readEnv(service, 'DIRECT_URL')
-    || readEnv(service, 'DATABASE_URL');
-  if (!url) throw new Error(`Missing development database URL for ${service}-service`);
-  return url;
+  const target = targetByService.get(service);
+  if (!target) throw new Error(`Missing verified development database target for ${service}-service`);
+  return target.connectionString;
 }
 
 const auth = new AuthPrisma({ datasources: { db: { url: databaseUrl('auth') } } }) as any;
@@ -438,6 +429,7 @@ async function ensureOpportunity(pack: CanonicalGoalPack, ownerId: string, unitI
 }
 
 async function main() {
+  await verifyDevelopmentTargets(developmentTargets);
   const accessCourse = await findAccessCourse();
   const ownerId = accessCourse.course.instructorId || OWNER_FALLBACK;
   await ensureCreatorEligibility(ownerId);

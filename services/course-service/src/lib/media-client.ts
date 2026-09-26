@@ -1,0 +1,51 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { fetchWithTimeout } from './http.js';
+import { z } from 'zod';
+
+const MEDIA_SERVICE_URL = (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
+const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
+
+export interface InternalMediaReadiness {
+  id: string;
+  status: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
+  courseId: string | null;
+  lessonId: string | null;
+  uploaderId: string;
+}
+
+export async function fetchInternalMediaReadiness(mediaAssetIds: string[], traceId?: string) {
+  if (mediaAssetIds.length === 0) return new Map<string, InternalMediaReadiness>();
+  if (!INTERNAL_SERVICE_SECRET) {
+    throw new ServiceUnavailableException('Media readiness cannot be verified');
+  }
+
+  try {
+    const response = await fetchWithTimeout(`${MEDIA_SERVICE_URL}/internal/media-assets/readiness`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-call': 'course-service',
+        'x-internal-secret': INTERNAL_SERVICE_SECRET,
+        'x-trace-id': traceId || '',
+      },
+      body: JSON.stringify({ mediaAssetIds }),
+    });
+    if (!response.ok) throw new Error(`Media service returned ${response.status}`);
+
+    const payload = await response.json() as { success?: boolean; data?: unknown };
+    const parsed = z.object({
+      success: z.literal(true),
+      data: z.array(z.object({
+        id: z.string().uuid(),
+        status: z.enum(['PENDING', 'UPLOADED', 'PROCESSED', 'FAILED']),
+        courseId: z.string().nullable(),
+        lessonId: z.string().nullable(),
+        uploaderId: z.string(),
+      })),
+    }).safeParse(payload);
+    if (!parsed.success) throw new Error('Invalid media readiness response');
+    return new Map(parsed.data.data.map((asset) => [asset.id, asset as InternalMediaReadiness]));
+  } catch {
+    throw new ServiceUnavailableException('Media readiness cannot be verified');
+  }
+}

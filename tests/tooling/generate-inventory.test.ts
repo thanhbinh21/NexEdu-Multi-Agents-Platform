@@ -37,9 +37,9 @@ describe('Inventory Scanner', () => {
     const result = extractControllerRoutes(code, 'assessment.controller.ts');
     expect(result).toHaveLength(2);
     expect(result[0].path).toBe('api/quiz');
-    expect(result[0].routes).toEqual([\"@Post('submit')\", \"@Get('history')\"]);
+    expect(result[0].routes).toEqual(["@Post('submit')", "@Get('history')"]);
     expect(result[1].path).toBe('ai/api/quiz');
-    expect(result[1].routes).toEqual([\"@Post('submit')\", \"@Get('history')\"]);
+    expect(result[1].routes).toEqual(["@Post('submit')", "@Get('history')"]);
   });
 
   it('handles an empty controller prefix', () => {
@@ -55,7 +55,7 @@ describe('Inventory Scanner', () => {
       {
         controller: 'root.controller.ts',
         path: '',
-        routes: [\"@Get('health')\"],
+        routes: ["@Get('health')"],
       },
     ]);
   });

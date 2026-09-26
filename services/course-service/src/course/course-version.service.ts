@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import type { CoursePromise, CompletionPolicySnapshot, LessonCompletionRule } from '@lms/types';
+import type { CoursePromise, CompletionPolicySnapshot, LessonCompletionRule, CourseOutcomeMapping } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { validateCompletionPolicy, validateCoursePromise } from './course-version.validator.js';
+import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise } from './course-version.validator.js';
 import { fetchInternalAssessmentVersion } from '../lib/learning-client.js';
+import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 
 type LegacyLesson = {
   id: string;
@@ -57,8 +58,15 @@ export interface PublishCourseVersionInput {
   promise: CoursePromise;
   requiredAssessmentKeys?: string[];
   minPassScore?: number;
+  outcomeMappings?: CourseOutcomeMapping[];
   thumbnail?: string;
+  traceId?: string;
   definitionQuality?: 'NATIVE_V2' | 'LEGACY_PARTIAL';
+}
+
+function isUuid(value: string | null | undefined): value is string {
+  return typeof value === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 function lessonRule(lesson: LegacyLesson): LessonCompletionRule {
@@ -76,7 +84,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     order: chapter.order,
     lessons: chapter.lessons.map((lesson) => {
       const type = lesson.videoUrl ? 'VIDEO' as const : 'ARTICLE' as const;
-      if (type === 'ARTICLE' && !lesson.content?.trim()) {
+      if (type === 'ARTICLE' && !hasUsableLessonContent(lesson.content)) {
         throw new UnprocessableEntityException(`Lesson ${lesson.id} requires text content before publish`);
       }
       if (type === 'VIDEO' && !(lesson.transcripts?.length) && !allowLegacyIncompleteTranscript) {
@@ -107,12 +115,27 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     throw new UnprocessableEntityException('Course must contain at least one required lesson');
   }
 
+  if (input.definitionQuality !== 'LEGACY_PARTIAL') {
+    const mappings = input.outcomeMappings ?? [];
+    const outcomes = new Set(promise.outcomes);
+    const unique = (keys: string[]) => keys.length > 0 && new Set(keys).size === keys.length;
+    if (outcomes.size !== promise.outcomes.length || mappings.length !== outcomes.size
+      || new Set(mappings.map((mapping) => mapping.outcome)).size !== outcomes.size
+      || mappings.some((mapping) => !outcomes.has(mapping.outcome)
+        || !unique(mapping.lessonKeys) || mapping.lessonKeys.some((key) => !requiredLessonKeys.includes(key))
+        || !unique(mapping.assessmentVersionIds)
+        || mapping.assessmentVersionIds.some((id) => !input.requiredAssessmentKeys?.includes(id)))) {
+      throw new UnprocessableEntityException('Every outcome requires unique content and published assessment mappings');
+    }
+  }
+
   const completionPolicy: CompletionPolicySnapshot = validateCompletionPolicy({
     schemaVersion: 1,
     evaluatorVersion: 'v2.0.0',
     requiredLessonKeys,
     requiredAssessmentKeys: input.requiredAssessmentKeys ?? [],
     minPassScore: input.minPassScore,
+    outcomeMappings: input.outcomeMappings,
   });
 
   const definition = {
@@ -161,6 +184,22 @@ export class CourseVersionService {
     });
     if (!course) throw new NotFoundException('Course not found');
 
+    const uploadLessons = course.chapters.flatMap((chapter) => chapter.lessons)
+      .filter((lesson) => lesson.videoUrl && lesson.sourceType === 'UPLOAD');
+    const assetIds = uploadLessons.map((lesson) => lesson.mediaAssetId ?? lesson.videoUrl);
+    if (assetIds.some((id) => !isUuid(id))) {
+      throw new UnprocessableEntityException('Uploaded video lessons require a valid media asset reference');
+    }
+    const mediaReadiness = await fetchInternalMediaReadiness(assetIds as string[], input.traceId);
+    for (const lesson of uploadLessons) {
+      const mediaAssetId = lesson.mediaAssetId ?? lesson.videoUrl;
+      const media = mediaReadiness.get(mediaAssetId!);
+      if (!media || !['UPLOADED', 'PROCESSED'].includes(media.status)
+        || media.courseId !== course.id || media.lessonId !== lesson.id) {
+        throw new UnprocessableEntityException(`Uploaded video for lesson ${lesson.id} is not ready for this course`);
+      }
+    }
+
     if (input.requiredAssessmentKeys && input.requiredAssessmentKeys.length > 0) {
       for (const assessmentVersionId of input.requiredAssessmentKeys) {
         const assessment = await fetchInternalAssessmentVersion(assessmentVersionId);
@@ -179,6 +218,9 @@ export class CourseVersionService {
             `Required assessment version ${assessmentVersionId} must be PUBLISHED before course publish`,
           );
         }
+        if (input.definitionQuality !== 'LEGACY_PARTIAL' && assessment.purpose !== 'COURSE_COMPLETION') {
+          throw new UnprocessableEntityException(`Required assessment version ${assessmentVersionId} must produce course completion evidence`);
+        }
       }
     }
 
@@ -189,27 +231,27 @@ export class CourseVersionService {
         where: { courseId, sourceFingerprint: snapshot.sourceFingerprint },
         include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
       });
-      if (existing?.status === 'PUBLISHED') return existing;
-
       await tx.courseVersion.updateMany({
-        where: { courseId, status: 'PUBLISHED' },
+        where: { courseId, status: 'PUBLISHED', ...(existing ? { id: { not: existing.id } } : {}) },
         data: { status: 'RETIRED' },
       });
 
+      let version = existing;
       if (existing) {
-        return tx.courseVersion.update({
-          where: { id: existing.id },
-          data: { status: 'PUBLISHED', publishedAt: new Date() },
-          include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
+        if (existing.status !== 'PUBLISHED') {
+          version = await tx.courseVersion.update({
+            where: { id: existing.id },
+            data: { status: 'PUBLISHED', publishedAt: new Date() },
+            include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
+          });
+        }
+      } else {
+        const aggregate = await tx.courseVersion.aggregate({
+          where: { courseId },
+          _max: { versionNumber: true },
         });
-      }
 
-      const aggregate = await tx.courseVersion.aggregate({
-        where: { courseId },
-        _max: { versionNumber: true },
-      });
-
-      const version = await tx.courseVersion.create({
+        version = await tx.courseVersion.create({
         data: {
           courseId,
           versionNumber: (aggregate._max.versionNumber ?? 0) + 1,
@@ -245,44 +287,47 @@ export class CourseVersionService {
           },
         },
         include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
-      });
+        });
 
-      for (const section of version.sections) {
-        for (const lessonVersion of section.lessons) {
-          const legacyLessonId = lessonVersion.stableLessonKey.replace(/^lesson:/, '');
-          const sourceLesson = course.chapters.flatMap((chapter) => chapter.lessons).find((lesson) => lesson.id === legacyLessonId);
-          for (const transcript of sourceLesson?.transcripts ?? []) {
-            await tx.lessonTranscript.upsert({
-              where: { id: `version-${lessonVersion.id}-${transcript.id}` },
-              create: {
-                id: `version-${lessonVersion.id}-${transcript.id}`,
-                lessonId: legacyLessonId,
-                lessonVersionId: lessonVersion.id,
-                sourceType: transcript.sourceType,
-                contentKind: transcript.contentKind,
-                provider: transcript.provider,
-                language: transcript.language,
-                status: transcript.status,
-                reviewStatus: transcript.reviewStatus,
-                reviewedBy: transcript.reviewedBy,
-                reviewedAt: transcript.reviewedAt,
-                fullText: transcript.fullText,
-                segments: transcript.segments === null
-                  ? undefined
-                  : transcript.segments as Prisma.InputJsonValue,
-                durationSec: transcript.durationSec,
-                fileSizeMb: transcript.fileSizeMb,
-                confidence: transcript.confidence,
-                contentHash: transcript.contentHash,
-                videoHash: transcript.videoHash,
-                jobId: transcript.jobId,
-                generatedAt: transcript.generatedAt,
-              },
-              update: {},
-            });
+        for (const section of version.sections) {
+          for (const lessonVersion of section.lessons) {
+            const legacyLessonId = lessonVersion.stableLessonKey.replace(/^lesson:/, '');
+            const sourceLesson = course.chapters.flatMap((chapter) => chapter.lessons).find((lesson) => lesson.id === legacyLessonId);
+            for (const transcript of sourceLesson?.transcripts ?? []) {
+              await tx.lessonTranscript.upsert({
+                where: { id: `version-${lessonVersion.id}-${transcript.id}` },
+                create: {
+                  id: `version-${lessonVersion.id}-${transcript.id}`,
+                  lessonId: legacyLessonId,
+                  lessonVersionId: lessonVersion.id,
+                  sourceType: transcript.sourceType,
+                  contentKind: transcript.contentKind,
+                  provider: transcript.provider,
+                  language: transcript.language,
+                  status: transcript.status,
+                  reviewStatus: transcript.reviewStatus,
+                  reviewedBy: transcript.reviewedBy,
+                  reviewedAt: transcript.reviewedAt,
+                  fullText: transcript.fullText,
+                  segments: transcript.segments === null
+                    ? undefined
+                    : transcript.segments as Prisma.InputJsonValue,
+                  durationSec: transcript.durationSec,
+                  fileSizeMb: transcript.fileSizeMb,
+                  confidence: transcript.confidence,
+                  contentHash: transcript.contentHash,
+                  videoHash: transcript.videoHash,
+                  jobId: transcript.jobId,
+                  generatedAt: transcript.generatedAt,
+                },
+                update: {},
+              });
+            }
           }
         }
       }
+
+      if (!version) throw new Error('Course publish did not produce a version');
 
       await tx.course.update({
         where: { id: courseId },

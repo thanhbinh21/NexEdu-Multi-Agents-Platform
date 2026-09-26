@@ -21,12 +21,20 @@ export interface LessonCompletionRule {
   thresholdPercent?: number; // e.g. 80 for 80% video watched
 }
 
+export interface CourseOutcomeMapping {
+  outcome: string;
+  lessonKeys: string[];
+  /** Published COURSE_COMPLETION assessments; their pinned pass policy is the criterion. */
+  assessmentVersionIds: string[];
+}
+
 export interface CompletionPolicySnapshot {
   schemaVersion: number;
   evaluatorVersion: string;
   requiredLessonKeys: string[];
   requiredAssessmentKeys: string[];
   minPassScore?: number;
+  outcomeMappings?: CourseOutcomeMapping[];
 }
 
 export interface LessonVersionSnapshot {
@@ -104,6 +112,7 @@ export interface ItemGradingResult {
   selectedKey: string;
   isCorrect: boolean;
   pointsEarned: number;
+  maxPoints?: number;
   rationale?: string | null;
 }
 

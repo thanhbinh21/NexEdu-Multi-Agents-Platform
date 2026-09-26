@@ -5,14 +5,14 @@ Daily development chỉ cần nhớ các command ở root:
 ```bash
 pnpm dev:services           # daily start: infrastructure + backend services
 pnpm dev:services:bootstrap # first setup or after schema/dependency changes
-pnpm dev:services:daily     # daily start with lower RAM pressure (3 services at a time)
+pnpm dev:services:daily     # daily start; keeps all long-running services active
 pnpm dev:web        # Next.js web client
 pnpm dev:seed       # canonical content + development/demo data (idempotent)
 pnpm dev:reset      # clear development owner-service databases, then reseed
 pnpm test           # unit, architecture, smoke and browser acceptance
 ```
 
-`dev:services` chạy daily mode: dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development`, rồi khởi động backend mà không lặp lại warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency mới. `pnpm dev:services:daily` đặt Turbo concurrency ở mức 3 để giảm RAM.
+`dev:services` chạy daily mode: dùng Docker Compose hiện có cho Kafka/Kong, kiểm tra `NODE_ENV=development`, rồi khởi động backend mà không lặp lại warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency mới. Daily mode không giới hạn concurrency; cả sáu backend là process chạy lâu dài.
 
 `dev:reset` là thao tác xoá dữ liệu có chủ đích. Nó chỉ chạy khi tất cả target `.env` khai báo `NODE_ENV=development`, giữ lại migration history, rồi gọi `pnpm dev:seed -- --reset-runtime`. Không dùng command này với shared hoặc production database.
 

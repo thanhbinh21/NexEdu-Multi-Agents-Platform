@@ -6,28 +6,21 @@ import { PrismaClient as MediaPrisma } from '../../services/media-service/src/ge
 import { PrismaClient as NotificationPrisma } from '../../services/notification-service/src/generated/prisma/index.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { CANONICAL_COURSES, type CatalogCourse } from './catalog.js';
+import { buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';
+import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PREFIX = 'nexedu-canonical';
+const developmentTargets = resolveDevelopmentTargets();
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 const DEMO_PASSWORD = process.env.NEXEDU_DEMO_PASSWORD ?? '12345678';
 const now = new Date('2026-09-22T09:00:00.000Z');
 const day = (daysAgo: number, hours = 0) => new Date(now.getTime() - (daysAgo * 24 + hours) * 3600_000);
 
-function envValue(service: string, key: string): string | undefined {
-  const fallback = path.join(ROOT, 'services', `${service}-service`, '.env');
-  if (!fs.existsSync(fallback)) return undefined;
-  const line = fs.readFileSync(fallback, 'utf8').split(/\r?\n/).find((value) => value.trim().startsWith(`${key}=`));
-  return line?.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '');
-}
-
 function databaseUrl(service: string): string {
-  const value = process.env[`DATABASE_URL_${service.toUpperCase()}`] || envValue(service, 'DIRECT_URL') || envValue(service, 'DATABASE_URL');
-  if (!value) throw new Error(`Missing development database URL for ${service}-service`);
-  return value;
+  const target = targetByService.get(service);
+  if (!target) throw new Error(`Missing verified development database target for ${service}-service`);
+  return target.connectionString;
 }
 
 function client(service: string) {
@@ -43,6 +36,14 @@ const notification = new NotificationPrisma(client('notification')) as any;
 
 const stableHash = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const id = (name: string) => `${PREFIX}-${name}`;
+const uuid = (name: string) => {
+  const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex');
+  const bytes = crypto.createHash('sha1').update(Buffer.concat([namespace, Buffer.from(`${PREFIX}:${name}`)])).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 
 async function upsertUser(input: { key: string; email: string; name: string; username: string; role: string; status?: string }) {
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);
@@ -92,7 +93,7 @@ async function upsertCatalogCourse(definition: CatalogCourse, index: number, ins
   const existing = await course.course.upsert({
     where: { slug: definition.slug },
     update: { title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level, categoryId: category.id, instructorId, totalLessons: definition.sections.flatMap((section) => section.lessons).length, totalDuration: definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) },
-    create: { id: id(`course-${index + 1}`), slug: definition.slug, title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level, status: 'PUBLISHED', categoryId: category.id, instructorId, totalLessons: definition.sections.flatMap((section) => section.lessons).length, totalDuration: definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) },
+    create: { id: uuid(`course-${index + 1}`), slug: definition.slug, title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level, status: 'PUBLISHED', categoryId: category.id, instructorId, totalLessons: definition.sections.flatMap((section) => section.lessons).length, totalDuration: definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) },
   });
   const lessonRows: any[] = [];
   for (const [sectionIndex, section] of definition.sections.entries()) {
@@ -110,8 +111,30 @@ async function upsertCatalogCourse(definition: CatalogCourse, index: number, ins
   return { ...existing, lessonRows };
 }
 
-async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any, index: number, assessmentIds: string[]) {
-  const sourceFingerprint = stableHash({ slug: definition.slug, sections: definition.sections, price: definition.price });
+async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any, index: number, assessmentVersions: Array<{ id: string; purpose: string }>) {
+  const completionAssessment = selectCourseCompletionAssessmentVersion(assessmentVersions);
+  const requiredLessonKeys = definition.sections.flatMap((section) => section.lessons.map((lesson) => `lesson:${id('course-' + (index + 1) + '-lesson-' + lesson.key)}`));
+  const requiredAssessmentKeys = [completionAssessment.id];
+  const outcomeMappings = buildCanonicalOutcomeMappings({
+    course: definition,
+    stableLessonKey: (catalogLessonKey) => `lesson:${id('course-' + (index + 1) + '-lesson-' + catalogLessonKey)}`,
+    assessmentVersionId: completionAssessment.id,
+  });
+  const contentHours = Math.ceil(definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) / 3600);
+  const workload = `Tổng thời lượng nội dung dự kiến: ${contentHours} giờ; chưa gồm thời gian thực hành tự do.`;
+  const completionSummary = 'Hoàn thành lessons bắt buộc và đạt assessment course-completion theo policy của version.';
+  const accessibilitySummary = 'Video có transcript; bài đọc có cấu trúc heading.';
+  const sourceFingerprint = stableHash({
+    courseId: courseRow.id,
+    title: definition.title,
+    description: definition.description,
+    thumbnail: definition.thumbnail,
+    price: definition.price,
+    level: definition.level,
+    promise: { outcomes: definition.outcomes, targetLearners: definition.targetAudience, prerequisites: definition.requirements, workload, language: 'vi', completionSummary, accessibilitySummary },
+    completionPolicy: { requiredLessonKeys, requiredAssessmentKeys, minPassScore: 70, outcomeMappings },
+    sections: definition.sections,
+  });
   const include = { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } };
   const existing = await course.courseVersion.findUnique({ where: { courseId_sourceFingerprint: { courseId: courseRow.id, sourceFingerprint } }, include });
   const ensureVersionTranscripts = async (version: any) => {
@@ -158,7 +181,6 @@ async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any,
   await course.courseVersion.updateMany({ where: { courseId: courseRow.id, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
   const max = await course.courseVersion.aggregate({ where: { courseId: courseRow.id }, _max: { versionNumber: true } });
   const versionNumber = (max._max.versionNumber ?? 0) + 1;
-  const requiredLessonKeys = definition.sections.flatMap((section) => section.lessons.map((lesson) => `lesson:${id('course-' + (index + 1) + '-lesson-' + lesson.key)}`));
   const sectionData = definition.sections.map((section, sectionIndex) => ({
     stableSectionKey: 'section:' + id('course-' + (index + 1) + '-' + section.key),
     title: section.title,
@@ -179,12 +201,12 @@ async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any,
     })) },
   }));
   const data = {
-    id: id('course-' + (index + 1) + '-version-' + versionNumber), courseId: courseRow.id, versionNumber, status: 'PUBLISHED',
+    id: uuid('course-' + (index + 1) + '-version-' + versionNumber), courseId: courseRow.id, versionNumber, status: 'PUBLISHED',
     title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level,
     sourceFingerprint, definitionQuality: 'NATIVE_V2', outcomes: definition.outcomes, targetLearners: definition.targetAudience,
-    prerequisites: definition.requirements, workload: `${Math.ceil(definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) / 3600)} giờ học có hướng dẫn`, language: 'vi',
-    completionSummary: 'Hoàn thành lessons, assessment và practical task theo course policy.', accessibilitySummary: 'Video có transcript; bài đọc có cấu trúc heading.',
-    completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2.0.0', requiredLessonKeys, requiredAssessmentKeys: assessmentIds, minPassScore: 70 }, publishedAt: day(12),
+    prerequisites: definition.requirements, workload, language: 'vi',
+    completionSummary, accessibilitySummary,
+    completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2.0.0', requiredLessonKeys, requiredAssessmentKeys, minPassScore: 70, outcomeMappings }, publishedAt: day(12),
     sections: { create: sectionData },
   };
   const version = await course.courseVersion.create({ data, include });
@@ -217,7 +239,8 @@ async function seedAssessments(definition: CatalogCourse, courseId: string, inde
 
 async function upsertOrder(input: { key: string; userId: string; courseId: string; courseVersionId: string; instructorId: string; courseTitle: string; amount: number; status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED'; createdAt: Date; paidAt?: Date | null }) {
   const paymentCode = `${PREFIX.toUpperCase()}-${input.key}`;
-  const order = await payment.order.upsert({ where: { id: id(input.key) }, update: { userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, instructorId: input.instructorId, courseTitle: input.courseTitle, amount: input.amount, paymentMethod: 'SEPAY', paymentCode, status: input.status, paidAt: input.paidAt ?? null, expiresAt: input.status === 'PENDING' ? new Date(now.getTime() + 900_000) : null, failureReason: input.status === 'FAILED' ? 'DEVELOPMENT_PROVIDER_TIMEOUT' : null, traceId: `${PREFIX}:order:${input.key}` }, create: { id: id(input.key), userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, instructorId: input.instructorId, courseTitle: input.courseTitle, amount: input.amount, currency: 'VND', status: input.status, paymentMethod: 'SEPAY', paymentCode, paymentQrUrl: input.status === 'PENDING' ? `https://vietqr.app/img?des=${paymentCode}` : null, paidAt: input.paidAt ?? null, expiresAt: input.status === 'PENDING' ? new Date(now.getTime() + 900_000) : null, failureReason: input.status === 'FAILED' ? 'DEVELOPMENT_PROVIDER_TIMEOUT' : null, traceId: `${PREFIX}:order:${input.key}`, createdAt: input.createdAt } });
+  const orderId = uuid(`order-${input.key}`);
+  const order = await payment.order.upsert({ where: { id: orderId }, update: { userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, instructorId: input.instructorId, courseTitle: input.courseTitle, amount: input.amount, paymentMethod: 'SEPAY', paymentCode, status: input.status, paidAt: input.paidAt ?? null, expiresAt: input.status === 'PENDING' ? new Date(now.getTime() + 900_000) : null, failureReason: input.status === 'FAILED' ? 'DEVELOPMENT_PROVIDER_TIMEOUT' : null, traceId: `${PREFIX}:order:${input.key}` }, create: { id: orderId, userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, instructorId: input.instructorId, courseTitle: input.courseTitle, amount: input.amount, currency: 'VND', status: input.status, paymentMethod: 'SEPAY', paymentCode, paymentQrUrl: input.status === 'PENDING' ? `https://vietqr.app/img?des=${paymentCode}` : null, paidAt: input.paidAt ?? null, expiresAt: input.status === 'PENDING' ? new Date(now.getTime() + 900_000) : null, failureReason: input.status === 'FAILED' ? 'DEVELOPMENT_PROVIDER_TIMEOUT' : null, traceId: `${PREFIX}:order:${input.key}`, createdAt: input.createdAt } });
   const events = [{ version: 1, type: 'ORDER_CREATED' }, { version: 2, type: input.status === 'PENDING' ? 'PAYMENT_INSTRUCTIONS_GENERATED' : input.status === 'COMPLETED' ? 'ORDER_COMPLETED' : input.status === 'REFUNDED' ? 'ORDER_REFUNDED' : input.status === 'FAILED' ? 'ORDER_FAILED' : 'ORDER_EXPIRED' }];
   for (const event of events) await payment.orderEvent.upsert({ where: { orderId_version: { orderId: order.id, version: event.version } }, update: { eventType: event.type, payload: { orderId: order.id, status: input.status, source: PREFIX }, metadata: { fixture: true }, occurredAt: input.createdAt }, create: { orderId: order.id, eventType: event.type, version: event.version, payload: { orderId: order.id, status: input.status, source: PREFIX }, metadata: { fixture: true }, occurredAt: input.createdAt } });
   if (input.status === 'COMPLETED') await payment.instructorEarning.upsert({ where: { orderId: order.id }, update: { instructorId: input.instructorId, courseId: input.courseId, grossAmount: input.amount, platformFee: input.amount * 0.3, netAmount: input.amount * 0.7, revenueSharePct: 0.7, platformFeePct: 0.3, status: 'AVAILABLE' }, create: { id: id(`earning-${input.key}`), orderId: order.id, instructorId: input.instructorId, courseId: input.courseId, grossAmount: input.amount, platformFee: input.amount * 0.3, netAmount: input.amount * 0.7, revenueSharePct: 0.7, platformFeePct: 0.3, status: 'AVAILABLE' } });
@@ -225,14 +248,14 @@ async function upsertOrder(input: { key: string; userId: string; courseId: strin
 }
 
 async function upsertEnrollment(input: { key: string; userId: string; courseId: string; courseVersionId: string; orderId: string; enrolledAt: Date; revokedAt?: Date | null }) {
-  return learning.enrollment.upsert({ where: { userId_courseId: { userId: input.userId, courseId: input.courseId } }, update: { courseVersionId: input.courseVersionId, orderId: input.orderId, enrolledAt: input.enrolledAt, revokedAt: input.revokedAt ?? null, revocationReason: input.revokedAt ? 'DEVELOPMENT_REFUND_SCENARIO' : null }, create: { id: id(input.key), userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, orderId: input.orderId, enrolledAt: input.enrolledAt, revokedAt: input.revokedAt ?? null, revocationReason: input.revokedAt ? 'DEVELOPMENT_REFUND_SCENARIO' : null } });
+  return learning.enrollment.upsert({ where: { userId_courseId: { userId: input.userId, courseId: input.courseId } }, update: { courseVersionId: input.courseVersionId, orderId: input.orderId, enrolledAt: input.enrolledAt, revokedAt: input.revokedAt ?? null, revocationReason: input.revokedAt ? 'DEVELOPMENT_REFUND_SCENARIO' : null }, create: { id: uuid(input.key), userId: input.userId, courseId: input.courseId, courseVersionId: input.courseVersionId, orderId: input.orderId, enrolledAt: input.enrolledAt, revokedAt: input.revokedAt ?? null, revocationReason: input.revokedAt ? 'DEVELOPMENT_REFUND_SCENARIO' : null } });
 }
 
 async function seedLearningFixtures(courseRows: any[], versions: any[], assessments: any[], practicals: any[], retrievalIds: string[], learners: any[], admin: any) {
   const freeEnrollment = await upsertEnrollment({ key: 'enrollment-free', userId: learners[0].id, courseId: courseRows[0].id, courseVersionId: versions[0].id, orderId: `FREE-${id('html-css')}`, enrolledAt: day(14) });
   const completedFreeEnrollment = await upsertEnrollment({ key: 'enrollment-free-completed', userId: learners[1].id, courseId: courseRows[0].id, courseVersionId: versions[0].id, orderId: `FREE-${id('html-css-cert')}`, enrolledAt: day(16) });
-  const completedEnrollment = await upsertEnrollment({ key: 'enrollment-completed', userId: learners[1].id, courseId: courseRows[4].id, courseVersionId: versions[4].id, orderId: id('order-completed'), enrolledAt: day(25) });
-  await upsertEnrollment({ key: 'enrollment-revoked', userId: learners[2].id, courseId: courseRows[5].id, courseVersionId: versions[5].id, orderId: id('order-refunded'), enrolledAt: day(20), revokedAt: day(8) });
+  const completedEnrollment = await upsertEnrollment({ key: 'enrollment-completed', userId: learners[1].id, courseId: courseRows[4].id, courseVersionId: versions[4].id, orderId: uuid('order-completed'), enrolledAt: day(25) });
+  await upsertEnrollment({ key: 'enrollment-revoked', userId: learners[2].id, courseId: courseRows[5].id, courseVersionId: versions[5].id, orderId: uuid('order-refunded'), enrolledAt: day(20), revokedAt: day(8) });
   await upsertEnrollment({ key: 'enrollment-retry', userId: learners[4].id, courseId: courseRows[1].id, courseVersionId: versions[1].id, orderId: `FREE-${id('javascript')}`, enrolledAt: day(6) });
   const firstVersionLesson = versions[0].sections.flatMap((section: any) => section.lessons)[0];
   await learning.lessonProgress.upsert({ where: { userId_lessonId: { userId: learners[0].id, lessonId: id('course-1-lesson-html-css-overview') } }, update: { courseId: courseRows[0].id, enrollmentId: freeEnrollment.id, isCompleted: false, lastWatched: 420 }, create: { id: id('progress-free'), userId: learners[0].id, lessonId: id('course-1-lesson-html-css-overview'), courseId: courseRows[0].id, enrollmentId: freeEnrollment.id, isCompleted: false, lastWatched: 420 } });
@@ -248,9 +271,9 @@ async function seedLearningFixtures(courseRows: any[], versions: any[], assessme
   const failedGrading = await learning.gradingDecision.upsert({ where: { id: id('grading-failed') }, update: { attemptId: failedAttempt.id, totalPoints: 100, scoreEarned: 25, percentage: 25, isPassed: false, itemResults: { fixture: true, allCorrect: false } }, create: { id: id('grading-failed'), attemptId: failedAttempt.id, totalPoints: 100, scoreEarned: 25, percentage: 25, isPassed: false, itemResults: { fixture: true, allCorrect: false } } });
   await learning.objectiveAssessmentEvidence.upsert({ where: { gradingDecisionId: failedGrading.id }, update: { userId: learners[0].id, attemptId: failedAttempt.id, assessmentVersionId: assessments[0].versions[0].id, purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE', conceptKeys: ['nexedu.html-css'], skillKeys: ['nexedu.course.nexedu-demo-free-course'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, provenance: { claimKeys: ['nexedu.html-css.layout'], itemResults: [{ itemKey: 'Q1', isCorrect: false }] } }, create: { id: id('objective-evidence-failed'), userId: learners[0].id, attemptId: failedAttempt.id, assessmentVersionId: assessments[0].versions[0].id, gradingDecisionId: failedGrading.id, purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE', conceptKeys: ['nexedu.html-css'], skillKeys: ['nexedu.course.nexedu-demo-free-course'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, provenance: { claimKeys: ['nexedu.html-css.layout'], itemResults: [{ itemKey: 'Q1', isCorrect: false }] } } });
   await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: freeEnrollment.id, assessmentVersionId: assessments[0].versions[0].id, attemptNumber: 2 } }, update: { status: 'IN_PROGRESS', startedAt: day(2), scoreEarned: null, totalPoints: null, percentage: null, isPassed: null, submittedAt: null }, create: { id: id('attempt-retry'), enrollmentId: freeEnrollment.id, assessmentVersionId: assessments[0].versions[0].id, attemptNumber: 2, status: 'IN_PROGRESS', startedAt: day(2) } });
-  const decision = await learning.completionDecision.upsert({ where: { decisionFingerprint: id('completion-paid') }, update: { enrollmentId: completedEnrollment.id, courseId: courseRows[4].id, courseVersionId: versions[4].id, outcome: 'COMPLETED', policySnapshot: { fixture: true, requiredAssessment: completedAssessment.id }, evidenceSummary: { lesson: 'PASS', assessment: 'PASS', practical: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) }, create: { id: id('completion-paid'), enrollmentId: completedEnrollment.id, courseId: courseRows[4].id, courseVersionId: versions[4].id, outcome: 'COMPLETED', decisionFingerprint: id('completion-paid'), policySnapshot: { fixture: true, requiredAssessment: completedAssessment.id }, evidenceSummary: { lesson: 'PASS', assessment: 'PASS', practical: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) } });
+  const decision = await learning.completionDecision.upsert({ where: { decisionFingerprint: id('completion-paid') }, update: { enrollmentId: completedEnrollment.id, courseId: courseRows[4].id, courseVersionId: versions[4].id, outcome: 'COMPLETED', policySnapshot: { fixture: true, requiredAssessment: completedAssessment.id }, evidenceSummary: { lesson: 'PASS', assessment: 'PASS', practical: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) }, create: { id: uuid('completion-paid'), enrollmentId: completedEnrollment.id, courseId: courseRows[4].id, courseVersionId: versions[4].id, outcome: 'COMPLETED', decisionFingerprint: id('completion-paid'), policySnapshot: { fixture: true, requiredAssessment: completedAssessment.id }, evidenceSummary: { lesson: 'PASS', assessment: 'PASS', practical: 'PASS' }, missingRequirements: [], evaluatedAt: day(18) } });
   await learning.certificate.upsert({ where: { completionDecisionId: decision.id }, update: { userId: learners[1].id, courseId: courseRows[4].id, courseVersionId: versions[4].id, enrollmentId: completedEnrollment.id, recipientName: learners[1].name, courseTitle: courseRows[4].title, status: 'ISSUED' }, create: { id: id('certificate-paid'), certificateNumber: 'NEXEDU-CANONICAL-0001', userId: learners[1].id, courseId: courseRows[4].id, courseVersionId: versions[4].id, enrollmentId: completedEnrollment.id, completionDecisionId: decision.id, status: 'ISSUED', recipientName: learners[1].name, courseTitle: courseRows[4].title, issuedAt: day(17), completedAt: day(17) } });
-  const secondDecision = await learning.completionDecision.upsert({ where: { decisionFingerprint: id('completion-cert') }, update: { enrollmentId: completedFreeEnrollment.id, courseId: courseRows[0].id, courseVersionId: versions[0].id, outcome: 'COMPLETED', policySnapshot: { fixture: true }, evidenceSummary: { lesson: 'PASS' }, missingRequirements: [], evaluatedAt: day(10) }, create: { id: id('completion-cert'), enrollmentId: completedFreeEnrollment.id, courseId: courseRows[0].id, courseVersionId: versions[0].id, outcome: 'COMPLETED', decisionFingerprint: id('completion-cert'), policySnapshot: { fixture: true }, evidenceSummary: { lesson: 'PASS' }, missingRequirements: [], evaluatedAt: day(10) } });
+  const secondDecision = await learning.completionDecision.upsert({ where: { decisionFingerprint: id('completion-cert') }, update: { enrollmentId: completedFreeEnrollment.id, courseId: courseRows[0].id, courseVersionId: versions[0].id, outcome: 'COMPLETED', policySnapshot: { fixture: true }, evidenceSummary: { lesson: 'PASS' }, missingRequirements: [], evaluatedAt: day(10) }, create: { id: uuid('completion-cert'), enrollmentId: completedFreeEnrollment.id, courseId: courseRows[0].id, courseVersionId: versions[0].id, outcome: 'COMPLETED', decisionFingerprint: id('completion-cert'), policySnapshot: { fixture: true }, evidenceSummary: { lesson: 'PASS' }, missingRequirements: [], evaluatedAt: day(10) } });
   await learning.certificate.upsert({ where: { completionDecisionId: secondDecision.id }, update: { userId: learners[1].id, courseId: courseRows[0].id, courseVersionId: versions[0].id, enrollmentId: completedFreeEnrollment.id, recipientName: learners[1].name, courseTitle: courseRows[0].title, status: 'ISSUED' }, create: { id: id('certificate-free'), certificateNumber: 'NEXEDU-CANONICAL-0002', userId: learners[1].id, courseId: courseRows[0].id, courseVersionId: versions[0].id, enrollmentId: completedFreeEnrollment.id, completionDecisionId: secondDecision.id, status: 'ISSUED', recipientName: learners[1].name, courseTitle: courseRows[0].title, issuedAt: day(9), completedAt: day(9) } });
   const submission = await learning.practicalSubmission.upsert({ where: { submissionIdempotencyKey: id('submission-paid') }, update: { taskId: practicals[4].id, userId: learners[1].id, status: 'REVIEWED', score: 92, reviewerId: admin.id, reviewNotes: 'Có test và giải thích trade-off.', reviewedAt: day(19) }, create: { id: id('submission-paid'), taskId: practicals[4].id, userId: learners[1].id, attemptNumber: 1, textContent: 'Artifact fullstack có test boundary và log trace.', taskDefinitionVersion: `${PREFIX}-practical-v1`, rubricVersion: `${PREFIX}-rubric-v1`, skillKeysSnapshot: [`nexedu.course.${CANONICAL_COURSES[4].slug}`], rubricSnapshot: practicals[4].rubric, status: 'REVIEWED', score: 92, reviewerId: admin.id, reviewNotes: 'Có test và giải thích trade-off.', reviewedAt: day(19), submissionIdempotencyKey: id('submission-paid') } });
   await learning.practicalReview.upsert({ where: { submissionId_reviewerId_reviewVersion: { submissionId: submission.id, reviewerId: admin.id, reviewVersion: 1 } }, update: { status: 'ACTIVE', score: 92, reviewNotes: 'Đạt rubric.', rubricResult: { correctness: 46, evidence: 46 }, reviewedAt: day(19) }, create: { id: id('review-paid'), submissionId: submission.id, reviewerId: admin.id, reviewVersion: 1, status: 'ACTIVE', score: 92, reviewNotes: 'Đạt rubric.', rubricResult: { correctness: 46, evidence: 46 }, reviewedAt: day(19) } });
@@ -323,7 +346,7 @@ async function seedMedia(courseRows: any[], creatorId: string) {
 
 async function seedDraftRecovery(courseRows: any[], creators: any[], admin: any, orders: any[]) {
   const draftCategory = await course.category.findFirst({ where: { slug: 'nexedu-frontend-web' } });
-  const draft = await course.course.upsert({ where: { slug: 'nexedu-canonical-draft' }, update: { title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 }, create: { id: id('draft-course'), slug: 'nexedu-canonical-draft', title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 } });
+  const draft = await course.course.upsert({ where: { slug: 'nexedu-canonical-draft' }, update: { title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 }, create: { id: uuid('draft-course'), slug: 'nexedu-canonical-draft', title: 'Draft: Thiết kế API có thể quan sát', description: 'Bản nháp creator để kiểm thử validation, preview và moderation queue.', thumbnail: 'https://i.ytimg.com/vi/CcSuYLjKW3g/hqdefault.jpg', price: 259000, level: 'INTERMEDIATE', status: 'DRAFT', categoryId: draftCategory?.id, instructorId: creators[1].id, totalLessons: 1, totalDuration: 600 } });
   const draftChapter = await course.chapter.upsert({ where: { id: id('draft-chapter') }, update: { courseId: draft.id, title: 'Bản nháp API', order: 1, isPublished: false }, create: { id: id('draft-chapter'), courseId: draft.id, title: 'Bản nháp API', order: 1, isPublished: false } });
   await course.lesson.upsert({ where: { id: id('draft-lesson') }, update: { chapterId: draftChapter.id, title: 'TODO: thêm transcript và rubric', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài draft đang chờ review transcript.', duration: 600, isPublished: false, isFree: true }, create: { id: id('draft-lesson'), chapterId: draftChapter.id, title: 'TODO: thêm transcript và rubric', order: 1, sourceType: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=CcSuYLjKW3g', content: 'Bài draft đang chờ review transcript.', duration: 600, isPublished: false, isFree: true } });
   const videoLesson = await course.lesson.findFirst({ where: { chapter: { courseId: courseRows[0].id }, sourceType: 'YOUTUBE' }, orderBy: { createdAt: 'asc' } });
@@ -334,7 +357,6 @@ async function seedDraftRecovery(courseRows: any[], creators: any[], admin: any,
   for (const [index, status] of ['FRESH', 'STALE', 'PENDING'].entries()) await course.contentFreshnessRecord.upsert({ where: { id: id(`freshness-${index + 1}`) }, update: { courseId: courseRows[index].id, lessonId: null, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Source review overdue; queue a refresh.' : 'Canonical source review recorded.' }, create: { id: id(`freshness-${index + 1}`), courseId: courseRows[index].id, technologyVersion: 'web-platform-2026', lastReviewedAt: status === 'STALE' ? day(200) : day(3), ownerId: creators[index % creators.length].id, status, changeNote: status === 'STALE' ? 'Source review overdue; queue a refresh.' : 'Canonical source review recorded.' } });
   await course.failedEvent.upsert({ where: { id: id('course-failed-event') }, update: { topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Caption provider unavailable; retry queued.', retryCount: 2, status: 'PENDING' }, create: { id: id('course-failed-event'), topic: 'course.transcript.refresh', originalKey: videoLesson?.id, payload: { fixture: true, status: 'FAILED' }, errorMessage: 'Caption provider unavailable; retry queued.', retryCount: 2, status: 'PENDING' } });
   await learning.failedEvent.upsert({ where: { id: id('learning-failed-event') }, update: { topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Recovery fixture: grading event needs retry.', retryCount: 1, status: 'PENDING' }, create: { id: id('learning-failed-event'), topic: 'learning.assessment.grade', eventId: id('learning-failed-event'), traceId: id('trace-learning-failed'), originalKey: id('attempt-failed'), payload: { fixture: true }, errorMessage: 'Recovery fixture: grading event needs retry.', retryCount: 1, status: 'PENDING' } });
-  await payment.outboxEvent.upsert({ where: { dedupeKey: id('outbox-retry') }, update: { topic: 'payment.order.completed', eventKey: id('order-completed'), payload: { orderId: orders[1].id, fixture: true }, traceId: id('trace-outbox-retry'), status: 'FAILED', retryCount: 2, lastError: 'Development recovery fixture.' }, create: { id: id('outbox-retry'), topic: 'payment.order.completed', eventKey: id('order-completed'), dedupeKey: id('outbox-retry'), payload: { orderId: orders[1].id, fixture: true }, traceId: id('trace-outbox-retry'), status: 'FAILED', retryCount: 2, lastError: 'Development recovery fixture.' } });
   const earning = await payment.instructorEarning.findUnique({ where: { orderId: orders[1].id } });
   if (earning) {
     await payment.instructorPayoutProfile.upsert({ where: { instructorId: creators[0].id }, update: { bankName: 'Development Bank', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name }, create: { id: id('payout-profile'), instructorId: creators[0].id, bankName: 'Development Bank', bankAccount: '0000000000', bankAccountMasked: '******0000', accountHolder: creators[0].name } });
@@ -345,6 +367,7 @@ async function seedDraftRecovery(courseRows: any[], creators: any[], admin: any,
 }
 
 async function main() {
+  await verifyDevelopmentTargets(developmentTargets);
   const { admin, creators, learners } = await seedUsers();
   const courseRows: any[] = [];
   const versions: any[] = [];
@@ -355,7 +378,7 @@ async function main() {
     const owner = creators[index % creators.length];
     const row = await upsertCatalogCourse(definition, index, owner.id);
     const producers = await seedAssessments(definition, row.id, index, owner.id);
-    const version = await upsertPublishedVersion(definition, row, index, producers.versions.map((item) => item.id));
+    const version = await upsertPublishedVersion(definition, row, index, producers.versions);
     courseRows.push(row); versions.push(version); assessments.push(producers); practicals.push(producers.practical); retrievalIds.push(...producers.retrievalIds);
     await course.courseModerationAction.upsert({ where: { id: id(`moderation-${index + 1}`) }, update: { courseId: row.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Canonical development content passed source and transcript checks.', traceId: id(`moderation-trace-${index + 1}`) }, create: { id: id(`moderation-${index + 1}`), courseId: row.id, actorId: admin.id, actorRole: 'ADMIN', fromStatus: 'DRAFT', toStatus: 'PUBLISHED', reason: 'Canonical development content passed source and transcript checks.', traceId: id(`moderation-trace-${index + 1}`) } });
   }

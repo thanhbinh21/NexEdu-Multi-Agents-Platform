@@ -58,6 +58,7 @@ describe('Phase 10 objective evidence producer', () => {
       itemResults: [], gradedAt: new Date('2026-09-06T00:00:00.000Z'),
     };
     const tx = {
+      $queryRaw: vi.fn(),
       gradingDecision: {
         findFirst: vi.fn().mockResolvedValue({ id: 'decision-1' }),
         create: vi.fn().mockResolvedValue(decision),
@@ -72,7 +73,7 @@ describe('Phase 10 objective evidence producer', () => {
     const prisma: any = {
       assessmentAttempt: {
         findUnique: vi.fn().mockResolvedValue({
-          id: 'attempt-1', status: 'GRADED', submittedAt: new Date(), enrollment: { userId: 'user-1' },
+          id: 'attempt-1', enrollmentId: 'enrollment-1', status: 'GRADED', submittedAt: new Date(), enrollment: { userId: 'user-1' },
           assessmentVersion: {
             id: 'version-1', assessmentId: 'assessment-1', versionNumber: 2, purpose: 'KNOWLEDGE_CHECK',
             conceptKeys: ['retry-semantics'], skillKeys: ['backend-reasoning'], definitionVersion: 'pack-v1',

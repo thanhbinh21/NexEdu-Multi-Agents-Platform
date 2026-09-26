@@ -8,6 +8,13 @@ import {
   ENROLLMENT_CREATED_RETRY,
   PAYMENT_ORDER_COMPLETED_RETRY,
   TOPICS,
+  KafkaEventEnvelopeSchema,
+  PaymentOrderCompletedSchema,
+  EnrollmentCreatedSchema,
+  CompletionDecidedSchema,
+  CertificateIssuedSchema,
+  QaQuestionCreatedSchema,
+  QaAnswerCreatedSchema,
   type EnrollmentCreatedEvent,
   type KafkaEventEnvelope,
   type KafkaTopic,
@@ -24,6 +31,7 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   private readonly consumers: Array<Awaited<ReturnType<typeof createConsumer>>> = [];
   private producer: Awaited<ReturnType<typeof createProducer>> | null = null;
   private startPromise: Promise<void> | null = null;
+  private readonly replayHandlers = new Map<KafkaTopic, TopicConsumerRoute<any>>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -95,11 +103,22 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
     }
   }
 
-  private async createConsumers(): Promise<void> {
-    const producer = await createProducer();
-    this.producer = producer;
-    const consumer = await createConsumer('notification-service.events.v1');
-    this.consumers.push(consumer);
+  async replayDeadLetter(topic: string, payload: unknown): Promise<void> {
+    if (this.replayHandlers.size === 0) await this.createConsumers(false);
+    const route = this.replayHandlers.get(topic as KafkaTopic);
+    if (!route) throw new Error(`No notification handler registered for ${topic}`);
+    const parsedEnvelope = KafkaEventEnvelopeSchema.safeParse(payload);
+    if (!parsedEnvelope.success || parsedEnvelope.data.event_type !== topic) throw new Error('Invalid notification event envelope');
+    const parsedData = route.schema?.safeParse(parsedEnvelope.data.data);
+    if (route.schema && !parsedData?.success) throw new Error(`Invalid ${topic} payload`);
+    const event = {
+      ...parsedEnvelope.data,
+      data: route.schema ? parsedData!.data : parsedEnvelope.data.data,
+    };
+    await route.handler(event, undefined as never);
+  }
+
+  private async createConsumers(connectToKafka = true): Promise<void> {
     const routes: Array<TopicConsumerRoute<any>> = [];
 
     const paymentHandler = async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => {
@@ -153,6 +172,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push(...paymentTopics.map((topic) => ({
       topic,
+      consumerId: 'notification-service.events.v1',
+      schema: PaymentOrderCompletedSchema,
       retry: PAYMENT_ORDER_COMPLETED_RETRY,
       handler: paymentHandler,
       onError: (err: unknown) => logger.error({ err, topic }, 'Payment notification consumer failed'),
@@ -204,6 +225,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push(...enrollmentTopics.map((topic) => ({
       topic,
+      consumerId: 'notification-service.events.v1',
+      schema: EnrollmentCreatedSchema,
       retry: ENROLLMENT_CREATED_RETRY,
       handler: enrollmentHandler,
       onError: (err: unknown) => logger.error({ err, topic }, 'Enrollment notification consumer failed'),
@@ -211,6 +234,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push({
       topic: TOPICS.COMPLETION_DECIDED,
+      consumerId: 'notification-service.events.v1',
+      schema: CompletionDecidedSchema,
       handler: async (event) => {
         if (event.data.outcome !== 'COMPLETED') return;
         await withRetry(() => this.prisma.notification.upsert({
@@ -240,6 +265,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push({
       topic: TOPICS.CERTIFICATE_ISSUED,
+      consumerId: 'notification-service.events.v1',
+      schema: CertificateIssuedSchema,
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -268,6 +295,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push({
       topic: TOPICS.QA_QUESTION_CREATED,
+      consumerId: 'notification-service.events.v1',
+      schema: QaQuestionCreatedSchema,
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -299,6 +328,8 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
 
     routes.push({
       topic: TOPICS.QA_ANSWER_CREATED,
+      consumerId: 'notification-service.events.v1',
+      schema: QaAnswerCreatedSchema,
       handler: async (event) => {
         await withRetry(() => this.prisma.notification.upsert({
           where: { eventId: event.event_id },
@@ -327,6 +358,14 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       onError: (err: unknown) => logger.error({ err }, 'Q&A answer notification consumer failed'),
     });
 
+    this.replayHandlers.clear();
+    for (const route of routes) this.replayHandlers.set(route.topic, route);
+    if (!connectToKafka) return;
+
+    const producer = await createProducer();
+    this.producer = producer;
+    const consumer = await createConsumer('notification-service.events.v1');
+    this.consumers.push(consumer);
     await consumeTopicRoutes(consumer, producer, {
       routes,
       partitionsConsumedConcurrently: routes.length,

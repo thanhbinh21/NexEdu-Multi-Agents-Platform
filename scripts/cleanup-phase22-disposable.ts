@@ -4,6 +4,7 @@ import { PrismaClient as LearningPrisma } from '../services/learning-service/src
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIX = 'phase22-disposable';
@@ -11,6 +12,8 @@ const CREATOR_ID = '22222222-2222-4222-8222-222222222221';
 const LEARNER_ID = '22222222-2222-4222-8222-222222222222';
 const COURSE_ID = '22222222-2222-4222-8222-222222222224';
 const PACK_ID = 'phase22-disposable-pack';
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnvFile(service: string, key: string): string | undefined {
   const filePath = path.join(ROOT, 'services', `${service}-service`, '.env');
@@ -25,7 +28,7 @@ function readEnvFile(service: string, key: string): string | undefined {
 }
 
 function databaseUrl(service: string): string | undefined {
-  const raw = process.env[`DATABASE_URL_${service.toUpperCase()}`] ?? readEnvFile(service, 'DIRECT_URL') ?? readEnvFile(service, 'DATABASE_URL');
+  const raw = targetByService.get(service)?.connectionString;
   if (!raw) return undefined;
   try {
     const parsed = new URL(raw);

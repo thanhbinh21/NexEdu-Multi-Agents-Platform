@@ -37,6 +37,19 @@ export class AssessmentAttemptService {
         blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Assessment version không thuộc course được pin' });
         continue;
       }
+      if (version.purpose !== 'KNOWLEDGE_CHECK') {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Objective criterion phải pin assessment version có purpose KNOWLEDGE_CHECK' });
+        continue;
+      }
+      const courseVersion = await getCourseVersionById(reference.courseVersionId);
+      if (!courseVersion || courseVersion.courseId !== reference.courseId) {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Pinned course version không tồn tại hoặc không thuộc course được pin' });
+        continue;
+      }
+      if (!version.contentUnitKey || !reference.unitKeys.includes(version.contentUnitKey)) {
+        blockers.push({ source: 'OBJECTIVE', referenceId: reference.versionId, reason: 'Assessment version không thuộc content unit được map trong pinned pack version' });
+        continue;
+      }
       const itemKeys = new Set(version.items.map((item) => item.itemKey));
       const missing = reference.itemKeys.filter((itemKey) => !itemKeys.has(itemKey));
       if (missing.length > 0) {
@@ -69,6 +82,10 @@ export class AssessmentAttemptService {
       const definition = await this.prisma.retrievalDefinition.findUnique({ where: { id: reference.definitionId }, select: { id: true, status: true, purpose: true } });
       if (!definition || definition.status !== 'PUBLISHED' || definition.purpose !== 'DELAYED_RECALL') {
         blockers.push({ source: 'RETRIEVAL', referenceId: reference.definitionId, reason: 'Published delayed-recall definition không tồn tại hoặc đã bị withdraw' });
+        continue;
+      }
+      if (!reference.itemIds.includes(definition.id)) {
+        blockers.push({ source: 'RETRIEVAL', referenceId: reference.definitionId, reason: 'Retrieval mapping không tham chiếu producer version đã pin' });
         continue;
       }
       resolved.retrieval.push(reference.definitionId);

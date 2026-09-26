@@ -4,7 +4,6 @@ import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { publishEvent } from '../lib/kafka-producer.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 
@@ -142,27 +141,14 @@ export class DlqController {
         return res.status(404).json(notFound);
       }
 
-      await publishEvent(event.topic, event.payload as Record<string, unknown>);
-
-      const updated = await this.prisma.failedEvent.update({
-        where: { id },
-        data: {
-          retryCount: { increment: 1 },
-          retriedAt: new Date(),
-          status: 'RETRIED',
-        },
-      });
-
-      logger.info({ eventId: id, topic: event.topic }, 'Admin retried failed event');
-
-      const response: ApiResponse<unknown> = {
-        success: true,
-        code: 200,
-        message: 'Event re-published to Kafka',
-        data: updated,
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 409,
+        message: 'Manual replay must run through Learning Service DLQ owner and the original consumer handler',
+        data: null,
         trace_id: traceId,
       };
-      return res.status(200).json(response);
+      return res.status(409).json(response);
     } catch (err) {
       logger.error({ err, eventId: req.params.id }, 'Failed to retry event');
       return handlePrismaError(err, res, traceId, 'retryFailedEvent');

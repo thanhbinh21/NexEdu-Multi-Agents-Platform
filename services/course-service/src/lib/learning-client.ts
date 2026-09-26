@@ -12,6 +12,7 @@ export interface InternalAssessmentVersion {
   attemptLimit: number;
   timeLimitSec: number;
   versionNumber: number;
+  purpose?: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
 }
 
 export async function fetchInternalAssessmentVersion(
@@ -52,9 +53,9 @@ export async function fetchInternalAssessmentVersion(
 }
 
 export interface GoalPackProducerPreflightInput {
-  objective: Array<{ versionId: string; courseId: string; itemKeys: string[] }>;
+  objective: Array<{ versionId: string; courseId: string; courseVersionId: string; unitKeys: string[]; itemKeys: string[] }>;
   practical: Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>;
-  retrieval: Array<{ definitionId: string }>;
+  retrieval: Array<{ definitionId: string; itemIds: string[] }>;
 }
 
 export interface GoalPackProducerPreflightResult {

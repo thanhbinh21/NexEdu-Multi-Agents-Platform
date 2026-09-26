@@ -1,50 +1,23 @@
 #!/usr/bin/env node
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import pg from 'pg';
+import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 
 const { Client } = pg;
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const serviceNames = ['auth', 'course', 'learning', 'media', 'notification', 'payment'];
-
-const guard = spawnSync(process.execPath, [path.join(root, 'scripts', 'assert-development-env.mjs')], { cwd: root, stdio: 'inherit', env: process.env });
-if (guard.status !== 0) process.exit(guard.status ?? 1);
-
-function parseEnvFile(filePath) {
-  if (!fs.existsSync(filePath)) return {};
-  return Object.fromEntries(
-    fs.readFileSync(filePath, 'utf8')
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('#') && line.includes('='))
-      .map((line) => {
-        const index = line.indexOf('=');
-        return [line.slice(0, index).trim(), line.slice(index + 1).trim().replace(/^['"]|['"]$/g, '')];
-      }),
-  );
-}
-
-function getServiceEnv(service) {
-  return parseEnvFile(path.join(root, 'services', `${service}-service`, '.env'));
-}
-
-const configs = serviceNames.map((service) => {
-  const env = getServiceEnv(service);
-  if (env.NODE_ENV !== 'development') {
-    throw new Error(`Refusing development reset: ${service}-service/.env must set NODE_ENV=development.`);
-  }
-  const connectionString = env.DIRECT_URL || env.DATABASE_URL;
-  if (!connectionString) throw new Error(`Missing development database URL for ${service}-service.`);
-  return { service, connectionString };
-});
+const configs = resolveDevelopmentTargets();
 
 async function resetDatabase({ service, connectionString }) {
   const client = new Client({ connectionString, connectionTimeoutMillis: 30_000 });
   await client.connect();
   try {
+    await client.query('BEGIN READ ONLY');
+    const { rows: identityRows } = await client.query('SELECT current_database() AS database, current_schema() AS schema');
+    await client.query('ROLLBACK');
+    if (identityRows[0]?.database !== 'neondb' || identityRows[0]?.schema !== 'public') {
+      throw new Error(`Refusing development reset: ${service}-service connected to an unexpected database identity.`);
+    }
+
+    await client.query('BEGIN');
     const { rows } = await client.query(`
       SELECT tablename
       FROM pg_catalog.pg_tables
@@ -52,17 +25,23 @@ async function resetDatabase({ service, connectionString }) {
       ORDER BY tablename
     `);
     if (rows.length === 0) {
+      await client.query('COMMIT');
       console.log(`[dev:reset] ${service}: no application tables`);
       return;
     }
     const tables = rows.map(({ tablename }) => `"public"."${tablename.replaceAll('"', '""')}"`).join(', ');
     await client.query(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+    await client.query('COMMIT');
     console.log(`[dev:reset] ${service}: cleared ${rows.length} application tables`);
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* Keep the original reset failure. */ }
+    throw error;
   } finally {
     await client.end();
   }
 }
 
-console.warn('[dev:reset] This clears only databases whose service .env explicitly says NODE_ENV=development.');
+await verifyDevelopmentTargets(configs);
+console.warn('[dev:reset] Clearing verified development targets: six owner databases, public schema, all tables except migration history.');
 for (const config of configs) await resetDatabase(config);
 console.log('[dev:reset] development databases are empty; run pnpm dev:seed next.');

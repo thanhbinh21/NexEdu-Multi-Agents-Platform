@@ -195,7 +195,8 @@ services:
   - name: course-service
     url: http://host.docker.internal:3002
     connect_timeout: 2000
-    read_timeout: 5000
+    # Publish validates dependencies and snapshots the curriculum on Neon.
+    read_timeout: 30000
     write_timeout: 5000
     retries: 0
     routes:
@@ -276,10 +277,10 @@ services:
                       or path:match("^/course/api/instructors/[^/]+$")
                       or path:match("^/course/api/instructors/[^/]+/courses$")
                       or path == "/course/api/technology-opportunities"
-                      or path:match("^/course/api/technology-opportunities/[^/]+$")
+                      or path:match("^/course/api/technology%-opportunities/[^/]+$")
                       or path == "/course/api/public/goal-packs"
-                      or path:match("^/course/api/public/goal-packs/[^/]+$")
-                      or path:match("^/course/api/public/learning-units/[^/]+$")
+                      or path:match("^/course/api/public/goal%-packs/[^/]+$")
+                      or path:match("^/course/api/public/learning%-units/[^/]+$")
                     then
                       return
                     end
@@ -289,7 +290,8 @@ services:
   - name: learning-service
     url: http://host.docker.internal:3006
     connect_timeout: 2000
-    read_timeout: 5000
+    # Grading and completion reconcile evidence across owner APIs before replying.
+    read_timeout: 30000
     write_timeout: 5000
     retries: 0
     routes:

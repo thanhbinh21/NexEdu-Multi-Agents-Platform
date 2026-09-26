@@ -3,17 +3,13 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveDevelopmentTargets, verifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const resetRuntime = process.argv.includes('--reset-runtime');
 
-const guard = spawnSync(process.execPath, ['scripts/assert-development-env.mjs'], {
-  cwd: root,
-  stdio: 'inherit',
-  env: process.env,
-});
-if (guard.status !== 0) process.exit(guard.status ?? 1);
+await verifyDevelopmentTargets(resolveDevelopmentTargets());
 
 function run(script) {
   const args = ['exec', 'tsx', script];

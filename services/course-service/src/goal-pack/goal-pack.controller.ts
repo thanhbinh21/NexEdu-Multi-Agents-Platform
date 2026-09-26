@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchCreatorEligibility } from '../lib/auth-client.js';
-import { fetchGoalPackProducerPreflight } from '../lib/learning-client.js';
+import { fetchGoalPackProducerPreflight, type GoalPackProducerPreflightInput } from '../lib/learning-client.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
@@ -200,6 +200,18 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+function publicOutcomeLabels(value: unknown, targetClaims: string[]) {
+  const allowedClaims = new Set(targetClaims);
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((requirement) => {
+    if (!requirement || typeof requirement !== 'object' || Array.isArray(requirement)) return [];
+    const row = requirement as Record<string, unknown>;
+    const claimKey = typeof row.claimKey === 'string' ? row.claimKey : '';
+    const label = typeof row.description === 'string' ? row.description.trim() : '';
+    return claimKey && label && allowedClaims.has(claimKey) ? [{ claimKey, label }] : [];
+  });
+}
+
 type StructuredRequirement = {
   claimKey?: unknown;
   unitKeys?: unknown;
@@ -284,6 +296,76 @@ export function validateGoalPackReadiness(input: GoalPackReadinessInput): string
   return validateStructuredRequirements(requirements, new Set(input.units.map((unit) => unit.key)), targetClaimSet);
 }
 
+function buildGoalPackProducerReferences(
+  requirements: unknown[],
+  units: Array<{ key: string; courseId: string | null; courseVersionId: string | null }>,
+  goalId: string,
+): { producer: GoalPackProducerPreflightInput; blockers: Array<{ source: string; referenceId: string | null; reason: string }> } {
+  const producer: GoalPackProducerPreflightInput = { objective: [], practical: [], retrieval: [] };
+  const blockers: Array<{ source: string; referenceId: string | null; reason: string }> = [];
+  const unitByKey = new Map(units.map((unit) => [unit.key, unit]));
+
+  for (const requirement of requirements) {
+    if (!requirement || typeof requirement !== 'object') continue;
+    const value = requirement as { unitKeys?: unknown; criteria?: unknown };
+    const unitKeys = strings(value.unitKeys);
+    const mappedUnits = unitKeys.map((key) => unitByKey.get(key)).filter((unit): unit is NonNullable<typeof unit> => Boolean(unit));
+    for (const criterion of Array.isArray(value.criteria) ? value.criteria : []) {
+      if (!criterion || typeof criterion !== 'object') continue;
+      const item = criterion as {
+        source?: unknown;
+        producerVersionId?: unknown;
+        itemKeys?: unknown;
+        rubricKeys?: unknown;
+        retrievalItemIds?: unknown;
+      };
+      const source = item.source === 'OBJECTIVE' || item.source === 'PRACTICAL' || item.source === 'RETRIEVAL' ? item.source : 'UNKNOWN';
+      const producerVersionId = typeof item.producerVersionId === 'string' ? item.producerVersionId.trim() : '';
+      if (!producerVersionId) {
+        blockers.push({ source, referenceId: null, reason: 'Criterion phải pin producerVersionId trước khi publish' });
+        continue;
+      }
+
+      if (source === 'OBJECTIVE') {
+        const courseIds = new Set(mappedUnits.map((unit) => unit.courseId).filter((id): id is string => Boolean(id)));
+        const courseVersionIds = new Set(mappedUnits.map((unit) => unit.courseVersionId).filter((id): id is string => Boolean(id)));
+        const itemKeys = strings(item.itemKeys);
+        if (mappedUnits.length !== unitKeys.length || courseIds.size !== 1 || courseVersionIds.size !== 1) {
+          blockers.push({ source, referenceId: producerVersionId, reason: 'Objective criterion phải thuộc cùng pinned course và course version của mọi unit được map' });
+        } else if (itemKeys.length === 0 || new Set(itemKeys).size !== itemKeys.length) {
+          blockers.push({ source, referenceId: producerVersionId, reason: 'Objective criterion phải map itemKey duy nhất' });
+        } else {
+          producer.objective.push({
+            versionId: producerVersionId,
+            courseId: [...courseIds][0]!,
+            courseVersionId: [...courseVersionIds][0]!,
+            unitKeys,
+            itemKeys,
+          });
+        }
+      } else if (source === 'PRACTICAL') {
+        const rubricKeys = strings(item.rubricKeys);
+        if (rubricKeys.length === 0 || new Set(rubricKeys).size !== rubricKeys.length) {
+          blockers.push({ source, referenceId: producerVersionId, reason: 'Practical criterion phải map rubricKey duy nhất' });
+        } else {
+          producer.practical.push({ definitionId: producerVersionId, rubricKeys, goalId });
+        }
+      } else if (source === 'RETRIEVAL') {
+        const itemIds = strings(item.retrievalItemIds);
+        if (itemIds.length === 0 || new Set(itemIds).size !== itemIds.length) {
+          blockers.push({ source, referenceId: producerVersionId, reason: 'Retrieval criterion phải map retrieval item ID duy nhất' });
+        } else {
+          producer.retrieval.push({ definitionId: producerVersionId, itemIds });
+        }
+      } else {
+        blockers.push({ source, referenceId: producerVersionId, reason: 'Criterion source không hợp lệ' });
+      }
+    }
+  }
+
+  return { producer, blockers };
+}
+
 export function hasPrerequisiteCycle(units: Array<{ key: string; prerequisiteKeys: unknown }>): boolean {
   const edges = new Map(units.map((unit) => [unit.key, strings(unit.prerequisiteKeys)]));
   const visiting = new Set<string>();
@@ -302,11 +384,13 @@ export function hasPrerequisiteCycle(units: Array<{ key: string; prerequisiteKey
   return [...edges.keys()].some(visit);
 }
 
-async function isEnrolled(userId: string, courseId: string, trace: string): Promise<boolean> {
-  if (!userId) return false;
+type EnrollmentAccess = 'ALLOWED' | 'DENIED' | 'UNAVAILABLE';
+
+async function getEnrollmentAccess(userId: string, courseId: string, courseVersionId: string, trace: string): Promise<EnrollmentAccess> {
+  if (!userId || !courseVersionId) return 'DENIED';
   try {
     const response = await fetchWithTimeout(
-      `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${encodeURIComponent(userId)}&courseId=${encodeURIComponent(courseId)}`,
+      `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${encodeURIComponent(userId)}&courseId=${encodeURIComponent(courseId)}&courseVersionId=${encodeURIComponent(courseVersionId)}`,
       {
         method: 'GET',
         headers: {
@@ -316,11 +400,12 @@ async function isEnrolled(userId: string, courseId: string, trace: string): Prom
         },
       },
     );
-    if (!response.ok) return false;
+    if (!response.ok) return 'UNAVAILABLE';
     const payload = (await response.json()) as { success?: boolean; data?: { enrolled?: boolean } };
-    return payload.success === true && payload.data?.enrolled === true;
+    if (payload.success !== true || typeof payload.data?.enrolled !== 'boolean') return 'UNAVAILABLE';
+    return payload.data.enrolled ? 'ALLOWED' : 'DENIED';
   } catch {
-    return false;
+    return 'UNAVAILABLE';
   }
 }
 
@@ -595,38 +680,10 @@ export class GoalPackController {
         : null;
       if (localReadinessError) localBlockers.push({ source: 'CONTENT', referenceId: null, reason: localReadinessError });
 
-      const unitByKey = new Map(version.units.map((unit) => [unit.key, unit]));
-      const producer = { objective: [] as Array<{ versionId: string; courseId: string; itemKeys: string[] }>, practical: [] as Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>, retrieval: [] as Array<{ definitionId: string }> };
       const requirements = Array.isArray(version.requirements) ? version.requirements : [];
-      for (const requirement of requirements) {
-        if (!requirement || typeof requirement !== 'object') continue;
-        const value = requirement as { unitKeys?: unknown; criteria?: unknown };
-        const unitKeys = strings(value.unitKeys);
-        const courseId = unitKeys.map((key) => unitByKey.get(key)?.courseId).find((id): id is string => Boolean(id));
-        const criteria = Array.isArray(value.criteria) ? value.criteria : [];
-        for (const criterion of criteria) {
-          if (!criterion || typeof criterion !== 'object') continue;
-          const item = criterion as { source?: unknown; producerVersionId?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
-          const source = item.source === 'OBJECTIVE' || item.source === 'PRACTICAL' || item.source === 'RETRIEVAL' ? item.source : 'UNKNOWN';
-          const producerVersionId = typeof item.producerVersionId === 'string' ? item.producerVersionId : '';
-          if (!producerVersionId) {
-            localBlockers.push({ source, referenceId: null, reason: 'Criterion phải pin producerVersionId trước khi publish' });
-            continue;
-          }
-          if (source === 'OBJECTIVE') {
-            if (!courseId) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Objective reference không xác định được course từ unit' });
-            else if (strings(item.itemKeys).length === 0) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Objective criterion phải map ít nhất một itemKey' });
-            else producer.objective.push({ versionId: producerVersionId, courseId, itemKeys: strings(item.itemKeys) });
-          } else if (source === 'PRACTICAL') {
-            if (strings(item.rubricKeys).length === 0) localBlockers.push({ source, referenceId: producerVersionId, reason: 'Practical criterion phải map ít nhất một rubricKey' });
-            else producer.practical.push({ definitionId: producerVersionId, rubricKeys: strings(item.rubricKeys), goalId: version.goalId });
-          } else if (source === 'RETRIEVAL') {
-            producer.retrieval.push({ definitionId: producerVersionId });
-          } else {
-            localBlockers.push({ source, referenceId: producerVersionId, reason: 'Criterion source không hợp lệ' });
-          }
-        }
-      }
+      const producerReadiness = buildGoalPackProducerReferences(requirements, version.units, version.goalId);
+      localBlockers.push(...producerReadiness.blockers);
+      const producer = producerReadiness.producer;
 
       const producerResult = producer.objective.length + producer.practical.length + producer.retrieval.length > 0
         ? await fetchGoalPackProducerPreflight(producer, trace)
@@ -689,33 +746,9 @@ export class GoalPackController {
       const readinessError = validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements, units: version.units });
       if (readinessError) return fail(res, trace, 400, readinessError);
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');
-      const unitByKey = new Map(version.units.map((unit) => [unit.key, unit]));
-      const producer = { objective: [] as Array<{ versionId: string; courseId: string; itemKeys: string[] }>, practical: [] as Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>, retrieval: [] as Array<{ definitionId: string }> };
-      for (const requirement of requirements) {
-        if (!requirement || typeof requirement !== 'object') continue;
-        const value = requirement as { unitKeys?: unknown; criteria?: unknown };
-        const courseId = strings(value.unitKeys).map((key) => unitByKey.get(key)?.courseId).find((id): id is string => Boolean(id));
-        for (const criterion of Array.isArray(value.criteria) ? value.criteria : []) {
-          if (!criterion || typeof criterion !== 'object') continue;
-          const item = criterion as { source?: unknown; producerVersionId?: unknown; itemKeys?: unknown; rubricKeys?: unknown; retrievalItemIds?: unknown };
-          const source = item.source === 'OBJECTIVE' || item.source === 'PRACTICAL' || item.source === 'RETRIEVAL' ? item.source : 'UNKNOWN';
-          if (typeof item.producerVersionId !== 'string' || item.producerVersionId.length === 0) return fail(res, trace, 400, `Criterion ${source} phải pin producerVersionId`);
-          if (source === 'OBJECTIVE') {
-            if (!courseId) return fail(res, trace, 400, 'Objective reference không xác định được course từ unit');
-            const itemKeys = strings(item.itemKeys);
-            if (itemKeys.length === 0) return fail(res, trace, 400, 'Objective criterion phải map ít nhất một itemKey');
-            producer.objective.push({ versionId: item.producerVersionId, courseId, itemKeys });
-          } else if (source === 'PRACTICAL') {
-            const rubricKeys = strings(item.rubricKeys);
-            if (rubricKeys.length === 0) return fail(res, trace, 400, 'Practical criterion phải map ít nhất một rubricKey');
-            producer.practical.push({ definitionId: item.producerVersionId, rubricKeys, goalId: version.goalId });
-          } else if (source === 'RETRIEVAL') {
-            producer.retrieval.push({ definitionId: item.producerVersionId });
-          } else {
-            return fail(res, trace, 400, 'Criterion source không hợp lệ');
-          }
-        }
-      }
+      const producerReadiness = buildGoalPackProducerReferences(requirements, version.units, version.goalId);
+      if (producerReadiness.blockers.length > 0) return fail(res, trace, 400, producerReadiness.blockers.map((blocker) => `${blocker.source}: ${blocker.reason}`).join('; '));
+      const producer = producerReadiness.producer;
       const producerResult = await fetchGoalPackProducerPreflight(producer, trace);
       if (!producerResult.available) return fail(res, trace, 503, 'Producer readiness service unavailable; pack remains DRAFT');
       if (producerResult.blockers.length > 0) return fail(res, trace, 400, producerResult.blockers.map((blocker) => `${blocker.source}: ${blocker.reason}`).join('; '));
@@ -743,7 +776,10 @@ export class GoalPackController {
         take: 50,
         include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
-      return ok(res, trace, versions.map((version) => ({ versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units })));
+      return ok(res, trace, versions.map((version) => {
+        const targetClaims = strings(version.targetClaims);
+        return { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units: version.units };
+      }));
     } catch (error) {
       return handlePrismaError(error, res, trace, 'listPublicGoalPacks');
     }
@@ -759,7 +795,8 @@ export class GoalPackController {
         include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
       });
       if (!version) return fail(res, trace, 404, 'Published goal pack not found');
-      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), prerequisites: strings(version.prerequisites), units: version.units });
+      const targetClaims = strings(version.targetClaims);
+      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units: version.units });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublicGoalPack');
     }
@@ -827,10 +864,18 @@ export class GoalPackController {
       const version = await this.prisma.goalLearningPackVersion.findFirst({
         where: { status: 'PUBLISHED', pack: { key: req.params.key } },
         orderBy: { version: 'desc' },
-        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true, courseVersionId: true } } },
       });
       if (!version) return fail(res, trace, 404, 'Published goal pack not found');
-      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims: strings(version.targetClaims), requirements: version.requirements, prerequisites: strings(version.prerequisites), units: version.units });
+      const userId = actorId(req);
+      const units = await Promise.all(version.units.map(async (unit) => {
+        if (!unit.courseId) return { ...unit, access: 'AVAILABLE' as const };
+        if (!unit.courseVersionId) return { ...unit, access: 'UNAVAILABLE' as const };
+        const access = await getEnrollmentAccess(userId, unit.courseId, unit.courseVersionId, trace);
+        return { ...unit, access: access === 'ALLOWED' ? 'AVAILABLE' as const : access === 'DENIED' ? 'ENROLLMENT_REQUIRED' as const : 'UNAVAILABLE' as const };
+      }));
+      const targetClaims = strings(version.targetClaims);
+      return ok(res, trace, { versionId: version.id, key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublishedGoalPack');
     }
@@ -850,7 +895,12 @@ export class GoalPackController {
       });
       if (!unit) return fail(res, trace, 404, 'Available learning unit not found');
       const userId = actorId(req);
-      if (unit.courseId && !(await isEnrolled(userId, unit.courseId, trace))) return fail(res, trace, 403, 'Bạn cần ghi danh course để mở learning unit này');
+      if (unit.courseId) {
+        if (!unit.courseVersionId) return fail(res, trace, 409, 'Learning unit thiếu pinned course version');
+        const access = await getEnrollmentAccess(userId, unit.courseId, unit.courseVersionId, trace);
+        if (access === 'UNAVAILABLE') return fail(res, trace, 503, 'Enrollment authorization is unavailable');
+        if (access !== 'ALLOWED') return fail(res, trace, 403, 'Bạn cần ghi danh đúng phiên bản course để mở learning unit này');
+      }
       return ok(res, trace, {
         id: unit.id,
         key: unit.key,

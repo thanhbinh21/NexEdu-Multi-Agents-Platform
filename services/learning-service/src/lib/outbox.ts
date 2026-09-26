@@ -1,6 +1,11 @@
 import {
   createProducer,
   publishEvent,
+  CertificateIssuedSchema,
+  CompletionDecidedSchema,
+  EnrollmentCreatedSchema,
+  QaAnswerCreatedSchema,
+  QaQuestionCreatedSchema,
   TOPICS,
   type EnrollmentCreatedEvent,
   type CompletionDecidedEvent,
@@ -16,8 +21,55 @@ import { correlationForOutboxEvent } from './event-lineage.js';
 const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 10);
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
+const CLAIM_LEASE_MS = 60_000;
+const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 
 type LearningOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
+
+function validateLearningOutboxPayload(topic: string, payload: unknown) {
+  const schema = topic === TOPICS.ENROLLMENT_CREATED
+    ? EnrollmentCreatedSchema
+    : topic === TOPICS.COMPLETION_DECIDED
+      ? CompletionDecidedSchema
+      : topic === TOPICS.CERTIFICATE_ISSUED
+        ? CertificateIssuedSchema
+        : topic === TOPICS.QA_QUESTION_CREATED
+          ? QaQuestionCreatedSchema
+          : topic === TOPICS.QA_ANSWER_CREATED
+            ? QaAnswerCreatedSchema
+            : null;
+  if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    const reason = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
+    return { success: false as const, reason };
+  }
+  return { success: true as const, data: parsed.data };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; dedupeKey: string } | null {
+  const identity = topic === TOPICS.ENROLLMENT_CREATED
+    ? { eventKey: data.user_id, id: data.order_id }
+    : topic === TOPICS.COMPLETION_DECIDED
+      ? { eventKey: data.enrollment_id, id: data.decision_fingerprint }
+      : topic === TOPICS.CERTIFICATE_ISSUED
+        ? { eventKey: data.enrollment_id, id: data.certificate_number }
+        : topic === TOPICS.QA_QUESTION_CREATED
+          ? { eventKey: data.recipient_user_id, id: data.question_id }
+          : topic === TOPICS.QA_ANSWER_CREATED
+            ? { eventKey: data.recipient_user_id, id: data.answer_id }
+            : null;
+  return identity ? { eventKey: identity.eventKey, dedupeKey: `${topic}:${identity.id}` } : null;
+}
+
+function identityMatches(event: { topic: string; eventKey: string | null; dedupeKey: string }, data: any): boolean {
+  const expected = expectedOutboxIdentity(event.topic, data);
+  return expected !== null && event.eventKey === expected.eventKey && event.dedupeKey === expected.dedupeKey;
+}
 
 let outboxTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
@@ -60,6 +112,8 @@ export async function enqueueEnrollmentCreatedOutbox(
   traceId?: string,
   causationId?: string,
 ): Promise<{ id: string; created: boolean }> {
+  const validation = validateLearningOutboxPayload(TOPICS.ENROLLMENT_CREATED, data);
+  if (!validation.success) throw new Error(`Invalid learning.enrollment.created payload: ${validation.reason}`);
   const dedupeKey = `learning.enrollment.created:${data.order_id}`;
   const existing = await tx.outboxEvent.findUnique({
     where: { dedupeKey },
@@ -94,6 +148,12 @@ async function enqueueDomainOutbox(
   traceId?: string,
   causationId?: string,
 ): Promise<{ id: string; created: boolean }> {
+  const validation = validateLearningOutboxPayload(topic, data);
+  if (!validation.success) throw new Error(`Invalid ${topic} payload: ${validation.reason}`);
+  const expectedIdentity = expectedOutboxIdentity(topic, validation.data);
+  if (!expectedIdentity || expectedIdentity.eventKey !== eventKey || expectedIdentity.dedupeKey !== dedupeKey) {
+    throw new Error(`Invalid ${topic} outbox identity`);
+  }
   const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
   if (existing) return { id: existing.id, created: false };
   const outbox = await tx.outboxEvent.upsert({
@@ -176,10 +236,17 @@ async function publishOutboxBatch(): Promise<void> {
   isPublishing = true;
 
   try {
+    const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+    await prisma.outboxEvent.updateMany({
+      where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
+      data: { status: 'PENDING' },
+    });
     const events = await prisma.outboxEvent.findMany({
       where: {
-        // FAILED van duoc thu lai voi backoff de broker outage dai khong can restart service.
-        status: { in: ['PENDING', 'FAILED'] },
+        OR: [
+          { status: 'PENDING' },
+          { status: 'FAILED', retryCount: { lt: MAX_ATTEMPTS } },
+        ],
         nextAttemptAt: { lte: new Date() },
       },
       orderBy: { createdAt: 'asc' },
@@ -188,18 +255,38 @@ async function publishOutboxBatch(): Promise<void> {
 
     if (events.length === 0) return;
 
-    const producer = await getProducer();
     for (const event of events) {
       const claimed = await prisma.outboxEvent.updateMany({
-        where: { id: event.id, status: event.status },
+        where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
         data: { status: 'PROCESSING' },
       });
 
       if (claimed.count !== 1) continue;
 
+      const validation = validateLearningOutboxPayload(event.topic, event.payload);
+      const invalidIdentity = validation.success && !identityMatches(event, validation.data);
+      if (!validation.success || !isUuid(event.id) || invalidIdentity) {
+        const reason = !isUuid(event.id)
+          ? 'outbox event id is not a UUID'
+          : invalidIdentity
+            ? 'outbox event key or dedupe key does not match payload identity'
+            : validation.reason;
+        await prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'FAILED',
+            retryCount: MAX_ATTEMPTS,
+            nextAttemptAt: TERMINAL_RETRY_AT,
+            lastError: `INVALID_EVENT_PAYLOAD: ${reason}`,
+          },
+        });
+        logger.error({ event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic, reason }, 'Learning outbox event rejected before publish');
+        continue;
+      }
+
       let publishAttempted = false;
       try {
-        publishAttempted = true;
+        const producer = await getProducer();
         const options = {
           traceId: event.traceId || undefined,
           key: event.eventKey || undefined,
@@ -212,15 +299,20 @@ async function publishOutboxBatch(): Promise<void> {
           causationId: event.causationId || undefined,
         };
         if (event.topic === TOPICS.ENROLLMENT_CREATED) {
-          await publishEvent(producer, TOPICS.ENROLLMENT_CREATED, event.payload as unknown as EnrollmentCreatedEvent, options);
+          publishAttempted = true;
+          await publishEvent(producer, TOPICS.ENROLLMENT_CREATED, validation.data as EnrollmentCreatedEvent, options);
         } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
-          await publishEvent(producer, TOPICS.COMPLETION_DECIDED, event.payload as unknown as CompletionDecidedEvent, options);
+          publishAttempted = true;
+          await publishEvent(producer, TOPICS.COMPLETION_DECIDED, validation.data as CompletionDecidedEvent, options);
         } else if (event.topic === TOPICS.CERTIFICATE_ISSUED) {
-          await publishEvent(producer, TOPICS.CERTIFICATE_ISSUED, event.payload as unknown as CertificateIssuedEvent, options);
+          publishAttempted = true;
+          await publishEvent(producer, TOPICS.CERTIFICATE_ISSUED, validation.data as CertificateIssuedEvent, options);
         } else if (event.topic === TOPICS.QA_QUESTION_CREATED) {
-          await publishEvent(producer, TOPICS.QA_QUESTION_CREATED, event.payload as unknown as QaQuestionCreatedEvent, options);
+          publishAttempted = true;
+          await publishEvent(producer, TOPICS.QA_QUESTION_CREATED, validation.data as QaQuestionCreatedEvent, options);
         } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
-          await publishEvent(producer, TOPICS.QA_ANSWER_CREATED, event.payload as unknown as QaAnswerCreatedEvent, options);
+          publishAttempted = true;
+          await publishEvent(producer, TOPICS.QA_ANSWER_CREATED, validation.data as QaAnswerCreatedEvent, options);
         } else {
           throw new Error(`Unsupported learning outbox topic: ${event.topic}`);
         }
@@ -258,13 +350,15 @@ async function publishOutboxBatch(): Promise<void> {
   }
 }
 
-export function startLearningOutboxWorker(): void {
+export async function startLearningOutboxWorker(): Promise<void> {
   if (outboxTimer) return;
 
-  void prisma.outboxEvent.updateMany({
-    where: { status: 'PROCESSING' },
+  const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+  await prisma.outboxEvent.updateMany({
+    where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
     data: { status: 'PENDING' },
   });
+  await publishOutboxBatch();
 
   outboxTimer = setInterval(() => {
     publishOutboxBatch().catch((err) =>
@@ -272,9 +366,6 @@ export function startLearningOutboxWorker(): void {
     );
   }, POLL_INTERVAL_MS);
 
-  publishOutboxBatch().catch((err) =>
-    logger.error({ err, event: 'outbox.worker_tick_failed' }, 'Learning outbox initial publish failed'),
-  );
   logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Learning outbox worker started');
 }
 

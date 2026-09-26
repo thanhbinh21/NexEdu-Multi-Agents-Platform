@@ -5,11 +5,14 @@ import { PrismaClient as LearningPrisma } from '../services/learning-service/src
 import { PHASE22_CANONICAL_PACKS, type Phase22CanonicalPack, type Phase22CanonicalUnit } from './phase22-canonical-content.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const ROOT = process.cwd();
 const OWNER_FALLBACK = 'phase7-pilot-instructor';
 const ACCESS_COURSE_SLUG = process.env.PHASE22_ACCESS_COURSE_SLUG || 'phase7-pilot-free-course';
 const sourceReviewDate = new Date('2026-09-20T00:00:00.000Z');
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnv(service: string, key: string): string | undefined {
   const file = path.join(ROOT, 'services', `${service}-service`, '.env');
@@ -19,9 +22,7 @@ function readEnv(service: string, key: string): string | undefined {
 }
 
 function databaseUrl(service: string): string {
-  const url = process.env[`DATABASE_URL_${service.toUpperCase()}`]
-    || readEnv(service, 'DIRECT_URL')
-    || readEnv(service, 'DATABASE_URL');
+  const url = targetByService.get(service)?.connectionString;
   if (!url) throw new Error(`Missing development database URL for ${service}-service`);
   return url;
 }

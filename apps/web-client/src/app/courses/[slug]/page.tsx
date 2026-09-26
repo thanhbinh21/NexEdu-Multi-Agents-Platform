@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
-import { getPublicCourseDetailAction } from '@/app/actions/instructor';
+import { getInstructorBySlugAction, getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
@@ -46,6 +46,9 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
   const course = result.data;
   const totalLessons = course.chapters.reduce((acc, chapter) => acc + chapter.lessons.length, 0);
   const totalChapters = course.chapters.length;
+  const declaredVideoDuration = course.chapters.flatMap((chapter) => chapter.lessons)
+    .filter((lesson) => lesson.type === 'VIDEO')
+    .reduce((total, lesson) => total + lesson.duration, 0);
   const instructorDisplayName = course.instructor?.displayName || `Creator #${(course.instructorId || '').slice(0, 8)}`;
   const price = Number(course.price || 0);
   const formattedPrice = price > 0 ? `${price.toLocaleString('vi-VN')}đ` : 'Miễn phí';
@@ -54,7 +57,21 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
     ? new Date(dateSource).toLocaleDateString('vi-VN')
     : 'Cập nhật';
 
-  const progressRes = await getCourseProgressAction(course.id);
+  const [progressRes, creatorProfileRes] = await Promise.all([
+    getCourseProgressAction(course.id),
+    course.instructor?.slug ? getInstructorBySlugAction(course.instructor.slug).catch(() => null) : Promise.resolve(null),
+  ]);
+  const creatorCredibility = creatorProfileRes?.success ? creatorProfileRes.data?.profile.creatorCredibility : null;
+  const proofLinks = (creatorCredibility?.proofOfWork ?? []).flatMap((proof) => {
+    try {
+      const url = new URL(proof.url);
+      return url.protocol === 'https:' || url.protocol === 'http:'
+        ? [{ label: proof.label, href: url.toString() }]
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const isEnrolled = progressRes.success && progressRes.code === 200;
   const progressData = isEnrolled && progressRes.data ? progressRes.data : null;
   const lessonList = progressData?.lessons ?? [];
@@ -139,7 +156,9 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
               <ul className="list-disc space-y-2 pl-5">
                 {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
               </ul>
-              <p><strong>Khối lượng học:</strong> {course.promise.workload}</p>
+              <p><strong>Ước tính học và thực hành do Creator khai báo:</strong> {course.promise.workload}</p>
+              <p><strong>Thời lượng video trong chương trình:</strong> {formatDuration(declaredVideoDuration)}</p>
+              <p className="text-xs text-slate-500">Thời lượng video cộng từ thời lượng từng bài đã xuất bản. Ước tính học và thực hành là thông tin Creator tự khai báo.</p>
               <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
               {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
               {course.promise.accessibilitySummary && <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p>}
@@ -147,6 +166,43 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
           </Card>
         </section>
       ) : null}
+
+      <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="creator-relevance-title">
+        <CardHeader><CardTitle id="creator-relevance-title" className="text-lg">Hồ sơ Creator và liên quan tới khóa học</CardTitle></CardHeader>
+        <CardContent className="space-y-4 text-sm text-slate-700">
+          <p className="text-muted-foreground">Đối chiếu chuyên môn Creator tự khai với outcome của CourseVersion đang công bố. Hiện chưa có mapping trực tiếp giữa hai phần này.</p>
+          <p><strong>Outcome CourseVersion:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'CourseVersion chưa công bố outcome.'}</p>
+          {!course.instructor?.slug || creatorProfileRes?.code === 404 ? (
+            <p>Chưa có hồ sơ Creator công khai để đối chiếu.</p>
+          ) : !creatorProfileRes?.success ? (
+            <p role="status">Không tải được hồ sơ Creator; chưa thể đối chiếu mức độ liên quan.</p>
+          ) : creatorCredibility ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">Hồ sơ đã được review{creatorCredibility.reviewedAt ? ` · ${new Date(creatorCredibility.reviewedAt).toLocaleDateString('vi-VN')}` : ''}</Badge>
+                <span className="text-xs text-muted-foreground">Review hồ sơ không đồng nghĩa xác minh từng thông tin chuyên môn.</span>
+              </div>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div><dt className="font-semibold">Chuyên môn Creator tự khai</dt><dd className="mt-1">{creatorCredibility.expertise}</dd></div>
+                <div><dt className="font-semibold">Chuyên ngành Creator tự khai</dt><dd className="mt-1">{creatorCredibility.specialization}</dd></div>
+                <div><dt className="font-semibold">Kinh nghiệm Creator tự khai</dt><dd className="mt-1">{creatorCredibility.experienceYears} năm</dd></div>
+                {creatorCredibility.currentJob ? <div><dt className="font-semibold">Công việc hiện tại do Creator tự khai</dt><dd className="mt-1">{creatorCredibility.currentJob}</dd></div> : null}
+              </dl>
+              {proofLinks.length > 0 ? (
+                <div>
+                  <p className="font-semibold">Liên kết minh chứng do Creator cung cấp</p>
+                  <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
+                    {proofLinks.map((proof) => <li key={`${proof.label}:${proof.href}`}><a className="text-primary underline-offset-4 hover:underline" href={proof.href} target="_blank" rel="noreferrer">{proof.label} ↗</a></li>)}
+                  </ul>
+                </div>
+              ) : null}
+              <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NexEdu xác minh.</p>
+            </>
+          ) : (
+            <p>Chưa có hồ sơ Creator đã review hoặc proof link công khai để đối chiếu với khóa học.</p>
+          )}
+        </CardContent>
+      </Card>
 
       <section className="space-y-4">
         <h2 className="text-xl font-bold">Giáo trình khóa học</h2>

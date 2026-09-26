@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CourseVersionService } from '../../src/course/course-version.service.js';
 import * as learningClient from '../../src/lib/learning-client.js';
+import * as mediaClient from '../../src/lib/media-client.js';
 
 vi.mock('../../src/lib/learning-client.js', () => ({
   fetchInternalAssessmentVersion: vi.fn(),
 }));
+vi.mock('../../src/lib/media-client.js', () => ({
+  fetchInternalMediaReadiness: vi.fn(),
+}));
+
+const MEDIA_ASSET_ID = '11111111-1111-4111-8111-111111111111';
 
 const promise = {
   outcomes: ['Nắm vững kiến thức cốt lõi'],
@@ -14,6 +20,8 @@ const promise = {
   language: 'vi',
   completionSummary: 'Hoàn thành toàn bộ nội dung bắt buộc',
 };
+const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: ['lesson:lesson-2'], assessmentVersionIds: ['assessment-v1'] }];
+const publishInput = { promise, outcomeMappings, requiredAssessmentKeys: ['assessment-v1'] };
 
 function courseFixture(title = 'NestJS thực chiến') {
   return {
@@ -24,7 +32,7 @@ function courseFixture(title = 'NestJS thực chiến') {
       lessons: [
         {
           id: 'lesson-1', title: 'Video đầu tiên', order: 1, sourceType: 'UPLOAD',
-          videoUrl: 'media/course-1/lesson-1.mp4', mediaAssetId: 'media-1', content: null,
+          videoUrl: 'media/course-1/lesson-1.mp4', mediaAssetId: MEDIA_ASSET_ID, content: null,
           duration: 100, isFree: false,
           transcripts: [{
             id: 'transcript-1', sourceType: 'MANUAL', contentKind: 'VERBATIM_TRANSCRIPT',
@@ -98,10 +106,41 @@ describe('CourseVersionService.publish', () => {
   beforeEach(() => {
     prisma = createPrismaMock();
     service = new CourseVersionService(prisma as never);
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValue({
+      id: 'assessment-v1', assessmentId: 'assessment-parent', courseId: 'course-1', status: 'PUBLISHED',
+      purpose: 'COURSE_COMPLETION', passScore: 80, attemptLimit: 3, timeLimitSec: 1800, versionNumber: 1,
+    });
+    vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValue(new Map([[MEDIA_ASSET_ID, {
+      id: MEDIA_ASSET_ID, status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1',
+    }]]));
+  });
+
+  it('rejects native publish without outcome coverage and leaves the serving version intact', async () => {
+    const first = await service.publish('course-1', publishInput);
+    await expect(service.publish('course-1', { promise })).rejects.toThrow('outcome');
+    expect(first.status).toBe('PUBLISHED');
+    expect(prisma.versions).toHaveLength(1);
+  });
+
+  it.each([
+    [{ ...outcomeMappings[0], lessonKeys: ['lesson:foreign'] }],
+    [{ ...outcomeMappings[0], assessmentVersionIds: ['assessment-other'] }],
+    [{ ...outcomeMappings[0], outcome: 'Unrelated outcome' }],
+    [outcomeMappings[0], outcomeMappings[0]],
+  ])('rejects dangling or ambiguous outcome mappings %j', async (...mappings) => {
+    await expect(service.publish('course-1', { ...publishInput, outcomeMappings: mappings })).rejects.toThrow('outcome');
+    expect(prisma.versions).toHaveLength(0);
+  });
+
+  it('snapshots coverage and changes fingerprint when the outcome content mapping changes', async () => {
+    const first = await service.publish('course-1', publishInput);
+    const second = await service.publish('course-1', { ...publishInput, outcomeMappings: [{ ...outcomeMappings[0], lessonKeys: ['lesson:lesson-1'] }] });
+    expect(first.completionPolicy.outcomeMappings).toEqual(outcomeMappings);
+    expect(second.id).not.toBe(first.id);
   });
 
   it('publishes an immutable version snapshot with typed lessons and policy', async () => {
-    const version = await service.publish('course-1', { promise });
+    const version = await service.publish('course-1', publishInput);
 
     expect(version.status).toBe('PUBLISHED');
     expect(version.versionNumber).toBe(1);
@@ -109,21 +148,43 @@ describe('CourseVersionService.publish', () => {
     expect(version.completionPolicy).toMatchObject({ schemaVersion: 1, requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'] });
   });
 
+  it('blocks publish when a required uploaded media asset is not ready', async () => {
+    vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValueOnce(new Map());
+
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('is not ready for this course');
+
+    expect(prisma.versions).toHaveLength(0);
+    expect(prisma.tx.course.update).not.toHaveBeenCalled();
+  });
+
   it('returns the same version when the same snapshot is published again', async () => {
-    const first = await service.publish('course-1', { promise });
-    const second = await service.publish('course-1', { promise });
+    const first = await service.publish('course-1', publishInput);
+    const second = await service.publish('course-1', publishInput);
 
     expect(second.id).toBe(first.id);
     expect(prisma.tx.courseVersion.create).toHaveBeenCalledTimes(1);
+    expect(prisma.tx.course.update).toHaveBeenCalledTimes(2);
   });
 
-  it.each([null, '', '   \n\t', '\u00a0'])('rejects empty article content %j without retiring the published version', async (content) => {
-    const first = await service.publish('course-1', { promise });
+  it('reactivates a retired fingerprint and resynchronizes the serving aggregate', async () => {
+    const first = await service.publish('course-1', publishInput);
+    first.status = 'RETIRED';
+
+    const reactivated = await service.publish('course-1', publishInput);
+
+    expect(reactivated.id).toBe(first.id);
+    expect(reactivated.status).toBe('PUBLISHED');
+    expect(prisma.tx.course.update).toHaveBeenCalledTimes(2);
+    expect(prisma.tx.courseVersion.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([null, '', '   \n\t', '\u00a0', '<p><br></p>', '<div>&nbsp;</div>', '<script>not learner content</script>'])('rejects empty article content %j without retiring the published version', async (content) => {
+    const first = await service.publish('course-1', publishInput);
     const course = courseFixture();
     course.chapters[0].lessons[1].content = content;
     prisma.course.set(course);
 
-    await expect(service.publish('course-1', { promise })).rejects.toThrow('requires text content before publish');
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('requires text content before publish');
     expect(prisma.versions).toHaveLength(1);
     expect(first.status).toBe('PUBLISHED');
   });
@@ -134,7 +195,7 @@ describe('CourseVersionService.publish', () => {
     course.chapters[0].lessons = [course.chapters[0].lessons[1]];
     prisma.course.set(course);
 
-    const version = await service.publish('course-1', { promise });
+    const version = await service.publish('course-1', publishInput);
     expect(version.sections[0].lessons).toHaveLength(1);
     expect(version.sections[0].lessons[0].duration).toBe(0);
     expect(version.status).toBe('PUBLISHED');
@@ -160,16 +221,16 @@ describe('CourseVersionService.publish', () => {
     course.chapters[0].lessons[0].transcripts = [];
     prisma.course.set(course);
 
-    await expect(service.publish('course-1', { promise })).rejects.toThrow(
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow(
       'requires an approved verbatim transcript before publish',
     );
   });
 
   it('retires the previous active version when source content changes', async () => {
-    const first = await service.publish('course-1', { promise });
+    const first = await service.publish('course-1', publishInput);
     prisma.course.set(courseFixture('NestJS nâng cao'));
 
-    const second = await service.publish('course-1', { promise });
+    const second = await service.publish('course-1', publishInput);
 
     expect(second.id).not.toBe(first.id);
     expect(prisma.versions.find((version) => version.id === first.id)?.status).toBe('RETIRED');
@@ -181,7 +242,7 @@ describe('CourseVersionService.publish', () => {
 
     await expect(
       service.publish('course-1', {
-        promise,
+        ...publishInput,
         requiredAssessmentKeys: ['assessment-nonexistent'],
       }),
     ).rejects.toThrow('Required assessment version assessment-nonexistent does not exist in learning-service');
@@ -193,7 +254,7 @@ describe('CourseVersionService.publish', () => {
       assessmentId: 'assessment-parent',
       courseId: 'course-other',
       status: 'PUBLISHED',
-      passScore: 80,
+      purpose: 'COURSE_COMPLETION', passScore: 80,
       attemptLimit: 3,
       timeLimitSec: 1800,
       versionNumber: 1,
@@ -201,7 +262,7 @@ describe('CourseVersionService.publish', () => {
 
     await expect(
       service.publish('course-1', {
-        promise,
+        ...publishInput,
         requiredAssessmentKeys: ['assessment-v1'],
       }),
     ).rejects.toThrow('belongs to course course-other, not course-1');
@@ -213,7 +274,7 @@ describe('CourseVersionService.publish', () => {
       assessmentId: 'assessment-parent',
       courseId: 'course-1',
       status: 'DRAFT',
-      passScore: 80,
+      purpose: 'COURSE_COMPLETION', passScore: 80,
       attemptLimit: 3,
       timeLimitSec: 1800,
       versionNumber: 1,
@@ -221,7 +282,7 @@ describe('CourseVersionService.publish', () => {
 
     await expect(
       service.publish('course-1', {
-        promise,
+        ...publishInput,
         requiredAssessmentKeys: ['assessment-v1'],
       }),
     ).rejects.toThrow('must be PUBLISHED before course publish');
@@ -233,14 +294,14 @@ describe('CourseVersionService.publish', () => {
       assessmentId: 'assessment-parent',
       courseId: 'course-1',
       status: 'PUBLISHED',
-      passScore: 80,
+      purpose: 'COURSE_COMPLETION', passScore: 80,
       attemptLimit: 3,
       timeLimitSec: 1800,
       versionNumber: 1,
     });
 
     const version = await service.publish('course-1', {
-      promise,
+      ...publishInput,
       requiredAssessmentKeys: ['assessment-v1'],
     });
 

@@ -460,7 +460,15 @@ export class LearningController {
         versionLesson.completionRule.type,
         evidencePayload,
       );
-      const progress = await this.prisma.$transaction(async (tx) => {
+      const progressResult = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+        const currentEnrollment = await tx.enrollment.findUnique({
+          where: { id: enrollment.id },
+          select: { revokedAt: true, courseVersionId: true },
+        });
+        if (!currentEnrollment || currentEnrollment.revokedAt) return { kind: 'FORBIDDEN' as const };
+        if (currentEnrollment.courseVersionId !== version.id) return { kind: 'VERSION_CHANGED' as const };
+
         // A completion acknowledgement is itself learner progress. Persist a
         // resume row even when the learner never emitted a separate heartbeat
         // (for example, an article lesson completed with one click), so the
@@ -508,8 +516,15 @@ export class LearningController {
             metadata: { courseId, lessonId, dayKey },
           });
         }
-        return lessonProgress;
+        return { kind: 'COMPLETED' as const, progress: lessonProgress };
       });
+      if (progressResult.kind === 'FORBIDDEN') {
+        return res.status(403).json({ success: false, code: 403, message: 'Enrollment access has been revoked', data: null, trace_id: traceId });
+      }
+      if (progressResult.kind === 'VERSION_CHANGED') {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment course version changed', data: null, trace_id: traceId });
+      }
+      const progress = progressResult.progress;
 
       const totalLessons = version.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.isRequired).length;
 
@@ -795,6 +810,7 @@ export class LearningController {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const { userId, courseId } = req.query;
+    const requestedVersionId = typeof req.query.courseVersionId === 'string' ? req.query.courseVersionId : undefined;
     if (!userId || !courseId) {
       return res.status(400).json({ success: false, code: 400, message: 'Missing userId or courseId', data: null, trace_id: traceId });
     }
@@ -802,10 +818,13 @@ export class LearningController {
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { userId_courseId: { userId: userId as string, courseId: courseId as string } },
-        select: { id: true, revokedAt: true },
+        select: { id: true, courseVersionId: true, revokedAt: true },
       });
+      const active = Boolean(enrollment && !enrollment.revokedAt);
+      const versionMatches = !requestedVersionId || enrollment?.courseVersionId === requestedVersionId;
+      const reason = !enrollment ? 'NOT_ENROLLED' : enrollment.revokedAt ? 'REVOKED' : !versionMatches ? 'COURSE_VERSION_MISMATCH' : 'ACTIVE';
 
-      return res.status(200).json({ success: true, code: 200, message: 'Enrollment status fetched', data: { enrolled: Boolean(enrollment && !enrollment.revokedAt) }, trace_id: traceId });
+      return res.status(200).json({ success: true, code: 200, message: 'Enrollment status fetched', data: { enrolled: active && versionMatches, courseVersionId: enrollment?.courseVersionId ?? null, reason }, trace_id: traceId });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
@@ -1155,6 +1174,10 @@ export class LearningController {
           await tx.enrollment.update({
             where: { id: current.id },
             data: { revokedAt, revocationReason: reason.trim() },
+          });
+          await tx.certificate.updateMany({
+            where: { enrollmentId: current.id, status: 'ISSUED' },
+            data: { status: 'REVOKED', revokedAt, revokeReason: reason.trim() },
           });
         }
         await tx.supportActionAudit.create({

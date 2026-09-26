@@ -16,12 +16,19 @@ export const LessonCompletionRuleSchema = z.object({
   thresholdPercent: z.number().min(1).max(100).optional(),
 });
 
+export const CourseOutcomeMappingSchema = z.object({
+  outcome: z.string().trim().min(1),
+  lessonKeys: z.array(z.string().trim().min(1)).min(1),
+  assessmentVersionIds: z.array(z.string().trim().min(1)).min(1),
+});
+
 export const CompletionPolicySnapshotSchema = z.object({
   schemaVersion: z.number().int().default(1),
   evaluatorVersion: z.string().default('v2.0.0'),
   requiredLessonKeys: z.array(z.string()),
   requiredAssessmentKeys: z.array(z.string()).default([]),
   minPassScore: z.number().min(0).max(100).optional(),
+  outcomeMappings: z.array(CourseOutcomeMappingSchema).optional(),
 });
 
 export function validateCoursePromise(data: unknown): CoursePromise {
@@ -30,4 +37,17 @@ export function validateCoursePromise(data: unknown): CoursePromise {
 
 export function validateCompletionPolicy(data: unknown): CompletionPolicySnapshot {
   return CompletionPolicySnapshotSchema.parse(data);
+}
+
+export function hasUsableLessonContent(content: string | null | undefined): boolean {
+  if (!content) return false;
+  const visibleText = content
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&(?:nbsp|#160);/gi, ' ')
+    .replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return visibleText.length > 0;
 }

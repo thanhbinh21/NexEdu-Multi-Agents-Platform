@@ -90,7 +90,7 @@ describe('MediaController', () => {
       await mediaController.getLocalFile(req, res);
       expect(prismaMock.mediaAsset.findUnique).toHaveBeenCalledWith({
         where: { storageKey: 'test/file.mp4' },
-        select: { status: true, uploaderId: true, courseId: true, accessClass: true },
+        select: { id: true, type: true, status: true, uploaderId: true, courseId: true, accessClass: true },
       });
       expect(mockGetAbsolutePath).toHaveBeenCalledWith('test/file.mp4');
       expect(sendFileMock).toHaveBeenCalledWith('/mock/uploads/path/file.mp4');

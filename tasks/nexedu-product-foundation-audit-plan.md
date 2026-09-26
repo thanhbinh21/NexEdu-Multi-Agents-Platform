@@ -1,16 +1,48 @@
 # NexEdu — Master Product Foundation Audit & Implementation Plan
 
-Baseline: source/worktree được đọc ngày 25/09/2026. Source hiện tại là authority; findings lịch sử chỉ dùng truy vết.
+Baseline ban đầu: source/worktree được đọc ngày 25/09/2026. Checkpoint implementation mới nhất nằm dưới đây; source hiện tại là authority, findings ban đầu chỉ dùng truy vết.
 
 Trạng thái: plan đã được rút gọn. Đây không phải runtime evidence, approval cho product implementation hoặc acceptance closeout.
 
 Mục tiêu: giao Agent triển khai theo dependency, không audit lại toàn hệ thống ở mỗi task. Dùng normal development environment: services hiện có, Docker/Compose, Kong, Neon development DB và Playwright MCP. Không tạo infrastructure/test harness riêng khi normal path đủ; chỉ tách resource khi cần isolation hoặc clean state mà runtime hiện có không cung cấp. Không chạy giao dịch payment thật.
 
+## Implementation checkpoint — 26/09/2026
+
+Master plan **chưa hoàn tất acceptance**. Source đã được triển khai rộng, nhưng runtime và database evidence còn thiếu; các finding ban đầu phía dưới là baseline lịch sử, không mặc định là trạng thái source hiện tại.
+
+| Task | Trạng thái hiện tại | Evidence / phần còn mở |
+|---|---|---|
+| T0 | `PARTIAL` | Monorepo build PASS; architecture/seed/tooling tests PASS; Course unit PASS. Exact-target read-only gate hiện không kết nối được Neon Course/Learning, nên DB tests, migration no-op, reset/reseed và verifier chưa chạy. |
+| T1 | `PARTIAL` | Gateway, dashboard, outbox, consumer, DLQ, entitlement, refund và publish source đã đổi; chưa có normal-stack journey chứng minh event convergence, authorization và recovery. |
+| T2 | `PARTIAL` | Seed chỉ yêu cầu COURSE_COMPLETION assessment và có authored outcome→lesson maps. Workload vẫn là chuỗi ước tính, chưa tách media/learning/practice với provenance. |
+| T3 | `PARTIAL` | Evidence lineage và producer pin có trong Learning/Goal Pack. Course outcome chưa nối rõ tới Goal Pack unit/criterion/producer contract; xem follow-up plan. |
+| T3a | `PARTIAL` | Course publisher có preflight/validation; canonical development seed vẫn tạo CourseVersion trực tiếp qua Prisma, không dùng publisher. |
+| T4 | `PARTIAL` | Payment, access, refund/rebuy, earning và SePay source đã đổi. Sandbox account/provider boundary và concurrent transitions chưa được xác minh runtime. |
+| T5 | `PARTIAL` | Learning, retrieval, feedback, Media authorization source đã đổi; authenticated start→practice→feedback→next action→review chưa chạy qua normal runtime. |
+| T6 | `PARTIAL` | Completion/certificate reconciliation source đã đổi, có migration/schema updates; regrade/refund/rebuy/public verify và notification idempotency chưa chạy qua normal runtime. |
+| T7 | `CLOSED` | Không mở Agent/MCP/AI product scope. |
+
+### Evidence mới
+
+- `pnpm.cmd build`: PASS, 14/14 tasks.
+- `pnpm.cmd test:architecture`: PASS, 10 files, 32 tests.
+- Targeted TypeScript check for canonical seed and seed verifier: PASS.
+- Course unit suite không DB: PASS, 30 files, 148 passed, 2 skipped.
+- Learning unit suite: 48 files/266 tests pass; 2 process tests fail trước khi gọi CLI do Node `uv_os_get_passwd returned ENOMEM`. Lỗi lặp lại khi chạy riêng với một worker.
+- Full Turbo unit run với `RUN_DATABASE_TESTS=true` bị chặn ở read-only target verification. Chạy không bật DB cũng bị wrapper chặn khi Neon Course/Learning không truy cập được. Không có migration/reset/seed mutation trong lần này.
+- DLQ evidence gần nhất vẫn ghi 8 `PENDING`; không replay backlog.
+- SePay API host sandbox guard đã có, nhưng chưa có bằng chứng provider account/QR/webhook gắn với sandbox.
+- Canonical seed hiện tạo outcome→lesson mappings có chủ đích, chỉ require một assessment `COURSE_COMPLETION`, fingerprint bao policy và verifier kiểm mapping. Seed vẫn bypass publisher; chưa chạy verifier trên DB.
+
+### Exit criteria còn mở
+
+Không được đánh dấu T0–T6 complete trước khi chạy lại exact-target verification, migration status/deploy, seed/verifier lặp lại và verification matrix qua normal services/Kong/Kafka/UI. Chỉ dùng development DB đã xác minh; không chạy payment thật hoặc replay backlog hàng loạt. Các contract/pedagogy và runtime cases cần audit tiếp được ghi trong [follow-up plan](nexedu-product-foundation-audit-follow-up-plan.md).
+
 ## 1. Executive findings
 
-**Foundation chưa đủ điều kiện đóng acceptance.** Capability chính đã có; lỗi tập trung ở contract giữa các capability, dữ liệu development và lifecycle khi retry, republish, refund, regrade.
+**Foundation tại initial audit baseline chưa đủ điều kiện đóng acceptance.** Capability chính đã có; lỗi tập trung ở contract giữa các capability, dữ liệu development và lifecycle khi retry, republish, refund, regrade.
 
-| Mức | Finding chính | Evidence hiện tại |
+| Mức | Finding chính | Evidence ở initial audit baseline |
 |---|---|---|
 | P0 | Development gate không ràng buộc target thực thi | Guard và seed có env precedence khác nhau; kiểm tên host không đủ nhận diện Neon project/branch |
 | P0 | Learning không compile | `currentGaps` dùng `evidence`, `bySkill` chưa khai báo; TS18004, TS2304 |
@@ -26,7 +58,7 @@ Mục tiêu: giao Agent triển khai theo dependency, không audit lại toàn h
 
 **Thứ tự điều chỉnh:** đưa fixture/event validity lên cùng nhóm blocker, trước khởi động đầy đủ worker. Nếu chỉ sửa compiler rồi restart, runtime có thể tiếp tục phát event sai hoặc thông báo từ orphan data.
 
-### Evidence đã thu
+### Evidence ban đầu đã thu
 
 - Course build PASS; Payment và Notification typecheck PASS.
 - Learning typecheck FAIL.
@@ -417,18 +449,21 @@ Mỗi scenario integration thu tối thiểu request/trace ID, version/order/enr
 
 | Trạng thái | Phần chưa thể đóng | Điều kiện mở |
 |---|---|---|
-| `BLOCKED` | Authenticated Learning/dashboard end-to-end từ current source | Learning compile PASS; fixture/worker gates đạt |
-| `BLOCKED` | SePay provider payment/refund/rebuy acceptance | Xác minh sandbox account/QR/webhook boundary; không giao dịch thật |
-| `BLOCKED` | Full E2E hiện tại | Chặn auto-reset sai target; seed contract và cleanup sửa xong |
-| `UNKNOWN` | Refund/rebuy race, late earning trong real concurrent runtime | Controlled concurrent journeys trên normal development DB |
-| `UNKNOWN` | Full retry/DLQ convergence | Consumer groups active, event hợp lệ, failure/replay thật |
-| `UNKNOWN` | Media delivery/transcript xuyên provider | Media runtime và asset phù hợp; version entitlement đã sửa |
-| `UNKNOWN` | Clean migration replay sau chuẩn hóa | Gated reset/redeploy trên chính development targets |
-| `UNKNOWN` | F7 republish transitions, F10/F11 lifecycle hoàn chỉnh | Matrix tương ứng PASS; snapshot hiện tại không thay thế |
-| `UNKNOWN` | Full startup với daily concurrency 3 | Kiểm normal dev command sau T0; dry-run không đủ |
-| `UNKNOWN` | Hook failure còn ở effective session config khác repo | Chỉ xử lý khi có failure/config hiện hành cụ thể |
-| `UNKNOWN` | Chất lượng sư phạm sâu của toàn bộ nội dung seed | Review outcome–item–rubric alignment; tách khỏi technical acceptance |
+| `BLOCKED` | Neon migration status/deploy no-op, reset/reseed và seed verifier | Exact-target read-only connect lại PASS cho sáu development targets; dùng đúng targets đã allowlist |
+| `BLOCKED` | Authenticated Learning/dashboard và full E2E qua Kong | Neon target gate PASS; canonical seed/publisher path hợp lệ; normal stack healthy |
+| `BLOCKED` | SePay provider payment/refund/rebuy acceptance | Có bằng chứng account, QR và webhook thuộc provider sandbox; không chạy giao dịch thật |
+| `BLOCKED` | Hai Learning CLI process tests | Node subprocess chạy được; hiện fail trước CLI vì `uv_os_get_passwd returned ENOMEM` |
+| `UNKNOWN` | Canonical seed qua publisher thật và cleanup immutable legacy snapshots | Thiết kế seeding qua service publisher; chạy reset/reseed/verifier hai lần sau target gate |
+| `UNKNOWN` | Course outcome ↔ Goal Pack unit/criterion/producer lineage | Chốt contract liên service theo follow-up; negative cases cho wrong-version/dangling producer |
+| `UNKNOWN` | Workload media vs learning/practice estimate có provenance | Hoàn tất contract và projection/API/UI theo follow-up |
+| `UNKNOWN` | Refund/rebuy race, late earning trong concurrent runtime | Controlled concurrent journeys trên normal development DB, kèm delayed event |
+| `UNKNOWN` | Retry/DLQ convergence | Consumer groups active; kiểm valid, poison, retry identity, owner isolation và idempotent replay; đọc backlog trước/sau, không replay hàng loạt |
+| `UNKNOWN` | Media delivery/transcript xuyên provider | Asset phù hợp; chạy version-pinned access, expiry và failure qua normal runtime |
+| `UNKNOWN` | F7 republish, F10/F11 completion/certificate lifecycle | Republish/quote matrix và reconciler→API→UI→public certificate verify PASS, gồm regrade/refund/rebuy |
+| `UNKNOWN` | Full startup với daily concurrency 3 | Normal dev command chạy đủ service và dừng theo đúng PID ownership |
+| `UNKNOWN` | Chất lượng sư phạm sâu của nội dung seed | Review authored outcome→lesson→assessment item/rubric alignment; không suy từ structural mapping |
+| `UNKNOWN` | Effective hook failure ngoài repo | Chỉ điều tra khi có lỗi/config session hiện hành cụ thể |
 
-Không còn thiếu quyết định product thiết yếu cho plan này. Unknown còn lại là runtime/environment evidence; không được tự điền bằng giả định.
+Product principles trong mục 2 đã được chốt. Contract chi tiết cho mapping Course↔Goal Pack và workload provenance vẫn cần phân tích; không tự suy ra từ các field hiện có. Các việc đó nằm trong follow-up plan.
 
 **Điều kiện hoàn tất master implementation:** T0–T6 đạt exit criteria theo phạm vi, verification matrix có evidence mới, không còn P0/P1 chưa xử lý hoặc chưa ghi blocker cụ thể. Agent triển khai dùng finding register và dependency trên; chỉ tái-audit phần source thay đổi hoặc evidence mới mâu thuẫn baseline, không audit lại toàn hệ thống ở mỗi task.

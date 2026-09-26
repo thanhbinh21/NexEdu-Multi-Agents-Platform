@@ -1,5 +1,6 @@
 import { createConsumer, TOPICS, type Consumer } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
+import { createHash } from 'node:crypto';
 import prisma from './prisma.js';
 
 let started = false;
@@ -17,16 +18,15 @@ function nextOffset(offset: string): string {
 
 function parseJson(value: string): { parsed: unknown; eventId?: string; traceId?: string; eventType?: string } {
   try {
-    const parsed = JSON.parse(value) as {
-      event_id?: string;
-      trace_id?: string;
-      event_type?: string;
-    };
+    const parsed = JSON.parse(value) as unknown;
+    const record = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
     return {
       parsed,
-      eventId: parsed.event_id,
-      traceId: parsed.trace_id,
-      eventType: parsed.event_type,
+      eventId: typeof record.event_id === 'string' ? record.event_id : undefined,
+      traceId: typeof record.trace_id === 'string' ? record.trace_id : undefined,
+      eventType: typeof record.event_type === 'string' ? record.event_type : undefined,
     };
   } catch {
     return { parsed: { raw: value } };
@@ -42,7 +42,7 @@ export async function startDlqProcessor(): Promise<void> {
     const activeConsumer = await createConsumer('learning-service.dlq-processor');
     nextConsumer = activeConsumer;
     consumer = activeConsumer;
-    await activeConsumer.subscribe({ topic: TOPICS.DEAD_LETTER, fromBeginning: false });
+    await activeConsumer.subscribe({ topic: TOPICS.DEAD_LETTER, fromBeginning: true });
 
     await activeConsumer.run({
       autoCommit: false,
@@ -53,44 +53,36 @@ export async function startDlqProcessor(): Promise<void> {
         const parsed = parseJson(value);
         const originalTopic =
           headerToString(headers['x-original-topic']) || parsed.eventType || TOPICS.DEAD_LETTER;
-        const eventId = headerToString(headers['x-event-id']) || parsed.eventId;
+        const consumerId = headerToString(headers['x-consumer-id']) || 'unknown';
+        const eventId = headerToString(headers['x-event-id'])
+          || parsed.eventId
+          || createHash('sha256').update(value).digest('hex');
         const traceId = headerToString(headers['x-trace-id']) || parsed.traceId;
         const retryCount = Number(headerToString(headers['x-retry-count']) || 0);
         const errorMessage = headerToString(headers['x-failure-reason']) || 'Kafka event moved to DLQ';
         const originalKey = payload.message.key?.toString('utf-8');
 
-        if (eventId) {
-          await prisma.failedEvent.upsert({
-            where: { topic_eventId: { topic: originalTopic, eventId } },
-            create: {
-              topic: originalTopic,
-              eventId,
-              traceId,
-              originalKey,
-              payload: parsed.parsed as object,
-              errorMessage,
-              retryCount,
-            },
-            update: {
-              traceId,
-              originalKey,
-              payload: parsed.parsed as object,
-              errorMessage,
-              retryCount,
-            },
-          });
-        } else {
-          await prisma.failedEvent.create({
-            data: {
-              topic: originalTopic,
-              traceId,
-              originalKey,
-              payload: parsed.parsed as object,
-              errorMessage,
-              retryCount,
-            },
-          });
-        }
+        await prisma.failedEvent.upsert({
+          where: { topic_consumerId_eventId: { topic: originalTopic, consumerId, eventId } },
+          create: {
+            topic: originalTopic,
+            consumerId,
+            eventId,
+            traceId,
+          originalKey,
+          payload: parsed.parsed as object,
+          errorMessage,
+          retryCount,
+          status: 'PENDING',
+        },
+          update: {
+            traceId,
+            originalKey,
+            payload: parsed.parsed as object,
+            errorMessage,
+            retryCount,
+          },
+        });
 
         await activeConsumer.commitOffsets([
           {
@@ -101,7 +93,7 @@ export async function startDlqProcessor(): Promise<void> {
         ]);
 
         logger.warn(
-          { originalTopic, eventId, traceId, retryCount },
+          { originalTopic, consumerId, eventId, traceId, retryCount },
           '[learning-service] DLQ event persisted',
         );
       },

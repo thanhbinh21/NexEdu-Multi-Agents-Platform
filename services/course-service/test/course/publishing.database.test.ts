@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 import { CourseVersionService } from '../../src/course/course-version.service.js';
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
+import * as learningClient from '../../src/lib/learning-client.js';
+
+vi.mock('../../src/lib/learning-client.js', () => ({ fetchInternalAssessmentVersion: vi.fn() }));
 
 // Explicit opt-in: these tests create and remove only their own UUID fixtures.
 describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the development database', () => {
   const courseId = randomUUID();
   const packId = randomUUID();
   const lessonId = randomUUID();
+  const assessmentVersionId = randomUUID();
   let prisma: PrismaService;
   const promise = { outcomes: ['Explain retry safety'], targetLearners: ['Developers'], prerequisites: [],
     workload: '20 minutes', language: 'en', completionSummary: 'Complete the required article' };
@@ -20,6 +24,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the 
       throw new Error('Database regression requires a verified development/test target');
     }
     prisma = new PrismaService();
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValue({
+      id: assessmentVersionId, assessmentId: randomUUID(), courseId, status: 'PUBLISHED',
+      purpose: 'COURSE_COMPLETION', passScore: 80, attemptLimit: 3, timeLimitSec: 1800, versionNumber: 1,
+    });
     await prisma.course.create({ data: {
       id: courseId, title: 'Publishing regression fixture', slug: `test-${courseId}`, instructorId: courseId,
       thumbnail: 'https://example.com/cover.jpg',
@@ -37,9 +45,11 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Publishing with the 
 
   it('rejects a blank republish and preserves the prior version', async () => {
     const publisher = new CourseVersionService(prisma);
-    const published = await publisher.publish(courseId, { promise });
+    const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: [`lesson:${lessonId}`], assessmentVersionIds: [assessmentVersionId] }];
+    const publishInput = { promise, outcomeMappings, requiredAssessmentKeys: [assessmentVersionId] };
+    const published = await publisher.publish(courseId, publishInput);
     await prisma.lesson.update({ where: { id: lessonId }, data: { content: ' \n\t' } });
-    await expect(publisher.publish(courseId, { promise })).rejects.toThrow('requires text content before publish');
+    await expect(publisher.publish(courseId, publishInput)).rejects.toThrow('requires text content before publish');
     const versions = await prisma.courseVersion.findMany({ where: { courseId } });
     expect(versions.map(({ id, status }) => ({ id, status }))).toEqual([{ id: published.id, status: 'PUBLISHED' }]);
     expect(Number((await prisma.course.findUniqueOrThrow({ where: { id: courseId } })).price)).toBe(Number(published.price));

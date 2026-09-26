@@ -28,19 +28,27 @@ describe('retrieval policy', () => {
     });
   });
 
-  it('evaluates concept coverage for explanation answers', () => {
+  it('keeps free-text concept overlap ungraded without an accepted-answer rubric', () => {
     const expected = 'Khi failure có khả năng tạm thời, operation có boundary lặp an toàn, còn deadline và budget, đồng thời có signal để dừng.';
     const responseValid = 'Failure có khả năng tạm thời, operation có boundary lặp an toàn, còn deadline budget và có signal dừng';
     expect(deterministicRetrievalGrader(expected, responseValid)).toEqual({
-      isCorrect: true,
-      serverGraded: true,
+      isCorrect: false,
+      serverGraded: false,
       graderVersion: 'deterministic-v1',
     });
 
     const responseIrrelevant = 'Tôi không nhớ rõ nhưng nghĩ là cứ thử lại';
     expect(deterministicRetrievalGrader(expected, responseIrrelevant)).toEqual({
       isCorrect: false,
-      serverGraded: true,
+      serverGraded: false,
+      graderVersion: 'deterministic-v1',
+    });
+  });
+
+  it('does not treat negated keyword overlap as a correct answer', () => {
+    expect(deterministicRetrievalGrader('encrypt sensitive data', 'do not encrypt sensitive data')).toEqual({
+      isCorrect: false,
+      serverGraded: false,
       graderVersion: 'deterministic-v1',
     });
   });
@@ -66,12 +74,12 @@ describe('retrieval policy', () => {
     });
   });
 
-  it('supports 3-4 keyword coverage without requiring exact match', () => {
+  it('does not award authoritative correctness from keyword coverage', () => {
     const expected = 'Exponential backoff jitter';
     const response = 'Sử dụng exponential backoff jitter';
     expect(deterministicRetrievalGrader(expected, response)).toEqual({
-      isCorrect: true,
-      serverGraded: true,
+      isCorrect: false,
+      serverGraded: false,
       graderVersion: 'deterministic-v1',
     });
   });
@@ -82,7 +90,7 @@ describe('retrieval policy', () => {
     const responseWrong = 'Tôi gian lận khi làm bài thi';
     expect(deterministicRetrievalGrader(expected, responseWrong)).toEqual({
       isCorrect: false,
-      serverGraded: true,
+      serverGraded: false,
       graderVersion: 'deterministic-v1',
     });
   });

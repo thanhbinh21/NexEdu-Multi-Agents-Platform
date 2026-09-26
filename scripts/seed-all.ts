@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient, type RedisClientType } from 'redis';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,6 +94,8 @@ function readEnvVarFromFile(filePath: string, variableName: string): string | un
 }
 
 const projectRoot = path.resolve(__dirname, '..');
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning', 'payment', 'notification']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function withSeedConnectionParams(rawUrl: string | undefined): string | undefined {
   if (!rawUrl) return undefined;
@@ -110,12 +113,7 @@ function withSeedConnectionParams(rawUrl: string | undefined): string | undefine
 }
 
 const getDbUrl = (service: string) => {
-  const envName = `DATABASE_URL_${service.toUpperCase()}`;
-  const envFile = path.join(projectRoot, 'services', `${service}-service`, '.env');
-  // Try DIRECT_URL first (pooler endpoints often blocked), fall back to DATABASE_URL
-  return withSeedConnectionParams(process.env[envName] ||
-    readEnvVarFromFile(envFile, 'DIRECT_URL') ||
-    readEnvVarFromFile(envFile, 'DATABASE_URL'));
+  return withSeedConnectionParams(targetByService.get(service)?.connectionString);
 };
 
 const authDbUrl = getDbUrl('auth');

@@ -28,7 +28,7 @@ function getChildEnv() {
   );
 }
 
-function runPrismaMigrate() {
+function runPrismaMigrate(env) {
   const pnpmExecPath = process.env.npm_execpath;
   const command = pnpmExecPath
     ? process.execPath
@@ -42,7 +42,7 @@ function runPrismaMigrate() {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: process.cwd(),
-      env: getChildEnv(),
+      env,
       stdio: "inherit",
     });
 
@@ -56,13 +56,18 @@ function runPrismaMigrate() {
 
 async function main() {
   const serviceName = getServiceName();
+  const service = serviceName.replace(/^@lms\//, "").replace(/-service$/, "");
+  const { resolveDevelopmentTarget, targetEnvironment, verifyDevelopmentTarget } = await import("./lib/development-targets.mjs");
+  const target = resolveDevelopmentTarget(service);
+  await verifyDevelopmentTarget(target);
+  const childEnv = targetEnvironment(target, getChildEnv());
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     console.log(
       `[prisma:migrate] ${serviceName} attempt ${attempt}/${MAX_ATTEMPTS}`,
     );
 
-    const exitCode = await runPrismaMigrate();
+    const exitCode = await runPrismaMigrate(childEnv);
     if (exitCode === 0) {
       console.log(`[prisma:migrate] ${serviceName} completed`);
       process.exit(0);

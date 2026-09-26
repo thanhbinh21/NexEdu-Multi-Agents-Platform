@@ -47,7 +47,11 @@ describe('OrderController refund entitlement handoff', () => {
     const order = createOrder();
     prisma = {
       order: { findUnique: vi.fn().mockResolvedValue(order), update: vi.fn().mockResolvedValue({ ...order, status: 'REFUNDED' }) },
-      instructorEarning: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      instructorEarning: {
+        findUnique: vi.fn().mockResolvedValue({ status: 'AVAILABLE', payoutAllocation: null }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      $queryRaw: vi.fn(),
       $transaction: vi.fn((callback: (tx: any) => unknown) => callback(prisma)),
     };
     appendOrderEvents.mockResolvedValue(undefined);
@@ -68,7 +72,7 @@ describe('OrderController refund entitlement handoff', () => {
       eventType: 'ORDER_REFUNDED',
     })]);
     expect(prisma.instructorEarning.updateMany).toHaveBeenCalledWith({
-      where: { orderId: 'order-1' }, data: { status: 'REFUNDED' },
+      where: { orderId: 'order-1', status: { in: ['PENDING', 'AVAILABLE'] } }, data: { status: 'REFUNDED' },
     });
     expect(enqueuePaymentRefundedOutbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       order_id: 'order-1', user_id: 'learner-1', course_id: 'course-1', course_version_id: 'version-1',
@@ -86,6 +90,48 @@ describe('OrderController refund entitlement handoff', () => {
     } as any, response);
 
     expect(result).toMatchObject({ success: false, code: 409, data: null, trace_id: 'trace-legacy-refund' });
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('re-reads order after locking and treats a concurrent refund as idempotent', async () => {
+    prisma.order.findUnique.mockResolvedValue(createOrder({ status: 'REFUNDED' }));
+    const response = createResponse();
+
+    const result = await controller.refundOrderAdmin('order-1', {
+      headers: { 'x-trace-id': 'trace-repeat-refund', 'x-user-id': 'admin-1' },
+      body: { refundReason: 'Customer requested a refund' },
+    } as any, response);
+
+    expect(result).toMatchObject({ success: true, message: 'Order already refunded' });
+    expect(appendOrderEvents).not.toHaveBeenCalled();
+    expect(enqueuePaymentRefundedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('preserves withdrawn earning state when refund follows payout', async () => {
+    prisma.instructorEarning.findUnique.mockResolvedValue({ status: 'WITHDRAWN', payoutAllocation: { payout: { status: 'PAID' } } });
+    const response = createResponse();
+
+    const result = await controller.refundOrderAdmin('order-1', {
+      headers: { 'x-trace-id': 'trace-withdrawn-refund', 'x-user-id': 'admin-1' },
+      body: { refundReason: 'Customer requested a refund' },
+    } as any, response);
+
+    expect(result).toMatchObject({ success: true, data: { status: 'REFUNDED' } });
+    expect(prisma.instructorEarning.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not refund an order while allocated payout is pending', async () => {
+    prisma.instructorEarning.findUnique.mockResolvedValue({ status: 'PENDING', payoutAllocation: { payout: { status: 'PENDING' } } });
+    const response = createResponse();
+
+    const result = await controller.refundOrderAdmin('order-1', {
+      headers: { 'x-trace-id': 'trace-payout-pending', 'x-user-id': 'admin-1' },
+      body: { refundReason: 'Customer requested a refund' },
+    } as any, response);
+
+    expect(result).toMatchObject({ success: false, code: 409 });
+    expect(prisma.order.update).not.toHaveBeenCalled();
+    expect(enqueuePaymentRefundedOutbox).not.toHaveBeenCalled();
   });
 });

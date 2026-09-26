@@ -88,6 +88,7 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
 export async function publishCourseAction(courseId: string, input: {
   thumbnail?: string;
   requiredAssessmentKeys?: string[];
+  outcomeMappings?: import('@lms/types').CourseOutcomeMapping[];
   promise: {
     outcomes: string[];
     targetLearners: string[];
@@ -103,6 +104,7 @@ export async function publishCourseAction(courseId: string, input: {
     {
       method: 'POST',
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(45_000),
     },
     true,
   );

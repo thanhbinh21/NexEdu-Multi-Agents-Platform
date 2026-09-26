@@ -3,30 +3,97 @@ import crypto from 'node:crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { TOPICS, type KafkaEventEnvelope, type PaymentOrderCompletedEvent } from '@lms/kafka-client';
+import { TOPICS, KafkaEventEnvelopeSchema, type KafkaEventEnvelope, type PaymentOrderCompletedEvent, type PaymentOrderRefundedEvent } from '@lms/kafka-client';
 import {
   handlePaymentOrderCompletedEvent,
+  handlePaymentOrderRefundedEvent,
   InvalidPaymentOrderCompletedEventError,
-  type PaymentOrderCompletedHandlingResult,
+  InvalidPaymentOrderRefundedEventError,
 } from '../lib/kafka-consumer.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 
 type ManualRetryResult = {
   failedEvent: any;
-  result: PaymentOrderCompletedHandlingResult;
+  result: unknown;
 };
+
+class ConsumerOwnerReplayError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+function remoteOwnerUrl(consumerId: string, topic: string): string | null {
+  if (consumerId === 'course-service.enrollment-count' && topic === TOPICS.ENROLLMENT_CREATED) {
+    return (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
+  }
+  if (consumerId === 'payment-service.earnings-writer' && topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
+    return (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
+  }
+  if (consumerId === 'notification-service.events.v1' && [
+    TOPICS.PAYMENT_ORDER_COMPLETED,
+    TOPICS.ENROLLMENT_CREATED,
+    TOPICS.COMPLETION_DECIDED,
+    TOPICS.CERTIFICATE_ISSUED,
+    TOPICS.QA_QUESTION_CREATED,
+    TOPICS.QA_ANSWER_CREATED,
+  ].includes(topic as never)) {
+    return (process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005').replace(/\/$/, '');
+  }
+  return null;
+}
+
+async function replayAtConsumerOwner(url: string, event: { consumerId: string; topic: string; payload: unknown; traceId: string }): Promise<unknown> {
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`${url}/internal/dlq/replay`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-call': 'learning-service',
+        'x-internal-secret': process.env.INTERNAL_SERVICE_SECRET || '',
+        'x-trace-id': event.traceId,
+      },
+      body: JSON.stringify({ consumerId: event.consumerId, topic: event.topic, event: event.payload }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new ConsumerOwnerReplayError(503, `Consumer owner unavailable for ${event.consumerId}`);
+  }
+
+  let body: unknown;
+  try { body = await response.json(); } catch { body = null; }
+  const ownerResponse = isRecord(body) ? body : null;
+  const ownerCode = ownerResponse && typeof ownerResponse.code === 'number' && Number.isInteger(ownerResponse.code)
+    ? ownerResponse.code
+    : null;
+  const ownerSucceeded = ownerResponse?.success === true && ownerCode !== null && ownerCode >= 200 && ownerCode < 400;
+  if (!response.ok || !ownerSucceeded) {
+    const statusCode = !response.ok
+      ? response.status
+      : ownerCode !== null && ownerCode >= 400
+        ? ownerCode
+        : 502;
+    const message = ownerResponse && typeof ownerResponse.message === 'string'
+      ? ownerResponse.message
+      : `Consumer owner rejected replay with ${response.status}`;
+    throw new ConsumerOwnerReplayError(statusCode, message);
+  }
+  return ownerResponse.data;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parsePaymentOrderCompletedEnvelope(payload: unknown): KafkaEventEnvelope<PaymentOrderCompletedEvent> {
+function parseEnvelope<T>(payload: unknown, InvalidEvent: new () => Error = InvalidPaymentOrderCompletedEventError): KafkaEventEnvelope<T> {
   const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
-  if (!isRecord(parsed) || !isRecord(parsed.data)) {
-    throw new InvalidPaymentOrderCompletedEventError();
+  const envelope = KafkaEventEnvelopeSchema.safeParse(parsed);
+  if (!envelope.success || !isRecord(envelope.data.data)) {
+    throw new InvalidEvent();
   }
-  return parsed as unknown as KafkaEventEnvelope<PaymentOrderCompletedEvent>;
+  return envelope.data as KafkaEventEnvelope<T>;
 }
 
 @Controller('api/admin/dlq')
@@ -180,27 +247,55 @@ export class DlqController {
         return res.status(404).json(response);
       }
 
-      if (event.topic !== TOPICS.PAYMENT_ORDER_COMPLETED) {
+      const learningOwner = event.consumerId === 'learning-service.enrollment-creator'
+        && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.PAYMENT_ORDER_REFUNDED].includes(event.topic as never);
+      const ownerUrl = remoteOwnerUrl(event.consumerId, event.topic);
+      if (!learningOwner && !ownerUrl) {
         const response: ApiResponse<null> = {
-          success: false,
-          code: 400,
-          message: `Manual retry is not supported for topic ${event.topic}`,
-          data: null,
-          trace_id: traceId,
+          success: false, code: 409, message: `No registered consumer owner can replay ${event.topic} for ${event.consumerId}`,
+          data: null, trace_id: traceId,
         };
-        return res.status(400).json(response);
+        return res.status(409).json(response);
       }
 
-      logger.info({ eventId: id, topic: event.topic, traceId }, 'Admin retry handling payment.order.completed');
-      const envelope = parsePaymentOrderCompletedEnvelope(event.payload);
-      const result = await handlePaymentOrderCompletedEvent(envelope);
+      const claimed = await this.prisma.failedEvent.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'RETRIED' },
+      });
+      if (claimed.count !== 1) {
+        const response: ApiResponse<null> = {
+          success: false, code: 409, message: 'Failed event is no longer pending retry',
+          data: null, trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
+
+      let result: ManualRetryResult['result'];
+      try {
+        if (ownerUrl) {
+          logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin replay dispatched to original consumer owner');
+          result = await replayAtConsumerOwner(ownerUrl, { consumerId: event.consumerId, topic: event.topic, payload: event.payload, traceId });
+        } else if (event.topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
+          logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.completed');
+          const envelope = parseEnvelope<PaymentOrderCompletedEvent>(event.payload);
+          if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderCompletedEventError();
+          result = await handlePaymentOrderCompletedEvent(envelope);
+        } else {
+          logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.refunded');
+          const envelope = parseEnvelope<PaymentOrderRefundedEvent>(event.payload, InvalidPaymentOrderRefundedEventError);
+          if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderRefundedEventError();
+          result = await handlePaymentOrderRefundedEvent(envelope);
+        }
+      } catch (error) {
+        await this.prisma.failedEvent.updateMany({ where: { id, status: 'RETRIED' }, data: { status: 'PENDING' } });
+        throw error;
+      }
 
       const updated = await this.prisma.failedEvent.update({
         where: { id },
         data: {
           retryCount: { increment: 1 },
           retriedAt: new Date(),
-          status: 'RETRIED',
         },
       });
 
@@ -217,15 +312,22 @@ export class DlqController {
       return res.status(200).json(response);
     } catch (err) {
       logger.error({ err, id, traceId }, 'Admin failed event retry failed');
-      if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof SyntaxError) {
+      if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError || err instanceof SyntaxError) {
+        const message = err instanceof InvalidPaymentOrderRefundedEventError
+          ? 'Invalid payment.order.refunded.v1 payload'
+          : 'Invalid payment.order.completed payload';
         const response: ApiResponse<null> = {
           success: false,
           code: 400,
-          message: 'Invalid payment.order.completed payload',
+          message,
           data: null,
           trace_id: traceId,
         };
         return res.status(400).json(response);
+      }
+      if (err instanceof ConsumerOwnerReplayError) {
+        const response: ApiResponse<null> = { success: false, code: err.statusCode, message: err.message, data: null, trace_id: traceId };
+        return res.status(err.statusCode).json(response);
       }
       const response: ApiResponse<null> = {
         success: false,
@@ -257,10 +359,15 @@ export class DlqController {
     }
 
     try {
-      const updated = await this.prisma.failedEvent.update({
-        where: { id },
+      const changed = await this.prisma.failedEvent.updateMany({
+        where: { id, status: 'PENDING' },
         data: { status: status as 'RESOLVED' | 'IGNORED' },
       });
+      if (changed.count !== 1) {
+        const conflict: ApiResponse<null> = { success: false, code: 409, message: 'Only pending failed events can be resolved', data: null, trace_id: traceId };
+        return res.status(409).json(conflict);
+      }
+      const updated = await this.prisma.failedEvent.findUniqueOrThrow({ where: { id } });
 
       logger.info({ eventId: id, status, traceId }, 'Admin resolved failed event');
 

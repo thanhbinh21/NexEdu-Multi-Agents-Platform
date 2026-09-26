@@ -1,7 +1,8 @@
-import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import { Injectable, HttpException, HttpStatus, Optional } from '@nestjs/common';
 import { createSuccessResponse, createErrorResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { CompletionService } from '../learning/completion.service.js';
 import type {
   SubmitQuizDto,
   QuizHistoryQuery,
@@ -19,7 +20,10 @@ export interface QuizCorrectData {
 
 @Injectable()
 export class AssessmentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly completionService?: CompletionService,
+  ) {}
 
   async submitQuiz(body: SubmitQuizDto, userId: string, traceId: string) {
     if (!body?.sessionId || !Array.isArray(body?.answers)) {
@@ -184,7 +188,6 @@ export class AssessmentService {
     command: { actorId: string; reason: string; idempotencyKey: string },
   ) {
     const priorAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey: command.idempotencyKey } });
-    if (priorAudit) return createSuccessResponse(priorAudit.result, 'Command already applied', traceId);
     const attempt = await this.prisma.assessmentAttempt.findUnique({
       where: { id: attemptId },
       include: {
@@ -200,6 +203,11 @@ export class AssessmentService {
         createErrorResponse('Attempt not found', 404, traceId),
         HttpStatus.NOT_FOUND,
       );
+    }
+
+    if (priorAudit) {
+      await this.completionService?.reconcileEnrollment(attempt.enrollmentId, traceId);
+      return createSuccessResponse(priorAudit.result, 'Command already applied', traceId);
     }
 
     const { DeterministicGradingService } = await import('./deterministic-grading.service.js');
@@ -219,6 +227,7 @@ export class AssessmentService {
         traceId,
       },
     });
+    await this.completionService?.reconcileEnrollment(attempt.enrollmentId, traceId);
 
     return createSuccessResponse(result, 'Attempt regraded successfully', traceId);
   }

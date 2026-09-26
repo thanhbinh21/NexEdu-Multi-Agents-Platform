@@ -30,6 +30,8 @@ function order(status = 'PENDING') {
     instructorId: 'instructor-1',
     courseTitle: 'Course',
     amount: decimal(250_000),
+    revenueSharePct: decimal(0.7),
+    platformFeePct: decimal(0.3),
     currency: 'VND',
     status,
     paymentMethod: 'SEPAY',

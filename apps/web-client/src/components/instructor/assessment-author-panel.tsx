@@ -54,8 +54,8 @@ export function AssessmentAuthorPanel({
   return (
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4" aria-label="Assessment authoring">
       <div>
-        <p className="font-semibold">Bài đánh giá bắt buộc (tùy chọn)</p>
-        <p className="text-xs text-muted-foreground">AssessmentVersion được publish trước và bind vào CourseVersion khi xuất bản khóa học.</p>
+        <p className="font-semibold">Bài đánh giá kết quả học tập</p>
+        <p className="text-xs text-muted-foreground">Tạo bài đánh giá, sau đó chọn kết quả học tập cần kiểm chứng ở phần liên kết bên dưới.</p>
       </div>
       <label className="block text-sm font-semibold">Tên bài đánh giá
         <input className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal" value={title} onChange={(event) => setTitle(event.target.value)} />

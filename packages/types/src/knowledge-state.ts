@@ -146,11 +146,14 @@ export function projectKnowledgeState(
     // criterion with no current result remains stale and blocks readiness.
     const stale = allMatchingEvidence.length > 0 && criterionResults.some((item) => item.matching.length === 0 && item.allMatching.some((evidenceItem) => isStale(evidenceItem, requirement, at)));
     const freshness: KnowledgeFreshness = stale ? 'STALE' : allMatchingEvidence.length === 0 ? 'UNKNOWN' : 'CURRENT';
-    const delayedRecallPassed = evidence.some((item) => {
+    const delayedRecallPassed = effectiveEvidence(evidence).some((item) => {
       if (!item.claimKeys.includes(requirement.claimKey) || item.source !== 'RETRIEVAL' || item.purpose !== 'DELAYED_RECALL') return false;
       if (!isUsableEvidence(item) || !item.passed || isStale(item, requirement, at)) return false;
-      if (item.verificationEligible === false || item.independence === 'TRAINING_CONTAMINATED') return false;
-      if (item.dueAt && Date.parse(item.observedAt) < Date.parse(item.dueAt)) return false;
+      if (item.verificationEligible !== true || item.independence !== 'INDEPENDENT') return false;
+      if (!item.dueAt) return false;
+      const dueAt = Date.parse(item.dueAt);
+      const observedAt = Date.parse(item.observedAt);
+      if (!Number.isFinite(dueAt) || !Number.isFinite(observedAt) || observedAt < dueAt) return false;
       const retrievalCriteria = requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL');
       return retrievalCriteria.length === 0 || retrievalCriteria.some((criterion) =>
         isCriterionEvidence(item, requirement, criterion)

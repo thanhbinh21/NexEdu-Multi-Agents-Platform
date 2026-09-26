@@ -12,7 +12,6 @@ import {
   type SePayWebhookTransaction,
 } from '../lib/sepay.js';
 import { enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
-import { getInstructorRevenueShareRatio } from '../lib/revenue-share.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 
 type CompletionOutcome =
@@ -43,8 +42,8 @@ function buildPaymentCompletedEvent(order: Order, transactionId: string): Paymen
     payment_reference: order.paymentCode,
     provider_transaction_id: transactionId,
     paid_at: (order.paidAt || new Date()).toISOString(),
-    instructor_share_ratio: getInstructorRevenueShareRatio(),
-    platform_fee_ratio: Number((1 - getInstructorRevenueShareRatio()).toFixed(4)),
+    instructor_share_ratio: order.revenueSharePct.toNumber(),
+    platform_fee_ratio: order.platformFeePct.toNumber(),
   };
 }
 

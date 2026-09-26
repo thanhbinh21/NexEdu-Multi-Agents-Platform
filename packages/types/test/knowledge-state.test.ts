@@ -82,6 +82,25 @@ describe('projectKnowledgeState', () => {
     expect(contaminated[0].state).toBe('DEMONSTRATED');
   });
 
+  it('does not keep a superseded delayed recall pass as verification', () => {
+    const result = projectKnowledgeState([requirement], [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
+      evidence({ id: 'recall-pass', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'], dueAt: '2026-09-04T00:00:00.000Z', observedAt: '2026-09-04T00:00:00.000Z', verificationEligible: true, independence: 'INDEPENDENT' }),
+      evidence({ id: 'recall-fail', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'], passed: false, replacesEvidenceId: 'recall-pass', dueAt: '2026-09-05T00:00:00.000Z', observedAt: '2026-09-05T00:00:00.000Z', verificationEligible: true, independence: 'INDEPENDENT' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ state: 'DEMONSTRATED', verified: false });
+  });
+
+  it('requires explicit eligibility and due-time evidence for delayed verification', () => {
+    const result = projectKnowledgeState([requirement], [
+      evidence(),
+      evidence({ id: 'e-2', source: 'PRACTICAL', criterionKeys: ['practical-review'] }),
+      evidence({ id: 'recall', source: 'RETRIEVAL', purpose: 'DELAYED_RECALL', criterionKeys: [], claimKeys: ['retry-classification'], observedAt: '2026-09-04T00:00:00.000Z', independence: 'INDEPENDENT' }),
+    ], '2026-09-07T00:00:00.000Z');
+    expect(result[0]).toMatchObject({ state: 'DEMONSTRATED', verified: false });
+  });
+
   it('does not use training, personal or outcome retrieval as mastery proof', () => {
     const result = projectKnowledgeState([requirement], [
       evidence({ source: 'RETRIEVAL', purpose: 'TRAINING', criterionKeys: [], claimKeys: ['retry-classification'] }),
