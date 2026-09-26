@@ -7,10 +7,13 @@ import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIX = 'phase7-pilot';
 const DEMO_PASSWORD = process.env.PHASE7_PILOT_PASSWORD ?? '12345678';
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning', 'payment']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnvFile(service: string, key: string): string | undefined {
   const filePath = path.join(ROOT, 'services', `${service}-service`, '.env');
@@ -39,9 +42,7 @@ function withPoolLimit(url: string | undefined): string | undefined {
 
 function databaseUrl(service: string): string | undefined {
   return withPoolLimit(
-    process.env[`DATABASE_URL_${service.toUpperCase()}`] ??
-      readEnvFile(service, 'DIRECT_URL') ??
-      readEnvFile(service, 'DATABASE_URL'),
+    targetByService.get(service)?.connectionString,
   );
 }
 

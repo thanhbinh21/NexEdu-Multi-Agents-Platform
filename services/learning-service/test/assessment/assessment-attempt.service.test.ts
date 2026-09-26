@@ -173,9 +173,12 @@ describe('AssessmentAttemptService', () => {
     prisma.assessmentVersion.findUnique.mockResolvedValue({
       id: 'assessment-version-1',
       status: 'PUBLISHED',
+      purpose: 'KNOWLEDGE_CHECK',
+      contentUnitKey: 'unit-a',
       assessment: { courseId: 'course-1' },
       items: [{ itemKey: 'UNIT_A_CHECK' }],
     });
+    getCourseVersionById.mockResolvedValue({ id: 'course-version-1', courseId: 'course-1' });
     prisma.practicalTask = {
       findUnique: vi.fn().mockResolvedValue({
         id: 'practical-1', status: 'PUBLISHED', goalId: 'FOUNDATION',
@@ -184,7 +187,7 @@ describe('AssessmentAttemptService', () => {
     };
 
     const result = await service.preflightGoalPackProducers({
-      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', itemKeys: ['UNIT_A_CHECK'] }],
+      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', courseVersionId: 'course-version-1', unitKeys: ['unit-a'], itemKeys: ['UNIT_A_CHECK'] }],
       practical: [{ definitionId: 'practical-1', goalId: 'FOUNDATION', rubricKeys: ['UNIT_A_RUBRIC'] }],
       retrieval: [{ definitionId: 'retrieval-definition-1' }],
     });

@@ -107,7 +107,7 @@ describe('KnowledgeStateService', () => {
           conceptKeys: [],
           definitionVersion: 'v1',
           createdAt: new Date(),
-          provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true, pointsEarned: 100 }] },
+          provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true, pointsEarned: 100, maxPoints: 100 }] },
         }]),
       },
       masteryEvidence: { findMany: vi.fn().mockResolvedValue([]) },

@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
+
+const [learningTarget] = await resolveAndVerifyDevelopmentTargets(['learning']);
 
 const DEMO_EVENT_COUNT = 8;
 const DEMO_TOPIC = 'payment.order.completed';
@@ -74,11 +77,7 @@ function createFallbackPayload(timestamp: string): Record<string, unknown> {
 
 async function main(): Promise<void> {
   const learningEnvFile = path.join(projectRoot, 'services', 'learning-service', '.env');
-  const databaseUrl = withSeedConnectionParams(
-    process.env.DATABASE_URL_LEARNING
-      || readEnvVarFromFile(learningEnvFile, 'DIRECT_URL')
-      || readEnvVarFromFile(learningEnvFile, 'DATABASE_URL'),
-  );
+  const databaseUrl = withSeedConnectionParams(learningTarget.connectionString);
   if (!databaseUrl) {
     throw new Error('Missing learning-service DATABASE_URL or DIRECT_URL.');
   }

@@ -36,7 +36,12 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Completion with the 
   afterAll(async () => {
     if (!prisma) return;
     try {
-      await prisma.outboxEvent.deleteMany({ where: { eventKey: userId } });
+      await prisma.outboxEvent.deleteMany({
+        where: {
+          eventKey: enrollmentId,
+          topic: { in: ['learning.completion.decided.v1', 'learning.certificate.issued.v1'] },
+        },
+      });
       await prisma.certificate.deleteMany({ where: { enrollmentId } });
       await prisma.enrollment.deleteMany({ where: { id: enrollmentId } });
       await prisma.assessment.deleteMany({ where: { id: assessmentId } });
@@ -48,13 +53,18 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Completion with the 
     const attempt = await prisma.assessmentAttempt.create({ data: {
       enrollmentId, assessmentVersionId, attemptNumber: 1, isPassed: true, percentage: 70,
     } });
-    for (const score of [70, 89, 90, 91]) {
+    for (const score of [70, 89, 90, 91, 50, 95]) {
       await prisma.assessmentAttempt.update({ where: { id: attempt.id }, data: { percentage: score } });
       const result = await service.reconcileEnrollment(enrollmentId);
       expect(result.decision.outcome).toBe(score < 90 ? 'INELIGIBLE' : 'COMPLETED');
       if (score < 90) expect(result.certificate).toBeNull();
       else expect(result.certificate?.status).toBe('ISSUED');
     }
-    expect(await prisma.certificate.count({ where: { enrollmentId } })).toBe(1);
+    const certificates = await prisma.certificate.findMany({ where: { enrollmentId }, orderBy: { createdAt: 'asc' } });
+    expect(certificates).toHaveLength(2);
+    expect(certificates[0]).toMatchObject({ status: 'REVOKED', revokeReason: 'Completion requirements are no longer satisfied' });
+    expect(certificates[0].revokedAt).toBeInstanceOf(Date);
+    expect(certificates[1].status).toBe('ISSUED');
+    expect(certificates[1].certificateNumber).not.toBe(certificates[0].certificateNumber);
   }, 30000);
 });

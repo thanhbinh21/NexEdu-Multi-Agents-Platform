@@ -113,6 +113,10 @@ export async function publishAssessmentAction(assessmentId: string): Promise<Api
   return callApi(`/learning/api/assessments/${assessmentId}/publish`, { method: 'POST' }, true);
 }
 
+export async function listPublishedCourseAssessmentsAction(courseId: string): Promise<ApiResponse<Array<AssessmentVersionResult & { versionNumber: number }>>> {
+  return callApi(`/learning/api/assessments?courseId=${encodeURIComponent(courseId)}`, { method: 'GET' }, true);
+}
+
 export async function startAssessmentAttemptAction(assessmentVersionId: string): Promise<ApiResponse<AssessmentAttemptView>> {
   return callApi('/learning/api/assessment-attempts/start', {
     method: 'POST', body: JSON.stringify({ assessmentVersionId }),
@@ -131,7 +135,7 @@ export async function saveAssessmentAnswerAction(
 }
 
 export async function submitAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {
-  return callApi(`/learning/api/assessment-attempts/${attemptId}/submit`, { method: 'POST' }, true);
+  return callApi(`/learning/api/assessment-attempts/${attemptId}/submit`, { method: 'POST', signal: AbortSignal.timeout(45_000) }, true);
 }
 
 export async function getAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {

@@ -35,7 +35,7 @@ async function bootstrap(): Promise<void> {
   logger.info(`NODE_ENV: ${process.env.NODE_ENV}`);
 
   if (process.env.KAFKA_BROKER) {
-    startPaymentOutboxWorker();
+    await startPaymentOutboxWorker();
     startKafkaConsumers().catch((err) => {
       logger.error({ err }, '[PAYMENT-SERVICE] Kafka consumer failed to start');
     });

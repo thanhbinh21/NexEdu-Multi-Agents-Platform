@@ -16,6 +16,7 @@ import {
 import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
 import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
 import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
+import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -106,6 +107,26 @@ function parseSubtitleContent(raw: string): { fullText: string; segments: Array<
 @Controller()
 export class InternalController {
   constructor(private readonly prisma: PrismaService) {}
+
+  @Post('internal/dlq/replay')
+  @UseGuards(InternalGuard)
+  async replayDlqEvent(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = req.body as { consumerId?: unknown; topic?: unknown; event?: unknown };
+    if (body?.consumerId !== 'course-service.enrollment-count' || body.topic !== 'learning.enrollment.created') {
+      const response: ApiResponse<null> = { success: false, code: 400, message: 'Unsupported Course Service DLQ owner or topic', data: null, trace_id: traceId };
+      return res.status(400).json(response);
+    }
+    try {
+      await replayEnrollmentCreatedEvent(body.event);
+      const response: ApiResponse<{ replayed: true }> = { success: true, code: 200, message: 'Course enrollment event replayed', data: { replayed: true }, trace_id: traceId };
+      return res.status(200).json(response);
+    } catch (error) {
+      logger.error({ error, traceId, topic: body.topic }, 'Internal Course Service DLQ replay failed');
+      const response: ApiResponse<null> = { success: false, code: 500, message: 'Course Service DLQ replay failed', data: null, trace_id: traceId };
+      return res.status(500).json(response);
+    }
+  }
 
   /**
    * GET /internal/courses/:id — tra ve thong tin toi thieu de tinh gia.
@@ -227,6 +248,31 @@ export class InternalController {
       };
       return res.status(500).json(response);
     }
+  }
+
+  @Get('internal/media-assets/:id/course-versions')
+  @UseGuards(InternalGuard)
+  async getCourseVersionsForMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const versions = await this.prisma.lessonVersion.findMany({
+      where: {
+        mediaAssetId: req.params.id,
+        sectionVersion: { courseVersion: { status: { in: ['PUBLISHED', 'RETIRED'] } } },
+      },
+      select: {
+        sectionVersion: {
+          select: { courseVersion: { select: { id: true, courseId: true } } },
+        },
+      },
+    });
+    const byVersionId = new Map(versions.map(({ sectionVersion }) => {
+      const version = sectionVersion.courseVersion;
+      return [version.id, { courseId: version.courseId, courseVersionId: version.id }] as const;
+    }));
+    return res.status(200).json({
+      success: true, code: 200, message: 'Media course versions fetched',
+      data: { versions: [...byVersionId.values()] }, trace_id: traceId,
+    });
   }
 
   @Get('internal/goal-pack-versions/:id/snapshot')

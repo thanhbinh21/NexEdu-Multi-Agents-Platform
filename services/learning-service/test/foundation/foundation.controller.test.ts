@@ -255,6 +255,22 @@ describe('FoundationController', () => {
     expect(res.body.data.knowledgeState.status).toBe('NEEDS_PUBLISHED_PACK');
   });
 
+  it('returns a non-ready skill-gap state without fabricating projections', async () => {
+    const scopedController = new FoundationController(prisma, {
+      getCurrent: vi.fn().mockResolvedValue({ status: 'NEEDS_PUBLISHED_PACK', goalPlanId: null, projections: [] }),
+    } as any);
+    const res = response();
+
+    await scopedController.currentGaps(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({
+      goalPlanId: null,
+      projections: [],
+      knowledgeState: { status: 'NEEDS_PUBLISHED_PACK' },
+    });
+  });
+
   it('archives the active goal and records a GOAL_SELECTED journey event atomically', async () => {
     const res = response();
 
@@ -691,7 +707,7 @@ describe('FoundationController', () => {
     expect(prisma.spacedReviewAttempt.create).not.toHaveBeenCalled();
   });
 
-  it('derives retrieval correctness from the server-side answer rather than a browser flag', async () => {
+  it('does not trust browser correctness when deterministic grading cannot decide', async () => {
     prisma.spacedReviewItem.findFirst.mockResolvedValue({
       id: 'review-1',
       userId: 'student-1',
@@ -705,7 +721,7 @@ describe('FoundationController', () => {
     await controller.answerReview(request({ isCorrect: true, response: 'longer timeout' }), response());
 
     expect(prisma.spacedReviewAttempt.create).toHaveBeenLastCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ isCorrect: false, serverGraded: true }),
+      data: expect.objectContaining({ isCorrect: false, serverGraded: false }),
     }));
   });
 

@@ -333,7 +333,7 @@ model Certificate {
   courseId             String            @map("course_id")
   courseVersionId      String            @map("course_version_id")
   enrollmentId         String            @map("enrollment_id")
-  completionDecisionId String            @unique @map("completion_decision_id")
+  completionDecisionId String            @map("completion_decision_id")
   templateId           String?           @map("template_id")
   status               CertificateStatus @default(ISSUED)
   recipientName        String?           @map("recipient_name")
@@ -351,6 +351,7 @@ model Certificate {
   @@index([userId, issuedAt(sort: Desc)])
   @@index([courseId])
   @@index([certificateNumber])
+  @@index([completionDecisionId])
   @@map("certificates")
 }
 
@@ -358,7 +359,8 @@ model Certificate {
 model FailedEvent {
   id           String            @id @default(uuid())
   topic        String
-  eventId      String?           @map("event_id")
+  consumerId   String            @default("unknown") @map("consumer_id")
+  eventId      String            @map("event_id")
   traceId      String?           @map("trace_id")
   originalKey  String?           @map("original_key")
   payload      Json
@@ -368,7 +370,7 @@ model FailedEvent {
   createdAt    DateTime          @default(now()) @map("created_at")
   retriedAt    DateTime?         @map("retried_at")
 
-  @@unique([topic, eventId])
+  @@unique([topic, consumerId, eventId], map: "failed_events_topic_consumer_id_event_id_key")
   @@index([status])
   @@index([topic])
   @@map("failed_events")

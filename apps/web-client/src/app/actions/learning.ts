@@ -397,6 +397,8 @@ export interface GoalLearningUnitSummaryDto {
   summary: string;
   estimatedMinutes: number;
   courseId: string | null;
+  courseVersionId?: string | null;
+  access?: 'AVAILABLE' | 'ENROLLMENT_REQUIRED' | 'UNAVAILABLE';
 }
 
 export interface GoalLearningPackDto {
@@ -408,6 +410,7 @@ export interface GoalLearningPackDto {
   version: number;
   publishedAt: string | null;
   targetClaims: string[];
+  outcomes?: Array<{ claimKey: string; label: string }>;
   requirements?: Array<{ claimKey: string; description: string; conceptKeys: string[]; skillKeys: string[]; unitKeys: string[]; criteria: Array<{ key: string; source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; minScore?: number }>; verification?: { requiresDelayedRecall?: boolean } }>;
   prerequisites: string[];
   units: GoalLearningUnitSummaryDto[];
@@ -548,7 +551,7 @@ export async function completeLessonAction(lessonId: string, courseId?: string) 
     }>;
   }>(
     `${LEARNING_API_PREFIX}/lessons/${lessonId}/complete`,
-    { method: 'POST', body: JSON.stringify({ courseId, acknowledged: true }) },
+    { method: 'POST', body: JSON.stringify({ courseId, acknowledged: true }), signal: AbortSignal.timeout(45_000) },
     true,
   );
 }

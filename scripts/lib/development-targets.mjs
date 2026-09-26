@@ -1,0 +1,143 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const { Client } = pg;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
+  auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
+  course: Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' }),
+  learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
+  payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
+  media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
+  notification: Object.freeze({ projectId: 'spring-night-94402267', branchId: 'br-gentle-wind-a1rem290', endpointId: 'ep-winter-frost-a1bhgaxo', database: 'neondb', schema: 'public' }),
+});
+
+export const DEVELOPMENT_SERVICES = Object.freeze(Object.keys(DEVELOPMENT_SERVICE_TARGETS));
+
+function parseEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return {};
+  return Object.fromEntries(
+    fs.readFileSync(filePath, 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#') && line.includes('='))
+      .map((line) => {
+        const index = line.indexOf('=');
+        const key = line.slice(0, index).trim();
+        const rawValue = line.slice(index + 1).trim();
+        const value = rawValue.replace(/^(['"])(.*)\1$/, '$2');
+        return [key, value];
+      }),
+  );
+}
+
+function expectedFor(service) {
+  const expected = DEVELOPMENT_SERVICE_TARGETS[service];
+  if (!expected) throw new Error(`Unknown owner service: ${service}`);
+  return expected;
+}
+
+export function assertDevelopmentTargetUrl(service, connectionString) {
+  const expected = expectedFor(service);
+  let parsed;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    throw new Error(`Refusing ${service}-service database target: URL is missing or invalid.`);
+  }
+
+  const endpointLabel = parsed.hostname.split('.')[0];
+  const expectedHostLabels = new Set([expected.endpointId, `${expected.endpointId}-pooler`]);
+  const actualDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+  const actualSchema = parsed.searchParams.get('schema') || 'public';
+  if (
+    !['postgres:', 'postgresql:'].includes(parsed.protocol)
+    || !parsed.hostname.endsWith('.neon.tech')
+    || !expectedHostLabels.has(endpointLabel)
+    || actualDatabase !== expected.database
+    || actualSchema !== expected.schema
+  ) {
+    throw new Error(`Refusing ${service}-service database target: expected Neon project ${expected.projectId}, branch ${expected.branchId}, endpoint ${expected.endpointId}, database ${expected.database}, schema ${expected.schema}.`);
+  }
+
+  return Object.freeze({ service, ...expected, endpointType: endpointLabel.endsWith('-pooler') ? 'pooler' : 'direct', connectionString });
+}
+
+export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true } = {}) {
+  const expected = expectedFor(service);
+  const serviceEnv = parseEnvFile(path.join(projectRoot, 'services', `${service}-service`, '.env'));
+  const processMode = env.NODE_ENV;
+  if ((processMode && processMode !== 'development') || serviceEnv.NODE_ENV !== 'development') {
+    throw new Error(`Refusing development workflow: ${service}-service must use NODE_ENV=development.`);
+  }
+
+  const serviceOverride = includeServiceOverride ? env[`DATABASE_URL_${service.toUpperCase()}`] : undefined;
+  const genericOverrides = includeGenericOverrides ? [env.DIRECT_URL, env.DATABASE_URL] : [];
+  const connectionString = [serviceOverride, ...genericOverrides, serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
+    .find((value) => typeof value === 'string' && value.trim());
+  if (!connectionString) {
+    throw new Error(`Refusing development workflow: ${service}-service has no database target for project ${expected.projectId}, branch ${expected.branchId}.`);
+  }
+
+  const target = assertDevelopmentTargetUrl(service, connectionString.trim());
+  const metadata = {
+    project: env.NEON_PROJECT_ID ?? serviceEnv.NEON_PROJECT_ID,
+    branch: env.NEON_BRANCH_ID ?? serviceEnv.NEON_BRANCH_ID,
+  };
+  if ((metadata.project && metadata.project !== target.projectId) || (metadata.branch && metadata.branch !== target.branchId)) {
+    throw new Error(`Refusing ${service}-service database target: configured Neon project or branch metadata does not match the verified baseline.`);
+  }
+  return target;
+}
+
+export function resolveDevelopmentTargets({ env = process.env, projectRoot = root } = {}) {
+  return DEVELOPMENT_SERVICES.map((service) => resolveDevelopmentTarget(service, {
+    env,
+    projectRoot,
+    includeGenericOverrides: false,
+    includeServiceOverride: false,
+  }));
+}
+
+export async function resolveAndVerifyDevelopmentTargets(services, options = {}) {
+  if (!Array.isArray(services) || services.length === 0) {
+    throw new Error('At least one owner service is required for a development database workflow.');
+  }
+  const targets = services.map((service) => resolveDevelopmentTarget(service, options));
+  await verifyDevelopmentTargets(targets);
+  return targets;
+}
+
+export function targetEnvironment(target, env = process.env) {
+  return {
+    ...env,
+    NODE_ENV: 'development',
+    DATABASE_URL: target.connectionString,
+    DIRECT_URL: target.connectionString,
+    [`DATABASE_URL_${target.service.toUpperCase()}`]: target.connectionString,
+  };
+}
+
+export async function verifyDevelopmentTarget(target, { ClientClass = Client } = {}) {
+  const client = new ClientClass({ connectionString: target.connectionString, connectionTimeoutMillis: 15_000 });
+  try {
+    await client.connect();
+    await client.query('BEGIN READ ONLY');
+    const { rows } = await client.query('SELECT current_database() AS database, current_schema() AS schema');
+    await client.query('ROLLBACK');
+    if (rows[0]?.database !== target.database || rows[0]?.schema !== target.schema) {
+      throw new Error('connected database identity differs from configured target');
+    }
+  } catch {
+    throw new Error(`Unable to verify ${target.service}-service read-only target for Neon project ${target.projectId}, branch ${target.branchId}, endpoint ${target.endpointId}, database ${target.database}, schema ${target.schema}.`);
+  } finally {
+    try { await client.end(); } catch { /* Preserve the sanitized verification result. */ }
+  }
+}
+
+export async function verifyDevelopmentTargets(targets) {
+  for (const target of targets) await verifyDevelopmentTarget(target);
+}

@@ -1,0 +1,3 @@
+ALTER TABLE "orders"
+  ADD COLUMN "revenue_share_pct" DECIMAL(5, 4) NOT NULL DEFAULT 0.7000,
+  ADD COLUMN "platform_fee_pct" DECIMAL(5, 4) NOT NULL DEFAULT 0.3000;

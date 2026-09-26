@@ -426,8 +426,9 @@ export class FoundationController {
         const state = await this.knowledgeState.getCurrent(userId(req));
         if (state.status !== 'READY') {
           return ok(res, trace, {
-            evidence, bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })),
-            projections: [], knowledgeState: state,
+            goalPlanId: state.goalPlanId ?? null,
+            projections: [],
+            knowledgeState: state,
           });
         }
         if (state.status === 'READY') {
@@ -643,6 +644,12 @@ export class FoundationController {
             knowledgeState: state,
           });
         }
+        return ok(res, trace, {
+          evidence,
+          bySkill: [...bySkill.entries()].map(([skillKey, items]) => ({ skillKey, items })),
+          projections: [],
+          knowledgeState: state,
+        });
       }
       // Evidence remains visible; only the mapped knowledge policy can assert mastery.
       return ok(res, trace, {

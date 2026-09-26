@@ -1,25 +1,18 @@
 import { PrismaClient as AuthPrisma } from '../../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../../services/learning-service/src/generated/prisma/index.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 
-const ROOT = path.resolve(process.cwd());
 const PREFIX = 'nexedu-canonical';
+const developmentTargets = resolveDevelopmentTargets();
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 const now = new Date('2026-09-22T09:00:00.000Z');
 const day = (daysAgo: number, hours = 0) => new Date(now.getTime() - (daysAgo * 24 + hours) * 3600_000);
 
-function envValue(service: string, key: string): string | undefined {
-  const file = path.join(ROOT, 'services', `${service}-service`, '.env');
-  if (!fs.existsSync(file)) return undefined;
-  const line = fs.readFileSync(file, 'utf8').split(/\r?\n/).find((value) => value.trim().startsWith(`${key}=`));
-  return line?.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '');
-}
-
 function databaseUrl(service: string): string {
-  const value = process.env[`DATABASE_URL_${service.toUpperCase()}`] || envValue(service, 'DIRECT_URL') || envValue(service, 'DATABASE_URL');
-  if (!value) throw new Error(`Missing development database URL for ${service}-service`);
-  return value;
+  const target = targetByService.get(service);
+  if (!target) throw new Error(`Missing verified development database target for ${service}-service`);
+  return target.connectionString;
 }
 
 const auth = new AuthPrisma({ datasources: { db: { url: databaseUrl('auth') } } }) as any;
@@ -28,6 +21,7 @@ const learning = new LearningPrisma({ datasources: { db: { url: databaseUrl('lea
 const id = (suffix: string) => `${PREFIX}-community-${suffix}`;
 
 async function main() {
+  await verifyDevelopmentTargets(developmentTargets);
   const learners = await auth.user.findMany({ where: { id: { startsWith: `${PREFIX}-student-` }, role: 'STUDENT', status: 'ACTIVE' }, orderBy: { id: 'asc' }, take: 6 });
   const creators = await auth.user.findMany({ where: { id: { startsWith: `${PREFIX}-creator` }, role: 'INSTRUCTOR', status: 'ACTIVE' }, orderBy: { id: 'asc' }, take: 3 });
   const courses = await course.course.findMany({ where: { status: 'PUBLISHED' }, orderBy: { createdAt: 'asc' }, take: 6 });

@@ -10,14 +10,6 @@ export function classifyRetrievalPurpose(input: { purpose?: unknown; outcomeItem
   return 'TRAINING';
 }
 
-const VIETNAMESE_STOP_WORDS = new Set([
-  'khi', 'va', 'và', 'cua', 'của', 'de', 'để', 'cho', 'o', 'ở', 'voi', 'với', 'trong',
-  'no', 'nó', 'can', 'cần', 'thay', 'vi', 'vì', 'nen', 'nên', 'cac', 'các', 'duoc', 'được',
-  'mot', 'một', 'co', 'có', 'thanh', 'thành', 'la', 'là', 'nhung', 'nhưng', 'cung', 'cũng',
-  'do', 'đó', 'nay', 'này', 'thi', 'thì', 'ma', 'mà', 'ra', 'lai', 'lại', 'neu', 'nếu',
-  'nhu', 'như', 'tu', 'từ', 'theo', 'nhieu', 'nhiều',
-]);
-
 export function normalizeRetrievalText(value: string): string {
   return value
     .trim()
@@ -28,12 +20,6 @@ export function normalizeRetrievalText(value: string): string {
     .replace(/[.,;:!?/\\()\[\]{}"'—–-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function extractKeywords(text: string): string[] {
-  const norm = normalizeRetrievalText(text);
-  if (!norm) return [];
-  return norm.split(' ').filter((w) => w.length >= 2 && !VIETNAMESE_STOP_WORDS.has(w));
 }
 
 export function deterministicRetrievalGrader(expectedAnswer: string | null | undefined, response: string) {
@@ -62,19 +48,8 @@ export function deterministicRetrievalGrader(expectedAnswer: string | null | und
     }
   }
 
-  for (const candidate of candidates) {
-    const expectedKeywords = extractKeywords(candidate);
-    if (expectedKeywords.length >= 3) {
-      const responseWords = new Set(extractKeywords(normResponse));
-      const matchedCount = expectedKeywords.filter((kw) => responseWords.has(kw)).length;
-      const coverage = matchedCount / expectedKeywords.length;
-      if (coverage >= 0.70) {
-        return { isCorrect: true, serverGraded: true, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
-      }
-    }
-  }
-
-  return { isCorrect: false, serverGraded: true, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
+  // Partial keyword overlap cannot establish correctness for free-text answers.
+  return { isCorrect: false, serverGraded: false, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
 }
 
 export function nextFixedRetrievalState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean, now = new Date()) {

@@ -65,6 +65,7 @@ export class DeterministicGradingService {
         selectedKey: selected,
         isCorrect,
         pointsEarned,
+        maxPoints: item.points,
         rationale: item.rationale,
       });
     }
@@ -73,6 +74,7 @@ export class DeterministicGradingService {
     const isPassed = totalPoints > 0 ? percentage >= attempt.assessmentVersion.passScore : false;
 
     const gradingDecision = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${attempt.enrollmentId} FOR UPDATE`;
       const lastDecision = await tx.gradingDecision.findFirst({
         where: { attemptId },
         orderBy: { gradedAt: 'desc' },

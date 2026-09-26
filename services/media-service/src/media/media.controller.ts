@@ -1,14 +1,19 @@
 import crypto from 'node:crypto';
-import { Controller, Delete, Get, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local.storage.js';
-import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
 import { signLocalDelivery, verifyLocalDelivery } from './delivery-signature.js';
+import { z } from 'zod';
+
+const mediaReadinessSchema = z.object({
+  mediaAssetIds: z.array(z.string().uuid()).min(1).max(500),
+});
 
 function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
   if (!url) return 'UPLOAD';
@@ -23,10 +28,11 @@ export class MediaController {
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
   ) {}
 
-  private async canReadAsset(asset: { uploaderId: string; courseId?: string | null; accessClass?: string | null }, res: Response, traceId: string) {
+  private async canReadAsset(asset: { id: string; type: string; uploaderId: string; courseId?: string | null; accessClass?: string | null }, res: Response, traceId: string) {
     return this.courseAuthorization.authorizeRead({
       actorId: String(res.locals?.userId || ''), actorRole: String(res.locals?.userRole || ''),
-      uploaderId: asset.uploaderId, courseId: asset.courseId, accessClass: asset.accessClass, traceId,
+      uploaderId: asset.uploaderId, mediaAssetId: asset.id, mediaType: asset.type,
+      courseId: asset.courseId, accessClass: asset.accessClass, traceId,
     });
   }
   @Get(['health', 'livez', 'readyz'])
@@ -44,6 +50,28 @@ export class MediaController {
     return res.status(200).json(response);
   }
 
+  @Post('internal/media-assets/readiness')
+  @UseGuards(InternalGuard)
+  async getMediaReadiness(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const parsed = mediaReadinessSchema.safeParse(body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid media asset IDs',
+        data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+
+    const assets = await this.prisma.mediaAsset.findMany({
+      where: { id: { in: [...new Set(parsed.data.mediaAssetIds)] } },
+      select: { id: true, status: true, courseId: true, lessonId: true, uploaderId: true },
+    });
+    const response: ApiResponse<typeof assets> = {
+      success: true, code: 200, message: 'Media readiness fetched', data: assets, trace_id: traceId,
+    };
+    return res.status(200).json(response);
+  }
+
   @Get('api/media/file/*storageKey')
   @UseGuards(AuthGuard)
   async getLocalFile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
@@ -52,7 +80,7 @@ export class MediaController {
       const storageKey = decodeURIComponent(req.params.storageKey);
       const asset = await this.prisma.mediaAsset.findUnique({
         where: { storageKey },
-        select: { status: true, uploaderId: true, courseId: true, accessClass: true },
+        select: { id: true, type: true, status: true, uploaderId: true, courseId: true, accessClass: true },
       });
       if (!asset || asset.status !== 'UPLOADED') {
         throw new Error('Local media asset is not available');
@@ -268,7 +296,7 @@ export class MediaController {
     try {
       const media = await this.prisma.mediaAsset.findUnique({
         where: { id: req.params.id },
-        select: { id: true, status: true, storageKey: true, uploaderId: true, courseId: true, accessClass: true },
+        select: { id: true, type: true, status: true, storageKey: true, uploaderId: true, courseId: true, accessClass: true },
       });
       if (!media || media.status !== 'UPLOADED') {
         return res.status(404).json({ success: false, code: 404, message: 'Media asset is not ready', data: null, trace_id: traceId } as ApiResponse<null>);

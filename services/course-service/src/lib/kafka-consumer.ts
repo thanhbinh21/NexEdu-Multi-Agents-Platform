@@ -3,6 +3,7 @@ import {
   createProducer,
   consumeTopicRoutes,
   TOPICS,
+  KafkaEventEnvelopeSchema,
   ENROLLMENT_CREATED_RETRY,
   type EnrollmentCreatedEvent,
   type KafkaTopic,
@@ -32,6 +33,56 @@ let consumer: Consumer | null = null;
 let producer: Producer | null = null;
 let startPromise: Promise<void> | null = null;
 
+async function handleEnrollmentCreatedEvent(event: { data: EnrollmentCreatedEvent; trace_id: string }): Promise<void> {
+  const validated = validateKafkaEvent(
+    EnrollmentCreatedSchema,
+    event.data,
+    'learning.enrollment.created',
+    logger,
+  );
+  if (!validated) throw new Error('Invalid learning.enrollment.created payload');
+
+  const { order_id, user_id, course_id, course_version_id } = validated;
+  logger.info(
+    { orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
+    '[course-service] Consuming learning.enrollment.created',
+  );
+
+  try {
+    await prisma.$transaction([
+      prisma.enrollmentSignal.create({
+        data: {
+          orderId: order_id,
+          userId: user_id,
+          courseId: course_id,
+          courseVersionId: course_version_id,
+        },
+      }),
+      prisma.course.update({
+        where: { id: course_id },
+        data: { enrollmentCount: { increment: 1 } },
+      }),
+    ]);
+  } catch (err: any) {
+    if (err?.code === 'P2002') {
+      logger.info({ orderId: order_id }, '[course-service] Enrollment signal already applied — skip');
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function replayEnrollmentCreatedEvent(payload: unknown): Promise<void> {
+  const parsed = KafkaEventEnvelopeSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.event_type !== TOPICS.ENROLLMENT_CREATED) {
+    throw new Error('Invalid learning.enrollment.created event envelope');
+  }
+  const event = parsed.data;
+  const data = EnrollmentCreatedSchema.safeParse(event.data);
+  if (!data.success) throw new Error('Invalid learning.enrollment.created payload');
+  await handleEnrollmentCreatedEvent({ data: data.data, trace_id: event.trace_id });
+}
+
 export function startKafkaConsumers(): Promise<void> {
   if (startPromise) return startPromise;
   startPromise = (async () => {
@@ -49,51 +100,13 @@ export function startKafkaConsumers(): Promise<void> {
         TOPICS.ENROLLMENT_CREATED_RETRY_1M,
       ];
 
-      const handler = async (event: { data: EnrollmentCreatedEvent; trace_id: string }) => {
-        const validated = validateKafkaEvent(
-          EnrollmentCreatedSchema,
-          event.data,
-          'learning.enrollment.created',
-          logger,
-        );
-        if (!validated) throw new Error('Invalid learning.enrollment.created payload');
-
-        const { order_id, user_id, course_id, course_version_id } = validated;
-
-        logger.info(
-          { orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
-          '[course-service] Consuming learning.enrollment.created',
-        );
-
-        try {
-          await prisma.$transaction([
-            prisma.enrollmentSignal.create({
-              data: {
-                orderId: order_id,
-                userId: user_id,
-                courseId: course_id,
-                courseVersionId: course_version_id,
-              },
-            }),
-            prisma.course.update({
-              where: { id: course_id },
-              data: { enrollmentCount: { increment: 1 } },
-            }),
-          ]);
-        } catch (err: any) {
-          if (err?.code === 'P2002') {
-            logger.info({ orderId: order_id }, '[course-service] Enrollment signal already applied — skip');
-            return;
-          }
-          throw err;
-        }
-      };
-
       await consumeTopicRoutes(nextConsumer, nextProducer, {
         routes: topics.map((topic) => ({
           topic,
+          consumerId: HANDLER_GROUP,
+          schema: EnrollmentCreatedSchema,
           retry: ENROLLMENT_CREATED_RETRY,
-          handler,
+          handler: handleEnrollmentCreatedEvent,
           onError: (err) => logger.error({ err, topic }, '[course-service] Enrollment signal consumer failed'),
         })),
         partitionsConsumedConcurrently: topics.length,

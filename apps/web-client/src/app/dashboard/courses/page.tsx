@@ -30,6 +30,7 @@ export default function MyCoursesPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     if (isLoading) return;
@@ -37,20 +38,25 @@ export default function MyCoursesPage() {
       router.push('/login');
       return;
     }
+    let active = true;
     async function loadCourses() {
+      setItems(null);
+      setError(null);
       const res = await getMyEnrollmentsAction();
+      if (!active) return;
       if (res.success && res.data) {
         setItems(res.data as MyCourseSummary[]);
         setError(null);
       } else {
         const message = res.message || 'Không thể tải danh sách khóa học.';
         setError(message);
-        setItems([]);
+        setItems(null);
         toast('error', 'Tải khóa học thất bại', message);
       }
     }
     void loadCourses();
-  }, [isAuthenticated, isLoading, router]);
+    return () => { active = false; };
+  }, [isAuthenticated, isLoading, retryKey, router]);
 
   const stats = useMemo(() => {
     const list = items ?? [];
@@ -148,7 +154,15 @@ export default function MyCoursesPage() {
             </div>
           )}
 
-          {items === null ? (
+          {error ? (
+            <div role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-5 text-sm text-amber-900">
+              <p className="font-semibold">Không thể tải danh sách khóa học.</p>
+              <p className="mt-1">{error}</p>
+              <Button type="button" variant="outline" className="mt-4 rounded-xl" onClick={() => setRetryKey((value) => value + 1)}>
+                Thử tải lại
+              </Button>
+            </div>
+          ) : items === null ? (
             <LoadingState title="Đang tải danh sách khóa học..." />
           ) : items.length === 0 ? (
             <EmptyState

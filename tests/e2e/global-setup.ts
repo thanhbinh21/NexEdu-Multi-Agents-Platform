@@ -1,6 +1,15 @@
 import { spawnSync } from 'node:child_process';
 
 export default function globalSetup() {
+  const gate = spawnSync(process.execPath, ['scripts/assert-development-env.mjs', '--connect'], {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (gate.status !== 0) {
+    throw new Error(`Development E2E target gate failed with exit code ${gate.status ?? 1}.`);
+  }
+
   if (process.env.E2E_SKIP_SEED === 'true') return;
 
   const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';

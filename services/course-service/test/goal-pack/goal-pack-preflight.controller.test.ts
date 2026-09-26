@@ -27,7 +27,7 @@ function version(criteria: Record<string, unknown>) {
     id: 'version-1', packId: 'pack-1', version: 1, goalId: 'FOUNDATION', title: 'Pack', description: null,
     status: 'DRAFT', targetClaims: ['claim-a'], requirements: [{ claimKey: 'claim-a', unitKeys: ['UNIT_A'], criteria: [criteria] }],
     pack: { key: 'PACK', ownerId: 'creator-a' },
-    units: [{ key: 'UNIT_A', courseId: 'course-1', assessmentBlueprint: { claims: ['claim-a'], rubric: [{ criterion: 'criterion', evidence: 'evidence' }] }, sourceReferences: [{ uri: 'https://example.com', version: 'v1' }] }],
+    units: [{ key: 'UNIT_A', courseId: 'course-1', courseVersionId: 'course-version-1', assessmentBlueprint: { claims: ['claim-a'], rubric: [{ criterion: 'criterion', evidence: 'evidence' }] }, sourceReferences: [{ uri: 'https://example.com', version: 'v1' }] }],
   };
 }
 
@@ -58,7 +58,7 @@ describe('Creator goal pack preflight', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.status).toBe('READY');
     expect(vi.mocked(fetchGoalPackProducerPreflight)).toHaveBeenCalledWith({
-      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', itemKeys: ['Q1'] }],
+      objective: [{ versionId: 'assessment-version-1', courseId: 'course-1', courseVersionId: 'course-version-1', unitKeys: ['UNIT_A'], itemKeys: ['Q1'] }],
       practical: [], retrieval: [],
     }, 'trace-preflight');
   });

@@ -113,6 +113,8 @@ export const SaveAssessmentAnswerSchema = z.object({
 const GoalPackObjectiveReferenceSchema = z.object({
   versionId: z.string().trim().min(1).max(160),
   courseId: z.string().trim().min(1).max(160),
+  courseVersionId: z.string().trim().min(1).max(160),
+  unitKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
   itemKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
 });
 
@@ -124,6 +126,7 @@ const GoalPackPracticalReferenceSchema = z.object({
 
 const GoalPackRetrievalReferenceSchema = z.object({
   definitionId: z.string().trim().min(1).max(160),
+  itemIds: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
 });
 
 export const GoalPackProducerPreflightSchema = z.object({

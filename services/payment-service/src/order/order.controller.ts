@@ -10,6 +10,7 @@ import { buildSePayPaymentInfo, loadSePayConfig } from '../lib/sepay.js';
 import { fetchCourseById, type CourseLite } from '../lib/course-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
+import { getInstructorRevenueShareRatio } from '../lib/revenue-share.js';
 import { AdminGuard, AuthGuard } from '@lms/nestjs-common';
 
 const createOrderSchema = z.object({
@@ -156,6 +157,8 @@ async function createPendingOrder(
   const paymentCode = generatePaymentCode();
   const { course, userId, traceId } = params;
   const paymentInfo = buildSePayPaymentInfo(config, { orderCode: paymentCode, amount: Math.round(course.price) });
+  const revenueSharePct = getInstructorRevenueShareRatio();
+  const platformFeePct = Number((1 - revenueSharePct).toFixed(4));
 
   const orderId = randomUUID();
   const now = new Date();
@@ -171,6 +174,8 @@ async function createPendingOrder(
         instructorId: course.instructorId,
         courseTitle: course.title,
         amount: course.price,
+        revenueSharePct,
+        platformFeePct,
         currency: config.currency,
         paymentCode,
         traceId,
@@ -201,6 +206,8 @@ async function createPendingOrder(
       instructorId: course.instructorId,
       courseTitle: course.title,
       amount: course.price,
+      revenueSharePct,
+      platformFeePct,
       currency: config.currency,
       status: 'PENDING',
       paymentMethod: 'SEPAY',
@@ -744,36 +751,27 @@ export class OrderController {
     }
 
     try {
-      const order = await this.prisma.order.findUnique({
-        where: { id: orderId },
-      });
-
-      if (!order) {
-        return apiError(res, 404, 'Order not found', traceId);
-      }
-
-      if (order.status === 'REFUNDED') {
-        return res.status(200).json({
-          success: true,
-          code: 200,
-          message: 'Order already refunded',
-          data: toDto(order as PaymentOrderRecord),
-          trace_id: traceId,
-        });
-      }
-
-      if (order.status !== 'COMPLETED') {
-        return apiError(res, 400, `Cannot refund order with status ${order.status}`, traceId);
-      }
-      const courseVersionId = order.courseVersionId;
-      if (!courseVersionId) {
-        return apiError(res, 409, 'Order is missing its purchase-time course version and cannot be safely refunded', traceId);
-      }
-      const refundedAt = new Date().toISOString();
-
-      const updated = await this.prisma.$transaction(async (tx) => {
+      const transition = await this.prisma.$transaction(async (tx) => {
         await lockOrderForEventAppend(tx, orderId);
+        const order = await tx.order.findUnique({ where: { id: orderId } });
+        if (!order) return { kind: 'NOT_FOUND' as const };
+        if (order.status === 'REFUNDED') return { kind: 'ALREADY_REFUNDED' as const, order };
+        if (order.status !== 'COMPLETED') return { kind: 'INVALID_STATUS' as const, status: order.status };
+        if (!order.courseVersionId) return { kind: 'MISSING_VERSION' as const };
 
+        const earning = await tx.instructorEarning.findUnique({
+          where: { orderId },
+          select: {
+            status: true,
+            payoutAllocation: { select: { payout: { select: { status: true } } } },
+          },
+        });
+        const payoutStatus = earning?.payoutAllocation?.payout.status;
+        if (payoutStatus === 'PENDING' || payoutStatus === 'APPROVED') {
+          return { kind: 'PAYOUT_PENDING' as const };
+        }
+
+        const refundedAt = new Date().toISOString();
         await appendOrderEvents(tx, orderId, [
           {
             eventType: ORDER_EVENT_TYPES.ORDER_REFUNDED,
@@ -783,17 +781,19 @@ export class OrderController {
               refundReason: refundReason.trim(),
               externalRefundReference: externalRefundReference?.trim() || null,
               refundedAt,
+              earningStatusBeforeRefund: earning?.status ?? null,
             },
             metadata: { traceId, actorRole: 'ADMIN' },
           },
         ]);
 
-        // Preserve the earning ledger for audit/reconciliation. A refund is a
-        // state transition, not a destructive delete of financial history.
-        await tx.instructorEarning.updateMany({
-          where: { orderId },
-          data: { status: 'REFUNDED' },
-        });
+        // Preserve already paid earning history; only unreleased balances reverse.
+        if (earning && earning.status !== 'WITHDRAWN' && earning.status !== 'REFUNDED') {
+          await tx.instructorEarning.updateMany({
+            where: { orderId, status: { in: ['PENDING', 'AVAILABLE'] } },
+            data: { status: 'REFUNDED' },
+          });
+        }
 
         const refunded = await tx.order.update({
           where: { id: orderId },
@@ -803,15 +803,39 @@ export class OrderController {
           order_id: refunded.id,
           user_id: refunded.userId,
           course_id: refunded.courseId,
-          course_version_id: courseVersionId,
+          course_version_id: order.courseVersionId,
           refund_reason: refundReason.trim(),
           external_refund_reference: externalRefundReference?.trim() || null,
           refunded_at: refundedAt,
         }, traceId);
-        return refunded;
+        return { kind: 'REFUNDED' as const, order: refunded };
       });
 
-      logger.info({ orderId, adminId, traceId }, 'Admin refunded order and reversed earning');
+      if (transition.kind === 'NOT_FOUND') {
+        return apiError(res, 404, 'Order not found', traceId);
+      }
+      if (transition.kind === 'ALREADY_REFUNDED') {
+        return res.status(200).json({
+          success: true,
+          code: 200,
+          message: 'Order already refunded',
+          data: toDto(transition.order as PaymentOrderRecord),
+          trace_id: traceId,
+        });
+      }
+
+      if (transition.kind === 'INVALID_STATUS') {
+        return apiError(res, 400, `Cannot refund order with status ${transition.status}`, traceId);
+      }
+      if (transition.kind === 'MISSING_VERSION') {
+        return apiError(res, 409, 'Order is missing its purchase-time course version and cannot be safely refunded', traceId);
+      }
+      if (transition.kind === 'PAYOUT_PENDING') {
+        return apiError(res, 409, 'Resolve the pending payout before refunding this order', traceId);
+      }
+      const updated = transition.order;
+
+      logger.info({ orderId, adminId, traceId }, 'Admin refunded order and reconciled earning state');
 
       return res.status(200).json({
         success: true,

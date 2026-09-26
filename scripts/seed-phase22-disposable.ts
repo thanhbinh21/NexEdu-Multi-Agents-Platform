@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 /**
  * Fixture disposable cho Phase 22 runtime evidence.
@@ -23,6 +24,9 @@ const PASSWORD = process.env.PHASE22_DISPOSABLE_PASSWORD;
 if (!PASSWORD || PASSWORD.length < 12) {
   throw new Error('PHASE22_DISPOSABLE_PASSWORD is required and must contain at least 12 characters.');
 }
+
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnvFile(service: string, key: string): string | undefined {
   const filePath = path.join(ROOT, 'services', `${service}-service`, '.env');
@@ -51,9 +55,7 @@ function withPoolLimit(url: string | undefined): string | undefined {
 
 function databaseUrl(service: string): string | undefined {
   return withPoolLimit(
-    process.env[`DATABASE_URL_${service.toUpperCase()}`] ??
-      readEnvFile(service, 'DIRECT_URL') ??
-      readEnvFile(service, 'DATABASE_URL'),
+    targetByService.get(service)?.connectionString,
   );
 }
 

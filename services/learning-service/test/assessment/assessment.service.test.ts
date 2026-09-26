@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
 
+const regradeMocks = vi.hoisted(() => ({ gradeAttempt: vi.fn() }));
+
 // ─── Mock dependencies trước khi import module được test ─────────────────────
 
 const mockFindMany = vi.fn();
@@ -14,6 +16,13 @@ vi.mock('../../src/prisma/prisma.service.js', () => ({
 
 vi.mock('@lms/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('../../src/assessment/deterministic-grading.service.js', () => ({
+  DeterministicGradingService: class {
+    gradeAttempt = regradeMocks.gradeAttempt;
+    constructor(_prisma: unknown) {}
+  },
 }));
 
 vi.mock('@lms/types', () => ({
@@ -322,5 +331,34 @@ describe('AssessmentService.getCourseQuizStatus', () => {
     expect(result.data.bestScore).toBe(0);
     expect(result.data.attemptCount).toBe(0);
     expect(result.data.passed).toBe(false);
+  });
+});
+
+describe('AssessmentService.regradeAttemptInternal', () => {
+  it('reconciles completion after recording an instructor regrade', async () => {
+    vi.clearAllMocks();
+    const attempt = {
+      id: 'attempt-1',
+      enrollmentId: 'enrollment-1',
+      answers: [{ itemKey: 'Q1', selectedKey: 'A' }],
+      assessmentVersion: { purpose: 'COURSE_FINAL' },
+    };
+    const prisma: any = {
+      supportActionAudit: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({}),
+      },
+      assessmentAttempt: { findUnique: vi.fn().mockResolvedValue(attempt) },
+    };
+    const completionService = { reconcileEnrollment: vi.fn().mockResolvedValue({}) };
+    const service = new AssessmentService(prisma, completionService as never);
+    regradeMocks.gradeAttempt.mockResolvedValue({ id: 'decision-1', isPassed: false });
+
+    await service.regradeAttemptInternal('attempt-1', 'trace-1', {
+      actorId: 'admin-1', reason: 'Corrected rubric', idempotencyKey: 'regrade-attempt-1',
+    });
+
+    expect(completionService.reconcileEnrollment).toHaveBeenCalledWith('enrollment-1', 'trace-1');
+    expect(prisma.supportActionAudit.create).toHaveBeenCalledTimes(1);
   });
 });

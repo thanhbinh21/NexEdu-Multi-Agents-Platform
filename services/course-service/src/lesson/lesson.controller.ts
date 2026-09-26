@@ -69,10 +69,10 @@ function validateLessonVideoSource(sourceType: 'UPLOAD' | 'YOUTUBE', videoUrl?: 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
-async function checkEnrollment(userId: string, courseId: string, traceId: string): Promise<boolean> {
+async function checkEnrollment(userId: string, courseId: string, courseVersionId: string, traceId: string): Promise<boolean> {
   try {
     const res = await fetchWithTimeout(
-      `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${userId}&courseId=${courseId}`,
+      `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${encodeURIComponent(userId)}&courseId=${encodeURIComponent(courseId)}&courseVersionId=${encodeURIComponent(courseVersionId)}`,
       {
         headers: {
           'x-internal-call': 'course-service',
@@ -342,27 +342,17 @@ export class LessonController {
     }
   }
 
-  /** GET /api/lessons/:lessonId/playback - Lay URL phat video sau khi kiem tra quyen truy cap */
-  @Get('api/lessons/:lessonId/playback')
+  /** Playback reads immutable lesson content from the learner's pinned course version. */
+  @Get('api/course-versions/:courseVersionId/lessons/:lessonVersionId/playback')
   async getLessonPlayback(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const userId = (req.headers['x-user-id'] as string) || '';
+    const { courseVersionId, lessonVersionId } = req.params;
 
     try {
-      const lesson = await this.prisma.lesson.findUnique({
-        where: { id: req.params.lessonId },
-        include: {
-          chapter: {
-            include: {
-              course: {
-                select: {
-                  id: true,
-                  status: true,
-                },
-              },
-            },
-          },
-        },
+      const lesson = await this.prisma.lessonVersion.findUnique({
+        where: { id: lessonVersionId },
+        include: { sectionVersion: { include: { courseVersion: { include: { course: { select: { instructorId: true } } } } } } },
       });
 
       if (!lesson) {
@@ -372,23 +362,25 @@ export class LessonController {
         return res.status(404).json(notFound);
       }
 
-      // Chi yeu cau bai publish + khoa PUBLISHED (khong bat buoc chapter.isPublished —
-      // dong bo voi API catalog / learn-data)
-      if (!lesson.isPublished || lesson.chapter.course.status !== 'PUBLISHED') {
+      const version = lesson.sectionVersion.courseVersion;
+      const courseId = version.courseId;
+      if (version.id !== courseVersionId || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
         const forbidden: ApiResponse<null> = {
           success: false, code: 403, message: 'Lesson is not available for playback', data: null, trace_id: traceId,
         };
         return res.status(403).json(forbidden);
       }
 
-      if (!lesson.videoUrl) {
+      if (!lesson.videoUrl && !lesson.mediaAssetId) {
         const bad: ApiResponse<null> = {
           success: false, code: 400, message: 'Lesson has no video source', data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);
       }
 
-      if (!lesson.isFree) {
+      const actorRole = String(req.headers['x-user-role'] || '').toUpperCase();
+      const isCourseOwner = actorRole === 'ADMIN' || version.course.instructorId === userId;
+      if (!lesson.isFree && !isCourseOwner) {
         if (!userId) {
           const unauthorized: ApiResponse<null> = {
             success: false, code: 401, message: 'Login required for paid lesson playback', data: null, trace_id: traceId,
@@ -396,7 +388,7 @@ export class LessonController {
           return res.status(401).json(unauthorized);
         }
 
-        const enrolled = await checkEnrollment(userId, lesson.chapter.courseId, traceId);
+        const enrolled = await checkEnrollment(userId, courseId, courseVersionId, traceId);
         if (!enrolled) {
           const forbidden: ApiResponse<null> = {
             success: false, code: 403, message: 'You are not enrolled in this course', data: null, trace_id: traceId,
@@ -411,9 +403,12 @@ export class LessonController {
         message: 'Playback URL fetched successfully',
         data: {
           lessonId: lesson.id,
-          courseId: lesson.chapter.courseId,
+          lessonVersionId: lesson.id,
+          courseId,
+          courseVersionId,
           videoUrl: lesson.videoUrl,
-          sourceType: inferSourceType(lesson.videoUrl),
+          mediaAssetId: lesson.mediaAssetId,
+          sourceType: lesson.videoSource || inferSourceType(lesson.videoUrl),
           isFree: lesson.isFree,
           duration: lesson.duration,
         },

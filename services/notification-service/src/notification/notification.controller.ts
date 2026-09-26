@@ -6,6 +6,7 @@ import { logger } from '@lms/logger';
 import { AdminGuard, AuthGuard, InternalGuard } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getPasswordResetTemplate, sendEmail } from '../lib/mailer.js';
+import { NotificationEventsService } from './notification-events.service.js';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
   'PAYMENT_SUCCESS',
@@ -25,7 +26,27 @@ function readUserId(req: Request, res: Response): string {
 
 @Controller()
 export class NotificationController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly events: NotificationEventsService) {}
+
+  @Post('internal/dlq/replay')
+  @UseGuards(InternalGuard)
+  async replayDlqEvent(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const replay = req.body as { consumerId?: unknown; topic?: unknown; event?: unknown };
+    if (replay?.consumerId !== 'notification-service.events.v1' || typeof replay.topic !== 'string') {
+      res.status(400).json({ success: false, code: 400, message: 'Unsupported Notification Service DLQ owner or topic', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+      return;
+    }
+    try {
+      await this.events.replayDeadLetter(replay.topic, replay.event);
+      res.status(200).json({ success: true, code: 200, message: 'Notification event replayed', data: { replayed: true }, trace_id: traceId } satisfies ApiResponse<{ replayed: true }>);
+    } catch (error) {
+      logger.error({ error, traceId, topic: replay.topic }, 'Internal Notification Service DLQ replay failed');
+      const invalid = error instanceof Error && (error.message.startsWith('Invalid ') || error.message.startsWith('No notification handler'));
+      const code = invalid ? 400 : 500;
+      res.status(code).json({ success: false, code, message: invalid ? error.message : 'Notification Service DLQ replay failed', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
 
   @Get('api/my')
   @UseGuards(AuthGuard)

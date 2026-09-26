@@ -153,20 +153,30 @@ export class KnowledgeStateService {
             });
             continue;
           }
-          // Deterministic grading stores per-item points as `pointsEarned`.
-          // Keep accepting `score` for older evidence, but normalize the
-          // canonical grading shape before applying a published minScore.
-          const scores = matchingResults.map((item: any) => {
-            if (typeof item?.score === 'number') return item.score;
-            return typeof item?.pointsEarned === 'number' ? item.pointsEarned : null;
-          }).filter((item: number | null): item is number => item !== null);
+          const hasPointDenominators = matchingResults.every((item: any) =>
+            typeof item?.pointsEarned === 'number' && typeof item?.maxPoints === 'number' && item.maxPoints > 0,
+          );
+          const hasLegacyPercentages = matchingResults.every((item: any) => typeof item?.score === 'number');
+          const score = hasPointDenominators
+            ? Math.round(
+                matchingResults.reduce((total: number, item: any) => total + item.pointsEarned, 0)
+                / matchingResults.reduce((total: number, item: any) => total + item.maxPoints, 0)
+                * 100,
+              )
+            : hasLegacyPercentages
+              ? Math.round(matchingResults.reduce((total: number, item: any) => total + item.score, 0) / matchingResults.length)
+              : null;
+          const missingScoreDenominator = criterion.minScore !== undefined && score === null;
           normalized.push({
             id: `objective:${row.id}:${requirement.claimKey}:${criterion.key}`,
             source: 'OBJECTIVE', claimKeys: [requirement.claimKey], criterionKeys: [criterion.key],
-            passed: matchingResults.every((item: any) => item?.isCorrect === true), verified: true,
-            observedAt, definitionVersion: version || null, provenanceComplete: Boolean(version), score: scores.length ? Math.min(...scores) : null,
+            passed: !missingScoreDenominator && (criterion.minScore === undefined
+              ? matchingResults.every((item: any) => item?.isCorrect === true)
+              : score! >= criterion.minScore), verified: true,
+            observedAt, definitionVersion: version || null, provenanceComplete: Boolean(version), score,
             producerVersionId: row.assessmentVersionId ? String(row.assessmentVersionId) : null,
             replacesEvidenceId: row.supersedesEvidenceId ? `objective:${row.supersedesEvidenceId}:${requirement.claimKey}:${criterion.key}` : null,
+            ...(missingScoreDenominator ? { excludedReason: 'MISSING_SCORE_DENOMINATOR' } : {}),
           });
         }
       }
@@ -234,7 +244,9 @@ export class KnowledgeStateService {
         else if (purpose === 'DELAYED_RECALL' && !verificationEligible) excludedReason = 'DELAYED_RECALL_NOT_ELIGIBLE';
 
         const priorAttempts = (retrievalRows as any[]).filter(
-          (candidate) => candidate.itemId === row.itemId && candidate.purpose === purpose && Date.parse(dateString(candidate.reviewedAt)) < Date.parse(reviewedAt),
+          (candidate) => candidate.itemId === row.itemId
+            && String(candidate.purpose ?? candidate.item?.purpose ?? 'TRAINING') === purpose
+            && Date.parse(dateString(candidate.reviewedAt)) < Date.parse(reviewedAt),
         );
         const latestPrior = priorAttempts[priorAttempts.length - 1];
         const replacesEvidenceId = typeof row.supersedesAttemptId === 'string'
@@ -274,12 +286,13 @@ export class KnowledgeStateService {
     const inputFingerprint = hash({
       requirements,
       evaluatedOn: computedAt.toISOString().slice(0, 10),
-      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, criterionKeys, verified, excludedReason, score, dueAt, provenanceComplete, verificationEligible, independence, replacesEvidenceId }) => ({
+      normalized: normalized.map(({ id, passed, observedAt, purpose, definitionVersion, producerVersionId, criterionKeys, verified, excludedReason, score, dueAt, provenanceComplete, verificationEligible, independence, replacesEvidenceId }) => ({
         id,
         passed,
         observedAt,
         purpose,
         definitionVersion,
+        producerVersionId,
         criterionKeys,
         verified,
         excludedReason,

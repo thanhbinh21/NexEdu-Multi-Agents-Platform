@@ -20,6 +20,8 @@ import { toast } from '@/components/ui/toast';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
 import { AssessmentAuthorPanel } from '@/components/instructor/assessment-author-panel';
+import { CourseOutcomeMappingEditor } from '@/components/instructor/course-outcome-mapping';
+import type { CourseOutcomeMapping } from '@lms/types';
 import {
   confirmLessonUploadAction,
   createCourseCategoryAction,
@@ -340,6 +342,8 @@ export default function CourseWizardPage() {
   const [completionSummary, setCompletionSummary] = useState('');
   const [accessibilitySummary, setAccessibilitySummary] = useState('');
   const [requiredAssessmentKeys, setRequiredAssessmentKeys] = useState<string[]>([]);
+  const [outcomeMappings, setOutcomeMappings] = useState<CourseOutcomeMapping[]>([]);
+  const [assessmentRevision, setAssessmentRevision] = useState(0);
 
   // Step 3 state
   const [newChapterTitle, setNewChapterTitle] = useState('');
@@ -488,6 +492,7 @@ export default function CourseWizardPage() {
       if (c.promise.language) setLanguage(c.promise.language);
     }
     setRequiredAssessmentKeys(c.completionPolicy?.requiredAssessmentKeys || []);
+    setOutcomeMappings(c.completionPolicy?.outcomeMappings || []);
 
     syncLessonDraftInputs(curriculumResult.data);
 
@@ -1005,6 +1010,7 @@ export default function CourseWizardPage() {
     const result = await publishCourseAction(course.id, {
       thumbnail: thumbnail.trim() || undefined,
       requiredAssessmentKeys,
+      outcomeMappings: outcomeMappings.filter((mapping) => toLines(outcomesText).includes(mapping.outcome)),
       promise: {
         outcomes: toLines(outcomesText),
         targetLearners: toLines(targetLearnersText),
@@ -1056,7 +1062,11 @@ export default function CourseWizardPage() {
     && workload.trim().length > 0
     && completionSummary.trim().length >= 5;
   const canPublish = publishGuard.hasAtLeastOneLesson && publishGuard.hasThumbnail
-    && publishGuard.priceValidForPaidCourse && coursePromiseReady;
+    && publishGuard.priceValidForPaidCourse && coursePromiseReady
+    && outcomesText.split('\n').map((item) => item.trim()).filter(Boolean).every((outcome) => {
+      const mapping = outcomeMappings.find((item) => item.outcome === outcome);
+      return Boolean(mapping?.lessonKeys.length && mapping.assessmentVersionIds.length);
+    });
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
@@ -1662,7 +1672,7 @@ export default function CourseWizardPage() {
               <CardContent className="space-y-4">
                 <AssessmentAuthorPanel
                   courseId={course.id}
-                  onPublished={(assessmentVersionId) => setRequiredAssessmentKeys((current) => current.includes(assessmentVersionId) ? current : [...current, assessmentVersionId])}
+                  onPublished={() => setAssessmentRevision((current) => current + 1)}
                 />
                 {requiredAssessmentKeys.length > 0 && (
                   <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
@@ -1686,8 +1696,9 @@ export default function CourseWizardPage() {
                       <textarea id="course-prerequisites" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={prerequisitesText} onChange={(event) => setPrerequisitesText(event.target.value)} placeholder="Kiến thức cơ bản về..." />
                     </div>
                     <div>
-                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold">Khối lượng học tập *</label>
+                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold">Ước tính thời gian học và thực hành *</label>
                       <input id="course-workload" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={workload} onChange={(event) => setWorkload(event.target.value)} placeholder="4 tuần, 3 giờ mỗi tuần" />
+                      <p className="mt-1.5 text-xs text-muted-foreground">Khai báo tổng thời gian học và thực hành. Thời lượng video được cộng riêng từ thời lượng từng bài.</p>
                     </div>
                   </div>
                   <div>
@@ -1699,6 +1710,17 @@ export default function CourseWizardPage() {
                     <textarea id="accessibility-summary" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={accessibilitySummary} onChange={(event) => setAccessibilitySummary(event.target.value)} placeholder="Video có transcript/caption đã được duyệt; nội dung hỗ trợ bàn phím." />
                   </div>
                   {!coursePromiseReady && <p role="alert" className="text-xs font-semibold text-red-700">Cần điền kết quả, đối tượng, khối lượng và điều kiện hoàn thành trước khi xuất bản.</p>}
+                  <CourseOutcomeMappingEditor
+                    courseId={course.id}
+                    outcomes={outcomesText.split('\n').map((item) => item.trim()).filter(Boolean)}
+                    lessons={flatLessons.map(({ lesson }) => ({ id: lesson.id, title: lesson.title }))}
+                    value={outcomeMappings}
+                    revision={assessmentRevision}
+                    onChange={(mappings) => {
+                      setOutcomeMappings(mappings);
+                      setRequiredAssessmentKeys([...new Set(mappings.flatMap((mapping) => mapping.assessmentVersionIds))]);
+                    }}
+                  />
                 </div>
                 <div className="grid gap-3 md:grid-cols-2">
                   {[

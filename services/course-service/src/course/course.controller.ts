@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Controller, Get, Post, Put, Delete, Req, Res, UseGuards, UnprocessableEntityException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Req, Res, UseGuards, HttpException } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
@@ -11,7 +11,7 @@ import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
 import { AuthGuard, canonicalRole, RoleGuard, Roles } from '@lms/nestjs-common';
-import { CoursePromiseSchema } from './course-version.validator.js';
+import { CoursePromiseSchema, CourseOutcomeMappingSchema, hasUsableLessonContent } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
 import { fetchCreatorEligibility } from '../lib/auth-client.js';
 
@@ -41,6 +41,7 @@ const publishCourseSchema = z.object({
   promise: CoursePromiseSchema,
   requiredAssessmentKeys: z.array(z.string().min(1)).default([]),
   minPassScore: z.number().min(0).max(100).optional(),
+  outcomeMappings: z.array(CourseOutcomeMappingSchema).optional(),
 });
 
 const certificateTemplateSchema = z.object({
@@ -251,7 +252,7 @@ export class CourseController {
       priceValidForPaidCourse,
       lessonCount,
       paidLessonCount,
-      emptyArticleLessonTitles: articleLessons.filter((lesson) => !lesson.content?.trim()).map((lesson) => lesson.title),
+      emptyArticleLessonTitles: articleLessons.filter((lesson) => !hasUsableLessonContent(lesson.content)).map((lesson) => lesson.title),
     };
   }
 
@@ -995,7 +996,8 @@ export class CourseController {
         where: { instructorId },
         select: {
           id: true, title: true, slug: true, status: true, price: true,
-          thumbnail: true, enrollmentCount: true, level: true,
+          thumbnail: true, enrollmentCount: true, totalLessons: true,
+          totalDuration: true, level: true,
           updatedAt: true, createdAt: true,
           _count: { select: { chapters: true } },
         },
@@ -1742,8 +1744,12 @@ export class CourseController {
         promise: payload.promise,
         requiredAssessmentKeys: payload.requiredAssessmentKeys,
         minPassScore: payload.minPassScore,
+        outcomeMappings: payload.outcomeMappings,
         thumbnail: nextThumbnail,
+        traceId,
       });
+      const publishedCourse = await this.prisma.course.findUnique({ where: { id: course.id } });
+      if (!publishedCourse) throw new Error('Published course projection could not be reloaded');
 
       await invalidateCourseDiscoveryCaches({
         includePriceRange: true,
@@ -1755,9 +1761,8 @@ export class CourseController {
         code: 200,
         message: 'Course published successfully',
         data: {
-          ...serializeCourse(course),
+          ...serializeCourse(publishedCourse),
           status: 'PUBLISHED',
-          thumbnail: nextThumbnail,
           activeVersionId: publishedVersion.id,
           activeVersionNumber: publishedVersion.versionNumber,
           courseVersion: {
@@ -1779,11 +1784,12 @@ export class CourseController {
         };
         return res.status(400).json(bad);
       }
-      if (err instanceof UnprocessableEntityException) {
+      if (err instanceof HttpException) {
+        const status = err.getStatus();
         const response: ApiResponse<null> = {
-          success: false, code: 422, message: err.message, data: null, trace_id: traceId,
+          success: false, code: status, message: err.message, data: null, trace_id: traceId,
         };
-        return res.status(422).json(response);
+        return res.status(status).json(response);
       }
       return handlePrismaError(err, res, traceId, 'publishCourse');
     }

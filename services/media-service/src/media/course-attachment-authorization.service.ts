@@ -8,6 +8,7 @@ type AttachmentDecision = {
 
 type CourseInfo = { id: string; instructorId: string };
 type LessonInfo = { id: string; courseId: string };
+type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string }> };
 
 @Injectable()
 export class CourseAttachmentAuthorizationService {
@@ -15,17 +16,48 @@ export class CourseAttachmentAuthorizationService {
     actorId: string;
     actorRole: string;
     uploaderId: string;
+    mediaAssetId: string;
+    mediaType: string;
     courseId?: string | null;
     accessClass?: string | null;
     traceId: string;
   }): Promise<AttachmentDecision> {
     if (input.accessClass === 'PUBLIC_CATALOG') return { allowed: true };
     if (input.actorRole.toUpperCase() === 'ADMIN' || input.uploaderId === input.actorId) return { allowed: true };
+    if (input.accessClass !== 'COURSE_CONTENT') {
+      return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
+    }
     if (!input.courseId) return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
 
     const course = await this.fetchInternal<CourseInfo>(`/internal/courses/${input.courseId}`, input.traceId);
     if (!course.ok) return course.decision;
     if (course.data.instructorId === input.actorId) return { allowed: true };
+
+    if (input.accessClass === 'COURSE_CONTENT' && input.mediaType === 'VIDEO') {
+      const references = await this.fetchInternal<CourseVersionMediaInfo>(
+        `/internal/media-assets/${encodeURIComponent(input.mediaAssetId)}/course-versions`,
+        input.traceId,
+      );
+      if (!references.ok) return references.decision;
+      const pinnedVersions = references.data.versions.filter((item) => item.courseId === input.courseId);
+      if (pinnedVersions.length === 0) {
+        return { allowed: false, status: 403, message: 'Media is not part of a published course version' };
+      }
+
+      const learningServiceUrl = this.getLearningServiceUrl();
+      if (!learningServiceUrl || !this.getInternalServiceSecret()) {
+        return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
+      }
+      const checks = await Promise.all(pinnedVersions.map((version) => this.fetchJson<{ enrolled?: boolean }>(
+        `${learningServiceUrl}/internal/enrollment/check?userId=${encodeURIComponent(input.actorId)}&courseId=${encodeURIComponent(version.courseId)}&courseVersionId=${encodeURIComponent(version.courseVersionId)}`,
+        input.traceId,
+      )));
+      if (checks.some((check) => check.ok && check.data.enrolled)) return { allowed: true };
+      if (checks.some((check) => !check.ok)) {
+        return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
+      }
+      return { allowed: false, status: 403, message: 'Enrollment in the pinned course version is required' };
+    }
 
     const learningServiceUrl = this.getLearningServiceUrl();
     if (!learningServiceUrl || !this.getInternalServiceSecret()) {

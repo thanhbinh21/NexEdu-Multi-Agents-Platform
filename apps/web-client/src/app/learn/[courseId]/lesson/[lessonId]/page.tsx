@@ -94,14 +94,16 @@ export default function LessonPage() {
 
   const handleComplete = () => {
     void fetchData();
+    window.dispatchEvent(new Event('lms:learn-progress-updated'));
   };
 
   const handleToggleComplete = async () => {
     if (!lesson || togglingComplete) return;
     if (lesson.progress?.isCompleted) return;
     setTogglingComplete(true);
-    await completeLessonAction(lesson.id, courseId);
+    const result = await completeLessonAction(lesson.id, courseId);
     await fetchData();
+    if (result.success) window.dispatchEvent(new Event('lms:learn-progress-updated'));
     setTogglingComplete(false);
   };
 
@@ -192,14 +194,14 @@ export default function LessonPage() {
             onComplete={handleComplete}
             onPositionChange={setCurrentTimeSec}
           />
-        ) : (
+        ) : !hasTextContent ? (
           <div className="flex aspect-video items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white">
             <div className="flex flex-col items-center gap-3 text-slate-400">
               <PlayCircle className="size-16 stroke-1" />
               <p className="text-sm font-medium">Video chưa được tải lên</p>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Text Content */}
         {hasTextContent && (
@@ -248,7 +250,7 @@ export default function LessonPage() {
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
             <h2 className="text-base font-bold text-slate-800">Bài đánh giá bắt buộc</h2>
             {data.course.completionPolicy!.requiredAssessmentKeys.map((assessmentVersionId) => (
-              <AssessmentPanel key={assessmentVersionId} assessmentVersionId={assessmentVersionId} onCompleted={() => void fetchData()} />
+              <AssessmentPanel key={assessmentVersionId} assessmentVersionId={assessmentVersionId} onCompleted={handleComplete} />
             ))}
           </div>
         )}
