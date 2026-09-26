@@ -193,6 +193,7 @@ model CourseVersion {
   targetLearners      Json          @default("[]") @map("target_learners")
   prerequisites       Json          @default("[]")
   workload            String?
+  workloadBreakdown  Json          @default("{}") @map("workload_breakdown")
   language            String        @default("vi")
   completionSummary   String?       @map("completion_summary")
   accessibilitySummary String?      @map("accessibility_summary")

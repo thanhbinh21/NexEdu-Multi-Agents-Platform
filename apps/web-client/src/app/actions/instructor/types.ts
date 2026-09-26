@@ -80,6 +80,7 @@ export interface CourseDto {
   activeVersionNumber?: number | null;
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
+  publishedVersionLessons?: Array<{ id: string; stableLessonKey: string; title: string }>;
   _count?: {
     chapters: number;
     enrollments: number;
@@ -154,6 +155,7 @@ export interface CourseCurriculumDto {
     targetLearners: string[];
     prerequisites: string[];
     workload: string;
+    workloadBreakdown?: import('@lms/types').CourseWorkloadBreakdown | null;
     language: string;
     completionSummary: string;
     accessibilitySummary?: string | null;

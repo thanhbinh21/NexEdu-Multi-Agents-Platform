@@ -12,11 +12,11 @@ Master plan **chưa hoàn tất acceptance**. Source đã được triển khai 
 
 | Task | Trạng thái hiện tại | Evidence / phần còn mở |
 |---|---|---|
-| T0 | `PARTIAL` | Monorepo build PASS; architecture/seed/tooling tests PASS; Course unit PASS. Exact-target read-only gate hiện không kết nối được Neon Course/Learning, nên DB tests, migration no-op, reset/reseed và verifier chưa chạy. |
+| T0 | `PARTIAL` | Exact-target read-only gate PASS cho đủ sáu allowlisted Neon development targets; migration status PASS, sáu schema đều up to date. Course Goal Pack tests PASS 24/24; seed architecture tests PASS 9/9; Course build PASS. Chưa deploy/no-op, reset, seed hoặc verifier vì F1–F4 source gates chưa hoàn tất. |
 | T1 | `PARTIAL` | Gateway, dashboard, outbox, consumer, DLQ, entitlement, refund và publish source đã đổi; chưa có normal-stack journey chứng minh event convergence, authorization và recovery. |
-| T2 | `PARTIAL` | Seed chỉ yêu cầu COURSE_COMPLETION assessment và có authored outcome→lesson maps. Workload vẫn là chuỗi ước tính, chưa tách media/learning/practice với provenance. |
-| T3 | `PARTIAL` | Evidence lineage và producer pin có trong Learning/Goal Pack. Course outcome chưa nối rõ tới Goal Pack unit/criterion/producer contract; xem follow-up plan. |
-| T3a | `PARTIAL` | Course publisher có preflight/validation; canonical development seed vẫn tạo CourseVersion trực tiếp qua Prisma, không dùng publisher. |
+| T2 | `PARTIAL` | Seed yêu cầu COURSE_COMPLETION và authored outcome→lesson maps; canonical course items vẫn generic. Workload vẫn là chuỗi, chưa tách media/guided/practice với provenance. |
+| T3 | `PARTIAL` | Contract đã chốt: CourseVersion publish trước; Goal PackVersion pin exact CourseVersion outcome, unit và lesson version; criteria/producer vẫn do Goal Pack/Learning sở hữu. Validator chặn wrong owner/version, stale lesson pin, duplicate/partial mapping; chưa có runtime evidence. |
+| T3a | `PARTIAL` | Canonical CourseVersion seed gọi `CourseVersionService.publish`; canonical Goal Pack seed gọi `GoalPackController` publish path. Chưa chạy seed/runtime; negative publisher fixture và verifier coverage còn mở. |
 | T4 | `PARTIAL` | Payment, access, refund/rebuy, earning và SePay source đã đổi. Sandbox account/provider boundary và concurrent transitions chưa được xác minh runtime. |
 | T5 | `PARTIAL` | Learning, retrieval, feedback, Media authorization source đã đổi; authenticated start→practice→feedback→next action→review chưa chạy qua normal runtime. |
 | T6 | `PARTIAL` | Completion/certificate reconciliation source đã đổi, có migration/schema updates; regrade/refund/rebuy/public verify và notification idempotency chưa chạy qua normal runtime. |
@@ -33,10 +33,13 @@ Master plan **chưa hoàn tất acceptance**. Source đã được triển khai 
 - DLQ evidence gần nhất vẫn ghi 8 `PENDING`; không replay backlog.
 - SePay API host sandbox guard đã có, nhưng chưa có bằng chứng provider account/QR/webhook gắn với sandbox.
 - Canonical seed hiện tạo outcome→lesson mappings có chủ đích, chỉ require một assessment `COURSE_COMPLETION`, fingerprint bao policy và verifier kiểm mapping. Seed vẫn bypass publisher; chưa chạy verifier trên DB.
+- 26/09/2026: exact-target read-only gate PASS cho sáu target; `pnpm.cmd prisma:migrate:status:all` PASS, sáu schema đều `up to date`. Chưa có migration deploy/no-op, reset hay seed mutation.
+- 26/09/2026: focused Goal Pack tests PASS, 24/24; seed tests PASS, 9/9; Course build PASS; strict targeted TypeScript check cho hai canonical seed PASS.
+- Source checkpoint mới đổi canonical CourseVersion seed sang `CourseVersionService.publish`, và Goal Pack fixtures sang `GoalPackController` publish boundary. Runtime producer readiness/negative fixture/idempotent verifier chưa chạy.
 
 ### Exit criteria còn mở
 
-Không được đánh dấu T0–T6 complete trước khi chạy lại exact-target verification, migration status/deploy, seed/verifier lặp lại và verification matrix qua normal services/Kong/Kafka/UI. Chỉ dùng development DB đã xác minh; không chạy payment thật hoặc replay backlog hàng loạt. Các contract/pedagogy và runtime cases cần audit tiếp được ghi trong [follow-up plan](nexedu-product-foundation-audit-follow-up-plan.md).
+Không được đánh dấu T0–T6 complete trước khi source gates F1–F4 hoàn tất, rồi chạy migration deploy/no-op, reset/reseed/verifier lặp lại và verification matrix qua normal services/Kong/Kafka/UI trên cùng sáu target. Gate hiện đã PASS nhưng chưa cấp bằng chứng runtime publish/seed. Không chạy payment thật hoặc replay backlog hàng loạt. Các contract/pedagogy và runtime cases còn mở được theo dõi trong [follow-up plan](nexedu-product-foundation-audit-follow-up-plan.md).
 
 ## 1. Executive findings
 

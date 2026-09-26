@@ -52,6 +52,8 @@ const unitSchema = z.object({
 
 const requirementSchema = z.object({
   claimKey: z.string().trim().regex(/^[a-z0-9][a-z0-9._:-]{1,119}$/),
+  /** Exact immutable CourseVersion outcome label. The published pack owns this crosswalk. */
+  courseOutcome: z.string().trim().min(1).max(500).optional(),
   description: z.string().trim().min(3).max(4000),
   conceptKeys: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
   skillKeys: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
@@ -214,6 +216,7 @@ function publicOutcomeLabels(value: unknown, targetClaims: string[]) {
 
 type StructuredRequirement = {
   claimKey?: unknown;
+  courseOutcome?: unknown;
   unitKeys?: unknown;
   criteria?: unknown;
 };
@@ -294,6 +297,128 @@ export function validateGoalPackReadiness(input: GoalPackReadinessInput): string
   const requirements = Array.isArray(input.requirements) ? input.requirements : [];
   if (requirements.length !== targetClaimSet.size) return 'Mỗi target claim phải có structured requirement';
   return validateStructuredRequirements(requirements, new Set(input.units.map((unit) => unit.key)), targetClaimSet);
+}
+
+type CourseOutcomeContractUnit = {
+  key: string;
+  courseId: string | null;
+  courseVersionId: string | null;
+  courseVersion?: {
+    id: string;
+    courseId: string;
+    status: string;
+    completionPolicy: unknown;
+  } | null;
+  lessonVersion?: {
+    stableLessonKey: string;
+    sectionVersion?: { courseVersionId: string } | null;
+  } | null;
+};
+
+export type GoalPackContractBlocker = {
+  source: 'COURSE_OUTCOME' | 'PRODUCER';
+  referenceId: string | null;
+  code: string;
+  reason: string;
+};
+
+/**
+ * Goal Pack publishes after CourseVersion, so it can pin an immutable Course
+ * outcome without making CourseVersion point back to the containing PackVersion.
+ * All facts here are owned by Course Service; producer readiness stays with Learning.
+ */
+export function validateGoalPackOutcomeContract(
+  requirements: unknown[],
+  units: CourseOutcomeContractUnit[],
+): GoalPackContractBlocker[] {
+  const blockers: GoalPackContractBlocker[] = [];
+  const unitByKey = new Map(units.map((unit) => [unit.key, unit]));
+  const outcomeGroups = new Map<string, { referenceId: string; courseOutcome: string; courseVersion: NonNullable<CourseOutcomeContractUnit['courseVersion']>; units: CourseOutcomeContractUnit[] }>();
+  const versionsByCourseOutcome = new Map<string, Set<string>>();
+
+  for (const requirement of requirements) {
+    if (!requirement || typeof requirement !== 'object') continue;
+    const value = requirement as StructuredRequirement;
+    const claimKey = typeof value.claimKey === 'string' ? value.claimKey : null;
+    const courseOutcome = typeof value.courseOutcome === 'string' ? value.courseOutcome.trim() : '';
+    const unitKeys = strings(value.unitKeys);
+    const mappedUnits = unitKeys.map((key) => unitByKey.get(key)).filter((unit): unit is CourseOutcomeContractUnit => Boolean(unit));
+
+    if (!courseOutcome) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: claimKey, code: 'COURSE_OUTCOME_REQUIRED', reason: 'Each Goal Pack claim must pin an exact CourseVersion outcome' });
+      continue;
+    }
+    if (mappedUnits.length !== unitKeys.length || mappedUnits.length === 0) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: claimKey, code: 'COURSE_OUTCOME_UNIT_MAPPING_INVALID', reason: 'The Course outcome must resolve to existing Goal Pack units' });
+      continue;
+    }
+
+    const courseIds = new Set(mappedUnits.map((unit) => unit.courseId).filter((id): id is string => Boolean(id)));
+    const courseVersionIds = new Set(mappedUnits.map((unit) => unit.courseVersionId).filter((id): id is string => Boolean(id)));
+    if (courseIds.size !== 1 || courseVersionIds.size !== 1 || mappedUnits.some((unit) => !unit.courseId || !unit.courseVersionId)) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: claimKey, code: 'COURSE_OUTCOME_VERSION_MIXED', reason: 'All units for one Course outcome must pin the same course and CourseVersion' });
+      continue;
+    }
+
+    const versionId = [...courseVersionIds][0]!;
+    const courseId = [...courseIds][0]!;
+    const versions = mappedUnits.map((unit) => unit.courseVersion);
+    if (versions.some((version) => !version || version.id !== versionId || version.courseId !== courseId || version.status !== 'PUBLISHED')) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: versionId, code: 'COURSE_OUTCOME_VERSION_INVALID', reason: 'The pinned CourseVersion must belong to the same course and be PUBLISHED' });
+      continue;
+    }
+
+    const version = versions[0]!;
+    const outcomeGroupKey = `${courseId}:${versionId}:${courseOutcome}`;
+    const current = outcomeGroups.get(outcomeGroupKey) ?? { referenceId: versionId, courseOutcome, courseVersion: version, units: [] };
+    current.units.push(...mappedUnits);
+    outcomeGroups.set(outcomeGroupKey, current);
+    const courseOutcomeKey = `${courseId}:${courseOutcome}`;
+    const pinnedVersions = versionsByCourseOutcome.get(courseOutcomeKey) ?? new Set<string>();
+    pinnedVersions.add(versionId);
+    versionsByCourseOutcome.set(courseOutcomeKey, pinnedVersions);
+  }
+
+  for (const [courseOutcomeKey, pinnedVersions] of versionsByCourseOutcome) {
+    if (pinnedVersions.size > 1) blockers.push({ source: 'COURSE_OUTCOME', referenceId: courseOutcomeKey, code: 'COURSE_OUTCOME_VERSION_MIXED', reason: 'One Course outcome cannot be joined across multiple CourseVersion pins in one Goal PackVersion' });
+  }
+
+  for (const group of outcomeGroups.values()) {
+    const policy = group.courseVersion.completionPolicy && typeof group.courseVersion.completionPolicy === 'object' && !Array.isArray(group.courseVersion.completionPolicy)
+      ? group.courseVersion.completionPolicy as { outcomeMappings?: unknown }
+      : {};
+    const mappings = Array.isArray(policy.outcomeMappings) ? policy.outcomeMappings : [];
+    const mapping = mappings.find((item) => item && typeof item === 'object' && (item as { outcome?: unknown }).outcome === group.courseOutcome) as { lessonKeys?: unknown } | undefined;
+    if (!mapping) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: group.referenceId, code: 'COURSE_OUTCOME_NOT_FOUND', reason: `CourseVersion does not publish outcome "${group.courseOutcome}"` });
+      continue;
+    }
+    const expectedLessonKeys = new Set(strings(mapping.lessonKeys));
+    const mappedLessonKeys = group.units.map((unit) => unit.lessonVersion?.stableLessonKey ?? '');
+    const actualLessonKeys = new Set(mappedLessonKeys);
+    if (expectedLessonKeys.size === 0 || mappedLessonKeys.some((key) => !key)
+      || actualLessonKeys.size !== mappedLessonKeys.length
+      || expectedLessonKeys.size !== actualLessonKeys.size
+      || [...expectedLessonKeys].some((key) => !actualLessonKeys.has(key))) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: group.referenceId, code: 'COURSE_OUTCOME_MAPPING_PARTIAL', reason: 'Goal Pack units must cover exactly the lessons pinned by the Course outcome' });
+    }
+    if (group.units.some((unit) => unit.lessonVersion?.sectionVersion?.courseVersionId !== group.courseVersion.id)) {
+      blockers.push({ source: 'COURSE_OUTCOME', referenceId: group.referenceId, code: 'COURSE_OUTCOME_LESSON_VERSION_INVALID', reason: 'Each Goal Pack lesson pin must belong to the exact CourseVersion pinned by its unit' });
+    }
+  }
+
+  return blockers;
+}
+
+function failWithBlockers(res: Response, trace: string, blockers: GoalPackContractBlocker[]): Response {
+  const body: ApiResponse<{ status: 'BLOCKED'; blockers: GoalPackContractBlocker[] }> = {
+    success: false,
+    code: 400,
+    message: 'Goal Pack Course outcome contract is blocked',
+    data: { status: 'BLOCKED', blockers },
+    trace_id: trace,
+  };
+  return res.status(400).json(body);
 }
 
 function buildGoalPackProducerReferences(
@@ -667,13 +792,22 @@ export class GoalPackController {
     try {
       const version = await this.prisma.goalLearningPackVersion.findUnique({
         where: { id: req.params.versionId },
-        include: { pack: true, units: { orderBy: { order: 'asc' } } },
+        include: {
+          pack: true,
+          units: {
+            orderBy: { order: 'asc' },
+            include: {
+              courseVersion: { select: { id: true, courseId: true, status: true, completionPolicy: true } },
+              lessonVersion: { select: { stableLessonKey: true, sectionVersion: { select: { courseVersionId: true } } } },
+            },
+          },
+        },
       });
       if (!version) return fail(res, trace, 404, 'Goal pack draft not found');
       if (role(req) !== 'ADMIN' && version.pack.ownerId !== ownerId) return fail(res, trace, 403, 'Creator chỉ được kiểm tra pack của mình');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Chỉ draft goal pack mới được preflight');
 
-      const localBlockers: Array<{ source: string; referenceId: string | null; reason: string }> = [];
+      const localBlockers: Array<{ source: string; referenceId: string | null; reason: string; code?: string }> = [];
       if (version.units.length === 0) localBlockers.push({ source: 'CONTENT', referenceId: null, reason: 'Goal pack phải có ít nhất một learning unit' });
       const localReadinessError = version.units.length > 0
         ? validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements: version.requirements, units: version.units })
@@ -681,15 +815,22 @@ export class GoalPackController {
       if (localReadinessError) localBlockers.push({ source: 'CONTENT', referenceId: null, reason: localReadinessError });
 
       const requirements = Array.isArray(version.requirements) ? version.requirements : [];
+      localBlockers.push(...validateGoalPackOutcomeContract(requirements, version.units));
       const producerReadiness = buildGoalPackProducerReferences(requirements, version.units, version.goalId);
-      localBlockers.push(...producerReadiness.blockers);
+      localBlockers.push(...producerReadiness.blockers.map((blocker) => ({
+        ...blocker,
+        code: blocker.referenceId ? `${blocker.source}_PRODUCER_PIN_INVALID` : `${blocker.source}_PRODUCER_VERSION_REQUIRED`,
+      })));
       const producer = producerReadiness.producer;
 
       const producerResult = producer.objective.length + producer.practical.length + producer.retrieval.length > 0
         ? await fetchGoalPackProducerPreflight(producer, trace)
         : { status: 'NOT_REQUESTED' as const, blockers: [], resolved: { objective: [], practical: [], retrieval: [] }, available: true };
       if (!producerResult.available) localBlockers.push({ source: 'PRODUCER', referenceId: null, reason: 'Learning Service chưa sẵn sàng; draft vẫn được giữ nguyên để retry preflight' });
-      const blockers = [...localBlockers, ...producerResult.blockers];
+      const blockers = [...localBlockers, ...producerResult.blockers.map((blocker) => ({
+        ...blocker,
+        code: `${blocker.source}_PRODUCER_NOT_READY`,
+      }))];
       return ok(res, trace, { status: blockers.length > 0 ? 'BLOCKED' : 'READY', blockers, local: { status: localBlockers.length > 0 ? 'BLOCKED' : 'READY' }, producer: producerResult }, 'Goal pack preflight completed');
     } catch (error) {
       return handlePrismaError(error, res, trace, 'preflightCreatorGoalPack');
@@ -729,7 +870,17 @@ export class GoalPackController {
     try {
       const version = await this.prisma.goalLearningPackVersion.findUnique({
         where: { id: req.params.versionId },
-        include: { pack: true, units: { orderBy: { order: 'asc' }, include: { course: { select: { id: true, status: true } }, courseVersion: { select: { id: true, courseId: true, status: true } } } } },
+        include: {
+          pack: true,
+          units: {
+            orderBy: { order: 'asc' },
+            include: {
+              course: { select: { id: true, status: true } },
+              courseVersion: { select: { id: true, courseId: true, status: true, completionPolicy: true } },
+              lessonVersion: { select: { stableLessonKey: true, sectionVersion: { select: { courseVersionId: true } } } },
+            },
+          },
+        },
       });
       if (!version) return fail(res, trace, 404, 'Goal pack version not found');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Only draft goal pack versions can be published');
@@ -745,13 +896,22 @@ export class GoalPackController {
       const requirements = Array.isArray(version.requirements) ? version.requirements : [];
       const readinessError = validateGoalPackReadiness({ targetClaims: version.targetClaims, requirements, units: version.units });
       if (readinessError) return fail(res, trace, 400, readinessError);
+      const outcomeBlockers = validateGoalPackOutcomeContract(requirements, version.units);
+      if (outcomeBlockers.length > 0) return failWithBlockers(res, trace, outcomeBlockers);
       if (version.units.some((unit) => !unit.courseId || !unit.courseVersionId || unit.courseVersion?.status !== 'PUBLISHED' || unit.courseVersion.courseId !== unit.courseId || unit.course?.status !== 'PUBLISHED')) return fail(res, trace, 400, 'Published pack phải pin tới course và course version đã publish');
       const producerReadiness = buildGoalPackProducerReferences(requirements, version.units, version.goalId);
       if (producerReadiness.blockers.length > 0) return fail(res, trace, 400, producerReadiness.blockers.map((blocker) => `${blocker.source}: ${blocker.reason}`).join('; '));
       const producer = producerReadiness.producer;
       const producerResult = await fetchGoalPackProducerPreflight(producer, trace);
       if (!producerResult.available) return fail(res, trace, 503, 'Producer readiness service unavailable; pack remains DRAFT');
-      if (producerResult.blockers.length > 0) return fail(res, trace, 400, producerResult.blockers.map((blocker) => `${blocker.source}: ${blocker.reason}`).join('; '));
+      if (producerResult.blockers.length > 0) {
+        return failWithBlockers(res, trace, producerResult.blockers.map((blocker) => ({
+          source: 'PRODUCER' as const,
+          referenceId: blocker.referenceId,
+          code: `${blocker.source}_PRODUCER_NOT_READY`,
+          reason: blocker.reason,
+        })));
+      }
       const published = await this.prisma.$transaction(async (tx) => {
         const claimed = await tx.goalLearningPackVersion.updateMany({ where: { id: version.id, status: 'DRAFT' }, data: { status: 'PUBLISHED', publishedAt: new Date() } });
         if (claimed.count !== 1) throw new Error('PUBLISH_CONFLICT');

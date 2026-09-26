@@ -12,6 +12,7 @@ export interface InternalAssessmentVersion {
   attemptLimit: number;
   timeLimitSec: number;
   versionNumber: number;
+  itemKeys?: string[];
   purpose?: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
 }
 

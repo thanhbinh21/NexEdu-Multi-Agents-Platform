@@ -94,6 +94,8 @@ export async function publishCourseAction(courseId: string, input: {
     targetLearners: string[];
     prerequisites: string[];
     workload: string;
+    guidedLearningMinutes?: number | null;
+    optionalPracticeMinutes?: number | null;
     language: string;
     completionSummary: string;
     accessibilitySummary?: string;

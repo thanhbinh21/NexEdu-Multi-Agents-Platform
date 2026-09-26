@@ -29,6 +29,7 @@ export type AssessmentVersionResult = {
   conceptKeys?: unknown;
   skillKeys?: unknown;
   definitionVersion?: string;
+  items?: Array<{ itemKey: string }>;
 };
 
 export type AssessmentAttemptView = {

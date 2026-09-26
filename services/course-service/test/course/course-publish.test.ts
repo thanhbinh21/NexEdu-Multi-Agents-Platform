@@ -20,7 +20,7 @@ const promise = {
   language: 'vi',
   completionSummary: 'Hoàn thành toàn bộ nội dung bắt buộc',
 };
-const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: ['lesson:lesson-2'], assessmentVersionIds: ['assessment-v1'] }];
+const outcomeMappings = [{ outcome: promise.outcomes[0], lessonKeys: ['lesson:lesson-2'], assessmentVersionIds: ['assessment-v1'], assessmentEvidence: [{ assessmentVersionId: 'assessment-v1', itemKeys: ['Q1'] }] }];
 const publishInput = { promise, outcomeMappings, requiredAssessmentKeys: ['assessment-v1'] };
 
 function courseFixture(title = 'NestJS thực chiến') {
@@ -109,6 +109,7 @@ describe('CourseVersionService.publish', () => {
     vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValue({
       id: 'assessment-v1', assessmentId: 'assessment-parent', courseId: 'course-1', status: 'PUBLISHED',
       purpose: 'COURSE_COMPLETION', passScore: 80, attemptLimit: 3, timeLimitSec: 1800, versionNumber: 1,
+      itemKeys: ['Q1'],
     });
     vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValue(new Map([[MEDIA_ASSET_ID, {
       id: MEDIA_ASSET_ID, status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1',
@@ -125,10 +126,21 @@ describe('CourseVersionService.publish', () => {
   it.each([
     [{ ...outcomeMappings[0], lessonKeys: ['lesson:foreign'] }],
     [{ ...outcomeMappings[0], assessmentVersionIds: ['assessment-other'] }],
+    [{ ...outcomeMappings[0], assessmentEvidence: undefined }],
+    [{ ...outcomeMappings[0], assessmentEvidence: [{ assessmentVersionId: 'assessment-v1', itemKeys: ['Q1', 'Q1'] }] }],
     [{ ...outcomeMappings[0], outcome: 'Unrelated outcome' }],
     [outcomeMappings[0], outcomeMappings[0]],
   ])('rejects dangling or ambiguous outcome mappings %j', async (...mappings) => {
     await expect(service.publish('course-1', { ...publishInput, outcomeMappings: mappings })).rejects.toThrow('outcome');
+    expect(prisma.versions).toHaveLength(0);
+  });
+
+  it('rejects an outcome mapping to an assessment item that does not exist', async () => {
+    vi.mocked(learningClient.fetchInternalAssessmentVersion).mockResolvedValueOnce({
+      id: 'assessment-v1', assessmentId: 'assessment-parent', courseId: 'course-1', status: 'PUBLISHED',
+      purpose: 'COURSE_COMPLETION', passScore: 80, attemptLimit: 3, timeLimitSec: 1800, versionNumber: 1, itemKeys: ['Q2'],
+    });
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('references missing assessment items: Q1');
     expect(prisma.versions).toHaveLength(0);
   });
 
@@ -146,6 +158,34 @@ describe('CourseVersionService.publish', () => {
     expect(version.versionNumber).toBe(1);
     expect(version.sections[0].lessons.map((lesson: any) => lesson.type)).toEqual(['VIDEO', 'ARTICLE']);
     expect(version.completionPolicy).toMatchObject({ schemaVersion: 1, requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'] });
+  });
+
+  it('keeps video duration separate from guided and optional practice estimates', async () => {
+    const version = await service.publish('course-1', {
+      ...publishInput,
+      promise: { ...promise, guidedLearningMinutes: 75, optionalPracticeMinutes: 20 },
+    });
+
+    expect(version.workloadBreakdown).toEqual({
+      mediaDurationSeconds: 100,
+      mediaDurationSource: 'LESSON_VERSION_VIDEO_DURATION_SUM',
+      guidedLearningMinutes: 75,
+      guidedLearningSource: 'CREATOR_ESTIMATE',
+      optionalPracticeMinutes: 20,
+      optionalPracticeSource: 'CREATOR_ESTIMATE',
+    });
+  });
+
+  it('preserves unknown workload estimates as unknown', async () => {
+    const version = await service.publish('course-1', publishInput);
+
+    expect(version.workloadBreakdown).toMatchObject({
+      mediaDurationSeconds: 100,
+      guidedLearningMinutes: null,
+      guidedLearningSource: 'UNKNOWN',
+      optionalPracticeMinutes: null,
+      optionalPracticeSource: 'UNKNOWN',
+    });
   });
 
   it('blocks publish when a required uploaded media asset is not ready', async () => {
@@ -258,6 +298,7 @@ describe('CourseVersionService.publish', () => {
       attemptLimit: 3,
       timeLimitSec: 1800,
       versionNumber: 1,
+      itemKeys: ['Q1'],
     });
 
     await expect(
@@ -298,6 +339,7 @@ describe('CourseVersionService.publish', () => {
       attemptLimit: 3,
       timeLimitSec: 1800,
       versionNumber: 1,
+      itemKeys: ['Q1'],
     });
 
     const version = await service.publish('course-1', {

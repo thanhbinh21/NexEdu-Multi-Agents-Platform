@@ -4,10 +4,12 @@ import { PrismaClient as LearningPrisma } from '../../services/learning-service/
 import { PrismaClient as PaymentPrisma } from '../../services/payment-service/src/generated/prisma/index.js';
 import { PrismaClient as MediaPrisma } from '../../services/media-service/src/generated/prisma/index.js';
 import { PrismaClient as NotificationPrisma } from '../../services/notification-service/src/generated/prisma/index.js';
+import { CourseVersionService } from '../../services/course-service/src/course/course-version.service.js';
+import { GoalPackController } from '../../services/course-service/src/goal-pack/goal-pack.controller.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { CANONICAL_COURSES, type CatalogCourse } from './catalog.js';
-import { buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';
+import { buildCanonicalCompletionAssessmentItems, buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';
 import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
 
 const PREFIX = 'nexedu-canonical';
@@ -29,12 +31,25 @@ function client(service: string) {
 
 const auth = new AuthPrisma(client('auth')) as any;
 const course = new CoursePrisma(client('course')) as any;
+const coursePublisher = new CourseVersionService(course as never);
+const goalPackPublisher = new GoalPackController(course as never);
 const learning = new LearningPrisma(client('learning')) as any;
 const payment = new PaymentPrisma(client('payment')) as any;
 const media = new MediaPrisma(client('media')) as any;
 const notification = new NotificationPrisma(client('notification')) as any;
 
 const stableHash = (value: unknown) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+async function invokeGoalPackPublisher(method: 'createPack' | 'publishPack', request: Record<string, unknown>) {
+  const result: any = { statusCode: 0, body: null };
+  result.status = (code: number) => { result.statusCode = code; return result; };
+  result.json = (body: unknown) => { result.body = body; return body; };
+  await goalPackPublisher[method](request as never, result as never);
+  if (result.statusCode < 200 || result.statusCode >= 300 || result.body?.success !== true) {
+    throw new Error(`Canonical Goal Pack ${method} rejected fixture: ${JSON.stringify(result.body?.data ?? result.body)}`);
+  }
+  return result.body.data;
+}
 const id = (name: string) => `${PREFIX}-${name}`;
 const uuid = (name: string) => {
   const namespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8', 'hex');
@@ -113,108 +128,38 @@ async function upsertCatalogCourse(definition: CatalogCourse, index: number, ins
 
 async function upsertPublishedVersion(definition: CatalogCourse, courseRow: any, index: number, assessmentVersions: Array<{ id: string; purpose: string }>) {
   const completionAssessment = selectCourseCompletionAssessmentVersion(assessmentVersions);
-  const requiredLessonKeys = definition.sections.flatMap((section) => section.lessons.map((lesson) => `lesson:${id('course-' + (index + 1) + '-lesson-' + lesson.key)}`));
-  const requiredAssessmentKeys = [completionAssessment.id];
   const outcomeMappings = buildCanonicalOutcomeMappings({
     course: definition,
     stableLessonKey: (catalogLessonKey) => `lesson:${id('course-' + (index + 1) + '-lesson-' + catalogLessonKey)}`,
     assessmentVersionId: completionAssessment.id,
   });
-  const contentHours = Math.ceil(definition.sections.flatMap((section) => section.lessons).reduce((sum, lesson) => sum + lesson.duration, 0) / 3600);
-  const workload = `Tổng thời lượng nội dung dự kiến: ${contentHours} giờ; chưa gồm thời gian thực hành tự do.`;
+  const mediaMinutes = Math.ceil(definition.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.type === 'VIDEO').reduce((sum, lesson) => sum + lesson.duration, 0) / 60);
+  const workload = `Media duration từ lesson video: ${mediaMinutes} phút; guided learning và optional practice chưa được ước tính.`;
   const completionSummary = 'Hoàn thành lessons bắt buộc và đạt assessment course-completion theo policy của version.';
   const accessibilitySummary = 'Video có transcript; bài đọc có cấu trúc heading.';
-  const sourceFingerprint = stableHash({
-    courseId: courseRow.id,
-    title: definition.title,
-    description: definition.description,
-    thumbnail: definition.thumbnail,
-    price: definition.price,
-    level: definition.level,
-    promise: { outcomes: definition.outcomes, targetLearners: definition.targetAudience, prerequisites: definition.requirements, workload, language: 'vi', completionSummary, accessibilitySummary },
-    completionPolicy: { requiredLessonKeys, requiredAssessmentKeys, minPassScore: 70, outcomeMappings },
-    sections: definition.sections,
+
+  // Use same publisher/readiness boundary as instructor publish. Learning owns
+  // assessment readiness; Course owns snapshot creation and serving-version swap.
+  return coursePublisher.publish(courseRow.id, {
+    promise: {
+      outcomes: definition.outcomes,
+      targetLearners: definition.targetAudience,
+      prerequisites: definition.requirements,
+      workload,
+      language: 'vi',
+      completionSummary,
+      accessibilitySummary,
+    },
+    requiredAssessmentKeys: [completionAssessment.id],
+    minPassScore: 70,
+    outcomeMappings,
+    traceId: `${PREFIX}:publisher:${definition.slug}`,
+    definitionQuality: 'NATIVE_V2',
   });
-  const include = { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } };
-  const existing = await course.courseVersion.findUnique({ where: { courseId_sourceFingerprint: { courseId: courseRow.id, sourceFingerprint } }, include });
-  const ensureVersionTranscripts = async (version: any) => {
-    for (const section of version.sections) {
-      for (const lessonVersion of section.lessons) {
-        if (lessonVersion.type !== 'VIDEO') continue;
-        const legacyLessonId = lessonVersion.stableLessonKey.replace(/^lesson:/, '');
-        const transcripts = await course.lessonTranscript.findMany({ where: { lessonId: legacyLessonId, lessonVersionId: null, status: 'READY', reviewStatus: 'APPROVED' } });
-        for (const transcript of transcripts) {
-          await course.lessonTranscript.upsert({
-            where: { id: `version-${lessonVersion.id}-${transcript.id}` },
-            update: {},
-            create: {
-              id: `version-${lessonVersion.id}-${transcript.id}`,
-              lessonId: legacyLessonId,
-              lessonVersionId: lessonVersion.id,
-              sourceType: transcript.sourceType,
-              contentKind: transcript.contentKind,
-              provider: transcript.provider,
-              language: transcript.language,
-              status: transcript.status,
-              reviewStatus: transcript.reviewStatus,
-              reviewedBy: transcript.reviewedBy,
-              reviewedAt: transcript.reviewedAt,
-              fullText: transcript.fullText,
-              segments: transcript.segments ?? undefined,
-              durationSec: transcript.durationSec,
-              fileSizeMb: transcript.fileSizeMb,
-              confidence: transcript.confidence,
-              contentHash: transcript.contentHash,
-              videoHash: transcript.videoHash,
-              jobId: transcript.jobId,
-              generatedAt: transcript.generatedAt,
-            },
-          });
-        }
-      }
-    }
-  };
-  if (existing) {
-    await ensureVersionTranscripts(existing);
-    return existing;
-  }
-  await course.courseVersion.updateMany({ where: { courseId: courseRow.id, status: 'PUBLISHED' }, data: { status: 'RETIRED' } });
-  const max = await course.courseVersion.aggregate({ where: { courseId: courseRow.id }, _max: { versionNumber: true } });
-  const versionNumber = (max._max.versionNumber ?? 0) + 1;
-  const sectionData = definition.sections.map((section, sectionIndex) => ({
-    stableSectionKey: 'section:' + id('course-' + (index + 1) + '-' + section.key),
-    title: section.title,
-    order: sectionIndex + 1,
-    lessons: { create: section.lessons.map((lesson, lessonIndex) => ({
-      id: id('course-' + (index + 1) + '-version-' + versionNumber + '-lesson-' + lesson.key),
-      stableLessonKey: 'lesson:' + id('course-' + (index + 1) + '-lesson-' + lesson.key),
-      title: lesson.title,
-      order: lessonIndex + 1,
-      type: lesson.type,
-      videoSource: lesson.type === 'VIDEO' ? 'YOUTUBE' : null,
-      videoUrl: lesson.videoUrl ?? null,
-      content: lesson.content,
-      duration: lesson.duration,
-      isRequired: true,
-      isFree: lesson.isFree ?? false,
-      completionRule: lesson.type === 'VIDEO' ? { type: 'WATCH_THRESHOLD', thresholdPercent: 80 } : { type: 'ACKNOWLEDGE' },
-    })) },
-  }));
-  const data = {
-    id: uuid('course-' + (index + 1) + '-version-' + versionNumber), courseId: courseRow.id, versionNumber, status: 'PUBLISHED',
-    title: definition.title, description: definition.description, thumbnail: definition.thumbnail, price: definition.price, level: definition.level,
-    sourceFingerprint, definitionQuality: 'NATIVE_V2', outcomes: definition.outcomes, targetLearners: definition.targetAudience,
-    prerequisites: definition.requirements, workload, language: 'vi',
-    completionSummary, accessibilitySummary,
-    completionPolicy: { schemaVersion: 1, evaluatorVersion: 'v2.0.0', requiredLessonKeys, requiredAssessmentKeys, minPassScore: 70, outcomeMappings }, publishedAt: day(12),
-    sections: { create: sectionData },
-  };
-  const version = await course.courseVersion.create({ data, include });
-  await ensureVersionTranscripts(version);
-  return version;
 }
 
 async function seedAssessments(definition: CatalogCourse, courseId: string, index: number, creatorId: string) {
+  const completionItems = buildCanonicalCompletionAssessmentItems(definition);
   const versions: any[] = [];
   for (let assessmentIndex = 1; assessmentIndex <= 2; assessmentIndex += 1) {
     const assessmentId = id(`course-${index + 1}-assessment-${assessmentIndex}`);
@@ -222,9 +167,33 @@ async function seedAssessments(definition: CatalogCourse, courseId: string, inde
     const versionId = id(`course-${index + 1}-assessment-${assessmentIndex}-v1`);
     const version = await learning.assessmentVersion.upsert({ where: { id: versionId }, update: { assessmentId: assessment.id, versionNumber: 1, status: 'PUBLISHED', purpose: assessmentIndex === 2 ? 'COURSE_COMPLETION' : 'KNOWLEDGE_CHECK', title: `${definition.title} — ${assessmentIndex === 2 ? 'Tổng kết' : 'Kiểm tra nền tảng'}`, description: `Assessment có deterministic grading cho ${definition.title}.`, passScore: 70, attemptLimit: 3, definitionVersion: `${PREFIX}-assessment-v1`, sourceReferences: [definition.source] }, create: { id: versionId, assessmentId: assessment.id, versionNumber: 1, status: 'PUBLISHED', purpose: assessmentIndex === 2 ? 'COURSE_COMPLETION' : 'KNOWLEDGE_CHECK', title: `${definition.title} — ${assessmentIndex === 2 ? 'Tổng kết' : 'Kiểm tra nền tảng'}`, description: `Assessment có deterministic grading cho ${definition.title}.`, passScore: 70, attemptLimit: 3, definitionVersion: `${PREFIX}-assessment-v1`, sourceReferences: [definition.source] } });
     const topics = definition.sections.flatMap((section) => section.lessons).slice((assessmentIndex - 1) * 4, assessmentIndex * 4);
-    for (let itemIndex = 0; itemIndex < 4; itemIndex += 1) {
+    const itemCount = assessmentIndex === 2 ? completionItems.length : 4;
+    for (let itemIndex = 0; itemIndex < itemCount; itemIndex += 1) {
       const item = topics[itemIndex] ?? definition.sections[0].lessons[0];
-      await learning.assessmentItemVersion.upsert({ where: { assessmentVersionId_itemKey: { assessmentVersionId: version.id, itemKey: `Q${itemIndex + 1}` } }, update: { order: itemIndex + 1, prompt: `Trong chủ đề “${item.title}”, lựa chọn nào phản ánh thực hành đúng?`, choices: [{ key: 'A', text: 'Kiểm tra invariant và ghi lại evidence' }, { key: 'B', text: 'Bỏ qua lỗi để hoàn thành nhanh' }, { key: 'C', text: 'Dùng dữ liệu không liên quan' }], correctKey: 'A', rationale: 'NexEdu ưu tiên hành vi có thể kiểm chứng.', points: 25 }, create: { id: id(`course-${index + 1}-assessment-${assessmentIndex}-q${itemIndex + 1}`), assessmentVersionId: version.id, itemKey: `Q${itemIndex + 1}`, order: itemIndex + 1, prompt: `Trong chủ đề “${item.title}”, lựa chọn nào phản ánh thực hành đúng?`, choices: [{ key: 'A', text: 'Kiểm tra invariant và ghi lại evidence' }, { key: 'B', text: 'Bỏ qua lỗi để hoàn thành nhanh' }, { key: 'C', text: 'Dùng dữ liệu không liên quan' }], correctKey: 'A', rationale: 'NexEdu ưu tiên hành vi có thể kiểm chứng.', points: 25 } });
+      const authored = assessmentIndex === 2 ? completionItems[itemIndex] : null;
+      const itemKey = `Q${itemIndex + 1}`;
+      await learning.assessmentItemVersion.upsert({
+        where: { assessmentVersionId_itemKey: { assessmentVersionId: version.id, itemKey } },
+        update: {
+          order: itemIndex + 1,
+          prompt: authored?.prompt ?? `Trong chủ đề “${item.title}”, lựa chọn nào phản ánh thực hành đúng?`,
+          choices: authored?.choices ?? [{ key: 'A', text: 'Kiểm tra invariant và ghi lại evidence' }, { key: 'B', text: 'Bỏ qua lỗi để hoàn thành nhanh' }, { key: 'C', text: 'Dùng dữ liệu không liên quan' }],
+          correctKey: authored?.correctKey ?? 'A',
+          rationale: authored ? `${authored.criterion} ${authored.rationale}` : 'NexEdu ưu tiên hành vi có thể kiểm chứng.',
+          points: 25,
+        },
+        create: {
+          id: id(`course-${index + 1}-assessment-${assessmentIndex}-q${itemIndex + 1}`),
+          assessmentVersionId: version.id,
+          itemKey,
+          order: itemIndex + 1,
+          prompt: authored?.prompt ?? `Trong chủ đề “${item.title}”, lựa chọn nào phản ánh thực hành đúng?`,
+          choices: authored?.choices ?? [{ key: 'A', text: 'Kiểm tra invariant và ghi lại evidence' }, { key: 'B', text: 'Bỏ qua lỗi để hoàn thành nhanh' }, { key: 'C', text: 'Dùng dữ liệu không liên quan' }],
+          correctKey: authored?.correctKey ?? 'A',
+          rationale: authored ? `${authored.criterion} ${authored.rationale}` : 'NexEdu ưu tiên hành vi có thể kiểm chứng.',
+          points: 25,
+        },
+      });
     }
     versions.push(version);
   }
@@ -263,10 +232,13 @@ async function seedLearningFixtures(courseRows: any[], versions: any[], assessme
   const completedLesson = versions[4].sections.flatMap((section: any) => section.lessons)[0];
   await learning.lessonCompletionEvidence.upsert({ where: { enrollmentId_lessonVersionId: { enrollmentId: completedEnrollment.id, lessonVersionId: completedLesson.id } }, update: { stableLessonKey: completedLesson.stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) }, create: { id: id(`lesson-evidence-completed-${completedLesson.id}`), enrollmentId: completedEnrollment.id, lessonVersionId: completedLesson.id, stableLessonKey: completedLesson.stableLessonKey, ruleType: 'WATCH_THRESHOLD', evidenceSnapshot: { thresholdPercent: 90, fixture: true }, evidenceHash: stableHash({ fixture: true, course: courseRows[4].id }) } });
   const completedAssessment = assessments[4].versions[1];
-  const completedAttempt = await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1 } }, update: { status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) }, create: { id: id('attempt-completed'), enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1, status: 'GRADED', scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) } });
-  for (let index = 1; index <= 4; index += 1) await learning.attemptAnswer.upsert({ where: { attemptId_itemKey: { attemptId: completedAttempt.id, itemKey: `Q${index}` } }, update: { selectedKey: 'A', revision: 1 }, create: { id: id(`answer-completed-${index}`), attemptId: completedAttempt.id, itemKey: `Q${index}`, selectedKey: 'A' } });
-  await learning.gradingDecision.upsert({ where: { id: id('grading-completed') }, update: { attemptId: completedAttempt.id, totalPoints: 100, scoreEarned: 100, percentage: 100, isPassed: true, itemResults: { fixture: true, allCorrect: true } }, create: { id: id('grading-completed'), attemptId: completedAttempt.id, totalPoints: 100, scoreEarned: 100, percentage: 100, isPassed: true, itemResults: { fixture: true, allCorrect: true } } });
-  await learning.objectiveAssessmentEvidence.upsert({ where: { gradingDecisionId: id('grading-completed') }, update: { userId: learners[1].id, attemptId: completedAttempt.id, assessmentVersionId: completedAssessment.id, purpose: 'COURSE_COMPLETION', status: 'ACTIVE', conceptKeys: ['nexedu.node-express-api'], skillKeys: ['nexedu.course.nexedu-node-express-api'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, provenance: { claimKeys: ['nexedu.node-express-api.api-boundary'], itemResults: [{ itemKey: 'Q1', isCorrect: true }, { itemKey: 'Q2', isCorrect: true }, { itemKey: 'Q3', isCorrect: true }, { itemKey: 'Q4', isCorrect: true }] } }, create: { id: id('objective-evidence-completed'), userId: learners[1].id, attemptId: completedAttempt.id, assessmentVersionId: completedAssessment.id, gradingDecisionId: id('grading-completed'), purpose: 'COURSE_COMPLETION', status: 'ACTIVE', conceptKeys: ['nexedu.node-express-api'], skillKeys: ['nexedu.course.nexedu-node-express-api'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 100, totalPoints: 100, percentage: 100, isPassed: true, provenance: { claimKeys: ['nexedu.node-express-api.api-boundary'], itemResults: [{ itemKey: 'Q1', isCorrect: true }, { itemKey: 'Q2', isCorrect: true }, { itemKey: 'Q3', isCorrect: true }, { itemKey: 'Q4', isCorrect: true }] } } });
+  const completedItemCount = CANONICAL_COURSES[4].outcomes.length;
+  const completedPoints = completedItemCount * 25;
+  const completedItemResults = Array.from({ length: completedItemCount }, (_, index) => ({ itemKey: `Q${index + 1}`, isCorrect: true }));
+  const completedAttempt = await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1 } }, update: { status: 'GRADED', scoreEarned: completedPoints, totalPoints: completedPoints, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) }, create: { id: id('attempt-completed'), enrollmentId: completedEnrollment.id, assessmentVersionId: completedAssessment.id, attemptNumber: 1, status: 'GRADED', scoreEarned: completedPoints, totalPoints: completedPoints, percentage: 100, isPassed: true, startedAt: day(21), submittedAt: day(20) } });
+  for (let index = 1; index <= completedItemCount; index += 1) await learning.attemptAnswer.upsert({ where: { attemptId_itemKey: { attemptId: completedAttempt.id, itemKey: `Q${index}` } }, update: { selectedKey: CANONICAL_COURSES[4].completionChecks[CANONICAL_COURSES[4].outcomes[index - 1]!].correctKey, revision: 1 }, create: { id: id(`answer-completed-${index}`), attemptId: completedAttempt.id, itemKey: `Q${index}`, selectedKey: CANONICAL_COURSES[4].completionChecks[CANONICAL_COURSES[4].outcomes[index - 1]!].correctKey } });
+  await learning.gradingDecision.upsert({ where: { id: id('grading-completed') }, update: { attemptId: completedAttempt.id, totalPoints: completedPoints, scoreEarned: completedPoints, percentage: 100, isPassed: true, itemResults: { fixture: true, allCorrect: true } }, create: { id: id('grading-completed'), attemptId: completedAttempt.id, totalPoints: completedPoints, scoreEarned: completedPoints, percentage: 100, isPassed: true, itemResults: { fixture: true, allCorrect: true } } });
+  await learning.objectiveAssessmentEvidence.upsert({ where: { gradingDecisionId: id('grading-completed') }, update: { userId: learners[1].id, attemptId: completedAttempt.id, assessmentVersionId: completedAssessment.id, purpose: 'COURSE_COMPLETION', status: 'ACTIVE', conceptKeys: ['nexedu.node-express-api'], skillKeys: ['nexedu.course.nexedu-node-express-api'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: completedPoints, totalPoints: completedPoints, percentage: 100, isPassed: true, provenance: { claimKeys: ['nexedu.node-express-api.api-boundary'], itemResults: completedItemResults } }, create: { id: id('objective-evidence-completed'), userId: learners[1].id, attemptId: completedAttempt.id, assessmentVersionId: completedAssessment.id, gradingDecisionId: id('grading-completed'), purpose: 'COURSE_COMPLETION', status: 'ACTIVE', conceptKeys: ['nexedu.node-express-api'], skillKeys: ['nexedu.course.nexedu-node-express-api'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: completedPoints, totalPoints: completedPoints, percentage: 100, isPassed: true, provenance: { claimKeys: ['nexedu.node-express-api.api-boundary'], itemResults: completedItemResults } } });
   const failedAttempt = await learning.assessmentAttempt.upsert({ where: { enrollmentId_assessmentVersionId_attemptNumber: { enrollmentId: freeEnrollment.id, assessmentVersionId: assessments[0].versions[0].id, attemptNumber: 1 } }, update: { status: 'GRADED', scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, startedAt: day(4), submittedAt: day(4, -1) }, create: { id: id('attempt-failed'), enrollmentId: freeEnrollment.id, assessmentVersionId: assessments[0].versions[0].id, attemptNumber: 1, status: 'GRADED', scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, startedAt: day(4), submittedAt: day(4, -1) } });
   const failedGrading = await learning.gradingDecision.upsert({ where: { id: id('grading-failed') }, update: { attemptId: failedAttempt.id, totalPoints: 100, scoreEarned: 25, percentage: 25, isPassed: false, itemResults: { fixture: true, allCorrect: false } }, create: { id: id('grading-failed'), attemptId: failedAttempt.id, totalPoints: 100, scoreEarned: 25, percentage: 25, isPassed: false, itemResults: { fixture: true, allCorrect: false } } });
   await learning.objectiveAssessmentEvidence.upsert({ where: { gradingDecisionId: failedGrading.id }, update: { userId: learners[0].id, attemptId: failedAttempt.id, assessmentVersionId: assessments[0].versions[0].id, purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE', conceptKeys: ['nexedu.html-css'], skillKeys: ['nexedu.course.nexedu-demo-free-course'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, provenance: { claimKeys: ['nexedu.html-css.layout'], itemResults: [{ itemKey: 'Q1', isCorrect: false }] } }, create: { id: id('objective-evidence-failed'), userId: learners[0].id, attemptId: failedAttempt.id, assessmentVersionId: assessments[0].versions[0].id, gradingDecisionId: failedGrading.id, purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE', conceptKeys: ['nexedu.html-css'], skillKeys: ['nexedu.course.nexedu-demo-free-course'], definitionVersion: `${PREFIX}-assessment-v1`, scoreEarned: 25, totalPoints: 100, percentage: 25, isPassed: false, provenance: { claimKeys: ['nexedu.html-css.layout'], itemResults: [{ itemKey: 'Q1', isCorrect: false }] } } });
@@ -288,7 +260,7 @@ async function seedLearningFixtures(courseRows: any[], versions: any[], assessme
   await learning.learningJourneyEvent.createMany({ data: [{ userId: learners[0].id, eventType: 'ENROLLMENT_ACTIVATED', entityType: 'ENROLLMENT', entityId: freeEnrollment.id, dedupeKey: id('journey-free-enroll'), occurredAt: day(14), metadata: { fixture: true } }, { userId: learners[1].id, eventType: 'COURSE_COMPLETED', entityType: 'COMPLETION_DECISION', entityId: decision.id, dedupeKey: id('journey-completed'), occurredAt: day(17), metadata: { fixture: true } }, { userId: learners[4].id, eventType: 'PRACTICE_STARTED', entityType: 'ASSESSMENT_ATTEMPT', entityId: failedAttempt.id, dedupeKey: id('journey-retry'), occurredAt: day(3), metadata: { fixture: true } }] }).catch(() => undefined);
 }
 
-async function seedFoundationJourney(courseRows: any[], versions: any[], practicals: any[], learners: any[], admin: any, creators: any[]) {
+async function seedFoundationJourney(courseRows: any[], versions: any[], assessments: any[], practicals: any[], learners: any[], admin: any, creators: any[]) {
   const framework = await course.skillFramework.upsert({ where: { key: id('competency-framework') }, update: { name: 'NexEdu competency framework', description: 'Development-only competency vocabulary for goal, gap and mastery projections.', ownerId: admin.id }, create: { id: id('competency-framework'), key: id('competency-framework'), name: 'NexEdu competency framework', description: 'Development-only competency vocabulary for goal, gap and mastery projections.', ownerId: admin.id } });
   const frameworkVersion = await course.skillFrameworkVersion.upsert({ where: { frameworkId_version: { frameworkId: framework.id, version: 1 } }, update: { status: 'PUBLISHED', ownerId: admin.id, publishedAt: day(30) }, create: { id: id('competency-framework-v1'), frameworkId: framework.id, version: 1, status: 'PUBLISHED', ownerId: admin.id, publishedAt: day(30) } });
   const skills = [
@@ -311,12 +283,93 @@ async function seedFoundationJourney(courseRows: any[], versions: any[], practic
     { goalId: 'TECHNOLOGY_UPDATE', key: 'technology-update', title: 'Cập nhật công nghệ frontend', courseIndex: 2, skillKey: skills[1][0], learnerIndex: 7 },
   ] as const;
   for (const definition of journeyDefs) {
+    const courseOutcome = CANONICAL_COURSES[definition.courseIndex].outcomes[0]!;
+    const outcomeMapping = (versions[definition.courseIndex].completionPolicy as { outcomeMappings?: Array<{ outcome: string; lessonKeys: string[] }> }).outcomeMappings?.find((mapping) => mapping.outcome === courseOutcome);
+    const lessonVersion = versions[definition.courseIndex].sections.flatMap((section: any) => section.lessons).find((lesson: any) => lesson.stableLessonKey === outcomeMapping?.lessonKeys[0]);
+    if (!outcomeMapping || !lessonVersion) throw new Error(`Canonical journey ${definition.key} cannot resolve Course outcome ${courseOutcome} to a pinned lesson version.`);
+    const objectiveVersion = assessments[definition.courseIndex].versions.find((version: any) => version.purpose === 'KNOWLEDGE_CHECK');
+    if (!objectiveVersion) throw new Error(`Canonical journey ${definition.key} requires a published KNOWLEDGE_CHECK producer.`);
+    await learning.assessmentVersion.update({ where: { id: objectiveVersion.id }, data: { contentUnitKey: `${definition.key}-unit` } });
     const path = await course.learningPathVersion.upsert({ where: { pathKey_version: { pathKey: id(`path-${definition.key}`), version: 1 } }, update: { frameworkVersionId: frameworkVersion.id, goalId: definition.goalId, topicKey: definition.key, title: definition.title, description: `Lộ trình development cho mục tiêu ${definition.goalId}.`, status: 'PUBLISHED', ownerId: admin.id, publishedAt: day(15) }, create: { id: id(`path-${definition.key}-v1`), pathKey: id(`path-${definition.key}`), frameworkVersionId: frameworkVersion.id, version: 1, goalId: definition.goalId, topicKey: definition.key, title: definition.title, description: `Lộ trình development cho mục tiêu ${definition.goalId}.`, status: 'PUBLISHED', ownerId: admin.id, publishedAt: day(15) } });
     await course.learningPathVersionItem.upsert({ where: { pathVersionId_order: { pathVersionId: path.id, order: 1 } }, update: { courseId: courseRows[definition.courseIndex].id, courseVersionId: versions[definition.courseIndex].id, purpose: 'Build observable evidence for the selected goal.', skillKeys: [definition.skillKey], prerequisiteKeys: [], outcomes: [CANONICAL_COURSES[definition.courseIndex].outcomes[0]], evidenceMapping: ['LESSON', 'ASSESSMENT', 'PRACTICAL_REVIEW'], estimatedMinutes: 90 }, create: { id: id(`path-${definition.key}-item-1`), pathVersionId: path.id, courseId: courseRows[definition.courseIndex].id, courseVersionId: versions[definition.courseIndex].id, order: 1, purpose: 'Build observable evidence for the selected goal.', skillKeys: [definition.skillKey], prerequisiteKeys: [], outcomes: [CANONICAL_COURSES[definition.courseIndex].outcomes[0]], evidenceMapping: ['LESSON', 'ASSESSMENT', 'PRACTICAL_REVIEW'], estimatedMinutes: 90 } });
     const claimKey = `${definition.key}.claim`; const pack = await course.goalLearningPack.upsert({ where: { key: id(`pack-${definition.key}`) }, update: { title: definition.title, description: `Goal pack ${definition.goalId} dành cho development journey.`, ownerId: creators[definition.courseIndex % creators.length].id }, create: { id: id(`pack-${definition.key}`), key: id(`pack-${definition.key}`), title: definition.title, description: `Goal pack ${definition.goalId} dành cho development journey.`, ownerId: creators[definition.courseIndex % creators.length].id } });
-    const requirement = { claimKey, description: `Thể hiện năng lực ${definition.skillKey}.`, conceptKeys: [definition.skillKey], skillKeys: [definition.skillKey], unitKeys: [`${definition.key}-unit`], criteria: [{ key: `${definition.key}.assessment`, source: 'OBJECTIVE', producerVersionId: id(`course-${definition.courseIndex + 1}-assessment-2-v1`), itemKeys: ['Q1'], minScore: 70 }, { key: `${definition.key}.practical`, source: 'PRACTICAL', producerVersionId: practicals[definition.courseIndex].id, rubricKeys: ['correctness'], minScore: 70 }], verification: { requiresDelayedRecall: true }, definitionVersion: `${PREFIX}-journey-v1` };
-    const packVersion = await course.goalLearningPackVersion.upsert({ where: { id: id(`pack-${definition.key}-v1`) }, update: { packId: pack.id, version: 1, goalId: definition.goalId, title: definition.title, description: `Published development goal pack for ${definition.goalId}.`, status: 'PUBLISHED', targetClaims: [claimKey], requirements: [requirement], prerequisites: [], sourceReferences: [{ title: 'NexEdu canonical development journey', uri: `https://nexedu.local/goals/${definition.key}`, version: '2026-09-22' }], ownerId: pack.ownerId, publishedAt: day(15) }, create: { id: id(`pack-${definition.key}-v1`), packId: pack.id, version: 1, goalId: definition.goalId, title: definition.title, description: `Published development goal pack for ${definition.goalId}.`, status: 'PUBLISHED', targetClaims: [claimKey], requirements: [requirement], prerequisites: [], sourceReferences: [{ title: 'NexEdu canonical development journey', uri: `https://nexedu.local/goals/${definition.key}`, version: '2026-09-22' }], ownerId: pack.ownerId, publishedAt: day(15) } });
-    await course.learningUnit.upsert({ where: { packVersionId_key: { packVersionId: packVersion.id, key: `${definition.key}-unit` } }, update: { title: definition.title, order: 0, conceptKey: definition.skillKey, summary: `Unit tổng hợp cho ${definition.title}.`, mentalModel: 'Claim → evidence → next action.', examples: CANONICAL_COURSES[definition.courseIndex].outcomes, counterexamples: ['Bỏ qua provenance hoặc dùng kết quả không gắn source.'], misconceptions: ['Điểm số đơn lẻ luôn đủ để chứng minh mastery.'], tradeoffs: ['Học theo path cố định giúp so sánh nhưng không thay thế gap projection.'], verificationCues: ['Đối chiếu source, score và review state trước khi kết luận.'], prerequisiteKeys: [], assessmentBlueprint: { claims: [claimKey], rubric: [{ criterion: 'correctness', evidence: 'practical review' }] }, sourceReferences: [{ title: 'NexEdu canonical development journey', uri: `https://nexedu.local/goals/${definition.key}`, version: '2026-09-22' }], freshnessAt: day(3), estimatedMinutes: 90, courseId: courseRows[definition.courseIndex].id, courseVersionId: versions[definition.courseIndex].id }, create: { id: id(`unit-${definition.key}`), packVersionId: packVersion.id, key: `${definition.key}-unit`, title: definition.title, order: 0, conceptKey: definition.skillKey, summary: `Unit tổng hợp cho ${definition.title}.`, mentalModel: 'Claim → evidence → next action.', examples: CANONICAL_COURSES[definition.courseIndex].outcomes, counterexamples: ['Bỏ qua provenance hoặc dùng kết quả không gắn source.'], misconceptions: ['Điểm số đơn lẻ luôn đủ để chứng minh mastery.'], tradeoffs: ['Học theo path cố định giúp so sánh nhưng không thay thế gap projection.'], verificationCues: ['Đối chiếu source, score và review state trước khi kết luận.'], prerequisiteKeys: [], assessmentBlueprint: { claims: [claimKey], rubric: [{ criterion: 'correctness', evidence: 'practical review' }] }, sourceReferences: [{ title: 'NexEdu canonical development journey', uri: `https://nexedu.local/goals/${definition.key}`, version: '2026-09-22' }], freshnessAt: day(3), estimatedMinutes: 90, courseId: courseRows[definition.courseIndex].id, courseVersionId: versions[definition.courseIndex].id } });
+    const requirement = {
+      claimKey,
+      courseOutcome,
+      description: `Thể hiện năng lực ${definition.skillKey}.`,
+      conceptKeys: [definition.skillKey],
+      skillKeys: [definition.skillKey],
+      unitKeys: [`${definition.key}-unit`],
+      criteria: [
+        { key: `${definition.key}.assessment`, source: 'OBJECTIVE', producerVersionId: objectiveVersion.id, itemKeys: ['Q1'], minScore: 70 },
+        { key: `${definition.key}.practical`, source: 'PRACTICAL', producerVersionId: practicals[definition.courseIndex].id, rubricKeys: ['correctness'], minScore: 70 },
+      ],
+      verification: { requiresDelayedRecall: true },
+      definitionVersion: `${PREFIX}-journey-v1`,
+    };
+    const sourceReferences = [{ title: 'NexEdu canonical development journey', uri: `https://nexedu.local/goals/${definition.key}`, version: '2026-09-22' }];
+    const unit = {
+      key: `${definition.key}-unit`,
+      title: definition.title,
+      order: 0,
+      conceptKey: definition.skillKey,
+      summary: `Unit tổng hợp cho ${definition.title}.`,
+      mentalModel: 'Claim → evidence → next action.',
+      examples: CANONICAL_COURSES[definition.courseIndex].outcomes,
+      counterexamples: ['Bỏ qua provenance hoặc dùng kết quả không gắn source.'],
+      misconceptions: ['Điểm số đơn lẻ luôn đủ để chứng minh mastery.'],
+      tradeoffs: ['Học theo path cố định giúp so sánh nhưng không thay thế gap projection.'],
+      verificationCues: ['Đối chiếu source, score và review state trước khi kết luận.'],
+      prerequisiteKeys: [],
+      assessmentBlueprint: { claims: [claimKey], rubric: [{ criterion: 'correctness', evidence: 'practical review' }] },
+      sourceReferences,
+      freshnessAt: day(3).toISOString(),
+      estimatedMinutes: 90,
+      courseId: courseRows[definition.courseIndex].id,
+      courseVersionId: versions[definition.courseIndex].id,
+      lessonVersionId: lessonVersion.id,
+    };
+    const seedFingerprint = stableHash({ goalId: definition.goalId, requirement, unit });
+    const publishedVersions = await course.goalLearningPackVersion.findMany({
+      where: { packId: pack.id, status: 'PUBLISHED' },
+      orderBy: { version: 'desc' },
+      include: { units: { select: { id: true } } },
+    });
+    let packVersion = publishedVersions.find((version: any) => Array.isArray(version.requirements)
+      && version.requirements.some((item: any) => item?.seedFingerprint === seedFingerprint));
+    if (!packVersion) {
+      const latestVersion = await course.goalLearningPackVersion.findFirst({ where: { packId: pack.id }, orderBy: { version: 'desc' }, select: { version: true } });
+      const createResult = await invokeGoalPackPublisher('createPack', {
+        method: 'POST',
+        url: '/api/goal-packs',
+        params: {},
+        query: {},
+        headers: { 'x-user-id': pack.ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `${PREFIX}:goal-pack:${definition.key}` },
+        body: {
+          key: pack.key,
+          title: definition.title,
+          description: `Goal pack ${definition.goalId} dành cho development journey.`,
+          goalId: definition.goalId,
+          version: (latestVersion?.version ?? 0) + 1,
+          targetClaims: [claimKey],
+          requirements: [{ ...requirement, seedFingerprint }],
+          prerequisites: [],
+          sourceReferences,
+          units: [unit],
+        },
+      });
+      await invokeGoalPackPublisher('publishPack', {
+        method: 'POST',
+        url: `/api/goal-pack-versions/${createResult.versionId}/publish`,
+        params: { versionId: createResult.versionId },
+        query: {},
+        headers: { 'x-user-id': pack.ownerId, 'x-user-role': 'ADMIN', 'x-trace-id': `${PREFIX}:goal-pack-publish:${definition.key}` },
+      });
+      packVersion = await course.goalLearningPackVersion.findUniqueOrThrow({
+        where: { id: createResult.versionId },
+        include: { units: { select: { id: true } } },
+      });
+    }
     const learner = learners[definition.learnerIndex]; const plan = await learning.goalPlan.upsert({ where: { id: id(`goal-plan-${definition.key}`) }, update: { userId: learner.id, goalId: definition.goalId, timeframe: '8 tuần', experience: definition.goalId === 'FOUNDATION' ? 'BEGINNER' : 'INTERMEDIATE', topicKey: definition.key, targetOutcome: definition.title, weeklyBudgetMinutes: 180, implementationObstacle: 'Chưa duy trì được nhịp học ổn định.', implementationAction: 'Đặt 3 phiên học ngắn mỗi tuần.', pathVersionId: path.id, packVersionId: packVersion.id, requirementVersion: `${PREFIX}-journey-v1`, requirementHash: stableHash([requirement]), requirementSnapshot: [requirement], knowledgeStatePolicyVersion: 'claim-evidence-v1', policyVersion: 'gap-projection-v1', status: 'ACTIVE', activatedAt: day(6) }, create: { id: id(`goal-plan-${definition.key}`), userId: learner.id, goalId: definition.goalId, timeframe: '8 tuần', experience: definition.goalId === 'FOUNDATION' ? 'BEGINNER' : 'INTERMEDIATE', topicKey: definition.key, targetOutcome: definition.title, weeklyBudgetMinutes: 180, implementationObstacle: 'Chưa duy trì được nhịp học ổn định.', implementationAction: 'Đặt 3 phiên học ngắn mỗi tuần.', pathVersionId: path.id, packVersionId: packVersion.id, requirementVersion: `${PREFIX}-journey-v1`, requirementHash: stableHash([requirement]), requirementSnapshot: [requirement], knowledgeStatePolicyVersion: 'claim-evidence-v1', policyVersion: 'gap-projection-v1', status: 'ACTIVE', activatedAt: day(6) } });
     await learning.skillGapProjection.upsert({ where: { goalPlanId_skillKey_policyVersion: { goalPlanId: plan.id, skillKey: definition.skillKey, policyVersion: 'gap-projection-v1' } }, update: { userId: learner.id, requiredLevel: 3, observedLevel: definition.goalId === 'INTERVIEW' ? 3 : 1, confidence: definition.goalId === 'INTERVIEW' ? 'HIGH' : 'MEDIUM', gapStatus: definition.goalId === 'INTERVIEW' ? 'READY' : 'GAP', evidenceRefs: definition.goalId === 'INTERVIEW' ? [id('objective-evidence-completed')] : [id('objective-evidence-failed')], computedAt: day(1) }, create: { id: id(`skill-gap-${definition.key}`), goalPlanId: plan.id, userId: learner.id, skillKey: definition.skillKey, requiredLevel: 3, observedLevel: definition.goalId === 'INTERVIEW' ? 3 : 1, confidence: definition.goalId === 'INTERVIEW' ? 'HIGH' : 'MEDIUM', gapStatus: definition.goalId === 'INTERVIEW' ? 'READY' : 'GAP', evidenceRefs: definition.goalId === 'INTERVIEW' ? [id('objective-evidence-completed')] : [id('objective-evidence-failed')], policyVersion: 'gap-projection-v1', computedAt: day(1) } });
     await learning.knowledgeStateProjection.upsert({ where: { goalPlanId_claimKey_policyVersion_inputFingerprint: { goalPlanId: plan.id, claimKey, policyVersion: 'claim-evidence-v1', inputFingerprint: id(`knowledge-input-${definition.key}`) } }, update: {}, create: { id: id(`knowledge-${definition.key}`), goalPlanId: plan.id, userId: learner.id, claimKey, claimDescription: requirement.description, achievement: definition.goalId === 'INTERVIEW' ? 'ATTAINED' : 'BELOW', evidenceSufficiency: definition.goalId === 'INTERVIEW' ? 'SUFFICIENT' : 'INSUFFICIENT', freshness: 'CURRENT', state: definition.goalId === 'INTERVIEW' ? 'DEMONSTRATED' : 'UNKNOWN', confidence: definition.goalId === 'INTERVIEW' ? 'HIGH' : 'MEDIUM', evidenceRefs: definition.goalId === 'INTERVIEW' ? [id('objective-evidence-completed'), id('review-paid')] : [id('objective-evidence-failed')], excludedEvidence: [], reasonCodes: definition.goalId === 'INTERVIEW' ? ['PRACTICAL_REVIEW_PASS'] : ['ASSESSMENT_BELOW_THRESHOLD'], missingCriteria: definition.goalId === 'INTERVIEW' ? [] : [`${definition.key}.practical`], verified: definition.goalId === 'INTERVIEW', policyVersion: 'claim-evidence-v1', inputFingerprint: id(`knowledge-input-${definition.key}`), computedAt: day(1) } });
@@ -390,7 +443,7 @@ async function main() {
     upsertOrder({ key: 'order-expired', userId: learners[4].id, courseId: courseRows[7].id, courseVersionId: versions[7].id, instructorId: courseRows[7].instructorId, courseTitle: courseRows[7].title, amount: Number(courseRows[7].price), status: 'EXPIRED', createdAt: day(12) }),
   ]);
   await seedLearningFixtures(courseRows, versions, assessments, practicals, retrievalIds, learners, admin);
-  await seedFoundationJourney(courseRows, versions, practicals, learners, admin, creators);
+  await seedFoundationJourney(courseRows, versions, assessments, practicals, learners, admin, creators);
   await seedSupportAndOps(courseRows, admin, learners[0], orders);
   await seedMedia(courseRows, creators[0].id);
   await seedDraftRecovery(courseRows, creators, admin, orders);

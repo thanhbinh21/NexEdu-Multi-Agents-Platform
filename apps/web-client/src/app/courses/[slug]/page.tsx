@@ -23,6 +23,10 @@ function formatDuration(seconds?: number) {
   return remain > 0 ? `${hours}h ${remain}p` : `${hours}h`;
 }
 
+function formatEstimate(minutes?: number | null) {
+  return minutes === null || minutes === undefined ? 'Chưa có ước tính' : `${minutes} phút`;
+}
+
 function levelLabel(level?: string | null) {
   if (level === 'BEGINNER') return 'Cơ bản';
   if (level === 'INTERMEDIATE') return 'Trung cấp';
@@ -156,9 +160,10 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
               <ul className="list-disc space-y-2 pl-5">
                 {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
               </ul>
-              <p><strong>Ước tính học và thực hành do Creator khai báo:</strong> {course.promise.workload}</p>
-              <p><strong>Thời lượng video trong chương trình:</strong> {formatDuration(declaredVideoDuration)}</p>
-              <p className="text-xs text-slate-500">Thời lượng video cộng từ thời lượng từng bài đã xuất bản. Ước tính học và thực hành là thông tin Creator tự khai báo.</p>
+              <p><strong>Mô tả thời lượng:</strong> {course.promise.workload}</p>
+              <p><strong>Media duration:</strong> {formatDuration(course.promise.workloadBreakdown?.mediaDurationSeconds ?? declaredVideoDuration)} <span className="text-xs text-slate-500">(tổng duration của video trong CourseVersion)</span></p>
+              <p><strong>Guided learning estimate:</strong> {formatEstimate(course.promise.workloadBreakdown?.guidedLearningMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.guidedLearningSource === 'CREATOR_ESTIMATE' ? 'Creator estimate' : 'Unknown'})</span></p>
+              <p><strong>Optional practice estimate:</strong> {formatEstimate(course.promise.workloadBreakdown?.optionalPracticeMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.optionalPracticeSource === 'CREATOR_ESTIMATE' ? 'Creator estimate' : 'Unknown'})</span></p>
               <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
               {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
               {course.promise.accessibilitySummary && <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p>}
