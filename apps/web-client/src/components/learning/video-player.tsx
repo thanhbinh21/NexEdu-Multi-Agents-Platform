@@ -4,18 +4,93 @@ import { useRef, useEffect, useCallback, useState } from 'react';
 import { updateLessonProgressAction, completeLessonAction } from '@/app/actions/learning';
 import { CheckCircle2, Loader2, CircleDashed, Youtube } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { hasUnpersistedLessonProgress } from '@/lib/lesson-progress';
+import { getAllowlistedYoutubeVideoId } from '@/lib/lesson-media-delivery';
 import { cn } from '@/lib/utils';
 
 const TRACK_INTERVAL_MS = 15_000;
-const COMPLETION_THRESHOLD = 0.8;
+const YOUTUBE_IFRAME_API = 'https://www.youtube.com/iframe_api';
+
+interface YouTubePlayer {
+  getCurrentTime(): number;
+  getDuration(): number;
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  destroy(): void;
+}
+
+interface YouTubeIframeApi {
+  Player: new (
+    element: HTMLElement,
+    options: {
+      width: string;
+      height: string;
+      videoId: string;
+      host?: string;
+      playerVars?: Record<string, string | number>;
+      events: {
+        onReady: (event: { target: YouTubePlayer }) => void;
+        onStateChange: (event: { data: number; target: YouTubePlayer }) => void;
+        onError: () => void;
+      };
+    },
+  ) => YouTubePlayer;
+  PlayerState: { PLAYING: number; PAUSED: number; ENDED: number };
+}
+
+declare global {
+  interface Window {
+    YT?: YouTubeIframeApi;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let youtubeApiPromise: Promise<YouTubeIframeApi> | null = null;
+
+function loadYouTubeIframeApi(): Promise<YouTubeIframeApi> {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (youtubeApiPromise) return youtubeApiPromise;
+
+  const pending = new Promise<YouTubeIframeApi>((resolve, reject) => {
+    const previousReady = window.onYouTubeIframeAPIReady;
+    const script = document.createElement('script');
+    const onReady = () => {
+      previousReady?.();
+      if (window.YT?.Player) resolve(window.YT);
+      else {
+        if (window.onYouTubeIframeAPIReady === onReady) window.onYouTubeIframeAPIReady = previousReady;
+        reject(new Error('YouTube IFrame API did not initialize'));
+      }
+    };
+
+    window.onYouTubeIframeAPIReady = onReady;
+    script.src = YOUTUBE_IFRAME_API;
+    script.async = true;
+    script.onerror = () => {
+      if (window.onYouTubeIframeAPIReady === onReady) window.onYouTubeIframeAPIReady = previousReady;
+      youtubeApiPromise = null;
+      reject(new Error('YouTube IFrame API failed to load'));
+    };
+    document.head.appendChild(script);
+  });
+
+  youtubeApiPromise = pending;
+  void pending.catch(() => {
+    if (youtubeApiPromise === pending) youtubeApiPromise = null;
+  });
+  return pending;
+}
 
 interface VideoPlayerProps {
   lessonId: string;
+  courseId: string;
   videoUrl: string;
   sourceType: 'UPLOAD' | 'YOUTUBE';
+  publicExternalReference?: boolean;
+  onRetryDelivery?: () => void;
   duration: number;
   lastPosition: number;
   isCompleted: boolean;
+  completionRule: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
   onComplete?: (payload?: {
     courseCompleted?: boolean;
     certificateNumber?: string | null;
@@ -23,52 +98,90 @@ interface VideoPlayerProps {
   onPositionChange?: (seconds: number) => void;
 }
 
-function extractYoutubeId(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname.includes('youtu.be')) return parsed.pathname.slice(1);
-    return parsed.searchParams.get('v');
-  } catch {
-    return null;
-  }
-}
-
 export function VideoPlayer({
   lessonId,
+  courseId,
   videoUrl,
   sourceType,
+  publicExternalReference = false,
+  onRetryDelivery,
   duration,
   lastPosition,
   isCompleted: initialCompleted,
+  completionRule,
   onComplete,
   onPositionChange,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const youtubeContainerRef = useRef<HTMLDivElement>(null);
+  const youtubePlayerRef = useRef<YouTubePlayer | null>(null);
+  const youtubePollRef = useRef<number | null>(null);
+  const progressQueueRef = useRef<Promise<void>>(Promise.resolve());
   const watchedRef = useRef(0);
   const positionRef = useRef(lastPosition);
+  const persistedPositionRef = useRef(lastPosition);
+  const initialMediaDuration = sourceType === 'YOUTUBE' ? 0 : duration;
+  const mediaDurationRef = useRef(initialMediaDuration);
   const [isCompleted, setIsCompleted] = useState(initialCompleted);
-  const [canComplete, setCanComplete] = useState(false);
+  const [canComplete, setCanComplete] = useState(completionRule.type === 'ACKNOWLEDGE');
   const [completing, setCompleting] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
+  const [completionError, setCompletionError] = useState('');
+  const [playerError, setPlayerError] = useState('');
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [watchedSeconds, setWatchedSeconds] = useState(0);
+  const [mediaDurationSec, setMediaDurationSec] = useState(initialMediaDuration);
 
-  const syncProgress = useCallback(async () => {
-    if (sourceType === 'YOUTUBE') return;
-    try {
-      await updateLessonProgressAction(lessonId, {
-        watchedDuration: Math.floor(watchedRef.current),
-        lastPosition: Math.floor(positionRef.current),
-      });
-    } catch {
-      // non-critical
+  const thresholdPercent = completionRule.thresholdPercent ?? 80;
+
+  const updateMediaDuration = useCallback((seconds: number) => {
+    const normalized = Number.isFinite(seconds) && seconds >= 1 && seconds <= 86_400
+      ? Math.floor(seconds)
+      : 0;
+    if (normalized <= 0) return;
+    mediaDurationRef.current = normalized;
+    setMediaDurationSec(normalized);
+    if (completionRule.type === 'WATCH_THRESHOLD') {
+      setCanComplete(positionRef.current >= normalized * (thresholdPercent / 100));
     }
-  }, [lessonId, sourceType]);
+  }, [completionRule.type, thresholdPercent]);
+
+  const syncProgress = useCallback(() => {
+    const save = progressQueueRef.current.then(async () => {
+      const position = Math.floor(positionRef.current);
+      if (!hasUnpersistedLessonProgress(position, persistedPositionRef.current)) return { success: true, message: '' };
+      try {
+        const result = await updateLessonProgressAction(lessonId, {
+          lastPosition: position,
+          courseId,
+        });
+        if (result.success) persistedPositionRef.current = position;
+        return { success: result.success, message: result.message };
+      } catch {
+        return { success: false, message: 'Không lưu được tiến độ. Hãy thử lại trước khi hoàn thành bài học.' };
+      }
+    });
+    progressQueueRef.current = save.then(() => undefined, () => undefined);
+    return save;
+  }, [courseId, lessonId]);
+
+  const updatePosition = useCallback((seconds: number, actualDuration?: number) => {
+    if (typeof actualDuration === 'number') updateMediaDuration(actualDuration);
+    const position = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    positionRef.current = position;
+    watchedRef.current = Math.max(watchedRef.current, position);
+    setWatchedSeconds(watchedRef.current);
+    onPositionChange?.(position);
+    setCanComplete(
+      completionRule.type === 'ACKNOWLEDGE'
+        || (mediaDurationRef.current > 0 && position >= mediaDurationRef.current * (thresholdPercent / 100)),
+    );
+  }, [completionRule.type, onPositionChange, thresholdPercent, updateMediaDuration]);
 
   useEffect(() => {
-    const timer = setInterval(syncProgress, TRACK_INTERVAL_MS);
+    const timer = window.setInterval(() => { void syncProgress(); }, TRACK_INTERVAL_MS);
     return () => {
-      clearInterval(timer);
+      window.clearInterval(timer);
       void syncProgress();
     };
   }, [syncProgress]);
@@ -76,91 +189,167 @@ export function VideoPlayer({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setIsCompleted(initialCompleted);
-      setCanComplete(sourceType === 'YOUTUBE');
-      watchedRef.current = 0;
+      const nextMediaDuration = sourceType === 'YOUTUBE' ? 0 : duration;
+      mediaDurationRef.current = nextMediaDuration;
+      setMediaDurationSec(nextMediaDuration);
+      setCanComplete(completionRule.type === 'ACKNOWLEDGE'
+        || (nextMediaDuration > 0 && lastPosition >= nextMediaDuration * (thresholdPercent / 100)));
+      watchedRef.current = Math.max(0, lastPosition);
       positionRef.current = lastPosition;
-      setWatchedSeconds(0);
+      persistedPositionRef.current = lastPosition;
+      setWatchedSeconds(Math.max(0, lastPosition));
       setCompletionMessage('');
+      setCompletionError('');
+      setPlayerError('');
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [lessonId, initialCompleted, lastPosition, sourceType]);
+  }, [lessonId, initialCompleted, lastPosition, completionRule.type, duration, sourceType, thresholdPercent]);
 
-  // Apply playback speed to video element
   useEffect(() => {
-    const el = videoRef.current;
-    if (el && sourceType !== 'YOUTUBE') {
-      el.playbackRate = playbackSpeed;
-    }
+    const element = videoRef.current;
+    if (element && sourceType !== 'YOUTUBE') element.playbackRate = playbackSpeed;
   }, [playbackSpeed, sourceType]);
 
+  useEffect(() => {
+    const youtubeId = sourceType === 'YOUTUBE' ? getAllowlistedYoutubeVideoId(videoUrl) : null;
+    const container = youtubeContainerRef.current;
+    if (sourceType !== 'YOUTUBE' || !youtubeId || !container) return;
+
+    let disposed = false;
+    let player: YouTubePlayer | null = null;
+    const stopPolling = () => {
+      if (youtubePollRef.current !== null) {
+        window.clearInterval(youtubePollRef.current);
+        youtubePollRef.current = null;
+      }
+    };
+
+    void loadYouTubeIframeApi().then((api) => {
+      if (disposed || !container.isConnected) return;
+      player = new api.Player(container, {
+        width: '100%',
+        height: '100%',
+        videoId: youtubeId,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: {
+          rel: 0,
+          modestbranding: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
+          ...(lastPosition > 0 ? { start: Math.floor(lastPosition) } : {}),
+        },
+        events: {
+          onReady: (event) => {
+            if (disposed) {
+              event.target.destroy();
+              return;
+            }
+            youtubePlayerRef.current = event.target;
+            const actualDuration = event.target.getDuration();
+            updateMediaDuration(actualDuration);
+            const resumePosition = actualDuration > 0 ? Math.min(lastPosition, actualDuration) : event.target.getCurrentTime();
+            if (resumePosition > 0) event.target.seekTo(resumePosition, true);
+            updatePosition(resumePosition, actualDuration);
+          },
+          onStateChange: (event) => {
+            if (disposed) return;
+            if (event.data === api.PlayerState.PLAYING) {
+              stopPolling();
+              youtubePollRef.current = window.setInterval(() => {
+                updatePosition(event.target.getCurrentTime(), event.target.getDuration());
+              }, 1_000);
+            } else {
+              updatePosition(event.target.getCurrentTime(), event.target.getDuration());
+              stopPolling();
+              if (event.data === api.PlayerState.PAUSED || event.data === api.PlayerState.ENDED) {
+                void syncProgress();
+              }
+            }
+          },
+          onError: () => {
+            if (!disposed) setPlayerError('Không thể tải video YouTube. Tiến độ chưa được lưu.');
+          },
+        },
+      });
+      youtubePlayerRef.current = player;
+    }).catch(() => {
+      if (!disposed) setPlayerError('Không thể tải trình phát YouTube. Hãy tải lại bài học để thử lại.');
+    });
+
+    return () => {
+      disposed = true;
+      stopPolling();
+      if (youtubePlayerRef.current === player) youtubePlayerRef.current = null;
+      try { player?.destroy(); } catch { /* Player may not have finished initializing. */ }
+    };
+  }, [videoUrl, sourceType, lastPosition, updateMediaDuration, updatePosition, syncProgress]);
+
   const handleTimeUpdate = () => {
-    const el = videoRef.current;
-    if (!el) return;
-
-    positionRef.current = el.currentTime;
-    watchedRef.current = Math.max(watchedRef.current, el.currentTime);
-    setWatchedSeconds(watchedRef.current);
-    onPositionChange?.(el.currentTime);
-
-    if (!isCompleted && duration > 0 && watchedRef.current >= duration * COMPLETION_THRESHOLD) {
-      setCanComplete(true);
-    }
+    const element = videoRef.current;
+    if (!element) return;
+    updatePosition(element.currentTime, element.duration);
   };
 
   const handleVideoLoaded = () => {
-    const el = videoRef.current;
-    if (el && lastPosition > 0) {
-      el.currentTime = lastPosition;
-    }
+    const element = videoRef.current;
+    if (!element) return;
+    updateMediaDuration(element.duration);
+    if (lastPosition > 0) element.currentTime = lastPosition;
+    updatePosition(lastPosition > 0 ? lastPosition : element.currentTime, element.duration);
   };
 
   const handleComplete = async () => {
-    if (isCompleted || completing) return;
+    if (isCompleted || completing || !canComplete) return;
 
     setCompleting(true);
+    setCompletionError('');
     try {
-      const res = await completeLessonAction(lessonId);
-      if (res.success) {
-        setIsCompleted(true);
-
-        if (res.data?.courseCompleted) {
-          setCompletionMessage('Bạn đã hoàn thành khóa học.');
-        } else {
-          setCompletionMessage('Bạn đã hoàn thành bài học này.');
-        }
-
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('lms:learn-progress-updated'));
-        }
-
-        onComplete?.({
-          courseCompleted: res.data?.courseCompleted ?? false,
-          certificateNumber: null,
-        });
+      const saved = await syncProgress();
+      if (!saved.success) {
+        setCompletionError(saved.message || 'Không lưu được tiến độ. Hãy thử lại.');
+        return;
       }
+
+      const result = await completeLessonAction(lessonId, courseId, mediaDurationRef.current || undefined);
+      if (!result.success || !result.data) {
+        setCompletionError(result.message || 'Chưa đủ điều kiện hoàn thành bài học. Hãy tiếp tục học rồi thử lại.');
+        return;
+      }
+
+      setIsCompleted(true);
+      setCompletionMessage(result.data.courseCompleted
+        ? 'Bạn đã hoàn thành khóa học.'
+        : 'Bạn đã hoàn thành bài học này.');
+      window.dispatchEvent(new CustomEvent('lms:learn-progress-updated'));
+      onComplete?.({
+        courseCompleted: result.data.courseCompleted,
+        certificateNumber: result.data.certificate?.certificateNumber ?? null,
+      });
+    } catch {
+      setCompletionError('Không thể hoàn thành bài học lúc này. Tiến độ đã lưu nếu máy chủ xác nhận; hãy thử lại.');
     } finally {
       setCompleting(false);
     }
   };
 
-  const youtubeId = sourceType === 'YOUTUBE' ? extractYoutubeId(videoUrl) : null;
-  const watchedPercent = duration > 0
-    ? Math.min(100, Math.round((watchedSeconds / duration) * 100))
+  const watchedPercent = mediaDurationSec > 0
+    ? Math.min(100, Math.round((watchedSeconds / mediaDurationSec) * 100))
     : 0;
+  const youtubeId = sourceType === 'YOUTUBE' ? getAllowlistedYoutubeVideoId(videoUrl) : null;
+  const canShowCompletion = completionRule.type === 'ACKNOWLEDGE' || canComplete;
 
   return (
     <div className="space-y-4">
       <div className="relative overflow-hidden rounded-2xl bg-slate-900 shadow-2xl shadow-black/30">
         <div className="relative aspect-video w-full">
           {sourceType === 'YOUTUBE' && youtubeId ? (
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${youtubeId}?rel=0&modestbranding=1${lastPosition > 0 ? `&start=${Math.floor(lastPosition)}` : ''}`}
+            <div
+              ref={youtubeContainerRef}
               className="absolute inset-0 h-full w-full"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              title="Video bài học"
+              role="region"
+              aria-label="Video bài học YouTube"
             />
-          ) : (
+          ) : sourceType !== 'YOUTUBE' ? (
             <video
               ref={videoRef}
               src={videoUrl}
@@ -169,7 +358,12 @@ export function VideoPlayer({
               controlsList="nodownload"
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleVideoLoaded}
+              onError={() => setPlayerError('Không thể phát video. Quyền xem hoặc kết nối có thể đã thay đổi.')}
             />
+          ) : (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-950 px-6 text-center text-sm text-white" role="alert">
+              Không thể nhận diện video YouTube này.
+            </div>
           )}
         </div>
 
@@ -177,7 +371,7 @@ export function VideoPlayer({
           <div className="absolute bottom-3 right-3 z-10">
             <select
               value={playbackSpeed}
-              onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
+              onChange={(event) => setPlaybackSpeed(Number(event.target.value))}
               className="rounded-lg border border-white/30 bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm focus:border-white/60 focus:outline-none"
               title="Tốc độ phát"
             >
@@ -193,61 +387,64 @@ export function VideoPlayer({
         )}
       </div>
 
-      {!isCompleted && sourceType !== 'YOUTUBE' && duration > 0 && (
+      {publicExternalReference && (
+        <p role="note" className="inline-flex items-center gap-2 text-xs text-slate-600">
+          <Youtube className="size-3.5 shrink-0 text-slate-500" />
+          Video này là tham chiếu công khai từ YouTube; quyền truy cập nguồn do YouTube quản lý.
+        </p>
+      )}
+
+      {!isCompleted && completionRule.type === 'WATCH_THRESHOLD' && (
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-600">
             <span className="inline-flex items-center gap-1">
-              <CircleDashed className="size-3.5" />
-              Tiến độ xem video
+              {sourceType === 'YOUTUBE' ? <Youtube className="size-3.5" /> : <CircleDashed className="size-3.5" />}
+              Tiến độ video
             </span>
             <span>{watchedPercent}%</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-            <div
-              className="h-full rounded-full bg-primary transition-all duration-300"
-              style={{ width: `${watchedPercent}%` }}
-            />
+            <div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${watchedPercent}%` }} />
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            Nút hoàn thành mở sau khi bạn xem tối thiểu 80% video.
+            {mediaDurationSec > 0
+              ? `Nút hoàn thành mở sau khi bạn xem tối thiểu ${thresholdPercent}% video.`
+              : 'Đang xác định thời lượng video để kiểm tra điều kiện hoàn thành.'}
           </p>
         </div>
       )}
 
-      {!isCompleted && sourceType === 'YOUTUBE' && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          <p className="inline-flex items-center gap-1 font-semibold">
-            <Youtube className="size-3.5" />
-            Bài học YouTube không thể theo dõi chính xác thời lượng xem.
-          </p>
-          <p className="mt-1">Sau khi học xong, bấm nút bên dưới để đánh dấu hoàn thành bài học.</p>
+      {playerError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <p>{playerError}</p>
+          {onRetryDelivery && (
+            <Button type="button" variant="outline" onClick={onRetryDelivery} className="shrink-0 rounded-lg border-rose-300 bg-white text-rose-800 hover:bg-rose-100">
+              Xác nhận lại quyền và thử lại
+            </Button>
+          )}
         </div>
       )}
 
-      {!isCompleted && (canComplete || duration === 0) && (
+      {completionError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{completionError}</p>}
+
+      {!isCompleted && canShowCompletion && (
         <div className="animate-fade-up">
           <Button
             onClick={handleComplete}
             disabled={completing}
             className="w-full gap-2 rounded-xl bg-emerald-600 py-6 text-base font-bold text-white shadow-lg shadow-emerald-600/30 hover:bg-emerald-500"
           >
-            {completing ? (
-              <Loader2 className="size-5 animate-spin" />
-            ) : (
-              <CheckCircle2 className="size-5" />
-            )}
+            {completing ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />}
             Đánh dấu hoàn thành bài học
           </Button>
         </div>
       )}
 
       {isCompleted && (
-        <div
-          className={cn(
-            'flex items-center gap-2 rounded-xl border border-emerald-200/50 bg-emerald-50/60 px-4 py-3',
-            'text-sm font-semibold text-emerald-700 backdrop-blur-sm',
-          )}
-        >
+        <div className={cn(
+          'flex items-center gap-2 rounded-xl border border-emerald-200/50 bg-emerald-50/60 px-4 py-3',
+          'text-sm font-semibold text-emerald-700 backdrop-blur-sm',
+        )}>
           <CheckCircle2 className="size-5 text-emerald-500" />
           {completionMessage || 'Bạn đã hoàn thành bài học này'}
         </div>

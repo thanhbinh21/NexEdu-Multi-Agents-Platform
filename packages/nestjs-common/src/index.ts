@@ -33,3 +33,16 @@ export { LoggingMiddleware } from './middleware/logging.middleware';
 export { UserId } from './decorators/user-id.decorator';
 export { UserRole } from './decorators/user-role.decorator';
 export { TraceId } from './decorators/trace-id.decorator';
+
+// Governance and scoped service identity
+export {
+  GOVERNANCE_POLICY_VERSION,
+  INTERNAL_SCOPES_METADATA_KEY,
+  InternalScopes,
+  createGovernanceCommand,
+  createInternalToken,
+  hashEvidence,
+  internalHeaders,
+  type GovernanceCommandEnvelope,
+  type InternalScope,
+} from './governance';

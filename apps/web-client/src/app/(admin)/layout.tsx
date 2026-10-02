@@ -84,7 +84,7 @@ const navGroups: NavGroup[] = [
       { label: 'Doanh thu', description: 'GMV, phí nền tảng, top khóa học', href: '/admin/revenue', icon: BarChart3 },
       {
         label: 'Đơn hàng',
-        description: 'Event sourcing lifecycle từng payment order',
+        description: 'Vận hành order và lịch sử lifecycle bất biến',
         href: '/admin/orders',
         icon: Receipt,
       },

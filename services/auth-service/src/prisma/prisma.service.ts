@@ -1,10 +1,14 @@
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma';
+import { createAuthPrismaAdapter } from '../lib/prisma-adapter';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
-    super({ log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : [] });
+    super({
+      adapter: createAuthPrismaAdapter(),
+      log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : [],
+    });
   }
   async onModuleInit() {
     await this.$connect().catch((err) => {

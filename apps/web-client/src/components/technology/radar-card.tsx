@@ -11,6 +11,13 @@ import {
 } from 'lucide-react';
 import type { TechnologyOpportunityDto } from '@/app/actions/technology';
 import { Button } from '@/components/ui/button';
+import { withNestedReturnIntent } from '@/lib/return-intent';
+
+type TechnologyCardProps = { item: TechnologyOpportunityDto; featured?: boolean; returnTo?: string | null };
+
+function detailHref(slug: string, returnTo?: string | null) {
+  return withNestedReturnIntent(`/technology/${encodeURIComponent(slug)}`, returnTo);
+}
 
 export function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
@@ -30,27 +37,27 @@ export function formatCompactNumber(num?: number): string {
   return num.toString();
 }
 
-export function RadarCard({ item, featured = false }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+export function RadarCard({ item, featured = false, returnTo }: TechnologyCardProps) {
   const itemType = item.itemType || 'ARTICLE';
 
   switch (itemType) {
     case 'REPOSITORY':
-      return <RepositoryCard item={item} featured={featured} />;
+      return <RepositoryCard item={item} featured={featured} returnTo={returnTo} />;
     case 'LIBRARY_RELEASE':
-      return <ReleaseCard item={item} featured={featured} />;
+      return <ReleaseCard item={item} featured={featured} returnTo={returnTo} />;
     case 'MODEL_RELEASE':
-      return <ModelReleaseCard item={item} featured={featured} />;
+      return <ModelReleaseCard item={item} featured={featured} returnTo={returnTo} />;
     case 'PAPER':
-      return <ResearchCard item={item} featured={featured} />;
+      return <ResearchCard item={item} featured={featured} returnTo={returnTo} />;
     case 'ARTICLE':
     case 'TOOL':
     default:
-      return <GenericArticleCard item={item} featured={featured} />;
+      return <GenericArticleCard item={item} featured={featured} returnTo={returnTo} />;
   }
 }
 
 // 1. REPOSITORY CARD
-function RepositoryCard({ item, featured }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+function RepositoryCard({ item, featured, returnTo }: TechnologyCardProps) {
   const starsTotal = formatCompactNumber(item.stars);
   const starsDelta = item.starsDelta7d && item.starsDelta7d > 0
     ? `↑ +${formatCompactNumber(item.starsDelta7d)} tuần này`
@@ -76,7 +83,7 @@ function RepositoryCard({ item, featured }: { item: TechnologyOpportunityDto; fe
       <div className="mt-3">
         {/* Primary Semantic Headline */}
         <h3 className="text-base font-bold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+          <Link href={detailHref(item.slug, returnTo)}>
             {headline}
           </Link>
         </h3>
@@ -134,7 +141,7 @@ function RepositoryCard({ item, featured }: { item: TechnologyOpportunityDto; fe
       {/* CTAs */}
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button asChild size="sm" variant="default" className="gap-1.5 text-xs">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>Đọc trong 1 phút</Link>
+          <Link href={detailHref(item.slug, returnTo)}>Đọc trong 1 phút</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">
@@ -148,7 +155,7 @@ function RepositoryCard({ item, featured }: { item: TechnologyOpportunityDto; fe
 }
 
 // 2. LIBRARY RELEASE CARD
-function ReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+function ReleaseCard({ item, featured, returnTo }: TechnologyCardProps) {
   const isSecurity = item.releaseChannel === 'SECURITY' || item.releaseType === 'SECURITY';
   const isCanary = item.releaseChannel === 'CANARY' || item.releaseType === 'CANARY';
   const isLts = item.releaseChannel === 'LTS';
@@ -189,7 +196,7 @@ function ReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; featu
       <div className="mt-3">
         {/* Semantic Headline */}
         <h3 className="text-base font-bold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+          <Link href={detailHref(item.slug, returnTo)}>
             {headline}
           </Link>
         </h3>
@@ -236,7 +243,7 @@ function ReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; featu
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button asChild size="sm" variant="default" className="gap-1.5 text-xs">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>Đọc trong 1 phút</Link>
+          <Link href={detailHref(item.slug, returnTo)}>Đọc trong 1 phút</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">
@@ -250,7 +257,7 @@ function ReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; featu
 }
 
 // 3. MODEL RELEASE CARD
-function ModelReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+function ModelReleaseCard({ item, featured, returnTo }: TechnologyCardProps) {
   const headline = item.displayTitle || item.title;
 
   return (
@@ -275,7 +282,7 @@ function ModelReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; 
 
       <div className="mt-3">
         <h3 className="text-base font-bold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+          <Link href={detailHref(item.slug, returnTo)}>
             {headline}
           </Link>
         </h3>
@@ -323,7 +330,7 @@ function ModelReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; 
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button asChild size="sm" variant="default" className="gap-1.5 text-xs">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>Đọc trong 1 phút</Link>
+          <Link href={detailHref(item.slug, returnTo)}>Đọc trong 1 phút</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">
@@ -337,7 +344,7 @@ function ModelReleaseCard({ item, featured }: { item: TechnologyOpportunityDto; 
 }
 
 // 4. RESEARCH CARD
-function ResearchCard({ item, featured }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+function ResearchCard({ item, featured, returnTo }: TechnologyCardProps) {
   const headline = item.displayTitle || item.title;
 
   return (
@@ -355,7 +362,7 @@ function ResearchCard({ item, featured }: { item: TechnologyOpportunityDto; feat
 
       <div className="mt-3">
         <h3 className="text-base font-bold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+          <Link href={detailHref(item.slug, returnTo)}>
             {headline}
           </Link>
         </h3>
@@ -394,7 +401,7 @@ function ResearchCard({ item, featured }: { item: TechnologyOpportunityDto; feat
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button asChild size="sm" variant="default" className="gap-1.5 text-xs">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>Đọc trong 1 phút</Link>
+          <Link href={detailHref(item.slug, returnTo)}>Đọc trong 1 phút</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">
@@ -408,7 +415,7 @@ function ResearchCard({ item, featured }: { item: TechnologyOpportunityDto; feat
 }
 
 // 5. GENERIC ARTICLE CARD
-function GenericArticleCard({ item, featured }: { item: TechnologyOpportunityDto; featured?: boolean }) {
+function GenericArticleCard({ item, featured, returnTo }: TechnologyCardProps) {
   const headline = item.displayTitle || item.title;
 
   return (
@@ -426,7 +433,7 @@ function GenericArticleCard({ item, featured }: { item: TechnologyOpportunityDto
 
       <div className="mt-3">
         <h3 className="text-base font-bold tracking-tight text-foreground transition-colors hover:text-primary sm:text-lg">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+          <Link href={detailHref(item.slug, returnTo)}>
             {headline}
           </Link>
         </h3>
@@ -453,7 +460,7 @@ function GenericArticleCard({ item, featured }: { item: TechnologyOpportunityDto
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/40 pt-4">
         <Button asChild size="sm" variant="default" className="gap-1.5 text-xs">
-          <Link href={`/technology/${encodeURIComponent(item.slug)}`}>Đọc trong 1 phút</Link>
+          <Link href={detailHref(item.slug, returnTo)}>Đọc trong 1 phút</Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">

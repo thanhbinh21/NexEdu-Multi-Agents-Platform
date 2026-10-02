@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HealthController } from '../../src/health/health.controller.js';
 import { NotificationController } from '../../src/notification/notification.controller.js';
+import * as userLib from '../../src/lib/user.js';
 
 const mailerMocks = vi.hoisted(() => ({ sendEmail: vi.fn() }));
 vi.mock('../../src/lib/mailer.js', () => ({
@@ -26,6 +27,7 @@ describe('NotificationController', () => {
     };
 
     notificationController = new NotificationController(prismaMock);
+    vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
   });
 
@@ -36,7 +38,7 @@ describe('NotificationController', () => {
         status: vi.fn().mockReturnValue({ json: jsonMock }),
       };
 
-      new HealthController().health(res);
+      new HealthController().health({ headers: {} } as any, res);
       expect(res.status).toHaveBeenCalledWith(200);
       expect(jsonMock).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -108,6 +110,33 @@ describe('NotificationController', () => {
         }),
       );
     });
+
+    it('denies a suspended account before reading private notifications', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, status: 'SUSPENDED' });
+      const req: any = { query: {}, headers: { 'x-trace-id': 'trace-suspended' } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.listMyNotifications(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: null, trace_id: 'trace-suspended' }));
+      expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.notification.count).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when Auth cannot verify the account', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: false, reason: 'unavailable' });
+      const req: any = { query: {}, headers: { 'x-trace-id': 'trace-auth-down' } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.listMyNotifications(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: null, trace_id: 'trace-auth-down' }));
+      expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('markAsRead', () => {
@@ -131,6 +160,18 @@ describe('NotificationController', () => {
         }),
       );
     });
+
+    it('does not mutate notifications for a suspended account', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, status: 'SUSPENDED' });
+      const req: any = { params: { id: 'notif-123' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.markAsRead(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(prismaMock.notification.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('markAllAsRead', () => {
@@ -153,6 +194,18 @@ describe('NotificationController', () => {
           data: { updated: 3 },
         }),
       );
+    });
+
+    it('does not mutate notifications for a suspended account', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, status: 'BANNED' });
+      const req: any = { headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-123' } };
+
+      await notificationController.markAllAsRead(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(prismaMock.notification.updateMany).not.toHaveBeenCalled();
     });
   });
 

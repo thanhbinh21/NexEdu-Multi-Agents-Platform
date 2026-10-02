@@ -7,7 +7,7 @@ import { logger } from '@lms/logger';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, RoleGuard, Roles, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 
 async function invalidateCourseDiscoveryCachesForStatusChange(): Promise<void> {
   await Promise.all([
@@ -99,10 +99,11 @@ export class AdminController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
       const { id } = req.params;
-      const { status, reason } = req.body as { status?: string; reason?: string };
+      const { status, action, reason, commandId } = req.body as { status?: string; action?: string; reason?: string; commandId?: string };
       const normalizedReason = String(reason || '').trim();
 
-      if (status !== 'ARCHIVED') {
+      const requestedReinstate = action === 'REINSTATE';
+      if (!requestedReinstate && status !== 'ARCHIVED') {
         const bad: ApiResponse<null> = {
           success: false,
           code: 403,
@@ -136,7 +137,14 @@ export class AdminController {
       }
 
       const previousStatus = existing.status;
-      if (previousStatus === status) {
+      const nextStatus = requestedReinstate ? 'PUBLISHED' : 'ARCHIVED';
+      const resolvedCommandId = String(commandId || `course-moderation:${id}:${requestedReinstate ? 'REINSTATE' : 'ARCHIVE'}:${traceId}`);
+      const priorAction = await this.prisma.courseModerationAction.findUnique({ where: { commandId: resolvedCommandId } });
+      if (priorAction) {
+        const current = await this.prisma.course.findUnique({ where: { id } });
+        return res.status(200).json({ success: true, code: 200, message: 'Course moderation command already applied', data: current, trace_id: traceId });
+      }
+      if (previousStatus === nextStatus && !requestedReinstate) {
         const response: ApiResponse<unknown> = {
           success: true,
           code: 200,
@@ -150,10 +158,36 @@ export class AdminController {
       const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
 
+      const command = createGovernanceCommand({
+        commandId: resolvedCommandId,
+        idempotencyKey: resolvedCommandId,
+        command: requestedReinstate ? 'course.reinstate' : 'course.remove_from_discovery',
+        actorId,
+        actorRole,
+        reason: normalizedReason,
+        traceId,
+        evidenceRefs: [`course:${id}`],
+      });
       const course = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         const updated = await tx.course.update({
           where: { id },
-          data: { status: 'ARCHIVED' },
+          data: requestedReinstate
+            ? {
+                status: 'PUBLISHED',
+                discoveryStatus: 'VISIBLE',
+                saleStatus: 'OPEN',
+                servingStatus: 'AVAILABLE',
+                moderationVersion: { increment: 1 },
+                moderationReason: normalizedReason,
+              }
+            : {
+                status: 'ARCHIVED',
+                discoveryStatus: 'REMOVED',
+                saleStatus: 'STOPPED',
+                servingStatus: 'AVAILABLE',
+                moderationVersion: { increment: 1 },
+                moderationReason: normalizedReason,
+              },
         });
         await tx.courseModerationAction.create({
           data: {
@@ -161,22 +195,26 @@ export class AdminController {
             actorId,
             actorRole,
             fromStatus: previousStatus,
-            toStatus: 'ARCHIVED',
+            toStatus: nextStatus,
             reason: normalizedReason,
+            commandId: command.commandId,
+            action: requestedReinstate ? 'REINSTATE' : 'REMOVE_FROM_DISCOVERY',
+            policyVersion: command.policyVersion,
+            evidenceHash: hashEvidence({ courseId: id, previousStatus, nextStatus, reason: normalizedReason }),
             traceId,
           },
         });
         return updated;
       }, { isolationLevel: 'Serializable' });
 
-      logger.info({ courseId: id, previousStatus, status: 'ARCHIVED' }, 'Admin archived course');
+      logger.info({ courseId: id, previousStatus, status: nextStatus }, 'Admin applied course moderation command');
 
       await invalidateCourseDiscoveryCachesForStatusChange();
 
       const response: ApiResponse<unknown> = {
         success: true,
         code: 200,
-        message: `Course status updated to ${status}`,
+        message: requestedReinstate ? 'Course reinstated without changing learner pins' : 'Course removed from discovery and new sales',
         data: course,
         trace_id: traceId,
       };
@@ -218,11 +256,17 @@ export class AdminController {
 
       const courseId = req.query.courseId as string | undefined;
       const isFlaggedParam = req.query.isFlagged as string | undefined;
+      const moderationStatus = req.query.status as string | undefined;
 
       const where: Record<string, unknown> = {};
       if (courseId) where.courseId = courseId;
-      if (isFlaggedParam === 'true') where.isFlagged = true;
-      else if (isFlaggedParam === 'false') where.isFlagged = false;
+      if (moderationStatus && ['VISIBLE', 'HIDDEN'].includes(moderationStatus)) {
+        where.moderationStatus = moderationStatus;
+      } else if (isFlaggedParam === 'true') {
+        where.moderationStatus = 'HIDDEN';
+      } else if (isFlaggedParam === 'false') {
+        where.moderationStatus = 'VISIBLE';
+      }
 
       const [reviews, total]: [AdminReview[], number] = await Promise.all([
         this.prisma.review.findMany({
@@ -243,6 +287,9 @@ export class AdminController {
           reviews: reviews.map((r) => ({
             ...r,
             courseTitle: r.course.title,
+            moderationStatus: r.moderationStatus,
+            moderationReason: r.moderationReason,
+            moderationVersion: r.moderationVersion,
           })),
           pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         },
@@ -255,14 +302,17 @@ export class AdminController {
   }
 
   /** PATCH /api/admin/reviews/:id/flag */
-  @Patch('reviews/:id/flag')
+  @Patch(['reviews/:id/flag', 'reviews/:id/moderation'])
   async flagReview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
       const { id } = req.params;
-      const { isFlagged } = req.body as { isFlagged?: boolean };
+      const body = req.body as { isFlagged?: boolean; action?: string; reason?: string; commandId?: string; idempotencyKey?: string };
+      const isFlagged = typeof body.isFlagged === 'boolean'
+        ? body.isFlagged
+        : body.action === 'HIDE';
 
-      if (typeof isFlagged !== 'boolean') {
+      if (typeof body.isFlagged !== 'boolean' && !['HIDE', 'REINSTATE'].includes(String(body.action || ''))) {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
@@ -273,14 +323,47 @@ export class AdminController {
         return res.status(400).json(bad);
       }
 
-      const review = await this.prisma.review.update({
-        where: { id },
-        data: { isFlagged },
-        select: { id: true, courseId: true, isFlagged: true },
+      const existing = await this.prisma.review.findUnique({ where: { id } });
+      if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Review not found', data: null, trace_id: traceId });
+      const reason = String(body.reason || '').trim();
+      if (reason.length < 5 || reason.length > 1000) {
+        return res.status(400).json({ success: false, code: 400, message: 'A moderation reason between 5 and 1000 characters is required', data: null, trace_id: traceId });
+      }
+      const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
+      const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
+      const nextStatus = isFlagged ? 'HIDDEN' : 'VISIBLE';
+      const commandId = String(body.commandId || body.idempotencyKey || `review-moderation:${id}:${nextStatus}:v${existing.moderationVersion}`);
+      const duplicate = await this.prisma.reviewModerationAction.findUnique({ where: { commandId } });
+      if (duplicate) return res.status(200).json({ success: true, code: 200, message: 'Review moderation command already applied', data: existing, trace_id: traceId });
+      if (existing.moderationStatus === nextStatus) {
+        return res.status(200).json({ success: true, code: 200, message: 'Review moderation state already applied', data: existing, trace_id: traceId });
+      }
+      const review = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.review.update({
+          where: { id },
+          data: { isFlagged, moderationStatus: nextStatus, moderationVersion: { increment: 1 }, moderationReason: reason, hiddenAt: isFlagged ? new Date() : null },
+          select: { id: true, courseId: true, isFlagged: true, moderationStatus: true, moderationVersion: true },
+        });
+        await tx.reviewModerationAction.create({
+          data: {
+            reviewId: id,
+            commandId,
+            action: isFlagged ? 'HIDE' : 'REINSTATE',
+            fromStatus: existing.moderationStatus,
+            toStatus: nextStatus,
+            actorId,
+            actorRole,
+            reason,
+            policyVersion: GOVERNANCE_POLICY_VERSION,
+            evidenceHash: hashEvidence({ reviewId: id, fromStatus: existing.moderationStatus, toStatus: nextStatus, reason }),
+            traceId,
+          },
+        });
+        return updated;
       });
 
       const agg = await this.prisma.review.aggregate({
-        where: { courseId: review.courseId, isFlagged: false },
+        where: { courseId: review.courseId, moderationStatus: 'VISIBLE' },
         _avg: { rating: true },
         _count: { rating: true },
       });
@@ -315,50 +398,29 @@ export class AdminController {
   async deleteReview(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
-      const { id } = req.params;
-
-      const review = await this.prisma.review.findUnique({ where: { id } });
-      if (!review) {
-        const notFound: ApiResponse<null> = {
-          success: false,
-          code: 404,
-          message: 'Review not found',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(404).json(notFound);
-      }
-
-      await this.prisma.review.delete({ where: { id } });
-
-      const agg = await this.prisma.review.aggregate({
-        where: { courseId: review.courseId, isFlagged: false },
-        _avg: { rating: true },
-        _count: { rating: true },
-      });
-
-      await this.prisma.course.update({
-        where: { id: review.courseId },
-        data: {
-          averageRating: agg._avg.rating ?? 0,
-          ratingCount: agg._count.rating,
-        },
-      });
-
-      logger.info({ reviewId: id, courseId: review.courseId }, 'Admin deleted review and recalculated rating');
-
-      await invalidateCourseDiscoveryCachesForRatingChange();
-
       const response: ApiResponse<null> = {
-        success: true,
-        code: 200,
-        message: 'Review deleted and course rating recalculated',
+        success: false,
+        code: 410,
+        message: 'Review history is append-only; use reversible moderation instead of deletion',
         data: null,
         trace_id: traceId,
       };
-      return res.status(200).json(response);
+      return res.status(410).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'deleteReview');
+    }
+  }
+
+  @Get('reviews/:id/moderation-history')
+  async getReviewModerationHistory(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const review = await this.prisma.review.findUnique({ where: { id: req.params.id }, select: { id: true } });
+      if (!review) return res.status(404).json({ success: false, code: 404, message: 'Review not found', data: null, trace_id: traceId });
+      const actions = await this.prisma.reviewModerationAction.findMany({ where: { reviewId: req.params.id }, orderBy: { createdAt: 'asc' } });
+      return res.status(200).json({ success: true, code: 200, message: 'Review moderation history fetched', data: actions, trace_id: traceId });
+    } catch (err) {
+      return handlePrismaError(err, res, traceId, 'getReviewModerationHistory');
     }
   }
 
@@ -378,7 +440,7 @@ export class AdminController {
         this.prisma.course.groupBy({ by: ['status'], _count: { id: true } }),
         this.prisma.enrollmentSignal.count(),
         this.prisma.review.count(),
-        this.prisma.review.count({ where: { isFlagged: true } }),
+        this.prisma.review.count({ where: { moderationStatus: 'HIDDEN' } }),
       ]);
 
       const statusMap: Record<string, number> = {};

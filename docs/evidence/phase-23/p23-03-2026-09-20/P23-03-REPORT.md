@@ -1,7 +1,7 @@
 # Phase 23 — P23-03 benchmark report
 
-Ngày chạy: 2026-09-20  
-Protocol: `p23-01-freeze-2026-09-20`  
+Ngày chạy: 2026-09-20
+Protocol: `p23-01-freeze-2026-09-20`
 Corpus hash: `01cb42670e239a3a65e51c3b247910ce0f55d133e993c5e026086fd99cc52515`
 
 ## Trạng thái
@@ -35,12 +35,6 @@ Các run thành công ghi được normalized fields, source citation, usage met
 - Held-out human review và manual baseline timing chưa có người chấm; không được tự tạo score.
 - Provider usage chưa cung cấp giá USD đã xác minh.
 
-## Tiếp tục sau khi quota reset
+## Protocol và raw evidence
 
-Không đổi corpus, model, prompt/schema version hoặc threshold. Chạy:
-
-```powershell
-pnpm exec tsx scripts/phase23-benchmark.ts resume
-```
-
-Runner sẽ bỏ qua 31 run đã ghi và chỉ chạy run còn thiếu. Sau khi đủ 40 run, reviewer điền `review-template.csv`, bổ sung active/elapsed effort cho manual baseline, rồi mới tính quality/time/cost gates.
+[Active contract và frozen criteria](../../../decisions/ADR-018-phase-23-safe-draft-assistance-foundation.md#frozen-benchmark-boundary--migrated-2026-10-02). [manifest.json](manifest.json) giữ corpus hash, split, budget và rubric; [cases.json](cases.json), [runs.jsonl](runs.jsonl), [summary.json](summary.json), [negative-results.json](negative-results.json) và [review-template.csv](review-template.csv) giữ inputs/results/missing human review. Không tự resume benchmark; provider/evaluation cần authorization riêng, M5 chưa mở.

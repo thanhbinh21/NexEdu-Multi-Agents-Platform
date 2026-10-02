@@ -111,7 +111,7 @@ export function SharedNavbar() {
     <header className="glass-navbar sticky top-0 z-40 shadow-sm">
       <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
         <Link href="/" className="flex items-center gap-2" aria-label="Về trang chủ NexEdu">
-          <Image src="/nexedu-logo.svg" alt="Logo NexEdu" width={40} height={40} priority />
+          <Image src="/nexedu-logo.svg" alt="Logo NexEdu" width={40} height={40} priority className="h-10 w-10 shrink-0" />
           <span className="text-xl font-bold tracking-tight">NexEdu</span>
         </Link>
 

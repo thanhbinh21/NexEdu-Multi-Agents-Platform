@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import { completeLessonAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
 import { VideoPlayer } from '@/components/learning/video-player';
@@ -12,6 +12,22 @@ import { LearnerTranscriptPanel } from '@/components/learning/learner-transcript
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { resolveLessonVideoSource, type LessonVideoSource } from '@/lib/lesson-media-delivery';
+
+type MediaDeliveryState =
+  | { key: string; status: 'loading' }
+  | { key: string; status: 'ready'; source: LessonVideoSource }
+  | { key: string; status: 'unavailable' };
+
+function getMediaDeliveryKey(lesson: LearnLessonDto, courseVersionId?: string): string {
+  return JSON.stringify([
+    lesson.id,
+    courseVersionId ?? null,
+    lesson.mediaAssetId ?? null,
+    lesson.mediaAssetId == null ? lesson.videoUrl ?? null : null,
+  ]);
+}
 
 function formatDuration(seconds: number) {
   if (!seconds) return '0 phút';
@@ -24,16 +40,21 @@ function formatDuration(seconds: number) {
 export default function LessonPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const courseId = params.courseId as string;
   const lessonId = params.lessonId as string;
+  const origin = normalizeReturnIntent(searchParams.get('returnTo'));
 
   const [data, setData] = useState<LearnDataDto | null>(null);
   const [lesson, setLesson] = useState<LearnLessonDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingComplete, setTogglingComplete] = useState(false);
+  const [completionError, setCompletionError] = useState('');
   const [currentTimeSec, setCurrentTimeSec] = useState<number | undefined>(undefined);
-  const [deliveryUrl, setDeliveryUrl] = useState<string | null>(null);
+  const [mediaDelivery, setMediaDelivery] = useState<MediaDeliveryState>({ key: '', status: 'loading' });
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const deliveryRequestId = useRef(0);
+  const courseVersionId = data?.course.courseVersionId;
 
   const normalizedLessonId = useMemo(() => {
     try {
@@ -50,37 +71,76 @@ export default function LessonPage() {
       const allLessons = res.data.chapters.flatMap((ch) => ch.lessons);
       const found = allLessons.find((l) => l.id === lessonId || l.id === normalizedLessonId);
       if (!found && allLessons.length > 0) {
-        router.replace(`/learn/${courseId}/lesson/${allLessons[0].id}`);
+        router.replace(withNestedReturnIntent(`/learn/${courseId}/lesson/${allLessons[0].id}`, origin));
         return;
       }
       setLesson(found || null);
     }
     setLoading(false);
-  }, [courseId, lessonId, normalizedLessonId, router]);
+  }, [courseId, lessonId, normalizedLessonId, origin, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoading(true);
       setCurrentTimeSec(undefined);
+      setCompletionError('');
       void fetchData();
     }, 0);
     return () => window.clearTimeout(timer);
   }, [fetchData]);
 
-  useEffect(() => {
-    let active = true;
-    const cancel = scheduleTask(() => {
-      setDeliveryUrl(lesson?.videoUrl || null);
-      if (!lesson?.mediaAssetId) return;
-      void getMediaDeliveryAction(lesson.mediaAssetId).then((result) => {
-        if (active && result.success && result.data) setDeliveryUrl(result.data.deliveryUrl);
+  const mediaDeliveryKey = useMemo(() => lesson
+    ? getMediaDeliveryKey(lesson, courseVersionId)
+    : '', [lesson, courseVersionId]);
+
+  const requestMediaDelivery = useCallback(async () => {
+    if (!lesson) return;
+
+    const key = getMediaDeliveryKey(lesson, courseVersionId);
+    const requestId = ++deliveryRequestId.current;
+    setMediaDelivery({ key, status: 'loading' });
+
+    if (lesson.mediaAssetId == null) {
+      const source = resolveLessonVideoSource({ legacyVideoUrl: lesson.videoUrl });
+      if (requestId === deliveryRequestId.current) {
+        setMediaDelivery(source ? { key, status: 'ready', source } : { key, status: 'unavailable' });
+      }
+      return;
+    }
+
+    try {
+      const result = await getMediaDeliveryAction(lesson.mediaAssetId);
+      if (requestId !== deliveryRequestId.current) return;
+      if (!result.success || !result.data) {
+        setMediaDelivery({ key, status: 'unavailable' });
+        return;
+      }
+
+      const source = resolveLessonVideoSource({
+        mediaAssetId: lesson.mediaAssetId,
+        delivery: result.data,
       });
-    });
-    return () => { active = false; cancel(); };
-  }, [lesson?.mediaAssetId, lesson?.videoUrl]);
+      setMediaDelivery(source ? { key, status: 'ready', source } : { key, status: 'unavailable' });
+    } catch {
+      if (requestId === deliveryRequestId.current) setMediaDelivery({ key, status: 'unavailable' });
+    }
+  }, [lesson, courseVersionId]);
+
+  useEffect(() => {
+    if (!lesson) return;
+    const cancel = scheduleTask(() => { void requestMediaDelivery(); });
+    return () => {
+      deliveryRequestId.current += 1;
+      cancel();
+    };
+  }, [lesson, requestMediaDelivery]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowShortcuts(false);
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
       if (e.key === '?') {
@@ -97,14 +157,23 @@ export default function LessonPage() {
     window.dispatchEvent(new Event('lms:learn-progress-updated'));
   };
 
+  const retryMediaDelivery = () => { void requestMediaDelivery(); };
+
   const handleToggleComplete = async () => {
     if (!lesson || togglingComplete) return;
     if (lesson.progress?.isCompleted) return;
     setTogglingComplete(true);
-    const result = await completeLessonAction(lesson.id, courseId);
-    await fetchData();
-    if (result.success) window.dispatchEvent(new Event('lms:learn-progress-updated'));
-    setTogglingComplete(false);
+    setCompletionError('');
+    try {
+      const result = await completeLessonAction(lesson.id, courseId);
+      if (result.success) window.dispatchEvent(new Event('lms:learn-progress-updated'));
+      else setCompletionError(result.message || 'Chưa đủ điều kiện hoàn thành bài học.');
+      await fetchData();
+    } catch {
+      setCompletionError('Không thể hoàn thành bài học lúc này. Hãy thử lại.');
+    } finally {
+      setTogglingComplete(false);
+    }
   };
 
   const lessonMeta = useMemo(() => {
@@ -138,15 +207,19 @@ export default function LessonPage() {
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50">
         <BookOpen className="size-12 text-slate-300" />
         <p className="text-lg font-semibold text-slate-500">Bài học không tồn tại</p>
-        <Link href="/dashboard/courses">
+        <Link href={withNestedReturnIntent('/courses', origin)}>
           <Button variant="outline" className="rounded-xl">Về khóa học của tôi</Button>
         </Link>
       </div>
     );
   }
 
-  const hasVideo = !!deliveryUrl;
+  const visibleMediaDelivery: MediaDeliveryState = mediaDelivery.key === mediaDeliveryKey
+    ? mediaDelivery
+    : { key: mediaDeliveryKey, status: 'loading' };
+  const hasVideo = visibleMediaDelivery.status === 'ready';
   const hasTextContent = lesson.contentType === 'TEXT' && lesson.content;
+  const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
 
   return (
@@ -183,17 +256,43 @@ export default function LessonPage() {
         <h1 className="text-xl font-bold text-slate-800 leading-snug">{lesson.title}</h1>
 
         {/* Video */}
-        {hasVideo ? (
+        {hasVideo && visibleMediaDelivery.status === 'ready' ? (
           <VideoPlayer
             lessonId={lesson.id}
-            videoUrl={deliveryUrl!}
-            sourceType={lesson.sourceType}
+            courseId={courseId}
+            videoUrl={visibleMediaDelivery.source.url}
+            sourceType={visibleMediaDelivery.source.sourceType}
+            publicExternalReference={visibleMediaDelivery.source.publicExternalReference}
+            onRetryDelivery={lesson.mediaAssetId != null ? retryMediaDelivery : undefined}
             duration={lesson.duration}
             lastPosition={lesson.progress?.lastWatched || 0}
             isCompleted={isCompleted}
+            completionRule={lesson.completionRule}
             onComplete={handleComplete}
             onPositionChange={setCurrentTimeSec}
           />
+        ) : isVideoLesson ? (
+          <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 text-center">
+            {visibleMediaDelivery.status === 'loading' ? (
+              <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 text-slate-600">
+                <Loader2 className="size-8 animate-spin text-primary" />
+                <p className="text-sm font-medium">Äang xÃ¡c nháº­n quyá»n phÃ¡t video...</p>
+              </div>
+            ) : (
+              <div role="alert" className="flex flex-col items-center gap-3 text-slate-700">
+                <PlayCircle className="size-12 stroke-1 text-slate-400" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold">Video chÆ°a sáºµn sÃ ng</p>
+                  <p className="max-w-md text-sm text-slate-600">KhÃ´ng thá»ƒ xÃ¡c nháº­n nguá»“n phÃ¡t. HÃ£y thá»­ láº¡i hoáº·c liÃªn há»‡ há»— trá»£.</p>
+                </div>
+                {lesson.mediaAssetId != null && (
+                  <Button type="button" variant="outline" onClick={retryMediaDelivery} className="rounded-xl">
+                    Thá»­ láº¡i
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         ) : !hasTextContent ? (
           <div className="flex aspect-video items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white">
             <div className="flex flex-col items-center gap-3 text-slate-400">
@@ -209,6 +308,12 @@ export default function LessonPage() {
             <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
             <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{lesson.content}</div>
           </div>
+        )}
+
+        {completionError && (
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            {completionError}
+          </p>
         )}
 
         {lesson.contentType !== 'TEXT' && (
@@ -263,7 +368,7 @@ export default function LessonPage() {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           {/* Prev */}
           {lessonMeta.prev ? (
-            <Link href={`/learn/${courseId}/lesson/${lessonMeta.prev.id}`} data-nav="prev" className="min-w-0 flex-1">
+            <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.prev.id}`, origin)} data-nav="prev" className="min-w-0 flex-1">
               <Button
                 variant="ghost"
                 className="w-full justify-start gap-1.5 rounded-xl px-3 py-5 h-auto text-xs font-semibold"
@@ -279,31 +384,29 @@ export default function LessonPage() {
           {/* Action Icons */}
           <div className="flex items-center gap-2">
             {/* Complete Toggle */}
-            <button
-              type="button"
-              onClick={handleToggleComplete}
-              disabled={togglingComplete}
-              className={cn(
-                'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
-                isCompleted
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'border-slate-200 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-600',
-                togglingComplete && 'opacity-50',
-              )}
-            >
-              {togglingComplete ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="size-4" />
-              )}
-              <span>{isCompleted ? 'Đã xong' : 'Xong'}</span>
-            </button>
+            {!isVideoLesson && (
+              <button
+                type="button"
+                onClick={handleToggleComplete}
+                disabled={togglingComplete}
+                className={cn(
+                  'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
+                  isCompleted
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-slate-200 bg-white text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800',
+                  togglingComplete && 'opacity-50',
+                )}
+              >
+                {togglingComplete ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+                <span>{isCompleted ? 'Đã xong' : 'Xong'}</span>
+              </button>
+            )}
 
           </div>
 
           {/* Next */}
           {lessonMeta.next ? (
-            <Link href={`/learn/${courseId}/lesson/${lessonMeta.next.id}`} data-nav="next" className="min-w-0 flex-1">
+              <Link href={withNestedReturnIntent(`/learn/${courseId}/lesson/${lessonMeta.next.id}`, origin)} data-nav="next" className="min-w-0 flex-1">
               <Button
                 className="w-full justify-end gap-1.5 rounded-xl px-3 py-5 h-auto text-xs font-semibold shadow-md shadow-primary/20"
               >
@@ -314,7 +417,7 @@ export default function LessonPage() {
           ) : (
             <div className="flex-1 flex justify-end">
               {isCompleted && !lessonMeta.next && (
-                <Link href="/dashboard/courses">
+                <Link href={origin ? withNestedReturnIntent(`/courses/${encodeURIComponent(data.course.slug)}`, origin) : '/courses'}>
                   <Button className="rounded-xl px-4 py-5 h-auto text-xs font-semibold shadow-md shadow-primary/20">
                     Về danh sách
                   </Button>
@@ -327,7 +430,10 @@ export default function LessonPage() {
 
       {/* Keyboard shortcut hint */}
       <button
+        type="button"
         onClick={() => setShowShortcuts(true)}
+        aria-label="Mở hướng dẫn phím tắt"
+        aria-haspopup="dialog"
         className="fixed bottom-24 right-4 z-30 flex size-8 items-center justify-center rounded-full bg-white text-slate-400 shadow-md hover:bg-slate-100 hover:text-slate-600 transition-colors border border-slate-200"
         title="Phím tắt (?)"
       >
@@ -340,24 +446,20 @@ export default function LessonPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
           onClick={() => setShowShortcuts(false)}
         >
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="shortcut-dialog-title" onClick={(event) => event.stopPropagation()} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-800">Phím tắt</h3>
-              <button onClick={() => setShowShortcuts(false)} className="rounded-lg p-1 hover:bg-slate-100">
+              <h3 id="shortcut-dialog-title" className="text-base font-bold text-slate-800">Phím tắt</h3>
+              <button type="button" onClick={() => setShowShortcuts(false)} aria-label="Đóng hướng dẫn phím tắt" className="rounded-lg p-1 hover:bg-slate-100">
                 <X className="size-4 text-slate-500" />
               </button>
             </div>
             <div className="space-y-3 text-sm text-slate-600">
               <div className="flex items-center gap-4">
-                <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm"><ChevronLeft className="size-3 inline" /></kbd>
-                <span>Bài học trước</span>
-              </div>
-              <div className="flex items-center gap-4">
-                <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm"><ChevronRight className="size-3 inline" /></kbd>
-                <span>Bài học tiếp theo</span>
-              </div>
-              <div className="flex items-center gap-4">
                 <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">?</kbd>
+                <span>Mở hoặc đóng hướng dẫn</span>
+              </div>
+              <div className="flex items-center gap-4">
+                <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">Esc</kbd>
                 <span>Đóng hướng dẫn</span>
               </div>
             </div>

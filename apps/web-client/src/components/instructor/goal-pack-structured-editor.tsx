@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,6 +22,20 @@ export type SourceReferenceForm = {
   version: string;
   reviewedAt: string;
   locator?: string;
+  useBasis?: 'REFERENCE_LINK_ONLY' | 'LICENSED_REUSE' | 'WRITTEN_PERMISSION' | 'ORIGINAL_PLATFORM_CONTENT' | 'UNKNOWN';
+  attribution?: string;
+};
+
+export type FoundationPracticeItemForm = {
+  key: string;
+  type: 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'TEXT';
+  prompt: string;
+  stimulus: string;
+  choicesText: string;
+  expectedAnswer: string;
+  acceptedAnswers: string[];
+  successFeedback: string;
+  explanation: string;
 };
 
 export type RubricForm = { criterion: string; evidence: string };
@@ -41,6 +56,8 @@ export type UnitForm = {
   prerequisiteKeys: string[];
   assessmentClaims: string[];
   rubric: RubricForm[];
+  workedExample: { input: string; expectedOutput: string; explanation: string };
+  practiceItems: FoundationPracticeItemForm[];
   sourceReferences: SourceReferenceForm[];
   freshnessAt: string;
   estimatedMinutes: number;
@@ -119,6 +136,28 @@ function sourceReference(value?: unknown): SourceReferenceForm {
     version: typeof record.version === 'string' ? record.version : '',
     reviewedAt: typeof record.reviewedAt === 'string' ? record.reviewedAt : '',
     locator: typeof record.locator === 'string' ? record.locator : '',
+    useBasis: ['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN'].includes(String(record.useBasis)) ? record.useBasis as SourceReferenceForm['useBasis'] : undefined,
+    attribution: typeof record.attribution === 'string' ? record.attribution : '',
+  };
+}
+
+function foundationPracticeItem(value?: unknown, index = 0): FoundationPracticeItemForm {
+  const record = objectValue(value);
+  const type = record.type === 'TRUE_FALSE' || record.type === 'TEXT' ? record.type : 'MULTIPLE_CHOICE';
+  const choices = Array.isArray(record.choices) ? record.choices.flatMap((candidate) => {
+    const choice = objectValue(candidate);
+    return typeof choice.key === 'string' && typeof choice.text === 'string' ? [`${choice.key}|${choice.text}`] : [];
+  }) : [];
+  return {
+    key: typeof record.key === 'string' ? record.key : `PRACTICE_${index + 1}`,
+    type,
+    prompt: typeof record.prompt === 'string' ? record.prompt : '',
+    stimulus: typeof record.stimulus === 'string' ? record.stimulus : '',
+    choicesText: choices.join('\n'),
+    expectedAnswer: typeof record.expectedAnswer === 'string' ? record.expectedAnswer : '',
+    acceptedAnswers: strings(record.acceptedAnswers),
+    successFeedback: typeof record.successFeedback === 'string' ? record.successFeedback : '',
+    explanation: typeof record.explanation === 'string' ? record.explanation : '',
   };
 }
 
@@ -133,6 +172,7 @@ function rubric(value?: unknown): RubricForm {
 function unitForm(value?: unknown, index = 0): UnitForm {
   const record = objectValue(value);
   const blueprint = objectValue(record.assessmentBlueprint);
+  const example = objectValue(record.workedExample);
   return {
     id: typeof record.id === 'string' ? record.id : undefined,
     key: typeof record.key === 'string' ? record.key : `UNIT_${index + 1}`,
@@ -149,6 +189,12 @@ function unitForm(value?: unknown, index = 0): UnitForm {
     prerequisiteKeys: strings(record.prerequisiteKeys),
     assessmentClaims: strings(blueprint.claims),
     rubric: Array.isArray(blueprint.rubric) ? blueprint.rubric.map((item) => rubric(item)) : [],
+    workedExample: {
+      input: typeof example.input === 'string' ? example.input : '',
+      expectedOutput: typeof example.expectedOutput === 'string' ? example.expectedOutput : '',
+      explanation: typeof example.explanation === 'string' ? example.explanation : '',
+    },
+    practiceItems: Array.isArray(record.practiceItems) ? record.practiceItems.map((item, itemIndex) => foundationPracticeItem(item, itemIndex)) : [],
     sourceReferences: Array.isArray(record.sourceReferences) ? record.sourceReferences.map((item) => sourceReference(item)) : [],
     freshnessAt: typeof record.freshnessAt === 'string' ? record.freshnessAt : '',
     estimatedMinutes: typeof record.estimatedMinutes === 'number' ? record.estimatedMinutes : 15,
@@ -210,6 +256,26 @@ function sourceReferenceInput(value: SourceReferenceForm) {
     version: value.version.trim(),
     reviewedAt: isoDateTime(value.reviewedAt),
     ...(value.locator?.trim() ? { locator: value.locator.trim() } : {}),
+    ...(value.useBasis ? { useBasis: value.useBasis } : {}),
+    ...(value.attribution?.trim() ? { attribution: value.attribution.trim() } : {}),
+  };
+}
+
+function foundationPracticeItemInput(value: FoundationPracticeItemForm) {
+  const choices = value.choicesText.split('\n').map((line) => {
+    const [key, ...text] = line.split('|');
+    return { key: key.trim(), text: text.join('|').trim() };
+  }).filter((choice) => choice.key && choice.text);
+  return {
+    key: value.key.trim().toUpperCase(),
+    type: value.type,
+    prompt: value.prompt.trim(),
+    ...(value.stimulus.trim() ? { stimulus: value.stimulus.trim() } : {}),
+    ...(choices.length > 0 ? { choices } : {}),
+    expectedAnswer: value.expectedAnswer.trim(),
+    acceptedAnswers: cleanArray(value.acceptedAnswers),
+    successFeedback: value.successFeedback.trim(),
+    explanation: value.explanation.trim(),
   };
 }
 
@@ -228,11 +294,13 @@ function unitInput(value: UnitForm) {
     verificationCues: cleanArray(value.verificationCues),
     prerequisiteKeys: cleanArray(value.prerequisiteKeys),
     assessmentBlueprint: { claims: cleanArray(value.assessmentClaims), rubric: value.rubric.map((item) => ({ criterion: item.criterion.trim(), evidence: item.evidence.trim() })) },
+    ...((value.workedExample.input.trim() || value.workedExample.expectedOutput.trim() || value.workedExample.explanation.trim()) ? { workedExample: { input: value.workedExample.input.trim(), expectedOutput: value.workedExample.expectedOutput.trim(), explanation: value.workedExample.explanation.trim() } } : {}),
+    practiceItems: value.practiceItems.map(foundationPracticeItemInput),
     sourceReferences: value.sourceReferences.map(sourceReferenceInput),
     freshnessAt: isoDateTime(value.freshnessAt),
     estimatedMinutes: value.estimatedMinutes,
-    courseId: value.courseId,
-    courseVersionId: value.courseVersionId,
+    courseId: value.courseId.trim() || null,
+    courseVersionId: value.courseVersionId.trim() || null,
     lessonVersionId: value.lessonVersionId.trim() || null,
   };
 }
@@ -287,6 +355,8 @@ function emptyUnit(index: number): UnitForm {
     prerequisiteKeys: [],
     assessmentClaims: [],
     rubric: [],
+    workedExample: { input: '', expectedOutput: '', explanation: '' },
+    practiceItems: [],
     sourceReferences: [],
     freshnessAt: new Date().toISOString(),
     estimatedMinutes: 15,
@@ -304,6 +374,10 @@ function emptyCriterion(index: number): CriterionForm {
   return { key: `criterion-${index + 1}`, source: 'OBJECTIVE', producerVersionId: '', minScore: '', itemKeys: [], rubricKeys: [], retrievalItemIds: [] };
 }
 
+function emptyPracticeItem(index: number): FoundationPracticeItemForm {
+  return { key: `PRACTICE_${index + 1}`, type: 'MULTIPLE_CHOICE', prompt: '', stimulus: '', choicesText: '', expectedAnswer: '', acceptedAnswers: [], successFeedback: '', explanation: '' };
+}
+
 function ListField({ label, value, onChange, disabled, placeholder }: { label: string; value: string[]; onChange: (value: string[]) => void; disabled: boolean; placeholder: string }) {
   return (
     <div className="space-y-1.5">
@@ -315,12 +389,19 @@ function ListField({ label, value, onChange, disabled, placeholder }: { label: s
 
 function SourceReferenceFields({ value, onChange, onRemove, disabled }: { value: SourceReferenceForm; onChange: (value: SourceReferenceForm) => void; onRemove?: () => void; disabled: boolean }) {
   return (
-    <div className="grid gap-2 rounded-lg border border-border/60 bg-background/50 p-3 md:grid-cols-[1fr_1.4fr_0.7fr_0.9fr_auto]">
-      <Input disabled={disabled} value={value.title} onChange={(event) => onChange({ ...value, title: event.target.value })} placeholder="Tên nguồn" aria-label="Tên nguồn" />
-      <Input disabled={disabled} value={value.uri} onChange={(event) => onChange({ ...value, uri: event.target.value })} placeholder="https://..." aria-label="URI nguồn" />
-      <Input disabled={disabled} value={value.version} onChange={(event) => onChange({ ...value, version: event.target.value })} placeholder="Version" aria-label="Version nguồn" />
-      <Input disabled={disabled} type="datetime-local" value={localDateTime(value.reviewedAt)} onChange={(event) => onChange({ ...value, reviewedAt: event.target.value ? new Date(event.target.value).toISOString() : '' })} aria-label="Ngày review nguồn" />
-      {onRemove && <Button type="button" variant="ghost" size="icon" disabled={disabled} onClick={onRemove} aria-label="Xóa source reference"><Trash2 className="size-4" /></Button>}
+    <div className="space-y-2 rounded-lg border border-border/60 bg-background/50 p-3">
+      <div className="grid gap-2 md:grid-cols-[1fr_1.4fr_0.7fr_0.9fr_auto]">
+        <Input disabled={disabled} value={value.title} onChange={(event) => onChange({ ...value, title: event.target.value })} placeholder="Tên nguồn" aria-label="Tên nguồn" />
+        <Input disabled={disabled} value={value.uri} onChange={(event) => onChange({ ...value, uri: event.target.value })} placeholder="https://..." aria-label="URI nguồn" />
+        <Input disabled={disabled} value={value.version} onChange={(event) => onChange({ ...value, version: event.target.value })} placeholder="Version" aria-label="Version nguồn" />
+        <Input disabled={disabled} type="datetime-local" value={localDateTime(value.reviewedAt)} onChange={(event) => onChange({ ...value, reviewedAt: event.target.value ? new Date(event.target.value).toISOString() : '' })} aria-label="Ngày review nguồn" />
+        {onRemove && <Button type="button" variant="ghost" size="icon" disabled={disabled} onClick={onRemove} aria-label="Xóa source reference"><Trash2 className="size-4" /></Button>}
+      </div>
+      <Input disabled={disabled} value={value.locator ?? ''} onChange={(event) => onChange({ ...value, locator: event.target.value })} placeholder="Mục hoặc đoạn đối chiếu" aria-label="Vị trí đối chiếu trong nguồn" />
+      <div className="grid gap-2 md:grid-cols-[0.75fr_1fr]">
+        <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở sử dụng</span><select disabled={disabled} value={value.useBasis ?? ''} onChange={(event) => onChange({ ...value, useBasis: (event.target.value || undefined) as SourceReferenceForm['useBasis'] })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn cơ sở sử dụng</option><option value="REFERENCE_LINK_ONLY">Chỉ dẫn liên kết</option><option value="LICENSED_REUSE">Được cấp phép tái sử dụng</option><option value="WRITTEN_PERMISSION">Có chấp thuận bằng văn bản</option><option value="ORIGINAL_PLATFORM_CONTENT">Nội dung NexEdu tự biên soạn</option><option value="UNKNOWN">Chưa xác minh</option></select></label>
+        <label className="space-y-1 text-xs"><span className="font-semibold">Ghi nhận nguồn/quyền dùng</span><Input disabled={disabled} value={value.attribution ?? ''} onChange={(event) => onChange({ ...value, attribution: event.target.value })} placeholder="Ví dụ: NexEdu tự biên soạn; nguồn ngoài chỉ được liên kết." aria-label="Ghi nhận nguồn và cơ sở sử dụng" /></label>
+      </div>
     </div>
   );
 }
@@ -357,61 +438,85 @@ export function GoalPackStructuredEditor({ value, onChange, courses, assessmentR
     <div className="space-y-5 border-t border-border/60 pt-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-bold">Structured content</h2>
-          <p className="text-xs text-muted-foreground">Mỗi unit phải gắn với published course version và source reference có version.</p>
+          <h2 className="text-sm font-bold">Nội dung kiến thức public</h2>
+          <p className="text-xs text-muted-foreground">Unit có thể xuất bản độc lập miễn phí; chỉ gắn Course khi nội dung thuộc một bài học cụ thể.</p>
         </div>
         <Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => update({ units: [...value.units, emptyUnit(value.units.length)] })}><Plus className="mr-1.5 size-3.5" /> Thêm unit</Button>
       </div>
 
       <Card className="rounded-xl border-white/60 bg-white/40">
-        <CardHeader className="pb-3"><CardTitle className="text-sm">Pack source references</CardTitle></CardHeader>
+        <CardHeader className="pb-3"><CardTitle className="text-sm">Nguồn tham khảo chung (tuỳ chọn)</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           {value.sourceReferences.map((reference, index) => <SourceReferenceFields key={`pack-source-${index}`} value={reference} disabled={!editable} onChange={(next) => update({ sourceReferences: value.sourceReferences.map((item, itemIndex) => itemIndex === index ? next : item) })} onRemove={() => update({ sourceReferences: value.sourceReferences.filter((_, itemIndex) => itemIndex !== index) })} />)}
           <Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => update({ sourceReferences: [...value.sourceReferences, emptySourceReference()] })}><Plus className="mr-1.5 size-3.5" /> Thêm nguồn</Button>
         </CardContent>
       </Card>
 
-      {value.units.map((unit, index) => (
+      {value.units.map((unit, index) => {
+        const prerequisiteOptions = value.units.filter((candidate) => candidate.key !== unit.key);
+        const selectedCourse = courses.find((course) => course.id === unit.courseId);
+        return (
         <Card key={`unit-${index}`} className="rounded-xl border-primary/15 bg-white/45">
           <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
             <CardTitle className="text-sm">Unit {index + 1}</CardTitle>
             <Button type="button" variant="ghost" size="icon" disabled={!editable} onClick={() => update({ units: value.units.filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Xóa unit ${index + 1}`}><Trash2 className="size-4" /></Button>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-[1fr_1.6fr_0.5fr_1fr]">
-              <div className="space-y-1.5"><Label className="text-xs">Key</Label><Input disabled={!editable} value={unit.key} onChange={(event) => updateUnit(index, { key: event.target.value.toUpperCase() })} placeholder="RETRY_BOUNDARY" /></div>
-              <div className="space-y-1.5"><Label className="text-xs">Title</Label><Input disabled={!editable} value={unit.title} onChange={(event) => updateUnit(index, { title: event.target.value })} placeholder="Idempotency boundary" /></div>
-              <div className="space-y-1.5"><Label className="text-xs">Order</Label><Input disabled={!editable} type="number" min={0} value={unit.order} onChange={(event) => updateUnit(index, { order: Number(event.target.value) })} /></div>
-              <div className="space-y-1.5"><Label className="text-xs">Concept key</Label><Input disabled={!editable} value={unit.conceptKey} onChange={(event) => updateUnit(index, { conceptKey: event.target.value })} placeholder="idempotency" /></div>
-            </div>
+            <div className="space-y-1.5"><Label className="text-xs">Tiêu đề Unit</Label><Input disabled={!editable} value={unit.title} onChange={(event) => updateUnit(index, { title: event.target.value })} placeholder="Ví dụ: Khi nào nên thử lại request?" /></div>
             <div className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-1.5"><Label className="text-xs">Course published</Label><select disabled={!editable} value={unit.courseId} onChange={(event) => { const nextCourseId = event.target.value; const course = publishedCourses.find((item) => item.id === nextCourseId); update({ units: value.units.map((item, itemIndex) => itemIndex === index ? { ...item, courseId: nextCourseId, courseVersionId: course?.activeVersionId ?? '', lessonVersionId: '' } : item), requirements: value.requirements.map((requirement) => requirement.unitKeys.includes(unit.key) ? { ...requirement, courseOutcome: '' } : requirement) }); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn course</option>{publishedCourses.map((course) => <option key={course.id} value={course.id}>{course.title} · v{course.activeVersionNumber ?? '?'}</option>)}</select></div>
-              <div className="space-y-1.5"><Label className="text-xs">Course version</Label><Input disabled value={unit.courseVersionId} placeholder="Tự động lấy active published version" /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Course liên kết (tuỳ chọn)</Label><select disabled={!editable} value={unit.courseId} onChange={(event) => { const nextCourseId = event.target.value; const course = publishedCourses.find((item) => item.id === nextCourseId); update({ units: value.units.map((item, itemIndex) => itemIndex === index ? { ...item, courseId: nextCourseId, courseVersionId: course?.activeVersionId ?? '', lessonVersionId: '' } : item), requirements: value.requirements.map((requirement) => requirement.unitKeys.includes(unit.key) ? { ...requirement, courseOutcome: '' } : requirement) }); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Không gắn Course — public độc lập</option>{publishedCourses.map((course) => <option key={course.id} value={course.id}>{course.title} · v{course.activeVersionNumber ?? '?'}</option>)}</select><p className="text-[11px] text-muted-foreground">Nội dung không gắn Course vẫn được đọc miễn phí khi xuất bản.</p></div>
+              {unit.courseId && <div className="space-y-1.5"><Label className="text-xs">Course version đã ghim</Label><Input disabled value={unit.courseVersionId} placeholder="Tự động lấy phiên bản đã publish" /></div>}
             </div>
-            <div className="space-y-1.5"><Label className="text-xs">Summary</Label><Textarea disabled={!editable} value={unit.summary} onChange={(event) => updateUnit(index, { summary: event.target.value })} placeholder="Tóm tắt unit tối thiểu 20 ký tự." /></div>
-            <div className="space-y-1.5"><Label className="text-xs">Mental model</Label><Textarea disabled={!editable} value={unit.mentalModel} onChange={(event) => updateUnit(index, { mentalModel: event.target.value })} placeholder="Mô hình tư duy learner cần hình thành." /></div>
+            <details className="rounded-lg border border-border/60 bg-background/35 p-3"><summary className="cursor-pointer text-xs font-semibold">Ánh xạ kỹ thuật (tuỳ chọn)</summary><div className="mt-3 grid gap-3 md:grid-cols-3"><div className="space-y-1.5"><Label className="text-xs">Unit key</Label><Input disabled={!editable} value={unit.key} onChange={(event) => updateUnit(index, { key: event.target.value.toUpperCase() })} placeholder="HTTP_RETRY" /></div><div className="space-y-1.5"><Label className="text-xs">Thứ tự</Label><Input disabled={!editable} type="number" min={0} value={unit.order} onChange={(event) => updateUnit(index, { order: Number(event.target.value) })} /></div><div className="space-y-1.5"><Label className="text-xs">Concept key</Label><Input disabled={!editable} value={unit.conceptKey} onChange={(event) => updateUnit(index, { conceptKey: event.target.value })} placeholder="http.retry" /></div></div></details>
+            <div className="space-y-1.5"><Label className="text-xs">Nội dung chính</Label><Textarea disabled={!editable} value={unit.summary} onChange={(event) => updateUnit(index, { summary: event.target.value })} placeholder="Giải thích ý chính và điều người đọc sẽ hiểu." /></div>
+            <div className="space-y-1.5"><Label className="text-xs">Cách hiểu cốt lõi</Label><Textarea disabled={!editable} value={unit.mentalModel} onChange={(event) => updateUnit(index, { mentalModel: event.target.value })} placeholder="Mô hình tư duy giúp người đọc hiểu chủ đề." /></div>
+            <section className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3" aria-label={`Ví dụ có lời giải cho unit ${index + 1}`}>
+              <div><p className="text-xs font-bold">Ví dụ có lời giải</p><p className="mt-1 text-[11px] text-muted-foreground">Nêu đầu vào, kết quả mong đợi và lý do để người học đối chiếu từng bước.</p></div>
+              <div className="grid gap-3 md:grid-cols-2"><div className="space-y-1.5"><Label className="text-xs">Đầu vào</Label><Textarea disabled={!editable} value={unit.workedExample.input} onChange={(event) => updateUnit(index, { workedExample: { ...unit.workedExample, input: event.target.value } })} placeholder="Request, trạng thái hoặc đoạn code mẫu" /></div><div className="space-y-1.5"><Label className="text-xs">Kết quả mong đợi</Label><Textarea disabled={!editable} value={unit.workedExample.expectedOutput} onChange={(event) => updateUnit(index, { workedExample: { ...unit.workedExample, expectedOutput: event.target.value } })} placeholder="Output hoặc trạng thái đúng" /></div></div>
+              <div className="space-y-1.5"><Label className="text-xs">Giải thích lời giải</Label><Textarea disabled={!editable} value={unit.workedExample.explanation} onChange={(event) => updateUnit(index, { workedExample: { ...unit.workedExample, explanation: event.target.value } })} placeholder="Giải thích vì sao kết quả đó đúng và giới hạn của nó." /></div>
+            </section>
+            <section className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3" aria-label={`Bài tự kiểm tra cho unit ${index + 1}`}>
+              <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold">Bài tự kiểm tra xác định</p><p className="mt-1 text-[11px] text-muted-foreground">Đáp án và lời giải được giữ cùng revision để runtime chấm nhất quán.</p></div><Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => updateUnit(index, { practiceItems: [...unit.practiceItems, emptyPracticeItem(unit.practiceItems.length)] })}><Plus className="mr-1.5 size-3.5" /> Thêm bài</Button></div>
+              {unit.practiceItems.map((item, itemIndex) => <div key={`practice-${itemIndex}`} className="space-y-3 border-t border-border/60 pt-3">
+                <div className="grid gap-2 md:grid-cols-[0.7fr_1fr_auto]"><Input disabled={!editable} value={item.key} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, key: event.target.value.toUpperCase() } : candidate) })} aria-label="Practice key" placeholder="HTTP_STATUS_CHECK" /><select disabled={!editable} value={item.type} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, type: event.target.value as FoundationPracticeItemForm['type'] } : candidate) })} className="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="MULTIPLE_CHOICE">Chọn đáp án</option><option value="TRUE_FALSE">Đúng / sai</option><option value="TEXT">Nhập kết quả</option></select><Button type="button" variant="ghost" size="icon" disabled={!editable} onClick={() => updateUnit(index, { practiceItems: unit.practiceItems.filter((_, candidateIndex) => candidateIndex !== itemIndex) })} aria-label="Xóa bài tự kiểm tra"><Trash2 className="size-4" /></Button></div>
+                <Textarea disabled={!editable} value={item.prompt} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, prompt: event.target.value } : candidate) })} placeholder="Câu hỏi hoặc việc cần kiểm tra" />
+                <Textarea disabled={!editable} value={item.stimulus} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, stimulus: event.target.value } : candidate) })} placeholder="Tình huống hoặc dữ liệu đầu vào (tuỳ chọn)" />
+                {item.type === 'MULTIPLE_CHOICE' && <div className="space-y-1.5"><Label className="text-xs">Lựa chọn — mỗi dòng theo dạng A|Nội dung</Label><Textarea disabled={!editable} value={item.choicesText} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, choicesText: event.target.value } : candidate) })} placeholder={'A|Lựa chọn thứ nhất\nB|Lựa chọn thứ hai'} /></div>}
+                <div className="grid gap-3 md:grid-cols-2"><div className="space-y-1.5"><Label className="text-xs">Đáp án đúng</Label><Input disabled={!editable} value={item.expectedAnswer} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, expectedAnswer: event.target.value } : candidate) })} placeholder={item.type === 'TRUE_FALSE' ? 'true hoặc false' : 'Key hoặc kết quả'} /></div><ListField label="Đáp án tương đương được chấp nhận" value={item.acceptedAnswers} onChange={(acceptedAnswers) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, acceptedAnswers } : candidate) })} disabled={!editable} placeholder="Mỗi dòng một đáp án chính xác tương đương" /></div>
+                <div className="grid gap-3 md:grid-cols-2"><Textarea disabled={!editable} value={item.successFeedback} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, successFeedback: event.target.value } : candidate) })} placeholder="Phản hồi khi đúng" /><Textarea disabled={!editable} value={item.explanation} onChange={(event) => updateUnit(index, { practiceItems: unit.practiceItems.map((candidate, candidateIndex) => candidateIndex === itemIndex ? { ...candidate, explanation: event.target.value } : candidate) })} placeholder="Rationale cho đáp án đúng và vì sao các lựa chọn khác sai" /></div>
+              </div>)}
+              {unit.practiceItems.length === 0 && <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">Chưa có practice. Foundation cần ít nhất một bài tự kiểm tra cho mỗi unit.</p>}
+            </section>
             <div className="grid gap-3 md:grid-cols-2">
-              <ListField label="Examples" value={unit.examples} onChange={(examples) => updateUnit(index, { examples })} disabled={!editable} placeholder="Mỗi dòng một example" />
-              <ListField label="Counterexamples" value={unit.counterexamples} onChange={(counterexamples) => updateUnit(index, { counterexamples })} disabled={!editable} placeholder="Mỗi dòng một counterexample" />
-              <ListField label="Misconceptions" value={unit.misconceptions} onChange={(misconceptions) => updateUnit(index, { misconceptions })} disabled={!editable} placeholder="Mỗi dòng một misconception" />
-              <ListField label="Tradeoffs" value={unit.tradeoffs} onChange={(tradeoffs) => updateUnit(index, { tradeoffs })} disabled={!editable} placeholder="Mỗi dòng một tradeoff" />
-              <ListField label="Verification cues" value={unit.verificationCues} onChange={(verificationCues) => updateUnit(index, { verificationCues })} disabled={!editable} placeholder="Mỗi dòng một cue" />
-              <ListField label="Prerequisite keys" value={unit.prerequisiteKeys} onChange={(prerequisiteKeys) => updateUnit(index, { prerequisiteKeys })} disabled={!editable} placeholder="Mỗi dòng một prerequisite key" />
+              <ListField label="Ví dụ" value={unit.examples} onChange={(examples) => updateUnit(index, { examples })} disabled={!editable} placeholder="Mỗi dòng một ví dụ" />
+              <ListField label="Phản ví dụ" value={unit.counterexamples} onChange={(counterexamples) => updateUnit(index, { counterexamples })} disabled={!editable} placeholder="Mỗi dòng một trường hợp không áp dụng" />
+              <ListField label="Hiểu lầm thường gặp" value={unit.misconceptions} onChange={(misconceptions) => updateUnit(index, { misconceptions })} disabled={!editable} placeholder="Mỗi dòng một hiểu lầm" />
+              <ListField label="Đánh đổi" value={unit.tradeoffs} onChange={(tradeoffs) => updateUnit(index, { tradeoffs })} disabled={!editable} placeholder="Mỗi dòng một đánh đổi" />
+              <ListField label="Cách tự kiểm tra" value={unit.verificationCues} onChange={(verificationCues) => updateUnit(index, { verificationCues })} disabled={!editable} placeholder="Mỗi dòng một câu hỏi/cách kiểm tra" />
+              <div className="space-y-1.5"><Label className="text-xs">Nên học trước (tuỳ chọn)</Label>{prerequisiteOptions.length === 0 ? <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">Thêm Unit khác để tạo thứ tự học.</p> : <div className="grid gap-1 md:grid-cols-2">{prerequisiteOptions.map((candidate) => <label key={candidate.key} className="flex items-center gap-2 rounded-md border border-border/50 px-2 py-1.5 text-xs"><input type="checkbox" disabled={!editable} checked={unit.prerequisiteKeys.includes(candidate.key)} onChange={(event) => updateUnit(index, { prerequisiteKeys: event.target.checked ? [...unit.prerequisiteKeys, candidate.key] : unit.prerequisiteKeys.filter((key) => key !== candidate.key) })} /><span className="truncate">{candidate.title || 'Unit chưa đặt tên'}</span></label>)}</div>}</div>
             </div>
-            <div className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3">
+            <details className="rounded-lg border border-border/60 bg-background/35 p-3">
+              <summary className="cursor-pointer text-xs font-semibold">Thêm bằng chứng học tập (tuỳ chọn)</summary>
+              <p className="mt-2 text-[11px] text-muted-foreground">Chỉ khai báo outcome và assessment khi bạn muốn đo learner chứng minh điều gì. Đọc Unit không tự tạo mastery.</p>
+              <div className="mt-3 space-y-3">
               <div className="flex items-center justify-between gap-3"><p className="text-xs font-bold">Assessment blueprint</p><Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => updateUnit(index, { rubric: [...unit.rubric, { criterion: '', evidence: '' }] })}><Plus className="mr-1 size-3" /> Rubric</Button></div>
               <ListField label="Claims" value={unit.assessmentClaims} onChange={(assessmentClaims) => updateUnit(index, { assessmentClaims })} disabled={!editable} placeholder="Mỗi dòng map với target claim" />
               {unit.rubric.map((item, rubricIndex) => <div key={`rubric-${rubricIndex}`} className="grid gap-2 md:grid-cols-[1fr_1.5fr_auto]"><Input disabled={!editable} value={item.criterion} onChange={(event) => updateUnit(index, { rubric: unit.rubric.map((rubricItem, itemIndex) => itemIndex === rubricIndex ? { ...rubricItem, criterion: event.target.value } : rubricItem) })} placeholder="Criterion" /><Input disabled={!editable} value={item.evidence} onChange={(event) => updateUnit(index, { rubric: unit.rubric.map((rubricItem, itemIndex) => itemIndex === rubricIndex ? { ...rubricItem, evidence: event.target.value } : rubricItem) })} placeholder="Evidence" /><Button type="button" variant="ghost" size="icon" disabled={!editable} onClick={() => updateUnit(index, { rubric: unit.rubric.filter((_, itemIndex) => itemIndex !== rubricIndex) })} aria-label="Xóa rubric"><Trash2 className="size-4" /></Button></div>)}
-            </div>
-            <div className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3"><div className="flex items-center justify-between gap-3"><p className="text-xs font-bold">Unit source references</p><Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => updateUnit(index, { sourceReferences: [...unit.sourceReferences, emptySourceReference()] })}><Plus className="mr-1 size-3" /> Thêm nguồn</Button></div>{unit.sourceReferences.map((reference, referenceIndex) => <SourceReferenceFields key={`unit-${index}-source-${referenceIndex}`} value={reference} disabled={!editable} onChange={(next) => updateUnit(index, { sourceReferences: unit.sourceReferences.map((item, itemIndex) => itemIndex === referenceIndex ? next : item) })} onRemove={() => updateUnit(index, { sourceReferences: unit.sourceReferences.filter((_, itemIndex) => itemIndex !== referenceIndex) })} />)}</div>
-            <div className="grid gap-3 md:grid-cols-3"><div className="space-y-1.5"><Label className="text-xs">Freshness at</Label><Input disabled={!editable} type="datetime-local" value={localDateTime(unit.freshnessAt)} onChange={(event) => updateUnit(index, { freshnessAt: event.target.value ? new Date(event.target.value).toISOString() : '' })} /></div><div className="space-y-1.5"><Label className="text-xs">Estimated minutes</Label><Input disabled={!editable} type="number" min={1} value={unit.estimatedMinutes} onChange={(event) => updateUnit(index, { estimatedMinutes: Number(event.target.value) })} /></div><div className="space-y-1.5"><Label className="text-xs">Course lesson</Label><select disabled={!editable || !(courses.find((course) => course.id === unit.courseId)?.publishedVersionLessons?.length)} value={unit.lessonVersionId} onChange={(event) => updateUnit(index, { lessonVersionId: event.target.value })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn lesson trong pinned version</option>{(courses.find((course) => course.id === unit.courseId)?.publishedVersionLessons ?? []).map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title} · {lesson.stableLessonKey}</option>)}</select></div></div>
+              </div>
+            </details>
+            <div className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3"><div className="flex items-center justify-between gap-3"><p className="text-xs font-bold">Nguồn cho Unit</p><Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => updateUnit(index, { sourceReferences: [...unit.sourceReferences, emptySourceReference()] })}><Plus className="mr-1 size-3" /> Thêm nguồn</Button></div>{value.sourceReferences.length > 0 && <div className="space-y-1"><p className="text-[11px] text-muted-foreground">Dùng nguồn chung cho Unit này</p><div className="flex flex-wrap gap-2">{value.sourceReferences.map((reference, referenceIndex) => <Button key={`source-picker-${referenceIndex}`} type="button" variant="outline" size="sm" disabled={!editable || unit.sourceReferences.some((item) => item.uri === reference.uri && item.version === reference.version)} onClick={() => updateUnit(index, { sourceReferences: [...unit.sourceReferences, sourceReference(reference)] })}>{reference.title}</Button>)}</div></div>}{unit.sourceReferences.map((reference, referenceIndex) => <SourceReferenceFields key={`unit-${index}-source-${referenceIndex}`} value={reference} disabled={!editable} onChange={(next) => updateUnit(index, { sourceReferences: unit.sourceReferences.map((item, itemIndex) => itemIndex === referenceIndex ? next : item) })} onRemove={() => updateUnit(index, { sourceReferences: unit.sourceReferences.filter((_, itemIndex) => itemIndex !== referenceIndex) })} />)}</div>
+            <div className="grid gap-3 md:grid-cols-2"><div className="space-y-1.5"><Label className="text-xs">Nội dung được rà soát lúc</Label><Input disabled={!editable} type="datetime-local" value={localDateTime(unit.freshnessAt)} onChange={(event) => updateUnit(index, { freshnessAt: event.target.value ? new Date(event.target.value).toISOString() : '' })} /></div><div className="space-y-1.5"><Label className="text-xs">Thời gian đọc ước tính (phút)</Label><Input disabled={!editable} type="number" min={1} value={unit.estimatedMinutes} onChange={(event) => updateUnit(index, { estimatedMinutes: Number(event.target.value) })} /></div></div>
+            {unit.courseId && <div className="space-y-1.5"><Label className="text-xs">Bài học Course (tuỳ chọn)</Label><select disabled={!editable || !(selectedCourse?.publishedVersionLessons?.length)} value={unit.lessonVersionId} onChange={(event) => updateUnit(index, { lessonVersionId: event.target.value })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn lesson trong phiên bản đã ghim</option>{(selectedCourse?.publishedVersionLessons ?? []).map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.title} · {lesson.stableLessonKey}</option>)}</select></div>}
           </CardContent>
         </Card>
-      ))}
-      {value.units.length === 0 && <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">Chưa có unit. Thêm unit để bắt đầu map content với published course.</p>}
+      ); })}
+      {value.units.length === 0 && <p className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground">Chưa có Unit. Thêm Unit để bắt đầu chia sẻ nội dung public.</p>}
 
+      <details className="rounded-xl border border-border/60 bg-white/40 p-3">
+        <summary className="cursor-pointer text-sm font-bold">Thêm outcome và bằng chứng đánh giá (tuỳ chọn)</summary>
+        <p className="mt-2 text-xs text-muted-foreground">Dùng phần này khi bạn cam kết một kết quả học tập có thể kiểm tra. Bài viết public không cần Course, assessment hay producer.</p>
       <Card className="rounded-xl border-white/60 bg-white/40">
-        <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3"><CardTitle className="text-sm">Requirements & producer references</CardTitle><Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => update({ requirements: [...value.requirements, emptyRequirement(value.requirements.length)] })}><Plus className="mr-1.5 size-3.5" /> Thêm requirement</Button></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3"><CardTitle className="text-sm">Learning evidence mappings</CardTitle><Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => update({ requirements: [...value.requirements, emptyRequirement(value.requirements.length)] })}><Plus className="mr-1.5 size-3.5" /> Thêm outcome</Button></CardHeader>
         <CardContent className="space-y-4">
           {value.requirements.map((requirement, requirementIndex) => {
             const selectedUnit = value.units.find((unit) => requirement.unitKeys.includes(unit.key));
@@ -420,7 +525,7 @@ export function GoalPackStructuredEditor({ value, onChange, courses, assessmentR
             const outcomeOptions = selectedCourse?.completionPolicy?.outcomeMappings ?? [];
             return <div key={`requirement-${requirementIndex}`} className="space-y-3 rounded-xl border border-border/60 bg-background/40 p-4">
               <div className="flex items-start justify-between gap-3"><p className="text-xs font-bold">Requirement {requirementIndex + 1}</p><Button type="button" variant="ghost" size="icon" disabled={!editable} onClick={() => update({ requirements: value.requirements.filter((_, itemIndex) => itemIndex !== requirementIndex) })} aria-label="Xóa requirement"><Trash2 className="size-4" /></Button></div>
-              <div className="grid gap-3 md:grid-cols-3"><div className="space-y-1.5"><Label className="text-xs">Claim key</Label><Input disabled={!editable} value={requirement.claimKey} onChange={(event) => updateRequirement(requirementIndex, { claimKey: event.target.value.toLowerCase() })} placeholder="reason-about-retries" /></div><div className="space-y-1.5"><Label className="text-xs">Unit map</Label><select disabled={!editable} value={requirement.unitKeys[0] ?? ''} onChange={(event) => updateRequirement(requirementIndex, { unitKeys: event.target.value ? [event.target.value] : [], courseOutcome: '' })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn unit</option>{value.units.map((unit) => <option key={unit.key} value={unit.key}>{unit.key} · {unit.title || 'chưa đặt tên'}</option>)}</select></div><div className="space-y-1.5"><Label className="text-xs">Course outcome</Label><select disabled={!editable || outcomeOptions.length === 0} value={requirement.courseOutcome} onChange={(event) => updateRequirement(requirementIndex, { courseOutcome: event.target.value })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">{outcomeOptions.length ? 'Chọn outcome đã publish' : 'Chọn unit/course trước'}</option>{outcomeOptions.map((mapping) => <option key={mapping.outcome} value={mapping.outcome}>{mapping.outcome}</option>)}</select></div></div>
+              <div className="grid gap-3 md:grid-cols-3"><div className="space-y-1.5"><Label className="text-xs">Claim key</Label><Input disabled={!editable} value={requirement.claimKey} onChange={(event) => updateRequirement(requirementIndex, { claimKey: event.target.value.toLowerCase() })} placeholder="reason-about-retries" /></div><div className="space-y-1.5"><Label className="text-xs">Unit map</Label><select disabled={!editable} value={requirement.unitKeys[0] ?? ''} onChange={(event) => updateRequirement(requirementIndex, { unitKeys: event.target.value ? [event.target.value] : [], courseOutcome: '' })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn Unit</option>{value.units.map((unit) => <option key={unit.key} value={unit.key}>{unit.title || 'Unit chưa đặt tên'}</option>)}</select></div>{outcomeOptions.length > 0 ? <div className="space-y-1.5"><Label className="text-xs">Course outcome</Label><select disabled={!editable} value={requirement.courseOutcome} onChange={(event) => updateRequirement(requirementIndex, { courseOutcome: event.target.value })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn outcome đã publish</option>{outcomeOptions.map((mapping) => <option key={mapping.outcome} value={mapping.outcome}>{mapping.outcome}</option>)}</select></div> : selectedUnit?.courseId && <div className="md:col-span-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950" role="status">{selectedCourse ? <>Course <strong>{selectedCourse.title}</strong> chưa có outcome được publish để map với claim này. <Link className="font-semibold underline underline-offset-2" href={`/instructor/courses/${selectedCourse.id}?step=5`}>Mở Course để bổ sung outcome</Link>.</> : <>Course liên kết không còn trong danh sách phiên bản đã publish. Hãy chọn Course đang hoạt động hoặc gỡ liên kết khỏi Unit trước khi xuất bản.</>}</div>}</div>
               <Textarea disabled={!editable} value={requirement.description} onChange={(event) => updateRequirement(requirementIndex, { description: event.target.value })} placeholder="Requirement này chứng minh learner đạt claim như thế nào?" />
               <div className="grid gap-3 md:grid-cols-2"><ListField label="Concept keys" value={requirement.conceptKeys} onChange={(conceptKeys) => updateRequirement(requirementIndex, { conceptKeys })} disabled={!editable} placeholder="Mỗi dòng một concept" /><ListField label="Skill keys" value={requirement.skillKeys} onChange={(skillKeys) => updateRequirement(requirementIndex, { skillKeys })} disabled={!editable} placeholder="Mỗi dòng một skill" /></div>
               <div className="space-y-3 rounded-lg border border-border/60 bg-background/35 p-3"><div className="flex items-center justify-between gap-3"><p className="text-xs font-bold">Criteria</p><Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => updateRequirement(requirementIndex, { criteria: [...requirement.criteria, emptyCriterion(requirement.criteria.length)] })}><Plus className="mr-1 size-3" /> Thêm criterion</Button></div>
@@ -441,6 +546,7 @@ export function GoalPackStructuredEditor({ value, onChange, courses, assessmentR
           {value.requirements.length === 0 && <p className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">Chưa có requirement. Mỗi target claim cần một requirement và ít nhất một criterion.</p>}
         </CardContent>
       </Card>
+      </details>
     </div>
   );
 }

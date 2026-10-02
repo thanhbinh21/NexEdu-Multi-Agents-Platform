@@ -19,7 +19,6 @@ import type {
   InstructorCourseSummaryDto,
   InstructorPublicProfileDto,
   CertificateTemplateDto,
-  PublishGuardDto,
   InstructorEarningDto,
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,
@@ -55,6 +54,7 @@ export async function requestCourseThumbnailUploadAction(params: {
     mimeType: params.mimeType,
     size: params.size,
     type: 'IMAGE',
+    accessClass: 'PUBLIC_CATALOG',
     courseId: params.courseId,
   });
 }
@@ -66,6 +66,10 @@ export async function requestMediaUploadAction(params: MediaUploadRequestInput) 
     size: params.size,
     type: params.type,
   };
+
+  if (params.accessClass) {
+    payload.accessClass = params.accessClass;
+  }
 
   if (params.courseId) {
     payload.courseId = params.courseId;

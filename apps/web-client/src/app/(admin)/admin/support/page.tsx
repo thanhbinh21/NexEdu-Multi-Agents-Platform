@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Search, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,6 +22,7 @@ import {
   type SupportTicketDto,
   type SupportTicketStatus,
 } from '@/app/actions/support';
+import { resolveSupportTicketRequest } from '@/lib/support-ticket';
 
 const STATUS_LABEL: Record<SupportTicketStatus, string> = {
   OPEN: 'Mới',
@@ -38,6 +40,13 @@ const CATEGORY_LABEL: Record<SupportTicketCategory, string> = {
 };
 
 export default function AdminSupportPage() {
+  const searchParams = useSearchParams();
+  const requestedTicketValues = searchParams.getAll('ticketId');
+  const ticketRequest = resolveSupportTicketRequest(requestedTicketValues);
+  const requestedTicketQuery = JSON.stringify(requestedTicketValues);
+  const currentTicketQuery = useRef(requestedTicketQuery);
+  currentTicketQuery.current = requestedTicketQuery;
+  const loadVersion = useRef(0);
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -48,30 +57,61 @@ export default function AdminSupportPage() {
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   async function loadTickets() {
+    const version = ++loadVersion.current;
+    const requestTicketQuery = requestedTicketQuery;
     setLoading(true);
     const result = await getAdminSupportTicketsAction({
       page: 1,
-      limit: 50,
+      limit: 100,
       status: statusFilter ? statusFilter as SupportTicketStatus : undefined,
       category: categoryFilter ? categoryFilter as SupportTicketCategory : undefined,
       search: search || undefined,
     });
+    if (version !== loadVersion.current || currentTicketQuery.current !== requestTicketQuery) return;
     if (result.success && result.data) {
       const data = result.data;
-      setTickets(data.items);
-      setSelectedId((current) => current || data.items[0]?.id || '');
+      let items = data.items;
+      if (ticketRequest.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequest.id)) {
+        for (let page = 2; page <= data.pagination.totalPages; page += 1) {
+          const pageResult = await getAdminSupportTicketsAction({
+            page,
+            limit: 100,
+            status: statusFilter ? statusFilter as SupportTicketStatus : undefined,
+            category: categoryFilter ? categoryFilter as SupportTicketCategory : undefined,
+            search: search || undefined,
+          });
+          if (version !== loadVersion.current || currentTicketQuery.current !== requestTicketQuery) return;
+          if (!pageResult.success || !pageResult.data) break;
+          const target = pageResult.data.items.find((ticket) => ticket.id === ticketRequest.id);
+          if (target) {
+            items = [...items, target];
+            break;
+          }
+        }
+      }
+      setTickets(items);
+      setSelectedId((current) => {
+        if (ticketRequest.kind === 'invalid') return '__invalid_requested_ticket__';
+        if (ticketRequest.kind === 'ticket') return ticketRequest.id;
+        return items.some((ticket) => ticket.id === current) ? current : items[0]?.id || '';
+      });
+      if (ticketRequest.kind === 'invalid' || (ticketRequest.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequest.id))) {
+        setMessage({ type: 'error', text: 'Ticket not found or unavailable for the current filters.' });
+      } else {
+        setMessage(null);
+      }
     } else {
       setMessage({ type: 'error', text: result.message || 'Không thể tải danh sách hỗ trợ.' });
     }
-    setLoading(false);
+    if (version === loadVersion.current && currentTicketQuery.current === requestTicketQuery) setLoading(false);
   }
 
   useEffect(() => {
     return scheduleTask(() => void loadTickets());
-  }, [statusFilter, categoryFilter]);
+  }, [statusFilter, categoryFilter, requestedTicketQuery]);
 
   const selectedTicket = useMemo(
-    () => tickets.find((ticket) => ticket.id === selectedId) || tickets[0] || null,
+    () => tickets.find((ticket) => ticket.id === selectedId) || (selectedId ? null : tickets[0] || null),
     [selectedId, tickets],
   );
 

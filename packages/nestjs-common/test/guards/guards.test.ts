@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AuthGuard } from '../../src/guards/auth.guard';
 import { InternalGuard } from '../../src/guards/internal.guard';
 import { AdminGuard, InstructorGuard, canonicalRole } from '../../src/guards/roles.guard';
+import { createInternalToken } from '../../src/governance';
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -18,6 +19,8 @@ function createHttpContext(headers: Record<string, string | string[] | undefined
       getRequest: () => req,
       getResponse: () => res,
     }),
+    getHandler: () => ({}),
+    getClass: () => ({}),
   } as ExecutionContext;
   return { context, req, res };
 }
@@ -64,14 +67,15 @@ describe('AuthGuard', () => {
     }
   });
 
-  it('allows JWT fallback in development when gateway headers missing', () => {
+  it('requires explicit JWT fallback opt-in in development', () => {
     process.env.NODE_ENV = 'development';
-    delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
     const token = makeJwt({ userId: 'jwt-user', role: 'instructor', email: 'i@x.com' });
     const { context, req } = createHttpContext({
       authorization: `Bearer ${token}`,
     });
 
+    expect(() => guard.canActivate(context)).toThrow();
+    process.env.ALLOW_DIRECT_JWT_FALLBACK = 'true';
     expect(guard.canActivate(context)).toBe(true);
     expect(req.userId).toBe('jwt-user');
     expect(req.userRole).toBe('instructor');
@@ -91,24 +95,58 @@ describe('canonical account roles', () => {
 describe('InternalGuard', () => {
   const guard = new InternalGuard();
   const prevSecret = process.env.INTERNAL_SERVICE_SECRET;
+  const prevScopedToken = process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
+  const prevScopes = process.env.INTERNAL_SERVICE_SCOPES;
 
   afterEach(() => {
     if (prevSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
     else process.env.INTERNAL_SERVICE_SECRET = prevSecret;
+    if (prevScopedToken === undefined) delete process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
+    else process.env.INTERNAL_REQUIRE_SCOPED_TOKEN = prevScopedToken;
+    if (prevScopes === undefined) delete process.env.INTERNAL_SERVICE_SCOPES;
+    else process.env.INTERNAL_SERVICE_SCOPES = prevScopes;
   });
 
-  it('accepts matching x-internal-secret', () => {
+  it('accepts a matching scoped caller token', () => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     const { context, req } = createHttpContext({
       'x-internal-secret': 'test-internal-secret',
-      'x-internal-call': 'ai-service',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
       'x-user-id': 'svc-user',
       'x-user-role': 'admin',
     });
 
     expect(guard.canActivate(context)).toBe(true);
-    expect(req.internalCaller).toBe('ai-service');
+    expect(req.internalCaller).toBe('course-service');
     expect(req.userId).toBe('svc-user');
+  });
+
+  it('allows media-service to read account status for private-media authorization', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const authUserReadReflector = { getAllAndOverride: () => ['auth:user:read'] } as any;
+    const mediaGuard = new InternalGuard(authUserReadReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'media-service',
+      'x-internal-token': createInternalToken('media-service', 'test-internal-secret'),
+    });
+
+    expect(mediaGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain('auth:user:read');
+  });
+
+  it('rejects a spoofed caller without its scoped token', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    const { context } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'payment-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+      'x-trace-id': 'trace-spoof',
+    });
+
+    expect(() => guard.canActivate(context)).toThrow('scoped caller token is required');
   });
 
   it('rejects missing or wrong internal secret with 403 ApiResponse', () => {

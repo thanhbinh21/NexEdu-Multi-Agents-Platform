@@ -6,11 +6,12 @@ const { DlqController } = await import('../../src/dlq/dlq.controller.js');
 
 function request() {
   return {
-    headers: { 'x-trace-id': 'trace-owner-replay' },
+    headers: { 'x-trace-id': 'trace-owner-replay', 'x-user-id': 'admin-1' },
     params: { id: 'failed-event-1' },
     query: {},
     method: 'POST',
     url: '/api/admin/dlq/failed-event-1/retry',
+    body: { reason: 'Verify one failed event after owner outage' },
   } as any;
 }
 
@@ -21,7 +22,15 @@ describe('Learning DLQ owner replay', () => {
     id: 'failed-event-1',
     consumerId: 'payment-service.earnings-writer',
     topic: 'payment.order.completed',
-    payload: { event_type: 'payment.order.completed', data: { order_id: 'order-1' } },
+    eventId: 'event-1',
+    retryCount: 0,
+    payload: {
+      event_id: 'event-1',
+      event_type: 'payment.order.completed',
+      timestamp: '2026-09-28T00:00:00.000Z',
+      trace_id: 'trace-owner-replay',
+      data: { order_id: 'order-1' },
+    },
     status: 'PENDING',
   };
 
@@ -34,7 +43,9 @@ describe('Learning DLQ owner replay', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...event, status: 'RETRIED', retryCount: 1 }),
       },
+      supportActionAudit: { create: vi.fn().mockResolvedValue({}) },
     };
+    prisma.$transaction = vi.fn(async (callback: (tx: any) => unknown) => callback(prisma));
     controller = new DlqController(prisma);
     fetchMock.mockResolvedValue({
       ok: true,
@@ -56,9 +67,10 @@ describe('Learning DLQ owner replay', () => {
       headers: expect.objectContaining({ 'x-internal-call': 'learning-service', 'x-trace-id': 'trace-owner-replay' }),
       body: JSON.stringify({ consumerId: event.consumerId, topic: event.topic, event: event.payload }),
     }));
-    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith({
-      where: { id: event.id, status: 'PENDING' }, data: { status: 'RETRIED' },
-    });
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: event.id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
+      data: expect.objectContaining({ status: 'CLAIMED' }),
+    }));
     expect(prisma.failedEvent.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: event.id } }));
   });
 
@@ -69,12 +81,7 @@ describe('Learning DLQ owner replay', () => {
     const result = await controller.retryFailedEvent(req);
 
     expect(result).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-owner-replay' });
-    expect(prisma.failedEvent.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { id: event.id, status: 'PENDING' }, data: { status: 'RETRIED' },
-    });
-    expect(prisma.failedEvent.updateMany).toHaveBeenNthCalledWith(2, {
-      where: { id: event.id, status: 'RETRIED' }, data: { status: 'PENDING' },
-    });
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED_AGAIN' }) }));
     expect(prisma.failedEvent.update).not.toHaveBeenCalled();
   });
 
@@ -89,12 +96,7 @@ describe('Learning DLQ owner replay', () => {
     const result = await controller.retryFailedEvent(req);
 
     expect(result).toMatchObject({ success: false, code: 500, data: null, trace_id: 'trace-owner-replay' });
-    expect(prisma.failedEvent.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { id: event.id, status: 'PENDING' }, data: { status: 'RETRIED' },
-    });
-    expect(prisma.failedEvent.updateMany).toHaveBeenNthCalledWith(2, {
-      where: { id: event.id, status: 'RETRIED' }, data: { status: 'PENDING' },
-    });
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED_AGAIN' }) }));
     expect(prisma.failedEvent.update).not.toHaveBeenCalled();
   });
 

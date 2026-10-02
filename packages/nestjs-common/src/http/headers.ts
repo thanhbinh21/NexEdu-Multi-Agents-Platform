@@ -23,14 +23,10 @@ function extractTokenFromCookie(headers: Record<string, HeaderValue>): string | 
   return match ? match[1].trim() : null;
 }
 
-/**
- * Allow decoding Bearer/cookie JWT when Gateway headers are absent.
- * Production requires explicit ALLOW_DIRECT_JWT_FALLBACK=true.
- */
+/** Direct JWT decoding is an explicit test/dev compatibility escape hatch. */
 export function isDirectJwtFallbackAllowed(): boolean {
   if (process.env.ALLOW_DIRECT_JWT_FALLBACK === 'true') return true;
-  if (process.env.ALLOW_DIRECT_JWT_FALLBACK === 'false') return false;
-  return process.env.NODE_ENV !== 'production';
+  return false;
 }
 
 export interface GatewayUserContext {

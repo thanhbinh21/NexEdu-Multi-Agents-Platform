@@ -19,21 +19,21 @@ export default function RegisterPage() {
           </Link>
           
           <div className="space-y-4">
-            <h3 className="text-xl font-bold mb-1 text-primary">Học theo mục tiêu</h3>
-            <h1 className="text-5xl font-bold leading-tight drop-shadow-sm text-balance">
-              Khởi Đầu Mới Cho <br /><span className="text-primary">Sự Nghiệp</span> Của Bạn
-            </h1>
-            <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg pb-4">
-              Tạo tài khoản Learner để chọn điều bạn muốn làm được, học đúng phần còn thiếu và kiểm chứng hiểu biết của mình.
-            </p>
+              <h3 className="text-xl font-bold mb-1 text-primary">Học kiến thức công nghệ theo nhu cầu</h3>
+              <h1 className="text-5xl font-bold leading-tight drop-shadow-sm text-balance">
+              Bắt đầu từ điều <br /><span className="text-primary">bạn cần hiểu</span>
+              </h1>
+              <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg pb-4">
+              Tạo tài khoản để lưu nhu cầu và tiến độ trong nội dung có phạm vi công bố. Goal bạn nhập không tự tạo lời hứa hỗ trợ hay kết quả nghề nghiệp.
+              </p>
           </div>
 
           <div className="grid grid-cols-2 gap-6 pt-2">
             {[
-              { title: "Mục tiêu rõ ràng", desc: "Biết kết quả cần đạt trước khi bắt đầu học." },
-              { title: "Kiến thức có nguồn", desc: "Học qua mental model, ví dụ và cách kiểm chứng." },
-              { title: "Practice đúng lúc", desc: "Nhận phản hồi và bước tiếp theo theo ngữ cảnh." },
-              { title: "Creator đáng tin", desc: "Xem hồ sơ, nguồn tham khảo và nội dung phù hợp." },
+              { title: "Nhu cầu có scope", desc: "Đối chiếu goal với nội dung đã công bố." },
+              { title: "Kiến thức có nguồn", desc: "Xem prerequisite, phạm vi và nguồn tham khảo." },
+              { title: "Practice theo coverage", desc: "Nhận phản hồi và bước tiếp theo nếu nội dung hỗ trợ có sẵn." },
+              { title: "Creator minh bạch", desc: "Thông tin hồ sơ tự công bố không xác nhận mọi nội dung." },
             ].map((item, idx) => (
               <div key={idx} className="flex flex-col gap-1 border-l-2 border-primary/30 pl-4">
                 <span className="font-bold text-foreground">{item.title}</span>

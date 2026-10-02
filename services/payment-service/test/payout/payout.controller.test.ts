@@ -166,7 +166,7 @@ describe('payout controller', () => {
     expect(res.status).toHaveBeenCalledWith(500);
   });
 
-  it('admin PAID chuyen earning sang WITHDRAWN va ghi audit', async () => {
+  it('rejects a manual PAID label before settlement evidence exists', async () => {
     const existing = {
       id: 'payout-1',
       instructorId: 'instructor-1',
@@ -174,25 +174,14 @@ describe('payout controller', () => {
       status: 'APPROVED',
       adminNote: null,
     };
-    const paid = { ...existing, status: 'PAID', processedAt: new Date() };
     prismaMock.payout.findUnique.mockResolvedValue(existing);
-    prismaMock.payoutAllocation.findMany.mockResolvedValue([{ earningId: 'earning-1', amount: decimal(100_000) }]);
-    prismaMock.instructorEarning.updateMany.mockResolvedValue({ count: 1 });
-    prismaMock.payout.update.mockResolvedValue(paid);
 
     const res = mockResponse('admin-1', 'ADMIN');
     await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res, 'payout-1');
 
-    expect(prismaMock.instructorEarning.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: { in: ['earning-1'] }, status: 'PENDING' }),
-        data: { status: 'WITHDRAWN' },
-      }),
-    );
-    expect(auditMock.writeAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({ actorId: 'admin-1', action: 'PAYOUT_PAID', resourceId: 'payout-1' }),
-    );
-    expect(res.status).toHaveBeenCalledWith(200);
+    expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.payout.update).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
   });
 
   it('rejects a payout finalization when it has no immutable earning allocations', async () => {
@@ -203,7 +192,7 @@ describe('payout controller', () => {
     prismaMock.payoutAllocation.findMany.mockResolvedValue([]);
     const res = mockResponse('admin-1', 'ADMIN');
 
-    await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res, 'payout-1');
+    await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'REJECTED', adminNote: 'Duplicate request' }, headers: {} } as any, res, 'payout-1');
 
     expect(res.status).toHaveBeenCalledWith(500);
     expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();

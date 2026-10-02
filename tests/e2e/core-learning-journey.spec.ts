@@ -132,9 +132,11 @@ test.describe('Core learning browser and Kong evidence', () => {
     expect(review.data.item.expectedAnswer).toBeUndefined();
     expect(review.data.grading).toMatchObject({ isCorrect: true, serverGraded: true, attemptType: 'TRAINING' });
 
+    const journey = await gatewayRequest(page, 'GET', '/learning/api/learning-journey/current');
     const recommendation = await gatewayRequest(page, 'GET', '/learning/api/recommendations/next');
-    expect(recommendation.data.policyVersion).toBe('lexicographic-v1');
-    expect(['RESUME_UNIT', 'NEXT_CURATED_UNIT', 'PRACTICAL_TASK', 'BLOCKING_GAP', 'RETRIEVAL_DUE']).toContain(recommendation.data.action);
+    expect(recommendation.data.action).toBe(journey.data.nextAction.action);
+    expect(recommendation.data.targetId).toBe(journey.data.nextAction.targetId);
+    expect(recommendation.data.policyVersion).toBe(journey.data.actionPolicyVersion);
 
     await context.clearCookies();
     await login(page, adminEmail, /\/admin/);

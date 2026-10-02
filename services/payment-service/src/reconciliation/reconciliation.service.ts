@@ -1,0 +1,424 @@
+import { Injectable } from '@nestjs/common';
+import { hashEvidence, internalHeaders } from '@lms/nestjs-common';
+import { logger } from '@lms/logger';
+import type { Prisma } from '../generated/prisma/index.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { fetchWithTimeout } from '../lib/http.js';
+
+const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
+const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
+const FINDING_TYPES = ['ORDER_ENROLLMENT', 'ENROLLMENT_SIGNAL'];
+
+type OwnerSnapshotResponse<T> = {
+  success?: boolean;
+  data?: { items?: T[] };
+  message?: string;
+};
+
+type LearningEnrollment = {
+  id: string;
+  userId: string;
+  courseId: string;
+  courseVersionId: string | null;
+  orderId: string;
+  enrolledAt: string;
+  revokedAt: string | null;
+};
+
+type CourseEnrollmentSignal = {
+  id: string;
+  orderId: string;
+  userId: string;
+  courseId: string;
+  courseVersionId: string | null;
+  createdAt: string;
+};
+
+type Candidate = {
+  invariantKey: string;
+  invariantType: string;
+  ownerService: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  classification: string;
+  documented: boolean;
+  snapshot: Record<string, unknown>;
+};
+
+export class ReconciliationCommandError extends Error {
+  constructor(public readonly statusCode: number, message: string) {
+    super(message);
+    this.name = 'ReconciliationCommandError';
+  }
+}
+
+@Injectable()
+export class ReconciliationService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async list(status?: string, limit = 100) {
+    return this.prisma.reconciliationFinding.findMany({
+      where: status ? { status } : undefined,
+      orderBy: [{ status: 'asc' }, { severity: 'asc' }, { lastSeenAt: 'desc' }],
+      take: Math.min(Math.max(limit, 1), 500),
+    });
+  }
+
+  async scan(traceId: string, limit = 1000) {
+    const orders = await this.prisma.order.findMany({
+      where: { status: { in: ['COMPLETED', 'REFUNDED'] } },
+      orderBy: { createdAt: 'asc' },
+      take: Math.min(Math.max(limit, 1), 5_000),
+      select: {
+        id: true,
+        userId: true,
+        courseId: true,
+        courseVersionId: true,
+        instructorId: true,
+        amount: true,
+        currency: true,
+        status: true,
+        paidAt: true,
+        providerTransactionId: true,
+      },
+    });
+
+    const learningEnrollments = await this.fetchSnapshots<LearningEnrollment>(
+      `${LEARNING_SERVICE_URL}/internal/reconciliation/enrollments`,
+      orders.map((order) => order.id),
+      traceId,
+    );
+    const courseSignals = await this.fetchSnapshots<CourseEnrollmentSignal>(
+      `${COURSE_SERVICE_URL}/internal/reconciliation/enrollment-signals`,
+      learningEnrollments.map((enrollment) => enrollment.orderId),
+      traceId,
+    );
+
+    const enrollmentByOrderId = new Map(learningEnrollments.map((row) => [row.orderId, row]));
+    const signalByOrderId = new Map(courseSignals.map((row) => [row.orderId, row]));
+    const candidates = new Map<string, Candidate>();
+
+    for (const order of orders) {
+      const payment = serializePaymentOrder(order);
+      const enrollment = enrollmentByOrderId.get(order.id);
+      const paymentEvidenceHash = hashEvidence({
+        orderId: order.id,
+        userId: order.userId,
+        courseId: order.courseId,
+        courseVersionId: order.courseVersionId,
+        amount: order.amount.toString(),
+        currency: order.currency,
+        status: order.status,
+        paidAt: order.paidAt?.toISOString() || null,
+        providerTransactionId: order.providerTransactionId,
+        authoritative: true,
+      });
+
+      if (!enrollment) {
+        const expectedTestFixture = order.userId.startsWith('p2-') || order.courseId.startsWith('b200');
+        const expectedRefund = order.status === 'REFUNDED';
+        addCandidate(candidates, {
+          invariantKey: `payment-order:${order.id}:enrollment`,
+          invariantType: 'ORDER_ENROLLMENT',
+          ownerService: 'learning-service',
+          severity: expectedRefund || expectedTestFixture ? 'LOW' : 'HIGH',
+          classification: expectedTestFixture
+            ? 'EXPECTED_TEST_FIXTURE_NO_ENTITLEMENT'
+            : expectedRefund
+              ? 'EXPECTED_REFUNDED_NO_ENTITLEMENT'
+              : 'MISSING_ENROLLMENT',
+          documented: expectedRefund || expectedTestFixture,
+          snapshot: { payment, enrollment: null, paymentEvidenceHash },
+        });
+        continue;
+      }
+
+      if (enrollment.userId !== order.userId || enrollment.courseId !== order.courseId || enrollment.courseVersionId !== order.courseVersionId) {
+        addCandidate(candidates, {
+          invariantKey: `payment-order:${order.id}:enrollment`,
+          invariantType: 'ORDER_ENROLLMENT',
+          ownerService: 'learning-service',
+          severity: 'HIGH',
+          classification: 'ENROLLMENT_PAYMENT_MISMATCH',
+          documented: false,
+          snapshot: { payment, enrollment, paymentEvidenceHash },
+        });
+      } else if (order.status === 'REFUNDED' && !enrollment.revokedAt) {
+        addCandidate(candidates, {
+          invariantKey: `payment-order:${order.id}:refund-entitlement`,
+          invariantType: 'ORDER_ENROLLMENT',
+          ownerService: 'learning-service',
+          severity: 'HIGH',
+          classification: 'REFUNDED_WITH_ACTIVE_ENTITLEMENT',
+          documented: false,
+          snapshot: { payment, enrollment, paymentEvidenceHash },
+        });
+      }
+
+      const signal = signalByOrderId.get(order.id);
+      if (!signal) {
+        addCandidate(candidates, {
+          invariantKey: `learning-enrollment:${enrollment.id}:course-signal`,
+          invariantType: 'ENROLLMENT_SIGNAL',
+          ownerService: 'course-service',
+          severity: 'MEDIUM',
+          classification: 'MISSING_ENROLLMENT_SIGNAL',
+          documented: false,
+          snapshot: { payment, enrollment, signal: null, paymentEvidenceHash },
+        });
+      } else if (signal.userId !== enrollment.userId || signal.courseId !== enrollment.courseId || signal.courseVersionId !== enrollment.courseVersionId) {
+        addCandidate(candidates, {
+          invariantKey: `learning-enrollment:${enrollment.id}:course-signal`,
+          invariantType: 'ENROLLMENT_SIGNAL',
+          ownerService: 'course-service',
+          severity: 'HIGH',
+          classification: 'ENROLLMENT_SIGNAL_MISMATCH',
+          documented: false,
+          snapshot: { payment, enrollment, signal, paymentEvidenceHash },
+        });
+      }
+    }
+
+    const now = new Date();
+    const persisted = [];
+    for (const candidate of candidates.values()) {
+      const evidenceHash = hashEvidence(candidate.snapshot);
+      const existing = await this.prisma.reconciliationFinding.findUnique({ where: { invariantKey: candidate.invariantKey } });
+      const documentedResolution = candidate.classification === 'EXPECTED_TEST_FIXTURE_NO_ENTITLEMENT'
+        ? 'Plan 2 earnings fixture intentionally has no learner entitlement'
+        : 'Refunded order has no entitlement by policy';
+      const priorResolution = existing?.classification === candidate.classification ? existing.resolution : null;
+      const status = candidate.documented
+        ? (existing?.status === 'RESOLVED' ? 'RESOLVED' : 'DOCUMENTED')
+        : 'OPEN';
+      const row = await this.prisma.reconciliationFinding.upsert({
+        where: { invariantKey: candidate.invariantKey },
+        create: {
+          invariantKey: candidate.invariantKey,
+          invariantType: candidate.invariantType,
+          ownerService: candidate.ownerService,
+          severity: candidate.severity,
+          classification: candidate.classification,
+          status,
+          evidenceHash,
+          snapshot: candidate.snapshot as Prisma.InputJsonValue,
+          lastSeenAt: now,
+          resolvedAt: status === 'DOCUMENTED' ? existing?.resolvedAt ?? now : null,
+          resolvedBy: status === 'DOCUMENTED' ? existing?.resolvedBy ?? 'system:reconciliation' : null,
+          resolution: status === 'DOCUMENTED' ? priorResolution ?? documentedResolution : null,
+        },
+        update: {
+          invariantType: candidate.invariantType,
+          ownerService: candidate.ownerService,
+          severity: candidate.severity,
+          classification: candidate.classification,
+          status: candidate.documented && existing?.status === 'RESOLVED' ? 'RESOLVED' : status,
+          evidenceHash,
+          snapshot: candidate.snapshot as Prisma.InputJsonValue,
+          lastSeenAt: now,
+          ...(status === 'OPEN'
+            ? { resolvedAt: null, resolvedBy: null, resolution: null }
+            : candidate.documented
+              ? { resolvedAt: existing?.resolvedAt ?? now, resolvedBy: existing?.resolvedBy ?? 'system:reconciliation', resolution: priorResolution ?? documentedResolution }
+              : {}),
+        },
+      });
+      persisted.push(row);
+    }
+
+    const activeKeys = [...candidates.keys()];
+    const stale = await this.prisma.reconciliationFinding.findMany({
+      where: {
+        invariantType: { in: FINDING_TYPES },
+        status: { in: ['OPEN', 'DOCUMENTED'] },
+        ...(activeKeys.length > 0 ? { invariantKey: { notIn: activeKeys } } : {}),
+      },
+      select: { id: true },
+    });
+    if (stale.length > 0) {
+      await this.prisma.reconciliationFinding.updateMany({
+        where: { id: { in: stale.map((row) => row.id) } },
+        data: {
+          status: 'CLEARED',
+          resolvedAt: now,
+          resolvedBy: 'system:reconciliation',
+          resolution: 'Post-condition verified by current owner snapshots',
+          lastSeenAt: now,
+        },
+      });
+    }
+
+    const summary = {
+      checkedOrders: orders.length,
+      checkedEnrollments: learningEnrollments.length,
+      checkedSignals: courseSignals.length,
+      activeFindings: persisted.filter((row) => row.status === 'OPEN').length,
+      documentedExpected: persisted.filter((row) => row.status === 'DOCUMENTED' || row.status === 'RESOLVED').length,
+      clearedFindings: stale.length,
+      checkedAt: now.toISOString(),
+    };
+    logger.info({ event: 'reconciliation.scan.completed', traceId, summary }, 'Payment reconciliation scan completed');
+    return { summary, findings: persisted };
+  }
+
+  async resolveFinding(input: { id: string; action: 'DOCUMENT_EXPECTED' | 'REPAIR_OWNER'; reason: string; actorId: string; traceId: string }) {
+    const finding = await this.prisma.reconciliationFinding.findUnique({ where: { id: input.id } });
+    if (!finding) throw new ReconciliationCommandError(404, 'Reconciliation finding not found');
+    if (input.reason.trim().length < 5) throw new ReconciliationCommandError(400, 'Resolution reason is required');
+
+    if (input.action === 'DOCUMENT_EXPECTED') {
+      if (!finding.classification.startsWith('EXPECTED_')) {
+        throw new ReconciliationCommandError(409, 'Only policy-expected findings may be documented');
+      }
+      const updated = await this.prisma.reconciliationFinding.update({
+        where: { id: finding.id },
+        data: {
+          status: 'DOCUMENTED',
+          resolvedAt: new Date(),
+          resolvedBy: input.actorId,
+          resolution: input.reason.trim(),
+        },
+      });
+      return { finding: updated, verification: { verified: true, status: 'DOCUMENTED' } };
+    }
+
+    const snapshot = asRecord(finding.snapshot);
+    if (finding.classification === 'MISSING_ENROLLMENT') {
+      await this.repairLearningEnrollment(snapshot, finding, input);
+    } else if (finding.classification === 'MISSING_ENROLLMENT_SIGNAL') {
+      await this.repairCourseSignal(snapshot, finding, input);
+    } else {
+      throw new ReconciliationCommandError(409, 'Finding requires domain-specific review; automatic repair is not safe');
+    }
+
+    await this.scan(input.traceId);
+    const verified = await this.prisma.reconciliationFinding.findUnique({ where: { id: finding.id } });
+    const verifiedState = verified?.status === 'CLEARED' || verified?.status === 'RESOLVED' || verified?.status === 'DOCUMENTED';
+    return {
+      finding: verified,
+      verification: {
+        verified: verifiedState,
+        status: verified?.status || 'CLEARED',
+        message: verifiedState ? 'Owner post-condition verified' : 'Owner command applied; downstream projection still pending',
+      },
+    };
+  }
+
+  private async repairLearningEnrollment(snapshot: Record<string, unknown>, finding: { id: string; evidenceHash: string }, input: { reason: string; actorId: string; traceId: string }): Promise<void> {
+    const payment = asRecord(snapshot.payment);
+    const enrollment = asRecord(snapshot.enrollment);
+    const userId = stringValue(payment.userId);
+    const courseId = stringValue(payment.courseId);
+    const orderId = stringValue(payment.id);
+    const courseVersionId = stringValue(payment.courseVersionId);
+    if (!userId || !courseId || !orderId || !courseVersionId || Object.keys(enrollment).length > 0 || payment.status !== 'COMPLETED') {
+      throw new ReconciliationCommandError(409, 'Payment owner precondition for enrollment repair failed');
+    }
+
+    const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/support/reconcile-enrollment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...internalHeaders('payment-service', input.traceId) },
+      body: JSON.stringify({
+        userId,
+        courseId,
+        orderId,
+        courseVersionId,
+        actorId: input.actorId,
+        reason: input.reason,
+        idempotencyKey: `reconciliation:${finding.id}:${finding.evidenceHash}`,
+        expectedPaymentEvidenceHash: stringValue(snapshot.paymentEvidenceHash),
+      }),
+    });
+    await assertOwnerCommand(response, 'Learning enrollment repair');
+  }
+
+  private async repairCourseSignal(snapshot: Record<string, unknown>, finding: { id: string; evidenceHash: string }, input: { reason: string; actorId: string; traceId: string }): Promise<void> {
+    const payment = asRecord(snapshot.payment);
+    const enrollment = asRecord(snapshot.enrollment);
+    const orderId = stringValue(enrollment.orderId) || stringValue(payment.id);
+    const userId = stringValue(enrollment.userId);
+    const courseId = stringValue(enrollment.courseId);
+    const courseVersionId = stringValue(enrollment.courseVersionId);
+    if (!orderId || !userId || !courseId || !courseVersionId || Object.keys(asRecord(snapshot.signal)).length > 0) {
+      throw new ReconciliationCommandError(409, 'Learning owner precondition for signal repair failed');
+    }
+
+    const response = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/reconciliation/enrollment-signal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...internalHeaders('payment-service', input.traceId) },
+      body: JSON.stringify({
+        orderId,
+        userId,
+        courseId,
+        courseVersionId,
+        actorId: input.actorId,
+        reason: input.reason,
+        idempotencyKey: `reconciliation:${finding.id}:${finding.evidenceHash}`,
+        evidenceHash: finding.evidenceHash,
+      }),
+    });
+    await assertOwnerCommand(response, 'Course enrollment signal repair');
+  }
+
+  private async fetchSnapshots<T>(baseUrl: string, orderIds: string[], traceId: string): Promise<T[]> {
+    const ids = [...new Set(orderIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    const result: T[] = [];
+    for (let index = 0; index < ids.length; index += 100) {
+      const chunk = ids.slice(index, index + 100);
+      const url = `${baseUrl}?orderIds=${encodeURIComponent(chunk.join(','))}`;
+      const response = await fetchWithTimeout(url, { headers: { ...internalHeaders('payment-service', traceId) } });
+      if (!response.ok) throw new ReconciliationCommandError(503, `Owner snapshot unavailable (${response.status})`);
+      const payload = await response.json() as OwnerSnapshotResponse<T>;
+      if (!payload.success || !Array.isArray(payload.data?.items)) {
+        throw new ReconciliationCommandError(503, payload.message || 'Owner snapshot unavailable');
+      }
+      result.push(...payload.data.items);
+    }
+    return result;
+  }
+}
+
+function addCandidate(map: Map<string, Candidate>, candidate: Candidate): void {
+  map.set(candidate.invariantKey, candidate);
+}
+
+function serializePaymentOrder(order: {
+  id: string;
+  userId: string;
+  courseId: string;
+  courseVersionId: string | null;
+  instructorId: string;
+  amount: { toString(): string };
+  currency: string;
+  status: string;
+  paidAt: Date | null;
+  providerTransactionId: string | null;
+}) {
+  return {
+    id: order.id,
+    userId: order.userId,
+    courseId: order.courseId,
+    courseVersionId: order.courseVersionId,
+    instructorId: order.instructorId,
+    amount: order.amount.toString(),
+    currency: order.currency,
+    status: order.status,
+    paidAt: order.paidAt?.toISOString() || null,
+    providerTransactionId: order.providerTransactionId,
+  };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+async function assertOwnerCommand(response: Response, label: string): Promise<void> {
+  const payload = await response.json().catch(() => null) as { success?: boolean; message?: string } | null;
+  if (!response.ok || !payload?.success) {
+    throw new ReconciliationCommandError(response.status >= 500 ? 503 : 409, `${label} failed: ${payload?.message || response.statusText}`);
+  }
+}

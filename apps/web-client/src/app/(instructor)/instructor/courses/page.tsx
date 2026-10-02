@@ -48,7 +48,7 @@ export default function InstructorCoursesPage() {
         title: course.title,
         status: (course.status || 'DRAFT') as InstructorCourseView['status'],
         price: Number(course.price),
-        enrollments: course._count?.enrollments ?? 0,
+        enrollments: course.enrollmentCount ?? 0,
         lessons: Number(course.totalLessons || 0),
         hasThumbnail: Boolean(course.thumbnail),
         updatedAt: course.updatedAt ? new Date(course.updatedAt).toLocaleDateString('vi-VN') : '-',
@@ -106,7 +106,7 @@ export default function InstructorCoursesPage() {
           tone="primary"
         />
         <MetricCard
-          label="Học viên"
+          label="Lượt ghi danh"
           value={loading ? '...' : stats.totalEnrollments.toLocaleString('vi-VN')}
           hint="Tổng lượt ghi danh"
           tone="default"
@@ -190,7 +190,7 @@ export default function InstructorCoursesPage() {
                   </div>
                   <div className="flex flex-wrap gap-4 text-xs font-semibold text-muted-foreground">
                     <span>Giá: {course.price.toLocaleString('vi-VN')} đ</span>
-                    <span>Học viên: {course.enrollments}</span>
+                    <span>Lượt ghi danh: {course.enrollments}</span>
                     <span>Bài học: {course.lessons}</span>
                     <span>Cập nhật: {course.updatedAt}</span>
                   </div>

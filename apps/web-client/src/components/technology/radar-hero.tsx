@@ -2,10 +2,13 @@ import Link from 'next/link';
 import { ArrowUpRight, Flame, Sparkles, Star, TrendingUp } from 'lucide-react';
 import type { TechnologyOpportunityDto } from '@/app/actions/technology';
 import { Button } from '@/components/ui/button';
+import { withNestedReturnIntent } from '@/lib/return-intent';
 import { formatCompactNumber, formatRelativeTime } from './radar-card';
 
-export function RadarHero({ items }: { items: TechnologyOpportunityDto[] }) {
+export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto[]; returnTo?: string | null }) {
   if (!items || items.length === 0) return null;
+
+  const detailHref = (slug: string) => withNestedReturnIntent(`/technology/${encodeURIComponent(slug)}`, returnTo);
 
   const topItem = items[0];
   const sideItems = items.slice(1, 3);
@@ -45,7 +48,7 @@ export function RadarHero({ items }: { items: TechnologyOpportunityDto[] }) {
             </div>
 
             <h3 className="text-xl font-extrabold tracking-tight text-foreground transition-colors hover:text-primary sm:text-2xl">
-              <Link href={`/technology/${encodeURIComponent(topItem.slug)}`}>
+              <Link href={detailHref(topItem.slug)}>
                 {topItem.displayTitle || topItem.title}
               </Link>
             </h3>
@@ -86,7 +89,7 @@ export function RadarHero({ items }: { items: TechnologyOpportunityDto[] }) {
 
           <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border/40 pt-5">
             <Button asChild size="default" className="gap-2 font-semibold">
-              <Link href={`/technology/${encodeURIComponent(topItem.slug)}`}>
+              <Link href={detailHref(topItem.slug)}>
                 Đọc phân tích trong 1 phút
               </Link>
             </Button>
@@ -118,7 +121,7 @@ export function RadarHero({ items }: { items: TechnologyOpportunityDto[] }) {
                   </div>
 
                   <h4 className="mt-2.5 text-base font-bold text-foreground transition-colors hover:text-primary">
-                    <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+                    <Link href={detailHref(item.slug)}>
                       {item.displayTitle || item.title}
                     </Link>
                   </h4>
@@ -141,7 +144,7 @@ export function RadarHero({ items }: { items: TechnologyOpportunityDto[] }) {
 
                 <div className="mt-4 flex items-center justify-between border-t border-border/40 pt-3">
                   <Button asChild size="sm" variant="ghost" className="gap-1 text-xs">
-                    <Link href={`/technology/${encodeURIComponent(item.slug)}`}>
+                    <Link href={detailHref(item.slug)}>
                       Xem nhanh →
                     </Link>
                   </Button>

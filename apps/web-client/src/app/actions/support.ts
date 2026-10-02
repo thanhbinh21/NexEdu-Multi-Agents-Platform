@@ -47,37 +47,45 @@ export async function createSupportTicketAction(payload: {
   orderId?: string;
   sourceRoute?: string;
   traceId?: string;
-}): Promise<ApiResponse<SupportTicketDto>> {
+}, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets`,
     { method: 'POST', body: JSON.stringify(payload) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) revalidatePath('/dashboard/support');
   return result;
 }
 
-export async function getMySupportTicketsAction(): Promise<ApiResponse<SupportTicketDto[]>> {
+export async function getMySupportTicketsAction(expectedUserId?: string): Promise<ApiResponse<SupportTicketDto[]>> {
   return callApi<SupportTicketDto[]>(
     `/auth/support/tickets/my`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getSupportTicketAction(ticketId: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function getSupportTicketAction(ticketId: string, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
   return callApi<SupportTicketDto>(
     `/auth/support/tickets/${ticketId}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function replySupportTicketAction(ticketId: string, message: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function replySupportTicketAction(ticketId: string, message: string, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets/${ticketId}/replies`,
     { method: 'POST', body: JSON.stringify({ message }) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) {
     revalidatePath('/dashboard/support');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectGoalPath, resolveGoalNextAction } from '../src/goal-journey.js';
+import { projectGoalPath, resolveGoalNextAction, resolveFoundationNextAction, selectJourneyScope } from '../src/goal-journey.js';
 
 const base = {
   entitled: true,
@@ -9,6 +9,20 @@ const base = {
 };
 
 describe('goal journey policy', () => {
+  it('focus selects only the target and transitive prerequisites, never a title match', () => {
+    const units = ['one', 'two', 'three', 'other'].map((key, index) => ({ ...base, id: key, key, title: key, order: index, prerequisiteKeys: key === 'three' ? ['two'] : key === 'two' ? ['one'] : [] }));
+    expect(selectJourneyScope(units, 'three').map(unit => unit.key)).toEqual(['one', 'two', 'three']);
+    expect(selectJourneyScope(units, 'unknown')).toEqual([]);
+  });
+
+  it('self-check moves instruction forward without awarding formal achievement', () => {
+    const units = ['one', 'two'].map((key, order) => ({ ...base, id: key, key, title: key, order, prerequisiteKeys: [] }));
+    const path = projectGoalPath({ units, requirements: [], claims: [], policyVersion: 'm3' });
+    const progression = { revision: 'one', units: [{ unitId: 'one', unitKey: 'one', status: 'SELF_CHECK_RECORDED' as const, attemptIds: ['a'] }, { unitId: 'two', unitKey: 'two', status: 'NOT_STARTED' as const, attemptIds: [] }], recorded: 1, total: 2, completedSelfPractice: false };
+    expect(resolveFoundationNextAction({ path, progression, entryMode: 'EVIDENCE_FIRST' })).toMatchObject({ action: 'LEARN_UNIT', targetId: 'two', reasonCode: 'SELF_CHECK_TRY_FIRST' });
+    expect(resolveFoundationNextAction({ path, progression: { ...progression, units: progression.units.map(unit => ({ ...unit, status: 'SELF_CHECK_RECORDED' as const })), completedSelfPractice: true }, entryMode: 'FOUNDATION_FIRST' })).toMatchObject({ action: 'NO_ACTION', reasonCode: 'SELF_PRACTICE_RECORDED_NOT_MASTERY' });
+    expect(resolveFoundationNextAction({ path: { ...path, units: path.units.map(unit => ({ ...unit, status: 'BLOCKED' as const, reasonCodes: ['UNIT_WITHDRAWN'] })) }, progression: { ...progression, units: progression.units.map(unit => ({ ...unit, status: 'SELF_CHECK_RECORDED' as const })), completedSelfPractice: true }, entryMode: 'FOUNDATION_FIRST' })).toMatchObject({ action: 'BLOCKED', reasonCode: 'UNIT_WITHDRAWN' });
+  });
   it('keeps prerequisite order even when display order is different', () => {
     const projection = projectGoalPath({
       policyVersion: 'goal-path-v1',

@@ -25,14 +25,14 @@ const publishInput = { promise, outcomeMappings, requiredAssessmentKeys: ['asses
 
 function courseFixture(title = 'NestJS thực chiến') {
   return {
-    id: 'course-1', title, description: 'Khóa học mẫu',
+    id: 'course-1', title, description: 'Khóa học mẫu', instructorId: 'instructor-1',
     thumbnail: 'https://cdn.example.com/thumb.jpg', price: 100000, level: 'BEGINNER',
     chapters: [{
       id: 'chapter-1', title: 'Nhập môn', order: 1,
       lessons: [
         {
           id: 'lesson-1', title: 'Video đầu tiên', order: 1, sourceType: 'UPLOAD',
-          videoUrl: 'media/course-1/lesson-1.mp4', mediaAssetId: MEDIA_ASSET_ID, content: null,
+          videoUrl: 'media/course-1/lesson-1.mp4' as string | null, mediaAssetId: MEDIA_ASSET_ID, content: null,
           duration: 100, isFree: false,
           transcripts: [{
             id: 'transcript-1', sourceType: 'MANUAL', contentKind: 'VERBATIM_TRANSCRIPT',
@@ -112,7 +112,7 @@ describe('CourseVersionService.publish', () => {
       itemKeys: ['Q1'],
     });
     vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValue(new Map([[MEDIA_ASSET_ID, {
-      id: MEDIA_ASSET_ID, status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1',
+      id: MEDIA_ASSET_ID, type: 'VIDEO', status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1',
     }]]));
   });
 
@@ -160,6 +160,37 @@ describe('CourseVersionService.publish', () => {
     expect(version.completionPolicy).toMatchObject({ schemaVersion: 1, requiredLessonKeys: ['lesson:lesson-1', 'lesson:lesson-2'] });
   });
 
+  it('publishes a private uploaded video from its media ID without persisting a provider URL', async () => {
+    const course = courseFixture();
+    course.chapters[0].lessons[0].videoUrl = null;
+    prisma.course.set(course);
+
+    const version = await service.publish('course-1', publishInput);
+    const video = version.sections[0].lessons[0];
+
+    expect(video).toMatchObject({
+      type: 'VIDEO',
+      videoSource: 'UPLOAD',
+      mediaAssetId: MEDIA_ASSET_ID,
+      videoUrl: null,
+      completionRule: { type: 'WATCH_THRESHOLD', thresholdPercent: 80 },
+    });
+    expect(mediaClient.fetchInternalMediaReadiness).toHaveBeenCalledWith([MEDIA_ASSET_ID], undefined);
+  });
+
+  it('rejects an empty uploaded media reference instead of publishing it as an article', async () => {
+    vi.mocked(mediaClient.fetchInternalMediaReadiness).mockClear();
+    const course = courseFixture();
+    course.chapters[0].lessons[0].videoUrl = null;
+    course.chapters[0].lessons[0].mediaAssetId = '';
+    prisma.course.set(course);
+
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('valid media asset reference');
+    expect(mediaClient.fetchInternalMediaReadiness).not.toHaveBeenCalled();
+    expect(prisma.versions).toHaveLength(0);
+    expect(prisma.tx.course.update).not.toHaveBeenCalled();
+  });
+
   it('keeps video duration separate from guided and optional practice estimates', async () => {
     const version = await service.publish('course-1', {
       ...publishInput,
@@ -190,9 +221,41 @@ describe('CourseVersionService.publish', () => {
 
   it('blocks publish when a required uploaded media asset is not ready', async () => {
     vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValueOnce(new Map());
+    const course = courseFixture();
+    course.chapters[0].lessons[0].videoUrl = null;
+    prisma.course.set(course);
 
     await expect(service.publish('course-1', publishInput)).rejects.toThrow('is not ready for this course');
+    expect(mediaClient.fetchInternalMediaReadiness).toHaveBeenCalledWith([MEDIA_ASSET_ID], undefined);
 
+    expect(prisma.versions).toHaveLength(0);
+    expect(prisma.tx.course.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image asset', { type: 'IMAGE' }],
+    ['document asset', { type: 'DOCUMENT' }],
+    ['other asset', { type: 'OTHER' }],
+    ['missing media type', { type: undefined }],
+    ['pending asset', { status: 'PENDING' }],
+    ['different course', { courseId: 'course-2' }],
+    ['different lesson', { lessonId: 'lesson-2' }],
+    ['different uploader', { uploaderId: 'instructor-2' }],
+  ])('blocks a private video publish when its readiness is not exact (%s)', async (_caseName, overrides) => {
+    const course = courseFixture();
+    course.chapters[0].lessons[0].videoUrl = null;
+    prisma.course.set(course);
+    vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValueOnce(new Map([[MEDIA_ASSET_ID, {
+      id: MEDIA_ASSET_ID,
+      type: 'VIDEO',
+      status: 'PROCESSED',
+      courseId: 'course-1',
+      lessonId: 'lesson-1',
+      uploaderId: 'instructor-1',
+      ...overrides,
+    } as any]]));
+
+    await expect(service.publish('course-1', publishInput)).rejects.toThrow('is not ready for this course');
     expect(prisma.versions).toHaveLength(0);
     expect(prisma.tx.course.update).not.toHaveBeenCalled();
   });

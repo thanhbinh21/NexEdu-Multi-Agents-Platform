@@ -9,7 +9,7 @@ import { getCourseById, getCourseVersionById } from '../lib/course-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
-import type { CreateAssessmentDto, GoalPackProducerPreflightDto, SaveAssessmentAnswerDto } from './assessment.dto.js';
+import type { CreateAssessmentDto, GoalPackProducerPreflightDto, SaveAssessmentAnswerDto, UpdateAssessmentDraftDto } from './assessment.dto.js';
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
 
 @Injectable()
@@ -158,10 +158,89 @@ export class AssessmentAttemptService {
     });
   }
 
+  async listAssessmentDrafts(userId: string, userRole: string, courseId: string) {
+    const course = await getCourseById(courseId);
+    if (!course) throw new NotFoundException('Course not found');
+    if (userRole.toLowerCase() !== 'admin' && course.instructorId !== userId) {
+      throw new ForbiddenException('Only the course owner can load assessment drafts');
+    }
+
+    return this.prisma.assessment.findMany({
+      where: { courseId, versions: { some: { status: 'DRAFT' } } },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        versions: {
+          where: { status: 'DRAFT' },
+          orderBy: { versionNumber: 'desc' },
+          take: 1,
+          include: { items: { orderBy: { order: 'asc' } } },
+        },
+      },
+    });
+  }
+
+  async updateAssessmentDraft(userId: string, userRole: string, assessmentId: string, input: UpdateAssessmentDraftDto) {
+    const assessment = await this.prisma.assessment.findUnique({
+      where: { id: assessmentId },
+      select: { id: true, courseId: true },
+    });
+    if (!assessment) throw new NotFoundException('Assessment not found');
+    const course = await getCourseById(assessment.courseId);
+    if (!course) throw new NotFoundException('Course not found');
+    if (userRole.toLowerCase() !== 'admin' && course.instructorId !== userId) {
+      throw new ForbiddenException('Only the course owner can update this assessment');
+    }
+
+    const draft = await this.prisma.assessmentVersion.findFirst({
+      where: { assessmentId, status: 'DRAFT' },
+      orderBy: { versionNumber: 'desc' },
+      select: { id: true },
+    });
+    if (!draft) throw new ConflictException('No editable draft assessment version is available');
+
+    const updatedAt = new Date(input.expectedUpdatedAt);
+    const { expectedUpdatedAt: _expectedUpdatedAt, items, ...content } = input;
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.assessmentVersion.updateMany({
+        where: { id: draft.id, status: 'DRAFT', updatedAt },
+        data: {
+          ...content,
+          contentUnitKey: content.contentUnitKey ?? null,
+          description: content.description ?? null,
+          timeLimitSec: content.timeLimitSec ?? null,
+        },
+      });
+      if (changed.count !== 1) return null;
+
+      await tx.assessmentItemVersion.deleteMany({ where: { assessmentVersionId: draft.id } });
+      await tx.assessmentItemVersion.createMany({
+        data: items.map((item, order) => ({
+          assessmentVersionId: draft.id,
+          itemKey: item.itemKey,
+          order,
+          prompt: item.prompt,
+          choices: item.choices,
+          correctKey: item.correctKey,
+          rationale: item.rationale ?? null,
+          points: item.points,
+        })),
+      });
+
+      return tx.assessmentVersion.findUnique({
+        where: { id: draft.id },
+        include: { items: { orderBy: { order: 'asc' } } },
+      });
+    });
+    if (!saved) {
+      throw new ConflictException('Assessment draft changed since it was loaded. Reload before saving again.');
+    }
+    return saved;
+  }
+
   async publishAssessment(userId: string, userRole: string, assessmentId: string) {
     const assessment = await this.prisma.assessment.findUnique({
       where: { id: assessmentId },
-      include: { versions: { where: { status: 'DRAFT' }, orderBy: { versionNumber: 'desc' }, take: 1, include: { items: true } } },
+      include: { versions: { where: { status: { in: ['DRAFT', 'PUBLISHED'] } }, orderBy: { versionNumber: 'desc' }, take: 1, include: { items: true } } },
     });
     if (!assessment) throw new NotFoundException('Assessment not found');
     const course = await getCourseById(assessment.courseId);
@@ -170,7 +249,8 @@ export class AssessmentAttemptService {
       throw new ForbiddenException('Only the course owner can publish this assessment');
     }
     const version = assessment.versions[0];
-    if (!version) throw new ConflictException('No draft assessment version is available');
+    if (!version) throw new ConflictException('No assessment version is available');
+    if (version.status === 'PUBLISHED') return version;
     if (version.items.length === 0) throw new ConflictException('Assessment must contain at least one item');
     if (version.purpose === 'KNOWLEDGE_CHECK') {
       const conceptKeys = Array.isArray(version.conceptKeys) ? version.conceptKeys : [];
@@ -180,11 +260,19 @@ export class AssessmentAttemptService {
         throw new ConflictException('Knowledge check must have content mapping, definition version and source references');
       }
     }
-    return this.prisma.assessmentVersion.update({
-      where: { id: version.id },
+    const published = await this.prisma.assessmentVersion.updateMany({
+      where: { id: version.id, status: 'DRAFT', updatedAt: version.updatedAt },
       data: { status: 'PUBLISHED' },
-      include: { items: true },
     });
+    if (published.count !== 1) {
+      const current = await this.prisma.assessmentVersion.findUnique({
+        where: { id: version.id },
+        include: { items: true },
+      });
+      if (current?.status === 'PUBLISHED') return current;
+      throw new ConflictException('Assessment draft changed before publish. Reload readiness and try again.');
+    }
+    return this.prisma.assessmentVersion.findUnique({ where: { id: version.id }, include: { items: true } });
   }
 
   async getAssessmentVersionInternal(assessmentVersionId: string) {

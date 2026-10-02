@@ -3,14 +3,19 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, MessageCircle, PlayCircle, UserCircle } from 'lucide-react';
 import { getInstructorBySlugAction, getPublicCourseDetailAction } from '@/app/actions/instructor';
 import { getCourseProgressAction } from '@/app/actions/student';
+import { getEnrollmentStatusAction } from '@/app/actions/learning';
+import { getMyOrdersAction, type OrderDto } from '@/app/actions/payment';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 import { EnrollButton, CourseReviewPanel } from './enroll-button';
 
 interface CourseDetailPageProps {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ returnTo?: string | string[]; resourceVersionId?: string | string[] }>;
 }
 
 function formatDuration(seconds?: number) {
@@ -34,20 +39,33 @@ function levelLabel(level?: string | null) {
   return level || 'Cập nhật';
 }
 
-export default async function CourseDetailPage({ params }: CourseDetailPageProps) {
+export default async function CourseDetailPage({ params, searchParams }: CourseDetailPageProps) {
   const { slug } = await params;
+  const { returnTo: requestedReturnTo, resourceVersionId: requestedResourceVersionId } = await searchParams;
+  const returnTo = typeof requestedReturnTo === 'string' ? normalizeReturnIntent(requestedReturnTo) : null;
+  const resourceVersionId = typeof requestedResourceVersionId === 'string' && requestedResourceVersionId.length <= 160
+    ? requestedResourceVersionId
+    : null;
+  const courseRequestPath = withNestedReturnIntent(
+    `/courses/${encodeURIComponent(slug)}${resourceVersionId ? `?resourceVersionId=${encodeURIComponent(resourceVersionId)}` : ''}`,
+    returnTo,
+  );
   const result = await getPublicCourseDetailAction(slug);
 
   if (!result.success || !result.data) {
     if (result.code === 404) notFound();
     return (
       <PublicPageShell mainClassName="max-w-4xl py-10">
-        <PublicState icon={BookOpen} variant="error" title="Chưa tải được khóa học" description="Dịch vụ khóa học đang tạm thời không phản hồi. Bạn có thể thử lại mà không mất trang đang xem." action={<Link href={`/courses/${encodeURIComponent(slug)}`} className="font-semibold text-primary hover:underline">Thử lại</Link>} />
+        <PublicState icon={BookOpen} variant="error" title="Chưa tải được khóa học" description="Dịch vụ khóa học đang tạm thời không phản hồi. Bạn có thể thử lại mà không mất trang đang xem." action={<Link href={courseRequestPath} className="font-semibold text-primary hover:underline">Thử lại</Link>} />
       </PublicPageShell>
     );
   }
 
   const course = result.data;
+  const coursePath = `/courses/${encodeURIComponent(course.slug ?? slug)}${resourceVersionId ? `?resourceVersionId=${encodeURIComponent(resourceVersionId)}` : ''}`;
+  const courseReturnPath = withNestedReturnIntent(coursePath, returnTo);
+  const resourceVersionMismatch = Boolean(resourceVersionId && course.activeVersionId && resourceVersionId !== course.activeVersionId);
+  const resourceVersionUnverified = Boolean(resourceVersionId && !course.activeVersionId);
   const totalLessons = course.chapters.reduce((acc, chapter) => acc + chapter.lessons.length, 0);
   const totalChapters = course.chapters.length;
   const declaredVideoDuration = course.chapters.flatMap((chapter) => chapter.lessons)
@@ -61,11 +79,15 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
     ? new Date(dateSource).toLocaleDateString('vi-VN')
     : 'Cập nhật';
 
-  const [progressRes, creatorProfileRes] = await Promise.all([
+  const [progressRes, creatorProfileRes, enrollmentStatusRes, ordersRes] = await Promise.all([
     getCourseProgressAction(course.id),
     course.instructor?.slug ? getInstructorBySlugAction(course.instructor.slug).catch(() => null) : Promise.resolve(null),
+    getEnrollmentStatusAction(course.id),
+    getMyOrdersAction(),
   ]);
   const creatorCredibility = creatorProfileRes?.success ? creatorProfileRes.data?.profile.creatorCredibility : null;
+  const requiredLessonCount = course.completionPolicy?.requiredLessonKeys?.length;
+  const requiredAssessmentCount = course.completionPolicy?.requiredAssessmentKeys?.length;
   const proofLinks = (creatorCredibility?.proofOfWork ?? []).flatMap((proof) => {
     try {
       const url = new URL(proof.url);
@@ -76,11 +98,19 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
       return [];
     }
   });
-  const isEnrolled = progressRes.success && progressRes.code === 200;
-  const progressData = isEnrolled && progressRes.data ? progressRes.data : null;
-  const lessonList = progressData?.lessons ?? [];
-  const completedLessons = lessonList.filter((item) => item?.isCompleted).length;
-  const hasUnmigratedLegacyProgress = lessonList.some((item) => item?.source === 'LEGACY');
+  const isAccessRevoked = enrollmentStatusRes.success && enrollmentStatusRes.data?.status === 'REVOKED';
+  const isEnrolled = enrollmentStatusRes.success && enrollmentStatusRes.data?.status === 'ACTIVE';
+  const pendingOrder: OrderDto | null = isEnrolled || isAccessRevoked || !ordersRes.success
+    ? null
+    : [...(ordersRes.data ?? [])]
+      .filter((order) => order.courseId === course.id && order.status !== 'REFUNDED')
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null;
+  const progressDataAvailable = isEnrolled
+    && progressRes.success
+    && progressRes.code === 200
+    && progressRes.data !== null;
+  const progressData = progressDataAvailable ? progressRes.data : null;
+  const progressStateUnknown = isEnrolled && (!progressDataAvailable || !progressData?.completionDecision);
   // Dùng authoritative completion decision từ backend thay vì tự tính từ lesson count.
   // Tự tính dùng totalLessons từ public version mới (không phải pinned enrolled version),
   // không xét assessment requirement, và không đọc decision của evaluator.
@@ -90,15 +120,47 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-8 py-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Link href="/courses" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
-          <ArrowLeft className="size-4" />
-          Quay lại danh sách khóa học
-        </Link>
+        {returnTo ? (
+          <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
+            <ArrowLeft className="size-4" />
+            Trở lại mục tiêu học tập
+          </Link>
+        ) : (
+          <Link href="/courses" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
+            <ArrowLeft className="size-4" />
+            Quay lại danh sách khóa học
+          </Link>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <EnrollButton courseId={course.id} isEnrolled={isEnrolled} isFree={price === 0} price={price} />
-          <Link href={`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
+          <EnrollButton courseId={course.id} courseSlug={course.slug ?? slug} courseTitle={course.title} isEnrolled={isEnrolled} isAccessRevoked={isAccessRevoked} pendingOrder={pendingOrder} isOrderHistoryAvailable={ordersRes.success} isAccessStatusAvailable={enrollmentStatusRes.success || enrollmentStatusRes.code === 401} isFree={price === 0} price={price} returnToAfterLogin={courseReturnPath} resourceVersionReviewRequired={resourceVersionMismatch} resourceVersionUnverified={resourceVersionUnverified} currentResourceVersionId={course.activeVersionId} currentVersionNumber={course.activeVersionNumber} />
+          <Link href={withNestedReturnIntent(`/community?contextType=COURSE&contextId=${encodeURIComponent(course.id)}`, courseReturnPath)} className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-white/70 px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"><MessageCircle className="size-4" />Thảo luận khóa học</Link>
         </div>
       </div>
+
+      {progressStateUnknown ? (
+        <section role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p>
+            Quyền học đang hoạt động. {progressDataAvailable
+              ? 'Tiến độ đã tải nhưng chưa có quyết định hoàn thành.'
+              : 'Chưa tải được tiến độ.'} Chưa thể xác nhận trạng thái hoàn thành; bạn vẫn có thể vào học.
+          </p>
+          <Button asChild variant="outline" className="rounded-lg">
+            <a href={courseRequestPath}>Tải lại tiến độ</a>
+          </Button>
+        </section>
+      ) : null}
+
+      {resourceVersionId ? (
+        <section role="status" className={`rounded-xl border p-4 text-sm leading-6 ${resourceVersionMismatch || resourceVersionUnverified ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-950'}`}>
+          {resourceVersionUnverified ? (
+            <p>Không xác minh được CourseVersion hiện đang công bố. Tải lại trang khóa học trước khi ghi danh hoặc thanh toán.</p>
+          ) : resourceVersionMismatch ? (
+            <p>CourseVersion được nối trong gợi ý đã thay đổi. Trang này đang hiển thị CourseVersion v{course.activeVersionNumber ?? 'hiện hành'}; mapping không xác nhận hai phiên bản tương đương. Hãy xem curriculum và giá hiện tại trước khi tiếp tục. Ghi danh sẽ ghim phiên bản mà Course service đang công bố khi xử lý yêu cầu.</p>
+          ) : (
+            <p>CourseVersion v{course.activeVersionNumber ?? 'hiện hành'} được nối trong gợi ý vẫn là phiên bản đang công bố. Mapping này không chuyển bằng chứng học tập sang Course.</p>
+          )}
+        </section>
+      ) : null}
 
       <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
         <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
@@ -172,39 +234,92 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
         </section>
       ) : null}
 
+      <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="course-value-title">
+        <CardHeader><CardTitle id="course-value-title" className="text-lg">{price > 0 ? 'Giá trị của khóa học trả phí' : 'Lựa chọn học miễn phí'}</CardTitle></CardHeader>
+        <CardContent className="space-y-3 text-sm text-slate-700">
+          {price > 0 ? (
+            <>
+              <p>Khoản phí {formattedPrice} mở quyền học CourseVersion đang công bố{course.activeVersionNumber ? ` (phiên bản ${course.activeVersionNumber})` : ''}, gồm cấu trúc {totalChapters} chương và {totalLessons} bài học.</p>
+              {(requiredLessonCount ?? 0) > 0 || (requiredAssessmentCount ?? 0) > 0 ? (
+                <ul className="list-disc space-y-1 pl-5">
+                  {(requiredLessonCount ?? 0) > 0 ? <li>{requiredLessonCount} bài học bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
+                  {(requiredAssessmentCount ?? 0) > 0 ? <li>{requiredAssessmentCount} bài đánh giá bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
+                </ul>
+              ) : <p>Course chưa công bố số lượng bài học hoặc bài đánh giá bắt buộc trong điều kiện hoàn thành.</p>}
+              <p>Các gói kiến thức công khai vẫn miễn phí; giá trị thêm ở Course này là chương trình theo thứ tự cùng policy hoàn thành cụ thể ở trên.</p>
+              <p>Hoàn thành Course ghi nhận việc đáp ứng policy của khóa học; kết quả đó không tự xác nhận mastery cho mọi kiến thức.</p>
+              {course.promise?.supportPromise?.hasDirectSupport ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1 text-slate-800">
+                  <p className="font-semibold text-emerald-950">Cam kết hỗ trợ từ Creator:</p>
+                  <p>
+                    Creator cam kết hỗ trợ giải đáp trực tiếp qua Q&A bài học
+                    {course.promise.supportPromise.expectedResponseWindowHours
+                      ? ` (dự kiến trong vòng ${course.promise.supportPromise.expectedResponseWindowHours} giờ)`
+                      : ''}.
+                  </p>
+                  {course.promise.supportPromise.supportTermsSummary ? (
+                    <p className="text-xs text-slate-600">Phạm vi: {course.promise.supportPromise.supportTermsSummary}</p>
+                  ) : null}
+                </div>
+              ) : (
+                <p>
+                  {course.promise?.supportPromise?.supportTermsSummary ||
+                    'Chưa có cam kết công khai về phản hồi trực tiếp, mentoring hoặc thời gian hỗ trợ từ Creator cho khóa học này (học tập theo tiến độ cá nhân).'}
+                </p>
+              )}
+            </>
+          ) : (
+            <p>Khóa học này miễn phí. Bạn có thể ghi danh để mở nội dung và lưu tiến độ học.</p>
+          )}
+          <Link href="/learning-packs" className="inline-flex font-semibold text-primary underline-offset-4 hover:underline">Khám phá gói kiến thức công khai</Link>
+        </CardContent>
+      </Card>
+
       <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="creator-relevance-title">
         <CardHeader><CardTitle id="creator-relevance-title" className="text-lg">Hồ sơ Creator và liên quan tới khóa học</CardTitle></CardHeader>
         <CardContent className="space-y-4 text-sm text-slate-700">
-          <p className="text-muted-foreground">Đối chiếu chuyên môn Creator tự khai với outcome của CourseVersion đang công bố. Hiện chưa có mapping trực tiếp giữa hai phần này.</p>
+          {course.promise?.instructorRelevanceStatement ? (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-1 text-slate-800">
+              <p className="font-semibold text-blue-950">Giải trình chuyên môn của Creator đối với khóa học này:</p>
+              <p className="text-sm leading-relaxed">{course.promise.instructorRelevanceStatement}</p>
+              <p className="text-xs text-blue-700/80">Giải trình do Creator cung cấp kèm phiên bản xuất bản để người học đối chiếu với kết quả học tập.</p>
+            </div>
+          ) : (
+            <p className="text-muted-foreground">NexEdu chưa có mapping xác minh chuyên môn Creator với outcome của CourseVersion. Thông tin công khai giúp bạn tự đối chiếu, không bảo đảm kết quả học tập.</p>
+          )}
           <p><strong>Outcome CourseVersion:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'CourseVersion chưa công bố outcome.'}</p>
           {!course.instructor?.slug || creatorProfileRes?.code === 404 ? (
             <p>Chưa có hồ sơ Creator công khai để đối chiếu.</p>
           ) : !creatorProfileRes?.success ? (
             <p role="status">Không tải được hồ sơ Creator; chưa thể đối chiếu mức độ liên quan.</p>
-          ) : creatorCredibility ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">Hồ sơ đã được review{creatorCredibility.reviewedAt ? ` · ${new Date(creatorCredibility.reviewedAt).toLocaleDateString('vi-VN')}` : ''}</Badge>
-                <span className="text-xs text-muted-foreground">Review hồ sơ không đồng nghĩa xác minh từng thông tin chuyên môn.</span>
-              </div>
-              <dl className="grid gap-3 sm:grid-cols-2">
-                <div><dt className="font-semibold">Chuyên môn Creator tự khai</dt><dd className="mt-1">{creatorCredibility.expertise}</dd></div>
-                <div><dt className="font-semibold">Chuyên ngành Creator tự khai</dt><dd className="mt-1">{creatorCredibility.specialization}</dd></div>
-                <div><dt className="font-semibold">Kinh nghiệm Creator tự khai</dt><dd className="mt-1">{creatorCredibility.experienceYears} năm</dd></div>
-                {creatorCredibility.currentJob ? <div><dt className="font-semibold">Công việc hiện tại do Creator tự khai</dt><dd className="mt-1">{creatorCredibility.currentJob}</dd></div> : null}
-              </dl>
-              {proofLinks.length > 0 ? (
-                <div>
-                  <p className="font-semibold">Liên kết minh chứng do Creator cung cấp</p>
-                  <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
-                    {proofLinks.map((proof) => <li key={`${proof.label}:${proof.href}`}><a className="text-primary underline-offset-4 hover:underline" href={proof.href} target="_blank" rel="noreferrer">{proof.label} ↗</a></li>)}
-                  </ul>
-                </div>
-              ) : null}
-              <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NexEdu xác minh.</p>
-            </>
           ) : (
-            <p>Chưa có hồ sơ Creator đã review hoặc proof link công khai để đối chiếu với khóa học.</p>
+            <>
+              {creatorCredibility ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary">Hồ sơ Creator đã duyệt{creatorCredibility.reviewedAt ? ` · ${new Date(creatorCredibility.reviewedAt).toLocaleDateString('vi-VN')}` : ''}</Badge>
+                    <span className="text-xs text-muted-foreground">Duyệt hồ sơ cấp quyền publish; thông tin chuyên môn là tự khai và không được xác minh độc lập.</span>
+                  </div>
+                  <dl className="grid gap-3 sm:grid-cols-2">
+                    <div><dt className="font-semibold">Chuyên môn Creator tự khai</dt><dd className="mt-1">{creatorCredibility.expertise}</dd></div>
+                    <div><dt className="font-semibold">Chuyên ngành Creator tự khai</dt><dd className="mt-1">{creatorCredibility.specialization}</dd></div>
+                    <div><dt className="font-semibold">Kinh nghiệm Creator tự khai</dt><dd className="mt-1">{creatorCredibility.experienceYears} năm</dd></div>
+                    {creatorCredibility.currentJob ? <div><dt className="font-semibold">Công việc hiện tại do Creator tự khai</dt><dd className="mt-1">{creatorCredibility.currentJob}</dd></div> : null}
+                  </dl>
+                  {proofLinks.length > 0 ? (
+                    <div>
+                      <p className="font-semibold">Liên kết minh chứng do Creator cung cấp</p>
+                      <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
+                        {proofLinks.map((proof) => <li key={`${proof.label}:${proof.href}`}><a className="text-primary underline-offset-4 hover:underline" href={proof.href} target="_blank" rel="noreferrer">{proof.label} ↗</a></li>)}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NexEdu xác minh.</p>
+                </>
+              ) : (
+                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={`/instructors/${encodeURIComponent(course.instructor.slug)}`} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NexEdu chưa xác nhận mức độ liên quan với outcome khóa học.</p>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
@@ -266,12 +381,18 @@ export default async function CourseDetailPage({ params }: CourseDetailPageProps
         </section>
       ) : null}
 
-      <CourseReviewPanel
-        courseId={course.id}
-        isEnrolled={isEnrolled}
-        isCourseCompleted={isCourseCompleted}
-        heading="Đánh giá và nhận xét"
-      />
+      {progressStateUnknown ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          Chưa thể xác nhận điều kiện gửi đánh giá. Tải lại trạng thái ở phía trên để tiếp tục.
+        </p>
+      ) : (
+        <CourseReviewPanel
+          courseId={course.id}
+          isEnrolled={isEnrolled}
+          isCourseCompleted={isCourseCompleted}
+          heading="Đánh giá và nhận xét"
+        />
+      )}
     </PublicPageShell>
   );
 }

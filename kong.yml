@@ -129,8 +129,34 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization
+                    if not token and type(jwt) == "string" then token = jwt end
+                    token = token and (token:match("[Bb]earer%s+(.+)") or token) or nil
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -167,8 +193,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -232,8 +282,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -242,7 +316,7 @@ services:
         paths:
           - /course
         strip_path: true
-        methods: [GET, OPTIONS]
+        methods: [GET, POST, OPTIONS]
         plugins:
           - name: rate-limiting
             config:
@@ -284,6 +358,8 @@ services:
                     then
                       return
                     end
+                  elseif method == "POST" and path:match("^/course/api/public/learning%-units/[^/]+/practice/[^/]+/answer$") then
+                    return
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 
@@ -327,8 +403,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -361,6 +461,7 @@ services:
                     or string.match(path, "^/learning/public/certificates/[^/]+/verify$")
                     or path == "/learning/api/community"
                     or path == "/learning/api/community/topics"
+                    or path == "/learning/api/public/learning-journey"
                     or string.match(path, "^/learning/api/community/threads/[^/]+$")
                     or string.match(path, "^/learning/api/community/users/[^/]+$")
                   then
@@ -371,7 +472,9 @@ services:
   - name: payment-service
     url: http://host.docker.internal:3003
     connect_timeout: 2000
-    read_timeout: 5000
+    # Reconciliation and settlement views fan out to owner services and need
+    # enough time to return a bounded, evidence-backed result through Kong.
+    read_timeout: 30000
     write_timeout: 5000
     retries: 0
     routes:
@@ -407,8 +510,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -485,8 +612,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")
@@ -566,8 +717,32 @@ services:
             config:
               access:
                 - |
-                  local jwt = kong.ctx.shared.authenticated_jwt_token
-                  local payload = (jwt and jwt.payload) or (jwt and jwt.claims) or kong.ctx.shared.authenticated_jwt_claims or {}
+                  local jwt = kong.ctx.shared.authenticated_jwt or kong.ctx.shared.authenticated_jwt_token
+                  local payload = kong.ctx.shared.authenticated_jwt_claims
+                  if not payload and type(jwt) == "table" then
+                    payload = jwt.claims or jwt.payload
+                  end
+                  if not payload then
+                    local authorization = kong.request.get_header("authorization")
+                    local token = authorization and authorization:match("[Bb]earer%s+(.+)") or authorization
+                    if type(token) == "string" then
+                      local encoded = token:match("^[^.]+%.([^.]+)")
+                      if encoded then
+                        encoded = encoded:gsub("-", "+"):gsub("_", "/")
+                        local padding = #encoded % 4
+                        if padding > 0 then encoded = encoded .. string.rep("=", 4 - padding) end
+                        local decoded = ngx.decode_base64(encoded)
+                        if decoded then
+                          payload = {
+                            userId = decoded:match('"userId"%s*:%s*"([^"]*)"') or decoded:match('"user_id"%s*:%s*"([^"]*)"'),
+                            role = decoded:match('"role"%s*:%s*"([^"]*)"') or decoded:match('"user_role"%s*:%s*"([^"]*)"'),
+                            email = decoded:match('"email"%s*:%s*"([^"]*)"') or decoded:match('"user_email"%s*:%s*"([^"]*)"'),
+                          }
+                        end
+                      end
+                    end
+                  end
+                  payload = payload or {}
                   kong.service.request.set_header("x-user-id", payload.userId or payload.user_id or "")
                   kong.service.request.set_header("x-user-role", payload.role or payload.user_role or "")
                   kong.service.request.set_header("x-user-email", payload.email or payload.user_email or "")

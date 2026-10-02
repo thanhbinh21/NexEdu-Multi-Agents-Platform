@@ -44,16 +44,17 @@ describe('readUserContextFromHeaders', () => {
     });
   });
 
-  it('falls back to JWT in non-production by default', () => {
+  it('requires an explicit compatibility flag for direct JWT fallback', () => {
     process.env.NODE_ENV = 'development';
-    delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
     const token = makeJwt({ userId: 'jwt-user', role: 'instructor', email: 'i@x.com' });
     const user = readUserContextFromHeaders({
       authorization: `Bearer ${token}`,
     });
-    expect(user.userId).toBe('jwt-user');
-    expect(user.userRole).toBe('instructor');
-    expect(user.userEmail).toBe('i@x.com');
+    expect(user.userId).toBe('');
+
+    process.env.ALLOW_DIRECT_JWT_FALLBACK = 'true';
+    const allowed = readUserContextFromHeaders({ authorization: `Bearer ${token}` });
+    expect(allowed.userId).toBe('jwt-user');
   });
 
   it('blocks JWT fallback in production unless explicitly allowed', () => {

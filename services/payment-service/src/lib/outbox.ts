@@ -278,6 +278,30 @@ export async function startPaymentOutboxWorker(): Promise<void> {
   logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Payment outbox worker started');
 }
 
+export async function requeuePaymentOutbox(
+  outboxId: string,
+  actorId: string,
+  reason: string,
+): Promise<{ id: string; status: string; topic: string }> {
+  const event = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
+  if (!event) throw new Error('OUTBOX_NOT_FOUND');
+  if (event.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
+  if (!reason.trim()) throw new Error('OUTBOX_REASON_REQUIRED');
+
+  const parsed = validatePaymentOutboxPayload(event.topic, event.payload);
+  if (!parsed.success) throw new Error('OUTBOX_PAYLOAD_INVALID');
+  const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { status: true } });
+  const expectedStatus = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED ? 'COMPLETED' : 'REFUNDED';
+  if (order?.status !== expectedStatus) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+
+  const changed = await prisma.outboxEvent.updateMany({
+    where: { id: outboxId, status: 'FAILED' },
+    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: `Manual requeue by ${actorId}: ${reason.trim()}` },
+  });
+  if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
+  return { id: outboxId, status: 'PENDING', topic: event.topic };
+}
+
 export async function stopPaymentOutboxWorker(): Promise<void> {
   if (outboxTimer) {
     clearInterval(outboxTimer);

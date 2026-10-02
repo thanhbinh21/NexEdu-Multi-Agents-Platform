@@ -21,7 +21,7 @@ function decimal(value: number) {
   return { toNumber: () => value };
 }
 
-function order(status = 'PENDING') {
+function order(status = 'PENDING', expiresAt = new Date(Date.now() + 15 * 60_000)) {
   return {
     id: 'order-1',
     userId: 'user-1',
@@ -39,7 +39,7 @@ function order(status = 'PENDING') {
     paymentQrUrl: 'https://vietqr.app/img?amount=250000',
     providerTransactionId: null,
     paidAt: null,
-    expiresAt: null,
+    expiresAt,
     traceId: null,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -106,6 +106,58 @@ describe('SePayController payment completion contract', () => {
 
     expect(outcome).toEqual({ status: 'ALREADY_CONFIRMED' });
     expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('does not grant access when a valid late callback targets an expired order', async () => {
+    tx.order.findUnique.mockResolvedValue(order('EXPIRED'));
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: order('EXPIRED') as never,
+      webhook,
+      traceId: 'trace-sepay-expired-late-callback',
+    });
+
+    expect(outcome).toEqual({ status: 'IGNORED_STATUS', orderStatus: 'EXPIRED' });
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        outcome: 'IGNORED_ORDER_STATUS',
+        note: 'EXPIRED',
+      }),
+    }));
+    expect(tx.paymentProviderTransaction.create).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('expires a pending order before ignoring a valid callback received after its payment URL expired', async () => {
+    const expiredOrder = order('PENDING', new Date(Date.now() - 1_000));
+    tx.order.findUnique.mockResolvedValue(expiredOrder);
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: expiredOrder as never,
+      webhook,
+      traceId: 'trace-sepay-callback-after-expiry',
+    });
+
+    expect(outcome).toEqual({ status: 'IGNORED_STATUS', orderStatus: 'EXPIRED' });
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(tx, 'order-1', [
+      expect.objectContaining({
+        eventType: 'ORDER_EXPIRED',
+        payload: expect.objectContaining({ orderId: 'order-1', reason: 'payment_url_expired' }),
+        metadata: { traceId: 'trace-sepay-callback-after-expiry', source: 'payment-service' },
+      }),
+    ]);
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'order-1' },
+      data: expect.objectContaining({ status: 'EXPIRED' }),
+    });
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ outcome: 'IGNORED_ORDER_STATUS', note: 'EXPIRED' }),
+    }));
+    expect(tx.paymentProviderTransaction.create).not.toHaveBeenCalled();
     expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
   });
 

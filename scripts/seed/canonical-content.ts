@@ -4,12 +4,27 @@ export type CanonicalSourceReference = {
   version: string;
   reviewedAt: string;
   locator: string;
+  useBasis?: 'REFERENCE_LINK_ONLY' | 'LICENSED_REUSE' | 'WRITTEN_PERMISSION' | 'ORIGINAL_PLATFORM_CONTENT' | 'UNKNOWN';
+  attribution?: string;
+};
+
+export type CanonicalPracticeItem = {
+  key: string;
+  type: 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'TEXT';
+  prompt: string;
+  stimulus?: string;
+  choices?: Array<{ key: string; text: string }>;
+  expectedAnswer: string;
+  acceptedAnswers?: string[];
+  successFeedback: string;
+  explanation: string;
 };
 
 export type CanonicalLearningUnit = {
   key: string;
-  courseSlug: string;
-  courseOutcome: string;
+  courseSlug?: string;
+  courseOutcome?: string;
+  publicStandalone?: boolean;
   title: string;
   conceptKey: string;
   claimKey: string;
@@ -21,9 +36,12 @@ export type CanonicalLearningUnit = {
   tradeoffs: string[];
   verificationCues: string[];
   prerequisiteKeys: string[];
+  workedExample?: { input: string; expectedOutput: string; explanation: string };
+  practiceItems?: CanonicalPracticeItem[];
   estimatedMinutes: number;
   source: CanonicalSourceReference;
-  objective: {
+  additionalSources?: CanonicalSourceReference[];
+  objective?: {
     itemKey: string;
     prompt: string;
     choices: Array<{ key: string; text: string }>;
@@ -51,6 +69,9 @@ export type CanonicalGoalPack = {
   title: string;
   description: string;
   goalId: 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
+  foundationOwned?: boolean;
+  publisherOwnerCourseSlug?: string;
+  prerequisites?: string[];
   source: CanonicalSourceReference;
   units: CanonicalLearningUnit[];
 };
@@ -62,7 +83,15 @@ const source = (
   uri: string,
   version: string,
   locator: string,
-): CanonicalSourceReference => ({ title, uri, version, reviewedAt, locator });
+): CanonicalSourceReference => ({
+  title,
+  uri,
+  version,
+  reviewedAt,
+  locator,
+  useBasis: 'REFERENCE_LINK_ONLY',
+  attribution: `${title} — nguồn tham khảo được dẫn liên kết; nội dung và ví dụ NexEdu tự biên soạn.`,
+});
 
 const AWS_IDEMPOTENCY = source(
   'AWS Builders’ Library — Making retries safe with idempotent APIs',
@@ -105,6 +134,62 @@ const REACT_EFFECT = source(
   'reviewed-2026-09-20',
   'Section: fetching data with Effects and avoiding race conditions',
 );
+
+const PUBLIC_REVIEWED_AT = '2026-10-01T00:00:00.000+07:00';
+const HTTP_OVERVIEW = { ...source(
+  'MDN — Overview of HTTP',
+  'https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview',
+  'reviewed-2026-10-01',
+  'Sections: request and response, HTTP messages, and status codes',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const HTTP_HOST_HEADER = { ...source(
+  'MDN — Host request header',
+  'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Host',
+  'reviewed-2026-10-01',
+  'Host request header reference: HTTP/1.1 authority and host selection',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const FETCH_API = { ...source(
+  'MDN — Using the Fetch API',
+  'https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch',
+  'reviewed-2026-10-01',
+  'Sections: response.ok, response status, and parsing JSON',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const JS_PROMISES = { ...source(
+  'MDN — Using promises',
+  'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises',
+  'reviewed-2026-10-01',
+  'Sections: floating promises, promise concurrency methods, and race conditions',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const REACT_NETWORK_RACE = { ...source(
+  'React — useEffect reference',
+  'https://react.dev/reference/react/useEffect',
+  'reviewed-2026-10-01',
+  'Fetching data with Effects: network responses may arrive in a different order than sent; ignore stale results after cleanup. React-specific illustration only; no React prerequisite.',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const ABORT_CONTROLLER = { ...source(
+  'MDN — AbortController',
+  'https://developer.mozilla.org/en-US/docs/Web/API/AbortController',
+  'reviewed-2026-10-01',
+  'API behavior for aborting asynchronous operations',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const IDEMPOTENT_APIS = { ...source(
+  'AWS Builders’ Library — Making retries safe with idempotent APIs',
+  'https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/',
+  'reviewed-2026-09-27',
+  'Sections: request identity, late arriving requests, and replaying the original result',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const HTTP_IDEMPOTENT_METHODS = { ...source(
+  'RFC 9110 — HTTP Semantics',
+  'https://www.rfc-editor.org/rfc/rfc9110.html',
+  'RFC 9110 (2022-06); reviewed-2026-10-01',
+  '§9.2.2 Idempotent Methods: replay after communication failure; do not automatically retry a non-idempotent method without evidence that its semantics are idempotent or that the original request was not applied. §10.2.3 Retry-After: wait duration or date before a follow-up request.',
+), reviewedAt: PUBLIC_REVIEWED_AT };
+const HTTP_TOO_MANY_REQUESTS = { ...source(
+  'RFC 6585 — Additional HTTP Status Codes',
+  'https://www.rfc-editor.org/rfc/rfc6585.html',
+  'RFC 6585 (2012-04); reviewed-2026-10-01',
+  '§4 429 Too Many Requests: the response may include Retry-After to indicate how long to wait before another request.',
+), reviewedAt: PUBLIC_REVIEWED_AT };
 
 export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
   {
@@ -392,6 +477,147 @@ export const CANONICAL_GOAL_PACKS: CanonicalGoalPack[] = [
         objective: { itemKey: 'ASYNC_ERROR_RECOVERY_CHECK', prompt: 'Khi retry mutation sau network timeout, điều gì cần giữ ổn định?', choices: [{ key: 'A', text: 'Logical mutation identity và form input chưa được server xác nhận đã lưu' }, { key: 'B', text: 'Tạo requestId mới hoàn toàn ở mỗi retry để server xử lý như giao dịch độc lập' }, { key: 'C', text: 'Chỉ duy trì trạng thái vô hiệu hóa (disabled) của nút bấm Submit trên form' }], correctKey: 'A', rationale: 'Identity ổn định và input được bảo toàn giúp retry/reconcile mà không tạo duplicate hoặc mất dữ liệu.' },
         practical: { title: 'Thiết kế recovery cho mutation', brief: 'Viết matrix timeout, conflict, retry và response loss cho editor, bao gồm input preservation và server confirmation.', skillKey: 'frontend.async.recovery', rubricKey: 'ASYNC_ERROR_RECOVERY_RUBRIC', rubricLabel: 'Recovery behavior', rubricDescription: 'Nêu được mutation identity, input preservation, conflict/retry action và success condition từ server.' },
         retrieval: { definitionKey: 'ASYNC_ERROR_RECOVERY_DELAYED', prompt: 'UI chỉ nên báo saved khi nào?', expectedAnswer: 'Sau khi server xác nhận mutation thành công và response còn thuộc đúng context; optimistic state phải được reconcile hoặc rollback khi lỗi.', skillKey: 'frontend.async.recovery' },
+      },
+    ],
+  },
+  {
+    key: 'GOAL_PUBLIC_WEB_API_FOUNDATION',
+    title: 'Nền tảng Web/API: đọc request, phản hồi và recovery',
+    description: 'NexEdu Foundation do NexEdu duy trì, độc lập Creator và Course. Dành cho người đã đọc được biến, điều kiện và dữ liệu cơ bản; học HTTP tối thiểu cùng bridge JavaScript/JSON/Promise miễn phí. Phạm vi O1–O4: đọc HTTP exchange, chọn UI state, chặn response cũ và recovery có giới hạn theo contract mẫu. Kiến thức, ví dụ, bài tự luyện, lời giải và replacement đều miễn phí; tài khoản lưu lượt tự kiểm tra. Nội dung/đáp án được kiểm nội bộ theo revision, không thẩm định độc lập hoặc chấm cá nhân theo SLA. Tự luyện không tạo VERIFIED/mastery, không chứng nhận Web/backend production hay job-ready.',
+    goalId: 'FOUNDATION',
+    foundationOwned: true,
+    prerequisites: ['Biết đọc biến, điều kiện và dữ liệu ở mức lập trình cơ bản. Không cần biết HTTP trước; path dạy HTTP tối thiểu. JavaScript, JSON và Promise được giới thiệu như bridge miễn phí trước O2–O4.'],
+    source: HTTP_OVERVIEW,
+    units: [
+      {
+        key: 'WEB_HTTP_BOUNDARY', publicStandalone: true,
+        title: 'Đọc ranh giới request và response', conceptKey: 'WEB_HTTP_EXCHANGE', claimKey: 'web.http.exchange',
+        summary: 'Đọc method, URL, status, header và body như các phần riêng của một HTTP exchange.',
+        mentalModel: 'HTTP exchange có request do client gửi và response do server trả về. Status mô tả kết quả xử lý ở tầng HTTP; nó không tự chứng minh body đúng với domain hoặc user mong đợi.',
+        examples: ['GET /api/topics?limit=20 có thể trả 200 cùng JSON; list rỗng vẫn là response thành công nếu query hợp lệ.', 'POST /api/topics có thể trả 201 khi server tạo resource và trả Location hoặc representation mới.'],
+        counterexamples: ['Fetch trả Promise đã resolve cho HTTP 404; code phải đọc response.ok hoặc response.status trước khi coi request là thành công.', 'Không thể kết luận resource tồn tại chỉ từ status 200 nếu body thiếu ID hoặc không đạt contract.'],
+        misconceptions: ['Mọi HTTP 4xx/5xx đều làm fetch reject.', 'Status code là bằng chứng duy nhất cần để kiểm tra API response.'],
+        tradeoffs: ['Body chi tiết giúp client phục hồi nhưng không nên làm lộ dữ liệu nhạy cảm.', 'Status ổn định giúp client xử lý theo nhóm nhưng vẫn cần validate response schema.'],
+        verificationCues: ['Mở Network panel và đối chiếu method, status, content type cùng body.', 'Kiểm thử riêng response 2xx, 4xx, 5xx và body rỗng hoặc sai shape.'],
+        prerequisiteKeys: [], estimatedMinutes: 20, source: HTTP_OVERVIEW, additionalSources: [HTTP_HOST_HEADER],
+        workedExample: {
+          input: 'Free entry self-check (không chấm mastery): đọc `const query = "cats"; const items = []; if (!query.trim()) items.push("missing");` Xác định biến nào giữ text, biến nào là array, và condition có chạy không.\nFree Network tool guide: mở một trang đang gọi API, mở DevTools → Network → Fetch/XHR, reload, chọn request GET; xem General (method, URL, status), Headers, Payload nếu có, và Response. Nếu trang không tạo request phù hợp, dùng exchange mẫu dưới đây; không cần cài tool hoặc đăng nhập Course.\nGET /api/topics?limit=20 HTTP/1.1\nHost: api.example\nAccept: application/json\n\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{"items":[],"nextCursor":null}',
+          expectedOutput: 'Entry self-check: query giữ text cats; items là array rỗng; query.trim() không rỗng nên condition false và items vẫn [].\nTrong DevTools: General cho GET, URL/query và status; Headers cho Accept/Host; Payload không xuất hiện vì request không có body; Response chứa JSON. Với exchange mẫu:\n• Request: GET; path /api/topics; query limit=20; Host chọn authority api.example; Accept yêu cầu JSON; không có request body. Host là bắt buộc trong request HTTP/1.1 này.\n• 200 + body {"items":[],"nextCursor":null}: request thành công và thỏa contract; đây là danh sách rỗng.\n• 200 + body {"data":[]}: HTTP thành công nhưng sai body contract; không gọi là empty.\n• 204 + không có body: HTTP thành công nhưng không cung cấp JSON list; chỉ là empty nếu contract của endpoint quy định rõ như vậy.\n• 404 hoặc 500 + body lỗi: có response HTTP nhưng request không thành công theo contract này.\n• Network failure: không có response HTTP để đọc status hoặc body.',
+          explanation: 'Self-check chỉ xác nhận đọc được biến, condition và array; nó không tạo attempt hay evidence mastery. DevTools miễn phí cho phép đối chiếu request/response thật; khi không có request phù hợp, exchange đã cho vẫn đủ để luyện. Tách request line, query, header và response khỏi nhau. Status mô tả kết quả HTTP; content type và body cần được kiểm riêng. 204 không có representation, còn 404, 500 và lỗi mạng không thể biến thành một danh sách rỗng.',
+        },
+        practiceItems: [{
+          key: 'WEB_HTTP_CONTRACT_CHECK', type: 'MULTIPLE_CHOICE',
+          prompt: 'Màn hình này chỉ nhận response có trường items là một mảng. Kết quả nào được phép hiển thị trạng thái “chưa có chủ đề”?',
+          stimulus: 'A. 200 OK · application/json · {"items":[],"nextCursor":null}\nB. 200 OK · application/json · {"data":[]}\nC. 404 Not Found · application/json · {"items":[]}\nD. Network error · không có response',
+          choices: [
+            { key: 'A', text: 'A — Request thành công và body thỏa contract dù mảng rỗng.' },
+            { key: 'B', text: 'B — 200 luôn có nghĩa body thỏa contract.' },
+            { key: 'C', text: 'C — Body rỗng quan trọng hơn status.' },
+            { key: 'D', text: 'D — Không nhận response cũng tương đương danh sách rỗng.' },
+          ],
+          expectedAnswer: 'A',
+          successFeedback: 'Đúng: đây là response thành công với hình dạng body đã công bố.',
+          explanation: 'HTTP status và API body contract trả lời hai câu hỏi khác nhau. 200 không hợp thức hóa {data:[]} khi client yêu cầu {items:[]}; 404 và network error cũng không phải kết quả rỗng.',
+        }],
+        practical: { title: 'Đọc một HTTP exchange', brief: 'Phân tích request/response mẫu, phân biệt status với nội dung body và nêu dữ liệu cần kiểm tra tiếp.', skillKey: 'web.http.exchange', rubricKey: 'WEB_HTTP_EXCHANGE_RUBRIC', rubricLabel: 'HTTP exchange reasoning', rubricDescription: 'Chỉ ra method, status, body contract và giới hạn của từng tín hiệu.' },
+        retrieval: { definitionKey: 'WEB_HTTP_EXCHANGE_DELAYED', prompt: 'Vì sao HTTP 200 chưa đủ chứng minh dữ liệu API đúng?', expectedAnswer: 'Status cho biết kết quả ở tầng HTTP; client vẫn cần kiểm tra content type, shape, identity và domain invariants của body.', skillKey: 'web.http.exchange' },
+      },
+      {
+        key: 'WEB_API_UI_STATES', publicStandalone: true,
+        title: 'Biến response thành trạng thái giao diện rõ ràng', conceptKey: 'WEB_API_STATES', claimKey: 'web.api.ui-states',
+        summary: 'Tách loading, dữ liệu rỗng, thành công và lỗi để người dùng biết hệ thống đang làm gì và có thể làm gì tiếp.',
+        mentalModel: 'Trạng thái giao diện nên mô tả kết quả có thể quan sát: chưa bắt đầu, đang tải, có dữ liệu, rỗng hoặc không tải được. Empty là một kết quả; error là một failure.',
+        examples: ['200 với items=[] hiển thị hướng dẫn thêm item; 500 giữ nội dung hiện có và đưa ra thao tác thử lại.', 'Giữ dữ liệu cũ nhưng gắn nhãn đang cập nhật khi refresh nền bị chậm.', 'Bridge JavaScript/JSON/Promise miễn phí: const payload = { items: [] }; tạo object có thuộc tính items là array. payload.items.length là 0; Array.isArray(payload.items) kiểm shape. JSON.parse(\'{"items":[]}\') đổi JSON text thành object và có thể throw nếu text không hợp lệ. Promise biểu diễn kết quả sẽ có hoặc lỗi; async function trả Promise, await chờ kết quả trong function đó, try/catch nhận rejection hoặc lỗi parse. Không cần React hoặc Course JavaScript.', 'Vòng state/action: idle trước thao tác; khi bắt đầu gọi loadTopics, caller đặt loading; khi Promise hoàn tất thì áp dụng success/empty/error theo kết quả. Trong lúc refresh, giữ dữ liệu cũ với nhãn đang tải; khi lỗi, giữ nhãn cũ/lỗi và hành động phù hợp. Không dùng items=[] để che loading, parse failure hoặc access failure.'],
+        counterexamples: ['Hiển thị danh sách rỗng ngay cả khi API trả 403 rồi xóa luôn dữ liệu đã tải trước đó.', 'Spinner vô hạn khi JSON parse hoặc validation thất bại.'],
+        misconceptions: ['Một boolean loading/error đủ biểu diễn mọi kết quả.', 'Response 2xx luôn có body theo shape mong đợi.'],
+        tradeoffs: ['Giữ stale data giảm chớp giao diện nhưng phải cho biết dữ liệu có thể cũ.', 'Phân loại lỗi rõ tăng nhánh UI nhưng giúp recovery đúng hơn.'],
+        verificationCues: ['Mock riêng empty, invalid JSON, 4xx và 5xx rồi kiểm tra nội dung cùng nút hành động.', 'Xác nhận lỗi refresh không bị diễn giải thành empty state.'],
+        prerequisiteKeys: ['WEB_HTTP_BOUNDARY'], estimatedMinutes: 25, source: FETCH_API,
+        workedExample: {
+          input: 'async function loadTopics(fetcher, previousItems = []) {\n  try {\n    const response = await fetcher("/api/topics");\n    if (response.status === 204) {\n      return { state: "error", items: previousItems, action: "check-endpoint-contract" };\n    }\n    if (response.status === 429) {\n      return { state: "error", items: previousItems, action: "wait-retry-after" };\n    }\n    if (response.status === 408) {\n      return { state: "error", items: previousItems, action: "retry-only-with-budget" };\n    }\n    if (response.status >= 400 && response.status < 500) {\n      return { state: "error", items: previousItems, action: "fix-request-or-access" };\n    }\n    if ([500, 502, 503, 504].includes(response.status)) {\n      return { state: "error", items: previousItems, action: "retry-only-with-budget" };\n    }\n    if (!response.ok) {\n      return { state: "error", items: previousItems, action: "check-response" };\n    }\n\n    let payload;\n    try {\n      payload = await response.json();\n    } catch {\n      return { state: "error", items: previousItems, action: "check-endpoint-contract" };\n    }\n\n    if (!payload || !Array.isArray(payload.items)) {\n      return { state: "error", items: previousItems, action: "check-endpoint-contract" };\n    }\n    return { state: payload.items.length ? "success" : "empty", items: payload.items };\n  } catch {\n    return { state: "error", items: previousItems, action: "retry-only-with-budget" };\n  }\n}',
+          expectedOutput: '200 + {"items":[]} → empty\n200 + {"items":[...]} → success\n200 invalid JSON or wrong shape → endpoint-contract error, not empty\n204 is HTTP success without a body but is an endpoint-contract error for this JSON-list endpoint; map it to empty only if the endpoint contract says so\n400/401/403 → correct request or access; do not retry unchanged\n408 or eligible 500/502/503/504/network failure → error; keep previousItems and retry only inside the O4 attempt budget/deadline\n429 → wait according to Retry-After and endpoint contract',
+          explanation: 'response.ok answers the HTTP-status question; it does not validate the body contract. A 204 has no JSON body, so this endpoint handles it before response.json(); it is not an empty list unless the endpoint contract explicitly defines that mapping. Parse or shape failure should not retry unchanged. A 400/401/403 needs request or access correction; a 429 follows Retry-After; retry 408, eligible server failures, or network rejection only under O4 retry limits. On refresh failure, keep previousItems with an error/stale state instead of showing fresh success or empty.',
+        },
+        practiceItems: [{
+          key: 'WEB_UI_STATE_CHECK', type: 'MULTIPLE_CHOICE',
+          prompt: 'Response trả 200 nhưng body là {"data":[]} trong khi màn hình yêu cầu {"items":[]}. UI nên chọn state nào?',
+          choices: [
+            { key: 'A', text: 'Empty — mảng dữ liệu đang rỗng.' },
+            { key: 'B', text: 'Success — 200 chứng minh payload đúng.' },
+            { key: 'C', text: 'Error — body không thỏa contract của màn hình.' },
+            { key: 'D', text: 'Loading — thử parse lại liên tục.' },
+          ],
+          expectedAnswer: 'C',
+          successFeedback: 'Đúng: 200 không sửa được lỗi shape của body.',
+          explanation: 'Chỉ hiển thị empty khi response thành công và items thực sự là mảng rỗng. Sai shape, JSON parse error hoặc network error cần error state cùng hành động recovery phù hợp.',
+        }],
+        practical: { title: 'Thiết kế trạng thái cho API list', brief: 'Vẽ state model cho màn hình list với loading, empty, success và lỗi có thể thử lại.', skillKey: 'web.api.ui-states', rubricKey: 'WEB_API_UI_STATES_RUBRIC', rubricLabel: 'UI state model', rubricDescription: 'Phân biệt empty với error, xử lý body không hợp lệ và chỉ rõ hành động recovery.' },
+        retrieval: { definitionKey: 'WEB_API_UI_STATES_DELAYED', prompt: 'Khi nào empty state là đúng, và khi nào nó che mất lỗi?', expectedAnswer: 'Empty chỉ đúng khi request thành công và dữ liệu thực sự rỗng; lỗi quyền, network, server hoặc parse phải có trạng thái lỗi riêng.', skillKey: 'web.api.ui-states' },
+      },
+      {
+        key: 'WEB_API_REQUEST_RACE', publicStandalone: true,
+        title: 'Giữ kết quả thuộc request mới nhất', conceptKey: 'REQUEST_RACE', claimKey: 'web.request.race',
+        summary: 'Tái hiện request hoàn thành sai thứ tự và ngăn response cũ ghi đè kết quả của context mới.',
+        mentalModel: 'Thứ tự response về không phải thứ tự intent. Mỗi request phải được đối chiếu với query hoặc context hiện hành trước khi cập nhật UI.',
+        examples: ['Search A bắt đầu trước B nhưng về sau; giao diện vẫn giữ kết quả của B.', 'Đổi goal khi request đang chạy; response của goal cũ không thay nội dung goal mới.'],
+        counterexamples: ['Render mọi response chỉ vì HTTP status là 200.', 'Dùng AbortController rồi bỏ hẳn kiểm tra identity của response.'],
+        misconceptions: ['Response về cuối luôn mới nhất theo intent.', 'Abort ở browser chứng minh server chưa xử lý request.'],
+        tradeoffs: ['Hủy request cũ giảm công việc nhưng vẫn cần guard identity.', 'Giữ response cũ trong lúc tải giúp tránh chớp trang nhưng phải gắn đúng query và trạng thái refresh.'],
+        verificationCues: ['Dùng deferred promise để cho B hoàn thành trước A rồi assert kết quả B không bị ghi đè.', 'Đổi context trước khi response về và kiểm tra URL, nội dung cùng lựa chọn vẫn thuộc context mới.'],
+        prerequisiteKeys: ['WEB_API_UI_STATES'], estimatedMinutes: 20, source: FETCH_API, additionalSources: [JS_PROMISES, REACT_NETWORK_RACE],
+        workedExample: {
+          input: 'function deferred() {\n  let resolve;\n  const promise = new Promise((done) => { resolve = done; });\n  return { promise, resolve };\n}\n\nasync function runRaceExample() {\n  let latestRequestId = 0;\n  let visible = null;\n  async function search(query, pending) {\n    const requestId = ++latestRequestId;\n    const items = await pending.promise;\n    if (requestId !== latestRequestId) return { applied: false, query };\n    visible = { query, items };\n    return { applied: true, query, items };\n  }\n\n  const A = deferred();\n  const B = deferred();\n  const resultA = search("ne", A);\n  const resultB = search("nexedu", B);\n  B.resolve(["NexEdu"]);\n  const appliedB = await resultB;\n  const visibleAfterB = visible;\n  A.resolve(["Network", "Nest"]);\n  const ignoredA = await resultA;\n  return { appliedB, visibleAfterB, ignoredA, visibleAfterA: visible };\n}\n\nrunRaceExample().then((result) => console.log(JSON.stringify(result, null, 2)));',
+          expectedOutput: 'appliedB = {applied:true, query:"nexedu", items:["NexEdu"]}; visibleAfterB = {query:"nexedu", items:["NexEdu"]}.\nignoredA = {applied:false, query:"ne"}; visibleAfterA vẫn là {query:"nexedu", items:["NexEdu"]}.\nA và B được resolve có kiểm soát: B trước, A sau. Chỉ response có requestId hiện hành được ghi vào visible.',
+          explanation: 'deferred() giữ resolver để bài tự chọn thời điểm Promise hoàn tất, nên ví dụ tái hiện được B xong trước A mà không cần React hoặc network thật. search() cấp ID theo intent bắt đầu; A trả sau với ID cũ nên không đổi visible. Abort có thể giảm công việc nhưng không thay guard identity và không chứng minh server chưa xử lý request.',
+        },
+        practiceItems: [{
+          key: 'WEB_REQUEST_RACE_CHECK', type: 'MULTIPLE_CHOICE',
+          prompt: 'A bắt đầu trước B; B hoàn tất trước A. Cả hai trả 200. Khi A đến muộn, điều gì được hiển thị?',
+          choices: [
+            { key: 'A', text: 'Kết quả A vì response mới nhất vừa về.' },
+            { key: 'B', text: 'Kết quả B vì chỉ request còn thuộc query hiện tại được phép cập nhật UI.' },
+            { key: 'C', text: 'Kết hợp item của A và B để tránh bỏ kết quả.' },
+            { key: 'D', text: 'Empty state vì hai response có thứ tự khác nhau.' },
+          ],
+          expectedAnswer: 'B',
+          successFeedback: 'Đúng: response A đã cũ theo intent hiện tại.',
+          explanation: 'Mỗi kết quả phải khớp query hoặc request identity đang hoạt động trước khi ghi state. HTTP 200 không làm response cũ trở nên hiện hành.',
+        }],
+        practical: { title: 'Kiểm chứng response không bị đảo context', brief: 'Thiết kế một kiểm thử request A/B hoàn tất sai thứ tự, gồm state hiển thị, request identity và hành vi khi đổi goal.', skillKey: 'web.request.race', rubricKey: 'WEB_API_REQUEST_RACE_RUBRIC', rubricLabel: 'Request identity', rubricDescription: 'Tái hiện được race có kiểm soát, xác nhận chỉ response hiện hành đổi UI và không suy mastery từ thao tác đọc.' },
+        retrieval: { definitionKey: 'WEB_API_REQUEST_RACE_DELAYED', prompt: 'Vì sao response về sau không mặc nhiên là kết quả đúng?', expectedAnswer: 'Network completion order khác user intent; response chỉ được ghi vào giao diện khi request identity hoặc context của nó vẫn còn hiện hành.', skillKey: 'web.request.race' },
+      },
+      {
+        key: 'WEB_REQUEST_RECOVERY', publicStandalone: true,
+        title: 'Hủy request cũ và retry có kiểm soát', conceptKey: 'WEB_REQUEST_RECOVERY', claimKey: 'web.request.recovery',
+        summary: 'Ngăn response cũ ghi đè context mới và chỉ retry mutation khi có identity cùng policy phù hợp.',
+        mentalModel: 'AbortController dừng việc chờ hoặc xử lý ở client; nó không bảo đảm server đã hủy side effect. Retry cần dựa trên semantics của operation và contract endpoint đã công bố. Idempotency key là contract của endpoint, không phải bảo đảm phổ quát của HTTP.',
+        examples: ['Abort request search cũ khi query đổi, đồng thời chỉ cập nhật UI nếu request identity còn hiện hành.', 'Giữ cùng idempotency key khi retry mutation đã được thiết kế idempotent.'],
+        counterexamples: ['Tạo request key mới sau timeout của POST charge và vô tình tạo side effect lần hai.', 'Coi abort trong browser là bằng chứng server chưa xử lý request.'],
+        misconceptions: ['AbortController tự ngăn mọi stale response.', 'Có thể retry mọi method giống nhau sau network timeout.'],
+        tradeoffs: ['Cancel giảm work nhưng vẫn cần kiểm tra context trước khi ghi state.', 'Retry cải thiện khả năng phục hồi nhưng cần giới hạn attempt/deadline và idempotency.'],
+        verificationCues: ['Cho request A và B hoàn tất ngược thứ tự rồi xác nhận chỉ context B được hiển thị.', 'Inject timeout trước/sau server commit và kiểm tra retry không nhân đôi side effect.'],
+        prerequisiteKeys: ['WEB_HTTP_BOUNDARY', 'WEB_API_UI_STATES', 'WEB_API_REQUEST_RACE'], estimatedMinutes: 30, source: ABORT_CONTROLLER, additionalSources: [HTTP_IDEMPOTENT_METHODS, IDEMPOTENT_APIS, HTTP_TOO_MANY_REQUESTS],
+        workedExample: {
+          input: 'Tác vụ | Tín hiệu quan sát được | Quyết định an toàn\nGET tìm kiếm, query cũ | query hiện tại đã đổi | có thể hủy; luôn guard response theo query hiện tại\nPOST lưu với key K, timeout và endpoint trace xác nhận request đã rollback trước commit; contract cho phép replay cùng key/payload | có bằng chứng request chưa được áp dụng và replay được định nghĩa | retry cùng logical intent, key K và payload cũ trong attempt budget/deadline\nPOST lưu với key K, timeout sau khi gửi nhưng chưa có response, trace hay receipt | outcome chưa biết | đối soát; nếu contract hỗ trợ thì replay cùng logical request, key K và payload cũ trong attempt budget/deadline\nPOST /api/drafts với key K/body X timeout; người dùng sửa thành Y; contract quy định cùng key với payload khác trả conflict | K vẫn định danh X; Y chưa được gửi | đối soát K/X, giữ Y làm thay đổi chưa gửi; chỉ gửi Y với key mới sau khi người dùng xác nhận mutation mới\n429 + Retry-After | server yêu cầu chờ | chỉ thử lại sau thời điểm hoặc khoảng chờ được chỉ định, trong attempt budget/deadline\n400 validation error | request vi phạm contract | dừng retry tự động và sửa input\nBudget/deadline hết | trạng thái vẫn chưa rõ | dừng và báo cần đối soát; không retry mù\n\nBài tổng hợp cuối O1–O4 (đối chiếu offline, không auto-score): đọc trace và giải thích UI state cùng hành động an toàn.\nSEARCH: màn hình đang hiển thị kết quả cũ cho q=ne. t0: GET /api/topics?q=ne (request A) bắt đầu refresh. t1: người dùng đổi query thành nexedu; A còn chạy, B=GET /api/topics?q=nexedu bắt đầu và là intent hiện hành. Trong lúc B chờ, chỉ giữ kết quả q=ne nếu UI ghi rõ chúng đã cũ và không gắn chúng với q=nexedu. t2: B trả HTTP/1.1 200 OK, Content-Type: application/json, body {"items":[{"id":"NexEdu"}]}. t3: A trả HTTP/1.1 500 Internal Server Error.\nMUTATION: client gửi POST /api/drafts với Content-Type: application/json, Idempotency-Key: K và body {"title":"draft-v1"}; client timeout, không nhận response. Trace hiện chỉ có “request accepted”; không ghi commit, rollback hay receipt, nên outcome chưa biết. Người dùng sửa form thành {"title":"draft-v2"}. Contract riêng của endpoint quy định cùng K+cùng canonical body trả lại outcome đã lưu; cùng K+body khác trả 409.\nHãy annotate request/status/body; ghi state tại lúc B đang chờ, sau B, sau A; đề xuất quyết định mutation nếu reconcile chứng minh v1 đã commit, chứng minh v1 rollback trước commit, hoặc vẫn không biết; nêu khi nào v2 được gửi. Nếu server trả 429 kèm Retry-After: 5, hoặc 400 validation error, hãy ghi hành động và điều kiện dừng.',
+          expectedOutput: 'Abort dừng chờ hoặc xử lý ở client nhưng không xác nhận server chưa commit. Chỉ retry POST sau timeout-before-commit khi endpoint/trace xác nhận chưa áp dụng và contract cho phép replay cùng key/payload; nếu không có bằng chứng, outcome vẫn chưa biết nên cần đối soát hoặc replay đúng logical request theo contract. Khi cùng key K/body X gặp conflict với body Y, giữ Y chưa gửi và không retry bằng K; chỉ tạo key mới sau khi người dùng xác nhận mutation mới. Chờ đúng Retry-After và dừng ở attempt budget/deadline.\n\nLời giải checklist cho bài tổng hợp: (1) A và B đều là GET, query nằm trong URL, Accept/Content-Type mô tả định dạng, response body phải được parse và kiểm tra contract; status 200 tự nó chưa xác nhận shape. (2) Trong lúc B chờ, state là loading cho query nexedu; dữ liệu q=ne nếu giữ lại phải có nhãn stale và context cũ. Body của B có items là array nên kết quả hiện hành là success với NexEdu. Nếu body là {"items":[]} thì là empty; JSON sai hoặc thiếu items là contract error, không phải empty. (3) A về sau B và không còn thuộc intent hiện tại nên bỏ qua cả kết quả lẫn lỗi 500; giữ success của B. (4) POST K/v1 timeout với trace chưa có outcome là unknown: đối soát; nếu contract cho phép thì chỉ replay đúng K+v1 trong budget/deadline. Nếu commit v1 được xác nhận, ghi nhận v1 đã lưu và giữ v2 chưa gửi; chỉ sau khi người dùng xác nhận mutation mới mới gửi v2 bằng key mới. Nếu rollback trước commit được xác nhận, có thể replay v1 bằng K khi contract cho phép; v2 vẫn là mutation khác và cần key mới sau xác nhận. Không gửi v2 bằng K vì sẽ conflict với v1. (5) Với 429, chờ ít nhất theo Retry-After: 5 và retry chỉ trong budget/deadline; 400 validation dừng retry unchanged để sửa input. Hết budget/deadline hoặc vẫn unknown thì dừng và báo cần đối soát, không báo saved.',
+          explanation: 'Timeout sau khi gửi tự nó không nói server đã commit hay chưa. Trace xác nhận rollback trước commit là bằng chứng khác với việc client chỉ không nhận response; replay vẫn phải được cho phép bởi endpoint contract. Idempotency key gắn với một logical request: trong contract mẫu, K/body X với K/body Y là conflict, nên cần đối soát X và giữ Y làm input chưa gửi. RFC 9110 §9.2.2 mô tả retry method idempotent, §10.2.3 định nghĩa Retry-After; RFC 6585 §4 liên hệ Retry-After với 429; AWS mô tả caller-provided request identity cho retry an toàn. HTTP không định nghĩa một header idempotency key phổ quát.\n\nBài tổng hợp nối O1–O4 bằng cùng một checklist có thể tự đối chiếu: nhận diện exchange, xác thực state/body contract, kiểm tra request identity trước khi cập nhật giao diện, rồi quản lý uncertainty và side effect theo contract. Đây là lời giải chuẩn cho trace hữu hạn, không chấm tự động bài thiết kế mở và không chứng nhận độ an toàn của một backend thực tế.',
+        },
+        practiceItems: [{
+          key: 'WEB_RETRY_IDENTITY_CHECK', type: 'MULTIPLE_CHOICE',
+          prompt: 'POST /api/drafts timeout sau khi server có thể đã lưu; endpoint hỗ trợ idempotency key. Recovery nào an toàn nhất?',
+          stimulus: 'Contract của endpoint quy định các lần gửi lại cùng key thuộc cùng một logical request và trả về kết quả đã lưu.',
+          choices: [
+            { key: 'A', text: 'Gửi POST mới với key mới cho tới khi nhận được response.' },
+            { key: 'B', text: 'Coi abort là bằng chứng chưa commit và báo request thất bại.' },
+            { key: 'C', text: 'Đối soát kết quả hoặc retry cùng logical request với cùng key trong deadline.' },
+            { key: 'D', text: 'Retry vô hạn với cùng key, bỏ qua Retry-After và deadline.' },
+          ],
+          expectedAnswer: 'C',
+          successFeedback: 'Đúng: giữ một identity cho cùng mutation và kiểm tra kết quả có thể đã commit.',
+          explanation: 'Timeout tạo ra trạng thái chưa biết. Chỉ vì contract endpoint đã định nghĩa semantics của key, đối soát hoặc replay cùng key mới giữ cùng logical request; HTTP method/status không tự tạo bảo đảm này. Giới hạn retry/deadline giúp recovery dừng an toàn.',
+        }],
+        practical: { title: 'Lập recovery matrix cho request', brief: 'Phân loại GET search và POST mutation theo cancel, retry, deadline và idempotency evidence.', skillKey: 'web.request.recovery', rubricKey: 'WEB_REQUEST_RECOVERY_RUBRIC', rubricLabel: 'Request recovery', rubricDescription: 'Nêu được context guard, operation semantics, retry limit và identity của mutation.' },
+        retrieval: { definitionKey: 'WEB_REQUEST_RECOVERY_DELAYED', prompt: 'Abort request ở client chứng minh điều gì, và không chứng minh điều gì?', expectedAnswer: 'Client ngừng chờ hoặc xử lý kết quả; điều đó không chứng minh server chưa nhận hoặc chưa commit side effect, nên mutation retry cần identity và reconciliation.', skillKey: 'web.request.recovery' },
       },
     ],
   },

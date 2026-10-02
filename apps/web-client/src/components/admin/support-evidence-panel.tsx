@@ -26,6 +26,7 @@ interface PendingCommand {
   courseVersionId: string;
   attemptId: string;
   reason: string;
+  expectedPaymentEvidenceHash?: string;
 }
 
 export function SupportEvidencePanel({

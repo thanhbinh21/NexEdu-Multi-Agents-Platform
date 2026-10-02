@@ -20,7 +20,7 @@ We merge the assessment state (`AiQuizSession` -> `AssessmentSession`) and busin
 - `ai-service` as an independent deployable service is retired.
 
 ## Consequences
-- Eliminates 1 microservice deployable (reducing backend services from 8 to 7).
+- Eliminates the separate AI Quiz deployable. Current topology has six backend owner services; see root README and source/config.
 - Eliminates synchronous cross-service failure points during certificate issuance.
 - Preserves full contract compatibility for existing `/api/quiz` and internal endpoints.
 - Simplifies operational overhead and database connections.

@@ -10,10 +10,10 @@ export default function CreatorRegisterPage() {
           <Image src="/nexedu-logo.svg" alt="NexEdu" width={48} height={48} priority />
           <span className="text-2xl font-bold">NexEdu Creator</span>
         </Link>
-        <RegisterForm accountType="CREATOR" />
         <p className="max-w-md text-center text-sm text-muted-foreground">
-          Sau khi đăng ký, bạn có thể chuẩn bị draft. NexEdu chỉ mở publish sau khi Admin duyệt hồ sơ Creator lần đầu.
+          Creator có thể học và đóng góp miễn phí; không cần bán Course. Biểu mẫu này tạo loại tài khoản Creator riêng. Nếu bạn đã có Learner account, hãy giữ tài khoản đó; lịch sử học và quyền truy cập hiện chưa chuyển sang tài khoản khác. Đừng tạo tài khoản thứ hai để thay thế. Luồng dùng cùng tài khoản đang được hoàn thiện.
         </p>
+        <RegisterForm accountType="CREATOR" />
       </div>
     </main>
   );

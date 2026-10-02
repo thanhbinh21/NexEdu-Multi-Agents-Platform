@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
   enrollCourseAction,
-  getCourseProgressAction,
   getCourseReviewsAction,
   getMyCourseReviewAction,
   upsertCourseReviewAction,
@@ -13,79 +13,57 @@ import {
   type CourseReviewStatsDto,
   type MyCourseReviewDto,
 } from '@/app/actions/student';
-import { createOrderAction, type PaymentInfo } from '@/app/actions/payment';
-import { CheckCircle2, Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
+import { getEnrollmentStatusAction } from '@/app/actions/learning';
+import { createOrderAction, type OrderDto, type PaymentInfo } from '@/app/actions/payment';
+import { Loader2, ShoppingCart, Star, MessageSquare, Filter } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { scheduleTask } from '@/lib/schedule-task';
-import { withReturnIntent } from '@/lib/return-intent';
-
-const PAYMENT_POLL_INTERVAL_MS = 5_000;
-const PAYMENT_POLL_TIMEOUT_MS = 2 * 60 * 1_000; // 2 phút
+import { normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { PaymentStatusPanel } from '@/components/payment/PaymentStatusPanel';
 
 interface EnrollButtonProps {
   courseId: string;
+  courseSlug: string;
+  courseTitle: string;
   isEnrolled: boolean;
+  isAccessRevoked?: boolean;
+  pendingOrder?: OrderDto | null;
+  isOrderHistoryAvailable?: boolean;
+  isAccessStatusAvailable?: boolean;
   isFree?: boolean;
   price?: number;
+  returnToAfterLogin?: string;
+  resourceVersionReviewRequired?: boolean;
+  resourceVersionUnverified?: boolean;
+  currentResourceVersionId?: string;
+  currentVersionNumber?: number;
 }
 
-export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }: EnrollButtonProps) {
+export function EnrollButton({ courseId, courseSlug, courseTitle, isEnrolled, isAccessRevoked = false, pendingOrder = null, isOrderHistoryAvailable = true, isAccessStatusAvailable = true, isFree = true, price = 0, returnToAfterLogin, resourceVersionReviewRequired = false, resourceVersionUnverified = false, currentResourceVersionId, currentVersionNumber }: EnrollButtonProps) {
   const router = useRouter();
   const { isAuthenticated } = useAppSelector((state) => state.auth);
   const [isLoading, setIsLoading] = useState(false);
   const [errorStr, setErrorStr] = useState<string>('');
-  const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
-  const [enrollmentConfirmed, setEnrollmentConfirmed] = useState(false);
-  const [paymentTimedOut, setPaymentTimedOut] = useState(false);
-
-  // Ref để cleanup interval và timeout sau khi unmount hoặc enrollment confirmed
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const stopPolling = () => {
-    if (pollIntervalRef.current) { clearInterval(pollIntervalRef.current); pollIntervalRef.current = null; }
-    if (pollTimeoutRef.current) { clearTimeout(pollTimeoutRef.current); pollTimeoutRef.current = null; }
-  };
-
-  // Bắt đầu polling khi paymentInfo được set
-  useEffect(() => {
-    if (!paymentInfo) return;
-    if (enrollmentConfirmed) return;
-
-    let pollingActive = true;
-    const checkEnrollment = async () => {
-      const progressRes = await getCourseProgressAction(courseId);
-      if (pollingActive && progressRes.success && progressRes.code === 200 && progressRes.data) {
-        stopPolling();
-        setEnrollmentConfirmed(true);
-      }
-    };
-
-    // Poll ngay lần đầu sau 5s, sau đó mỗi 5s
-    pollIntervalRef.current = setInterval(() => { void checkEnrollment(); }, PAYMENT_POLL_INTERVAL_MS);
-
-    // Timeout 2 phút — dừng polling, không chuyển trang
-    pollTimeoutRef.current = setTimeout(() => {
-      pollingActive = false;
-      stopPolling();
-      setPaymentTimedOut(true);
-    }, PAYMENT_POLL_TIMEOUT_MS);
-
-    return () => {
-      pollingActive = false;
-      stopPolling();
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentInfo, courseId]);
+  const [payment, setPayment] = useState<{ orderId: string; paymentInfo: PaymentInfo } | null>(null);
+  const [reviewedResourceVersionId, setReviewedResourceVersionId] = useState<string | null>(null);
+  let parsedOrigin: string | null = null;
+  try {
+    parsedOrigin = returnToAfterLogin ? new URL(returnToAfterLogin, 'https://nexedu.invalid').searchParams.get('returnTo') : null;
+  } catch {
+    parsedOrigin = null;
+  }
+  const origin = normalizeReturnIntent(parsedOrigin);
+  const learnHref = withNestedReturnIntent(`/learn/${courseId}`, origin);
+  const loginReturnTo = normalizeReturnIntent(returnToAfterLogin) || `/courses/${courseSlug}`;
 
   const handleClick = async () => {
-    if (isEnrolled || enrollmentConfirmed) {
-      router.push(`/learn/${courseId}`);
+    if (isEnrolled) {
+      router.push(learnHref);
       return;
     }
 
     if (!isAuthenticated) {
-      router.push(withReturnIntent('/login', `/learn/${courseId}`));
+      router.push(withReturnIntent('/login', loginReturnTo));
       return;
     }
 
@@ -98,10 +76,21 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
       setIsLoading(false);
 
       if (result.success) {
-        router.push(`/learn/${courseId}`);
+        router.push(learnHref);
       } else if (result.code === 401) {
         setErrorStr('Vui lòng đăng nhập để ghi danh!');
-        setTimeout(() => router.push(withReturnIntent('/login', `/learn/${courseId}`)), 1500);
+        setTimeout(() => router.push(withReturnIntent('/login', loginReturnTo)), 1500);
+      } else if (result.code === 409) {
+        const currentAccess = await getEnrollmentStatusAction(courseId).catch(() => null);
+        if (!currentAccess?.success || !currentAccess.data) {
+          setErrorStr('Không thể xác minh quyền học. Hãy kiểm tra lại trước khi ghi danh.');
+        } else if (currentAccess.data.status === 'ACTIVE') {
+          router.push(learnHref);
+        } else if (currentAccess.data.status === 'REVOKED') {
+          setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
+        } else {
+          setErrorStr(result.message || 'Không thể ghi danh khóa học lúc này.');
+        }
       } else {
         setErrorStr(result.message || 'Có lỗi xảy ra');
       }
@@ -116,63 +105,112 @@ export function EnrollButton({ courseId, isEnrolled, isFree = true, price = 0 }:
     if (!orderRes.success || !orderRes.data?.paymentInfo) {
       if (orderRes.code === 401) {
         setErrorStr('Vui lòng đăng nhập để mua khóa học');
-        setTimeout(() => router.push(withReturnIntent('/login', `/learn/${courseId}`)), 1500);
+        setTimeout(() => router.push(withReturnIntent('/login', loginReturnTo)), 1500);
       } else if (orderRes.code === 409) {
-        setErrorStr('Bạn đã mua khóa học này trước đó. Đang chuyển hướng...');
-        setTimeout(() => router.push(`/learn/${courseId}`), 1500);
+        const currentAccess = await getEnrollmentStatusAction(courseId).catch(() => null);
+        if (!currentAccess?.success || !currentAccess.data) {
+          setErrorStr('Không thể xác minh quyền học. Hãy kiểm tra lại trước khi tiếp tục thanh toán.');
+          return;
+        }
+        if (currentAccess.data.status === 'ACTIVE') {
+          router.push(learnHref);
+          return;
+        }
+        if (currentAccess.data.status === 'REVOKED') {
+          setErrorStr('Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.');
+          return;
+        }
+        const detail = orderRes.message?.toLowerCase() ?? '';
+        setErrorStr(detail.includes('already purchased')
+          ? 'Đơn hàng đã thanh toán nhưng quyền học chưa được xác nhận. Hãy kiểm tra trạng thái đơn hàng.'
+          : detail.includes('active published version')
+            ? 'Khóa học chưa có phiên bản đang công bố để tạo đơn. Vui lòng thử lại sau.'
+            : orderRes.message || 'Không thể tạo đơn cho khóa học này.');
       } else {
         setErrorStr(orderRes.message || 'Không thể tạo đơn hàng');
       }
       return;
     }
 
-    setPaymentTimedOut(false);
-    setPaymentInfo(orderRes.data.paymentInfo);
+    setPayment({ orderId: orderRes.data.orderId, paymentInfo: orderRes.data.paymentInfo });
   };
 
   if (isEnrolled) {
     return (
-      <Button onClick={() => router.push(`/learn/${courseId}`)}>Vào học ngay</Button>
+      <Button onClick={() => router.push(learnHref)}>Vào học ngay</Button>
     );
   }
 
-  if (enrollmentConfirmed) {
-    return (
-      <div className="flex flex-col items-end gap-2">
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-700">
-          <CheckCircle2 className="size-4" /> Đã ghi danh — quyền học đã được kích hoạt
-        </div>
-        <Button onClick={() => router.push(`/learn/${courseId}`)}>Bắt đầu học ngay</Button>
-      </div>
-    );
+  if (isAccessRevoked) {
+    return <div className="max-w-sm space-y-2 text-right">
+      <p role="status" className="text-sm font-semibold text-rose-700">Quyền học đã bị thu hồi. Ghi danh hoặc thanh toán lại không tự khôi phục quyền truy cập.</p>
+      <Button asChild variant="outline"><Link href={withNestedReturnIntent('/support', loginReturnTo)}>Liên hệ hỗ trợ</Link></Button>
+    </div>;
+  }
+
+  if (!isEnrolled && resourceVersionUnverified) {
+    return <div className="space-y-2 text-right">
+      <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được phiên bản Course đang công bố. Tải lại thông tin khóa học trước khi ghi danh.</p>
+      <Button type="button" variant="outline" onClick={() => router.refresh()}>Tải lại khóa học</Button>
+    </div>;
+  }
+
+  if (!isEnrolled && resourceVersionReviewRequired && reviewedResourceVersionId !== currentResourceVersionId) {
+    return <div className="max-w-sm space-y-2 text-right">
+      <p role="status" className="text-sm font-semibold text-amber-800">Gợi ý nối tới phiên bản Course khác. Xem lại phiên bản, nội dung và giá hiện đang công bố trước khi ghi danh.</p>
+      <Button type="button" variant="outline" onClick={() => setReviewedResourceVersionId(currentResourceVersionId ?? null)}>
+        Tiếp tục với CourseVersion {currentVersionNumber ? `v${currentVersionNumber}` : 'hiện hành'}
+      </Button>
+    </div>;
+  }
+
+  if (!isAccessStatusAvailable) {
+    return <div className="space-y-2 text-right">
+      <p role="status" className="text-sm font-semibold text-amber-800">Chưa xác minh được quyền học hiện có. Tải lại trạng thái trước khi ghi danh hoặc thanh toán.</p>
+      <Button type="button" variant="outline" onClick={() => router.refresh()}>Kiểm tra lại</Button>
+    </div>;
+  }
+
+  if (isAuthenticated && !isOrderHistoryAvailable && !pendingOrder) {
+    return <div className="space-y-2 text-right">
+      <p role="status" className="text-sm font-semibold text-amber-800">Chưa kiểm tra được đơn hàng và quyền học hiện có. Tải lại trạng thái trước khi tạo đơn mới.</p>
+      <Button type="button" variant="outline" onClick={() => router.refresh()}>Kiểm tra lại</Button>
+    </div>;
   }
 
   return (
     <div className="flex flex-col items-end gap-2">
-      <Button onClick={handleClick} disabled={isLoading} className="font-bold px-8 shadow-md">
-        {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        {!isLoading && !isFree && <ShoppingCart className="mr-2 h-4 w-4" />}
-        {isFree
-          ? 'Đăng ký miễn phí'
-          : `Mua khóa học — ${Number(price).toLocaleString('vi-VN')}đ`}
-      </Button>
-      {paymentInfo && (
-        <div className="w-full max-w-xs rounded-xl border border-slate-200 bg-white p-3 text-left text-xs shadow-sm">
-          <p className="mb-2 font-semibold">Quét QR để chuyển khoản SePay</p>
-          <img src={paymentInfo.qrCodeUrl} alt="SePay payment QR" className="mx-auto h-44 w-44" />
-          <p className="mt-2">{paymentInfo.bankName} · {paymentInfo.accountNumber}</p>
-          <p>{paymentInfo.accountName}</p>
-          <p>Số tiền: {paymentInfo.amount.toLocaleString('vi-VN')}đ</p>
-          <p>Nội dung: <span className="font-mono font-semibold">{paymentInfo.paymentCode}</span></p>
-          <p className="mt-1 text-slate-500">Trang sẽ tự động cập nhật sau khi thanh toán xác nhận.</p>
-          {paymentTimedOut ? (
-            <p className="mt-2 text-amber-700">Chưa nhận được xác nhận sau 2 phút. Nếu bạn đã chuyển khoản, hãy kiểm tra lại sau ít phút hoặc liên hệ hỗ trợ.</p>
-          ) : (
-            <div className="mt-2 flex items-center gap-1.5 text-slate-500">
-              <Loader2 className="size-3 animate-spin" /> Đang chờ xác nhận thanh toán...
-            </div>
-          )}
-        </div>
+      {pendingOrder ? (
+        <PaymentStatusPanel
+          orderId={pendingOrder.id}
+          courseId={courseId}
+          courseTitle={courseTitle}
+          amount={pendingOrder.amount}
+          currency={pendingOrder.currency}
+          orderStatus={pendingOrder.status}
+          expiresAt={pendingOrder.expiresAt}
+          learnHref={learnHref}
+          triggerLabel={pendingOrder.status === 'COMPLETED' ? 'Kiểm tra quyền học đã thanh toán' : 'Tiếp tục đơn hàng đang chờ'}
+        />
+      ) : (
+        <Button onClick={handleClick} disabled={isLoading} className="font-bold px-8 shadow-md">
+          {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          {!isLoading && !isFree && <ShoppingCart className="mr-2 h-4 w-4" />}
+          {isFree
+            ? 'Đăng ký miễn phí'
+            : `Mua khóa học — ${Number(price).toLocaleString('vi-VN')}đ`}
+        </Button>
+      )}
+      {payment && (
+        <PaymentStatusPanel
+          orderId={payment.orderId}
+          courseId={courseId}
+          courseTitle={courseTitle}
+          amount={payment.paymentInfo.amount}
+          currency={payment.paymentInfo.currency}
+          initialPaymentInfo={payment.paymentInfo}
+          learnHref={learnHref}
+        />
       )}
       {errorStr && <p className="text-xs text-red-500 font-semibold">{errorStr}</p>}
     </div>

@@ -15,6 +15,16 @@ export interface CourseWorkloadBreakdown {
   optionalPracticeSource: 'CREATOR_ESTIMATE' | 'UNKNOWN';
 }
 
+export type CourseSupportType = 'QA_QUESTION' | 'PRACTICAL_REVIEW' | 'COMMUNITY_DISCUSSION';
+
+export interface CourseSupportPromise {
+  hasDirectSupport: boolean;
+  supportedTypes?: CourseSupportType[];
+  expectedResponseWindowHours?: number | null;
+  supportTermsSummary?: string;
+  exclusions?: string[];
+}
+
 export interface CoursePromise {
   outcomes: string[];
   targetLearners: string[];
@@ -25,6 +35,8 @@ export interface CoursePromise {
   language: string;
   completionSummary: string;
   accessibilitySummary?: string;
+  supportPromise?: CourseSupportPromise | null;
+  instructorRelevanceStatement?: string | null;
 }
 
 export interface LessonCompletionRule {

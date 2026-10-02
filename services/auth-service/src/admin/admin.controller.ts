@@ -27,6 +27,11 @@ export class AdminController {
     return this.adminService.updateUserStatus(id, body, adminId, traceId);
   }
 
+  @Patch('users/:id/creator-credential')
+  async updateCreatorCredential(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
+    return this.adminService.updateCreatorCredential(id, body, adminId, traceId);
+  }
+
   @Patch('users/:id/password')
   async updatePassword(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
     return this.adminService.updateUserPassword(id, body, adminId, traceId);

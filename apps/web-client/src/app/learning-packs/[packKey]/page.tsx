@@ -2,25 +2,40 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, Loader2, Target } from 'lucide-react';
 import { getGoalLearningPackAction, getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+
+function coverageLabel(pack: GoalLearningPackDto): string {
+  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `Supported-live · ${pack.coverage.baseline}`;
+  if (pack.coverage?.support === 'EXPLORATION') return `Khám phá · bản ${pack.version}`;
+  return `Chưa có nhãn hỗ trợ · bản ${pack.version}`;
+}
 
 export default function LearningPackPage() {
   const params = useParams<{ packKey: string }>();
+  const searchParams = useSearchParams();
   const packKey = String(params.packKey || '');
+  const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const requestedVersions = searchParams.getAll('versionId');
+  const versionId = requestedVersions[0];
+  const invalidVersion = requestedVersions.length > 1 || (versionId !== undefined && !/^[A-Za-z0-9:_-]{1,160}$/.test(versionId));
   const [pack, setPack] = useState<GoalLearningPackDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let active = true;
-    setPack(null);
-    setError(null);
     void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setPack(null);
+      setError(null);
+      if (invalidVersion) { setError('Phiên bản gói không hợp lệ.'); return; }
       try {
-        const authenticated = await getGoalLearningPackAction(packKey);
+        const authenticated = await getGoalLearningPackAction(packKey, versionId);
         if (!active) return;
         if (authenticated.success && authenticated.data) {
           setPack(authenticated.data);
@@ -30,7 +45,7 @@ export default function LearningPackPage() {
           setError(authenticated.message || 'Không thể tải gói kiến thức.');
           return;
         }
-        const publicResult = await getPublicGoalLearningPackAction(packKey);
+        const publicResult = await getPublicGoalLearningPackAction(packKey, versionId);
         if (!active) return;
         if (publicResult.success && publicResult.data) setPack(publicResult.data);
         else setError(publicResult.message || 'Không thể tải gói kiến thức.');
@@ -39,24 +54,45 @@ export default function LearningPackPage() {
       }
     })();
     return () => { active = false; };
-  }, [packKey, retryKey]);
+  }, [packKey, versionId, invalidVersion, retryKey]);
 
-  if (error) return <PackState message={error} onRetry={() => setRetryKey((value) => value + 1)} />;
-  if (!pack) return <PackState loading />;
+  if (error) return <PackState message={error} onRetry={() => setRetryKey((value) => value + 1)} returnTo={origin} />;
+  if (!pack) return <PackState loading returnTo={origin} />;
 
   const outcomeLabels = pack.outcomes?.map((outcome) => outcome.label).filter(Boolean) ?? [];
-  const displayedClaims = outcomeLabels.length > 0 ? outcomeLabels : pack.units.map((unit) => unit.summary).filter(Boolean);
+  const hasOutcomes = outcomeLabels.length > 0;
+  const displayedClaims = hasOutcomes ? outcomeLabels : pack.units.map((unit) => unit.summary).filter(Boolean);
+  const claimsTitle = hasOutcomes ? 'Kết quả được mô tả trong phạm vi gói' : 'Nội dung và phạm vi kiến thức';
+  const unitTitles = new Map(pack.units.map((unit) => [unit.key, unit.title]));
+  const catalogHref = withNestedReturnIntent('/learning-packs', origin);
+  const packHref = withNestedReturnIntent(`/learning-packs/${encodeURIComponent(pack.key)}?versionId=${encodeURIComponent(pack.versionId)}`, origin);
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
-        <Link href="/learning-packs" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Gói kiến thức</Link>
+        <Link href={catalogHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {origin ? 'Quay lại nhu cầu trước' : 'Gói kiến thức'}</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> Phần học theo mục tiêu</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> Phần học theo mục tiêu · bản {pack.version}</div>
+          <p className="mt-3 inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{coverageLabel(pack)}</p>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
+          {pack.status === 'WITHDRAWN' && <div role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-semibold">Phiên bản này đã được rút khỏi phục vụ.</p>
+            <p className="mt-1">{pack.notice}</p>
+            {pack.replacementVersionId && <Link href={withNestedReturnIntent(`/learning-packs/${encodeURIComponent(pack.key)}?versionId=${encodeURIComponent(pack.replacementVersionId)}`, origin)} className="mt-2 inline-flex font-semibold underline">Xem phiên bản thay thế · cần xác nhận riêng</Link>}
+          </div>}
+          {pack.status === 'RETIRED' && <p role="status" className="mt-4 text-sm text-slate-600">Bản đã được thay thế. Lịch sử giữ phiên bản này; mở bản mới không tự chuyển mục tiêu hoặc bằng chứng.</p>}
           <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Một gói kiến thức tập trung vào những phần cần cho mục tiêu hiện tại.'}</p>
           <div className="mt-6 grid gap-3 md:grid-cols-2">
-            <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Sau khi học, bạn sẽ làm được</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{displayedClaims.map((claim) => <li key={claim}>{claim}</li>)}</ul></div>
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{claimsTitle}</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                {displayedClaims.length > 0 ? (
+                  displayedClaims.map((claim) => <li key={claim}>{claim}</li>)
+                ) : (
+                  <li>Nội dung tham khảo và đọc hiểu.</li>
+                )}
+              </ul>
+            </div>
             <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Nên biết trước</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.prerequisites.length ? pack.prerequisites.map((item) => <li key={item}>{item}</li>) : <li>Không yêu cầu thêm.</li>}</ul></div>
           </div>
         </header>
@@ -67,6 +103,11 @@ export default function LearningPackPage() {
               ? (unit.access ?? 'ENROLLMENT_REQUIRED')
               : 'AVAILABLE';
             const isGated = access !== 'AVAILABLE';
+            const prerequisiteTitles = (unit.prerequisiteKeys ?? []).flatMap((key) => {
+              const title = unitTitles.get(key);
+              return title ? [title] : [];
+            });
+            const prerequisiteText = prerequisiteTitles.length > 0 ? `Học trước: ${prerequisiteTitles.join(', ')}` : null;
             if (isGated) {
               return (
                 <div key={unit.id} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm opacity-80">
@@ -83,14 +124,17 @@ export default function LearningPackPage() {
                     </div>
                   </div>
                   <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
-                  {access === 'ENROLLMENT_REQUIRED' && unit.courseId && <Link href={`/courses/${unit.courseId}`} className="mt-3 inline-flex text-sm font-semibold text-primary hover:underline">Xem khóa học để ghi danh</Link>}
+                  {prerequisiteText && <p className="mt-3 text-xs leading-5 text-slate-500">{prerequisiteText}</p>}
+                  {access === 'ENROLLMENT_REQUIRED' && unit.courseId && <Link href={withNestedReturnIntent(`/courses/${encodeURIComponent(unit.courseId)}`, packHref)} className="mt-3 inline-flex text-sm font-semibold text-primary hover:underline">Xem khóa học và điều kiện ghi danh</Link>}
+                  {access === 'UNAVAILABLE' && <p role="status" className="mt-3 text-xs leading-5 text-amber-800">Nội dung hiện không khả dụng; gói không tự đổi sang phiên bản khác.</p>}
                 </div>
               );
             }
             return (
-              <Link key={unit.id} href={`/learn/unit/${unit.id}`} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
+              <Link key={unit.id} href={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(unit.id)}`, packHref)} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
                 <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
+                {prerequisiteText && <p className="mt-3 text-xs leading-5 text-slate-500">{prerequisiteText}</p>}
               </Link>
             );
           })}
@@ -100,6 +144,6 @@ export default function LearningPackPage() {
   );
 }
 
-function PackState({ loading, message, onRetry }: { loading?: boolean; message?: string; onRetry?: () => void }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div role="alert"><p className="text-sm font-semibold text-rose-700">{message}</p><Button type="button" variant="outline" className="mt-4" onClick={onRetry}>Thử tải lại</Button><Button asChild variant="outline" className="ml-2 mt-4"><Link href="/learning-packs">Xem gói kiến thức</Link></Button></div>}</div>;
+function PackState({ loading, message, onRetry, returnTo }: { loading?: boolean; message?: string; onRetry?: () => void; returnTo?: string | null }) {
+  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div role="alert"><p className="text-sm font-semibold text-rose-700">{message}</p><Button type="button" variant="outline" className="mt-4" onClick={onRetry}>Thử tải lại</Button><Button asChild variant="outline" className="ml-2 mt-4"><Link href={withNestedReturnIntent('/learning-packs', returnTo)}>Xem gói kiến thức</Link></Button></div>}</div>;
 }

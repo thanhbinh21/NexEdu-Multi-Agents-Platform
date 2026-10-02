@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Bell, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,58 +20,7 @@ import { vi } from 'date-fns/locale';
 import { useRouter } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { toast } from '@/components/ui/toast';
-
-function fallbackRouteByRole(role?: string) {
-  if (role === 'ADMIN') return '/admin';
-  if (role === 'INSTRUCTOR' || role === 'CREATOR') return '/studio';
-  return '/dashboard';
-}
-
-function resolveNotificationTarget(notification: NotificationDto, role?: string) {
-  const metadata = notification.metadata as Record<string, unknown> | null;
-  const routeValue = typeof metadata?.route === 'string'
-    ? metadata.route
-    : typeof metadata?.href === 'string'
-      ? metadata.href
-      : '';
-  const metadataRoute = routeValue.trim();
-  if (
-    metadataRoute
-    && metadataRoute.startsWith('/')
-    && (
-      metadataRoute.startsWith('/dashboard')
-      || metadataRoute.startsWith('/learn/')
-      || metadataRoute.startsWith('/instructor')
-      || metadataRoute.startsWith('/studio')
-      || metadataRoute.startsWith('/admin')
-      || metadataRoute.startsWith('/qa/')
-      || metadataRoute.startsWith('/support')
-      || metadataRoute.startsWith('/courses/')
-      || metadataRoute.startsWith('/certificates/')
-    )
-  ) {
-    return metadataRoute;
-  }
-
-  const courseId = typeof metadata?.courseId === 'string' ? metadata.courseId : '';
-  const orderId = typeof metadata?.orderId === 'string' ? metadata.orderId : '';
-
-  if (notification.type === 'PAYMENT_SUCCESS' || orderId) return '/dashboard/orders';
-
-  if (notification.type === 'ENROLLMENT_CREATED' && courseId) {
-    return `/learn/${courseId}`;
-  }
-
-  if (notification.type === 'ENROLLMENT_CREATED') {
-    return '/dashboard/courses';
-  }
-
-  if ((notification.type === 'COURSE_COMPLETED' || notification.type === 'LESSON_COMPLETED') && courseId) {
-    return `/learn/${courseId}`;
-  }
-
-  return fallbackRouteByRole(role);
-}
+import { resolveNotificationTarget } from '@/lib/notification-target';
 
 export function NotificationBell() {
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
@@ -81,89 +30,112 @@ export function NotificationBell() {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const { user } = useAppSelector((state) => state.auth);
+  const ownerId = user?.id;
+  const currentOwnerId = useRef(ownerId);
+  currentOwnerId.current = ownerId;
+  const [notificationsOwnerId, setNotificationsOwnerId] = useState<string | null>(null);
   const router = useRouter();
 
-  const fetchNotifications = async () => {
+  const ownerNotifications = notificationsOwnerId === ownerId && ownerId ? notifications : [];
+  const ownerUnreadCount = notificationsOwnerId === ownerId && ownerId ? unreadCount : 0;
+  const hasStaleNotifications = Boolean(error && ownerNotifications.length > 0);
+
+  const fetchNotifications = useCallback(async (requestOwnerId: string) => {
     try {
-      setError('');
-      const res = await getMyNotificationsAction({ limit: 10 });
+      const res = await getMyNotificationsAction({ limit: 10 }, requestOwnerId);
+      if (currentOwnerId.current !== requestOwnerId) return;
       if (res.success && res.data) {
         setNotifications(res.data.items || []);
         setUnreadCount(res.data.unreadCount || 0);
+        setNotificationsOwnerId(requestOwnerId);
+        setError('');
         return;
       }
 
-      setNotifications([]);
-      setUnreadCount(0);
       setError(res.message || 'Không tải được thông báo.');
-    } catch (e) {
-      console.error('Failed to load notifications', e);
-      setNotifications([]);
-      setUnreadCount(0);
+    } catch {
+      if (currentOwnerId.current !== requestOwnerId) return;
       setError('Không kết nối được notification-service. Vui lòng thử lại.');
     } finally {
-      setInitialLoading(false);
+      if (currentOwnerId.current === requestOwnerId) setInitialLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    const cancelInitial = scheduleTask(() => void fetchNotifications());
-    const interval = setInterval(() => {
-      void fetchNotifications();
-    }, 60000);
+    setNotifications([]);
+    setUnreadCount(0);
+    setNotificationsOwnerId(null);
+    setError('');
+    if (!ownerId) {
+      setInitialLoading(false);
+      return;
+    }
+    setInitialLoading(true);
+    const cancelInitial = scheduleTask(() => void fetchNotifications(ownerId));
+    const interval = setInterval(() => void fetchNotifications(ownerId), 60000);
     return () => {
       cancelInitial();
       clearInterval(interval);
     };
-  }, []);
+  }, [fetchNotifications, ownerId]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (nextOpen) {
-      setInitialLoading(true);
-      void fetchNotifications();
+    if (nextOpen && ownerId) {
+      if (notificationsOwnerId !== ownerId || notifications.length === 0) setInitialLoading(true);
+      void fetchNotifications(ownerId);
     }
   };
 
   const markAsRead = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    const requestOwnerId = ownerId;
+    if (!requestOwnerId) return;
     try {
       setBusy(true);
-      const result = await markNotificationReadAction(id);
+      const result = await markNotificationReadAction(id, requestOwnerId);
+      if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
         toast('success', 'Đã đánh dấu đã đọc');
       } else {
         toast('error', 'Đánh dấu thất bại', result.message || 'Vui lòng thử lại.');
       }
-      await fetchNotifications();
+      await fetchNotifications(requestOwnerId);
     } finally {
       setBusy(false);
     }
   };
 
   const markAllAsRead = async () => {
+    const requestOwnerId = ownerId;
+    if (!requestOwnerId) return;
     try {
       setBusy(true);
-      const result = await markAllNotificationsReadAction();
+      const result = await markAllNotificationsReadAction(requestOwnerId);
+      if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
         toast('success', 'Đã đánh dấu tất cả là đã đọc');
       } else {
         toast('error', 'Không thể đánh dấu tất cả', result.message || 'Vui lòng thử lại.');
       }
-      await fetchNotifications();
+      await fetchNotifications(requestOwnerId);
     } finally {
       setBusy(false);
     }
   };
 
   const handleNotificationClick = async (notification: NotificationDto) => {
+    const requestOwnerId = ownerId;
+    if (!requestOwnerId || notification.userId !== requestOwnerId) return;
     if (!notification.readAt) {
-      const result = await markNotificationReadAction(notification.id);
+      const result = await markNotificationReadAction(notification.id, requestOwnerId);
+      if (currentOwnerId.current !== requestOwnerId || result.code === 401 || result.code === 403 || result.code === 409) return;
       if (result.success) {
-        await fetchNotifications();
+        await fetchNotifications(requestOwnerId);
       }
     }
 
+    if (currentOwnerId.current !== requestOwnerId) return;
     setOpen(false);
     router.push(resolveNotificationTarget(notification, user?.role));
   };
@@ -174,13 +146,13 @@ export function NotificationBell() {
         <Button
           variant="ghost"
           size="icon"
-          aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
+          aria-label={ownerUnreadCount > 0 ? `Thông báo, ${ownerUnreadCount} chưa đọc` : 'Thông báo'}
           className="relative text-slate-500 transition-colors hover:bg-slate-100 hover:text-primary"
         >
           <Bell className="size-5" />
-          {unreadCount > 0 && (
+          {ownerUnreadCount > 0 && (
             <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground">
-              {unreadCount > 99 ? '99+' : unreadCount}
+              {ownerUnreadCount > 99 ? '99+' : ownerUnreadCount}
             </span>
           )}
         </Button>
@@ -189,7 +161,7 @@ export function NotificationBell() {
       <PopoverContent className="w-[min(92vw,24rem)] rounded-2xl border-slate-200 p-0 shadow-xl" align="end" sideOffset={8}>
         <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-100 bg-slate-50/50 px-4 py-3">
           <h4 className="text-sm font-bold text-slate-800">Thông báo</h4>
-          {unreadCount > 0 && (
+          {ownerUnreadCount > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -203,6 +175,14 @@ export function NotificationBell() {
         </div>
 
         <div className="max-h-80 w-full overflow-y-auto sm:max-h-96">
+          {hasStaleNotifications ? (
+            <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+              {error} Đang hiển thị thông báo đã tải trước đó.
+              <Button size="sm" variant="ghost" className="ml-1 h-auto p-1 text-xs" onClick={() => ownerId && void fetchNotifications(ownerId)}>
+                Thử lại
+              </Button>
+            </div>
+          ) : null}
           {initialLoading ? (
             <div className="flex flex-col gap-2 p-4">
               {[1, 2, 3, 4].map((i) => (
@@ -216,7 +196,7 @@ export function NotificationBell() {
                 </div>
               ))}
             </div>
-          ) : error ? (
+          ) : error && !hasStaleNotifications ? (
             <div className="p-4">
               <div className="workspace-state min-h-28 flex-col gap-3">
                 <p>{error}</p>
@@ -225,20 +205,20 @@ export function NotificationBell() {
                   variant="outline"
                   onClick={() => {
                     setInitialLoading(true);
-                    void fetchNotifications();
+                    if (ownerId) void fetchNotifications(ownerId);
                   }}
                 >
                   Thử lại
                 </Button>
               </div>
             </div>
-          ) : notifications.length === 0 ? (
+          ) : ownerNotifications.length === 0 ? (
             <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
               Không có thông báo nào.
             </div>
           ) : (
             <div className="flex flex-col py-1">
-              {notifications.map((notification) => (
+              {ownerNotifications.map((notification) => (
                 <div
                   key={notification.id}
                   className={`group flex cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-slate-50 ${!notification.readAt ? 'bg-primary/5' : ''}`}

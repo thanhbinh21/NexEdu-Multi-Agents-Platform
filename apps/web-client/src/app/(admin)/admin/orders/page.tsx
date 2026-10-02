@@ -89,7 +89,7 @@ export default function AdminOrdersPage() {
       <PageHeader
         eyebrow="Tài chính"
         title="Quản lý đơn thanh toán"
-        description="Theo dõi lifecycle đầy đủ của từng payment order thông qua Event Sourcing."
+        description="Theo dõi order vận hành và lịch sử lifecycle bất biến của từng payment order."
         variant="workspace"
       />
 
@@ -236,9 +236,9 @@ export default function AdminOrdersPage() {
       <div className="flex items-start gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/70 p-4 shadow-xs">
         <Info className="size-5 text-sky-600 shrink-0 mt-0.5" />
         <div className="text-xs text-sky-900 leading-relaxed">
-          <p className="font-bold">Cơ chế Event Sourcing</p>
+          <p className="font-bold">Order vận hành và lịch sử lifecycle</p>
           <p className="mt-1">
-            Mỗi đơn hàng có một chuỗi events bất biến ghi lại toàn bộ lifecycle: từ
+            Mỗi order có một trạng thái vận hành và chuỗi events bất biến ghi lại lifecycle: từ
             <code className="mx-1 rounded bg-sky-100 px-1 font-mono text-[11px]">ORDER_CREATED</code> →
             <code className="mx-1 rounded bg-sky-100 px-1 font-mono text-[11px]">PAYMENT_INSTRUCTIONS_GENERATED</code> →
             <code className="mx-1 rounded bg-sky-100 px-1 font-mono text-[11px]">PAYMENT_CALLBACK_RECEIVED</code> →

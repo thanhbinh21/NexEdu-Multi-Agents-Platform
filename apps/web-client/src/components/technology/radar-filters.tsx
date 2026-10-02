@@ -26,6 +26,7 @@ interface RadarFiltersProps {
   currentType?: string;
   currentTopic?: string;
   currentWindow?: string;
+  returnTo?: string | null;
 }
 
 export function RadarFilters({
@@ -33,6 +34,7 @@ export function RadarFilters({
   currentType = '',
   currentTopic = '',
   currentWindow,
+  returnTo,
 }: RadarFiltersProps) {
   const buildHref = (overrides: { tab?: string; type?: string; topic?: string; window?: string }) => {
     const params = new URLSearchParams();
@@ -45,6 +47,7 @@ export function RadarFilters({
     if (type) params.set('type', type);
     if (topic) params.set('topic', topic);
     if (window) params.set('window', window);
+    if (returnTo) params.set('returnTo', returnTo);
 
     const qs = params.toString();
     return qs ? `/technology?${qs}` : '/technology';

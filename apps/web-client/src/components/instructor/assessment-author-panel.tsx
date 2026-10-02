@@ -1,8 +1,17 @@
 'use client';
 
-import { useState } from 'react';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
-import { createAssessmentAction, publishAssessmentAction, type AssessmentItemInput } from '@/app/actions/assessment';
+import { useEffect, useState } from 'react';
+import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import {
+  createAssessmentAction,
+  listAssessmentDraftsAction,
+  publishAssessmentAction,
+  updateAssessmentDraftAction,
+  type AssessmentDraft,
+  type AssessmentDraftInput,
+  type AssessmentDraftVersion,
+  type AssessmentItemInput,
+} from '@/app/actions/assessment';
 import { Button } from '@/components/ui/button';
 
 const emptyItem = (index: number): AssessmentItemInput => ({
@@ -14,6 +23,13 @@ const emptyItem = (index: number): AssessmentItemInput => ({
   points: 1,
 });
 
+const addEmptyItem = (items: AssessmentItemInput[]): AssessmentItemInput[] => {
+  const existingKeys = new Set(items.map((item) => item.itemKey));
+  let index = items.length;
+  while (existingKeys.has(`Q${index + 1}`)) index += 1;
+  return [...items, emptyItem(index)];
+};
+
 export function AssessmentAuthorPanel({
   courseId,
   onPublished,
@@ -21,44 +37,218 @@ export function AssessmentAuthorPanel({
   courseId: string;
   onPublished: (assessmentVersionId: string) => void;
 }) {
+  const [drafts, setDrafts] = useState<AssessmentDraft[]>([]);
+  const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | null>(null);
   const [title, setTitle] = useState('Bài đánh giá cuối khóa');
+  const [description, setDescription] = useState('');
   const [items, setItems] = useState<AssessmentItemInput[]>([emptyItem(0)]);
   const [busy, setBusy] = useState(false);
+  const [loadingDrafts, setLoadingDrafts] = useState(true);
+  const [draftLoadFailed, setDraftLoadFailed] = useState(false);
+  const [revisionConflict, setRevisionConflict] = useState(false);
+  const [reloadDraftsKey, setReloadDraftsKey] = useState(0);
+  const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoadingDrafts(true);
+    setDraftLoadFailed(false);
+    void listAssessmentDraftsAction(courseId).then((response) => {
+      if (!active) return;
+      const loadedDrafts = response.success && response.data
+        ? [...response.data].sort((left, right) => (right.versions[0]?.updatedAt ?? '').localeCompare(left.versions[0]?.updatedAt ?? ''))
+        : [];
+      setDrafts(loadedDrafts);
+      const firstDraft = loadedDrafts[0]?.versions[0];
+      if (firstDraft) {
+        setAssessmentId(firstDraft.assessmentId);
+        setExpectedUpdatedAt(firstDraft.updatedAt);
+        setTitle(firstDraft.title);
+        setDescription(firstDraft.description ?? '');
+        setItems(firstDraft.items.length > 0 ? firstDraft.items : [emptyItem(0)]);
+      } else if (!response.success) {
+        setDraftLoadFailed(true);
+        setMessage(response.message || 'Không tải được bản nháp đánh giá.');
+      }
+      setLoadingDrafts(false);
+    }).catch(() => {
+      if (!active) return;
+      setDraftLoadFailed(true);
+      setMessage('Không tải được bản nháp đánh giá. Hãy thử tải lại trang.');
+      setLoadingDrafts(false);
+    });
+    return () => { active = false; };
+  }, [courseId, reloadDraftsKey]);
 
   const updateItem = (index: number, update: Partial<AssessmentItemInput>) => {
     setItems((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...update } : item));
+    setDirty(true);
+  };
+
+  const restoreDraft = (draft: AssessmentDraftVersion) => {
+    setAssessmentId(draft.assessmentId);
+    setExpectedUpdatedAt(draft.updatedAt);
+    setTitle(draft.title);
+    setDescription(draft.description ?? '');
+    setItems(draft.items.length > 0 ? draft.items : [emptyItem(0)]);
+    setDirty(false);
+    setRevisionConflict(false);
+    setMessage('Đã mở lại bản nháp.');
+  };
+
+  const reloadSelectedDraft = async () => {
+    if (!assessmentId) return;
+    setBusy(true);
+    try {
+      const response = await listAssessmentDraftsAction(courseId);
+      if (!response.success || !response.data) {
+        setMessage(response.message || 'Không tải được phiên bản mới nhất.');
+        return;
+      }
+      const latest = response.data.find((draft) => draft.id === assessmentId)?.versions[0];
+      if (!latest) {
+        setMessage('Bản nháp này đã được publish hoặc không còn tồn tại. Tải lại trang để xem trạng thái mới.');
+        return;
+      }
+      restoreDraft(latest);
+    } catch {
+      setMessage('Không tải được phiên bản mới nhất. Hãy thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const buildInput = (): AssessmentDraftInput => ({
+    purpose: 'COURSE_COMPLETION',
+    conceptKeys: [],
+    skillKeys: [],
+    definitionVersion: 'v1',
+    sourceReferences: [],
+    title: title.trim(),
+    description: description.trim() || undefined,
+    passScore: 80,
+    attemptLimit: 3,
+    retryDelaySec: 0,
+    feedbackPolicy: 'ON_SUBMIT',
+    items: items.map((item) => ({
+      ...item,
+      prompt: item.prompt.trim(),
+      choices: item.choices.map((choice) => ({ ...choice, text: choice.text.trim() })),
+      rationale: item.rationale?.trim() || undefined,
+    })),
+  });
+
+  const valid = title.trim().length > 0 && items.length > 0 && items.every((item) => item.prompt.trim()
+    && item.choices.length >= 2
+    && item.choices.every((choice) => choice.text.trim())
+    && item.choices.some((choice) => choice.key === item.correctKey));
+
+  const saveDraft = async (): Promise<{ id: string; version: AssessmentDraftVersion | null } | null> => {
+    if (!valid) {
+      setMessage('Hoàn thành tiêu đề, nội dung câu hỏi và các lựa chọn trước khi lưu.');
+      return null;
+    }
+    const input = buildInput();
+    if (!assessmentId) {
+      const created = await createAssessmentAction({
+        courseId,
+        ...input,
+      });
+      if (!created.success || !created.data) {
+        setMessage(created.message || 'Không lưu được bản nháp.');
+        return null;
+      }
+      const version = created.data.versions[0] as AssessmentDraftVersion | undefined;
+      setAssessmentId(created.data.id);
+      setExpectedUpdatedAt(version?.updatedAt ?? null);
+      setDrafts((current) => [{ id: created.data!.id, courseId, versions: version ? [version] : [] }, ...current]);
+      setDirty(false);
+      setMessage('Đã lưu bản nháp đánh giá.');
+      return { id: created.data.id, version: version ?? null };
+    }
+
+    if (!dirty) return { id: assessmentId, version: null };
+    if (!expectedUpdatedAt) {
+      setMessage('Thiếu phiên bản bản nháp. Tải lại trang để đồng bộ trước khi lưu.');
+      return null;
+    }
+    const updated = await updateAssessmentDraftAction(assessmentId, { ...input, expectedUpdatedAt });
+    if (!updated.success || !updated.data) {
+      setRevisionConflict(updated.code === 409);
+      setMessage(updated.message || 'Không lưu được bản nháp. Tải lại để kiểm tra xung đột chỉnh sửa.');
+      return null;
+    }
+    setExpectedUpdatedAt(updated.data.updatedAt);
+    setDirty(false);
+    setRevisionConflict(false);
+    setDrafts((current) => current.map((draft) => draft.id === assessmentId
+      ? { ...draft, versions: [updated.data!, ...draft.versions.slice(1)] }
+      : draft));
+    setMessage('Đã lưu bản nháp đánh giá.');
+    return { id: assessmentId, version: updated.data };
+  };
+
+  const persist = async () => {
+    setBusy(true);
+    try {
+      await saveDraft();
+    } catch {
+      setMessage('Lưu bản nháp thất bại. Nội dung đang mở vẫn còn trên trang; hãy thử lại.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const publish = async () => {
     setBusy(true);
-    const created = await createAssessmentAction({
-      courseId, title, passScore: 80, attemptLimit: 3, retryDelaySec: 0,
-      feedbackPolicy: 'ON_SUBMIT', items,
-    });
-    if (!created.success || !created.data) {
+    try {
+      const saved = await saveDraft();
+      if (!saved) return;
+      const published = await publishAssessmentAction(saved.id);
+      setMessage(published.message || (published.success ? 'Đã publish bài đánh giá.' : 'Publish chưa thành công; bản nháp vẫn được giữ.'));
+      if (published.success && published.data) {
+        setDrafts((current) => current.filter((draft) => draft.id !== saved.id));
+        setAssessmentId(null);
+        setExpectedUpdatedAt(null);
+        setDirty(false);
+        onPublished(published.data.id);
+      }
+    } catch {
+      setMessage('Publish thất bại. Bản nháp đã lưu; hãy thử lại.');
+    } finally {
       setBusy(false);
-      setMessage(created.message);
-      return;
     }
-    const published = await publishAssessmentAction(created.data.id);
-    setBusy(false);
-    setMessage(published.message);
-    if (published.success && published.data) onPublished(published.data.id);
   };
 
-  const valid = title.trim() && items.every((item) => item.prompt.trim()
-    && item.choices.every((choice) => choice.text.trim())
-    && item.choices.some((choice) => choice.key === item.correctKey));
+  const availableDraftVersions = drafts.flatMap((draft) => draft.versions.map((version) => ({ draft, version })));
 
   return (
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4" aria-label="Assessment authoring">
       <div>
         <p className="font-semibold">Bài đánh giá kết quả học tập</p>
-        <p className="text-xs text-muted-foreground">Tạo bài đánh giá, sau đó chọn kết quả học tập cần kiểm chứng ở phần liên kết bên dưới.</p>
+        <p className="text-xs text-muted-foreground">Lưu và mở lại bản nháp trước khi publish. Thay đổi được kiểm revision để tránh ghi đè chỉnh sửa mới hơn.</p>
       </div>
+      {availableDraftVersions.length > 1 && (
+        <label className="block text-sm font-semibold">Bản nháp đã lưu
+          <select
+            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal"
+            value={assessmentId ?? ''}
+            onChange={(event) => {
+              const selected = availableDraftVersions.find(({ draft }) => draft.id === event.target.value)?.version;
+              if (selected) restoreDraft(selected);
+            }}
+          >
+            {availableDraftVersions.map(({ draft, version }) => <option key={version.id} value={draft.id}>{version.title}</option>)}
+          </select>
+        </label>
+      )}
       <label className="block text-sm font-semibold">Tên bài đánh giá
-        <input className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal" value={title} onChange={(event) => setTitle(event.target.value)} />
+        <input className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-normal" value={title} onChange={(event) => { setTitle(event.target.value); setDirty(true); }} />
+      </label>
+      <label className="block text-sm font-semibold">Mô tả (tùy chọn)
+        <textarea className="mt-1 min-h-16 w-full rounded-lg border border-slate-200 p-2 font-normal" value={description} onChange={(event) => { setDescription(event.target.value); setDirty(true); }} />
       </label>
       {items.map((item, index) => (
         <fieldset key={item.itemKey} className="space-y-3 rounded-lg border border-slate-200 p-3">
@@ -69,7 +259,7 @@ export function AssessmentAuthorPanel({
               <label key={choice.key} className="flex items-center gap-2 text-sm">
                 <input type="radio" name={`correct-${item.itemKey}`} checked={item.correctKey === choice.key} onChange={() => updateItem(index, { correctKey: choice.key })} aria-label={`${choice.key} là đáp án đúng`} />
                 <span className="font-semibold">{choice.key}</span>
-                <input className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2" value={choice.text} onChange={(event) => {
+                <input className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2" aria-label={`Lựa chọn ${choice.key} câu ${index + 1}`} value={choice.text} onChange={(event) => {
                   const choices = [...item.choices];
                   choices[choiceIndex] = { ...choice, text: event.target.value };
                   updateItem(index, { choices });
@@ -77,13 +267,25 @@ export function AssessmentAuthorPanel({
               </label>
             ))}
           </div>
-          {items.length > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Trash2 className="mr-1 size-3.5" /> Xóa câu</Button>}
+          <label className="block text-sm">Giải thích đáp án (tùy chọn)
+            <textarea className="mt-1 min-h-14 w-full rounded-lg border border-slate-200 p-2 text-sm" value={item.rationale ?? ''} onChange={(event) => updateItem(index, { rationale: event.target.value })} />
+          </label>
+          {items.length > 1 && <Button type="button" size="sm" variant="ghost" onClick={() => { setItems((current) => current.filter((_, itemIndex) => itemIndex !== index)); setDirty(true); }}><Trash2 className="mr-1 size-3.5" /> Xóa câu</Button>}
         </fieldset>
       ))}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={() => setItems((current) => [...current, emptyItem(current.length)])}><Plus className="mr-1 size-4" /> Thêm câu</Button>
-        <Button type="button" onClick={() => void publish()} disabled={busy || !valid}>{busy && <Loader2 className="mr-1 size-4 animate-spin" />} Publish assessment</Button>
+        <Button type="button" variant="outline" onClick={() => { setItems((current) => addEmptyItem(current)); setDirty(true); }} disabled={busy}><Plus className="mr-1 size-4" /> Thêm câu</Button>
+        {draftLoadFailed && <Button type="button" variant="outline" onClick={() => setReloadDraftsKey((current) => current + 1)} disabled={busy}>Thử tải bản nháp lại</Button>}
+        {revisionConflict && <Button type="button" variant="outline" onClick={() => void reloadSelectedDraft()} disabled={busy}>Nạp bản mới nhất (thay nội dung đang mở)</Button>}
+        <Button type="button" variant="outline" onClick={() => void persist()} disabled={busy || loadingDrafts || draftLoadFailed || revisionConflict || !valid}>
+          {busy ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Save className="mr-1 size-4" />} Lưu bản nháp
+        </Button>
+        <Button type="button" onClick={() => void publish()} disabled={busy || loadingDrafts || draftLoadFailed || revisionConflict || !valid}>
+          {busy && <Loader2 className="mr-1 size-4 animate-spin" />} Publish assessment
+        </Button>
       </div>
+      {loadingDrafts && <p role="status" className="text-xs text-slate-600">Đang tải bản nháp…</p>}
+      {revisionConflict && <p className="text-xs text-amber-800">Bản nháp đã đổi ở nơi khác. Hãy nạp bản mới nhất để tiếp tục; thao tác này thay nội dung đang mở.</p>}
       {message && <p role="status" className="text-xs text-slate-700">{message}</p>}
     </section>
   );

@@ -72,8 +72,15 @@ model Course {
   description     String?
   thumbnail       String?
   price           Decimal      @default(0) @db.Decimal(10, 2)
+  draftPrice      Decimal?     @map("draft_price") @db.Decimal(10, 2)
+  authoringDraft  Json?        @map("authoring_draft")
   level           CourseLevel  @default(BEGINNER)
   status          CourseStatus @default(DRAFT)
+  discoveryStatus String       @default("VISIBLE") @map("discovery_status")
+  saleStatus      String       @default("OPEN") @map("sale_status")
+  servingStatus   String       @default("AVAILABLE") @map("serving_status")
+  moderationVersion Int        @default(1) @map("moderation_version")
+  moderationReason String?     @map("moderation_reason")
   categoryId      String?      @map("category_id")
   instructorId    String       @map("instructor_id")
   moderationActions CourseModerationAction[]
@@ -121,6 +128,10 @@ model CourseModerationAction {
   fromStatus CourseStatus  @map("from_status")
   toStatus   CourseStatus  @map("to_status")
   reason     String
+  commandId  String?  @unique @map("command_id")
+  action     String   @default("ARCHIVE")
+  policyVersion String @default("platform-governance.v1") @map("policy_version")
+  evidenceHash String? @map("evidence_hash")
   traceId    String?      @map("trace_id")
   createdAt  DateTime     @default(now()) @map("created_at")
   course     Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
@@ -380,15 +391,42 @@ model Review {
   rating    Int      // 1-5
   comment   String?
   isFlagged Boolean  @default(false) @map("is_flagged")
+  moderationStatus String @default("VISIBLE") @map("moderation_status")
+  moderationVersion Int @default(1) @map("moderation_version")
+  moderationReason String? @map("moderation_reason")
+  hiddenAt DateTime? @map("hidden_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  moderationActions ReviewModerationAction[]
 
   @@unique([userId, courseId])
   @@index([courseId])
   @@index([isFlagged])
   @@map("reviews")
+}
+
+model ReviewModerationAction {
+  id             String   @id @default(uuid())
+  reviewId       String   @map("review_id")
+  commandId      String?  @unique @map("command_id")
+  action         String
+  fromStatus     String   @map("from_status")
+  toStatus       String   @map("to_status")
+  actorId        String   @map("actor_id")
+  actorRole      String   @map("actor_role")
+  reason         String
+  policyVersion  String   @default("platform-governance.v1") @map("policy_version")
+  evidenceHash   String?  @map("evidence_hash")
+  traceId        String?  @map("trace_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Restrict)
+
+  @@index([reviewId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("review_moderation_actions")
 }
 
 model FailedEvent {
@@ -592,6 +630,7 @@ model TechnologyOpportunity {
   ownerId          String?  @map("owner_id")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
+  moderationActions TechnologyModerationAction[]
 
   @@index([status, publishedAt(sort: Desc)])
   @@index([ownerId, status])
@@ -604,6 +643,27 @@ model TechnologyOpportunity {
   @@index([releaseGroupKey])
   @@index([significance])
   @@map("technology_opportunities")
+}
+
+model TechnologyModerationAction {
+  id             String   @id @default(uuid())
+  opportunityId  String   @map("opportunity_id")
+  commandId      String?  @unique @map("command_id")
+  action         String
+  fromHidden     Boolean  @map("from_hidden")
+  toHidden       Boolean  @map("to_hidden")
+  actorId        String   @map("actor_id")
+  actorRole      String   @map("actor_role")
+  reason         String
+  policyVersion  String   @default("platform-governance.v1") @map("policy_version")
+  evidenceHash   String?  @map("evidence_hash")
+  traceId        String?  @map("trace_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  opportunity TechnologyOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+
+  @@index([opportunityId, createdAt(sort: Desc)])
+  @@map("technology_moderation_actions")
 }
 
 model TechnologySource {
@@ -790,6 +850,7 @@ model GoalLearningPack {
   title       String
   description String?
   ownerId     String   @map("owner_id")
+  isFoundation Boolean @default(false) @map("is_foundation")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -811,6 +872,11 @@ model GoalLearningPackVersion {
   requirements     Json     @default("[]")
   prerequisites    Json     @default("[]")
   sourceReferences Json     @default("[]") @map("source_references")
+  changeSummary    String?  @map("change_summary") @db.Text
+  internalReview   Json     @default("{}") @map("internal_review")
+  lifecycleEvents Json     @default("[]") @map("lifecycle_events")
+  replacementVersionId String? @map("replacement_version_id")
+  withdrawalReason String? @map("withdrawal_reason") @db.Text
   ownerId          String   @map("owner_id")
   publishedAt      DateTime? @map("published_at")
   createdAt        DateTime  @default(now()) @map("created_at")
@@ -819,10 +885,13 @@ model GoalLearningPackVersion {
   pack  GoalLearningPack @relation(fields: [packId], references: [id], onDelete: Cascade)
   units LearningUnit[]
   draftAssistanceProposals DraftAssistanceProposal[]
+  replacementVersion GoalLearningPackVersion? @relation("GoalPackReplacement", fields: [replacementVersionId], references: [id], onDelete: Restrict)
+  replacedVersions   GoalLearningPackVersion[] @relation("GoalPackReplacement")
 
   @@unique([packId, version])
   @@index([goalId, status])
   @@index([status, publishedAt])
+  @@index([replacementVersionId])
   @@map("goal_learning_pack_versions")
 }
 
@@ -842,6 +911,8 @@ model LearningUnit {
   verificationCues     Json     @default("[]") @map("verification_cues")
   prerequisiteKeys     Json     @default("[]") @map("prerequisite_keys")
   assessmentBlueprint  Json     @default("{}") @map("assessment_blueprint")
+  workedExample        Json?    @map("worked_example")
+  practiceItems        Json     @default("[]") @map("practice_items")
   sourceReferences     Json     @default("[]") @map("source_references")
   freshnessAt          DateTime? @map("freshness_at")
   estimatedMinutes     Int      @default(15) @map("estimated_minutes")

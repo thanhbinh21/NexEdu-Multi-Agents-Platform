@@ -86,16 +86,99 @@ describe('CourseController draft revision', () => {
     expect(state.body).toMatchObject({ success: true, data: { draftRevision: 3 } });
   });
 
-  it('rejects changing the price of a published course without writing', async () => {
-    prisma.course.findUnique.mockResolvedValue({ ...courseFixture(), status: 'PUBLISHED', price: 100 });
+  it('persists authoring promise and outcome mappings in the owner draft with revision control', async () => {
+    const authoringDraft = {
+      promise: {
+        outcomes: ['Explain safe retries'], targetLearners: ['Backend developers'], prerequisites: [],
+        workload: 'One short lesson', guidedLearningMinutes: 20, optionalPracticeMinutes: null,
+        language: 'en', completionSummary: 'Read and pass the check.', accessibilitySummary: '',
+      },
+      completionPolicy: {
+        requiredAssessmentKeys: [],
+        outcomeMappings: [{ outcome: 'Explain safe retries', lessonKeys: ['retry-basics'], assessmentVersionIds: [], assessmentEvidence: [] }],
+      },
+    };
+    prisma.course.findUnique.mockResolvedValue(courseFixture(2));
+    prisma.course.updateMany.mockResolvedValue({ count: 1 });
+    prisma.course.findUniqueOrThrow.mockResolvedValue({ ...courseFixture(3), authoringDraft });
+    const { response, state } = responseRecorder();
+
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-authoring-draft' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
+      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      body: { authoringDraft, expectedRevision: 2 },
+    }, response);
+
+    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1', draftRevision: 2 },
+      data: expect.objectContaining({ authoringDraft, draftRevision: { increment: 1 } }),
+    }));
+    expect(state.status).toBe(200);
+    expect(state.body).toMatchObject({ success: true, data: { draftRevision: 3, authoringDraft } });
+  });
+
+  it('requires a draft revision when saving authoring fields', async () => {
+    prisma.course.findUnique.mockResolvedValue(courseFixture(2));
+    const { response, state } = responseRecorder();
+
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-authoring-draft-revision' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
+      user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' },
+      body: {
+        authoringDraft: {
+          promise: {
+            outcomes: [], targetLearners: [], prerequisites: [], workload: '', guidedLearningMinutes: null,
+            optionalPracticeMinutes: null, language: 'en', completionSummary: '',
+          },
+          completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+        },
+      },
+    }, response);
+
+    expect(state.status).toBe(400);
+    expect(state.body).toMatchObject({ success: false, code: 400 });
+    expect(prisma.course.updateMany).not.toHaveBeenCalled();
+    expect(prisma.course.update).not.toHaveBeenCalled();
+  });
+
+  it('returns the saved authoring draft only from the owner course projection', async () => {
+    const authoringDraft = {
+      promise: { outcomes: ['Explain safe retries'], targetLearners: [], prerequisites: [], workload: '', language: 'en', completionSummary: '' },
+      completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+    };
+    prisma.course.findUnique.mockResolvedValue({
+      ...courseFixture(3), authoringDraft, versions: [], _count: { chapters: 0 },
+    });
+    const { response, state } = responseRecorder();
+
+    await controller.getInstructorCourseById({
+      headers: { 'x-trace-id': 'trace-owner-draft' }, params: { id: 'course-1' },
+      user: { userId: 'instructor-1' },
+    } as any, response);
+
+    expect(state.status).toBe(200);
+    expect(state.body).toMatchObject({ success: true, data: { authoringDraft } });
+    expect(prisma.course.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1', instructorId: 'instructor-1' },
+    }));
+  });
+
+  it('keeps the live price while storing a pending offer change on a published course', async () => {
+    const published = { ...courseFixture(2), status: 'PUBLISHED', price: 100, draftPrice: null };
+    prisma.course.findUnique.mockResolvedValue(published);
+    prisma.course.updateMany.mockResolvedValue({ count: 1 });
+    prisma.course.findUniqueOrThrow.mockResolvedValue({ ...published, draftPrice: 200, draftRevision: 3 });
     const { response, state } = responseRecorder();
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-price' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
       user: { userId: 'instructor-1', userRole: 'INSTRUCTOR' }, body: { price: 200, expectedRevision: 2 },
     }, response);
-    expect(state.status).toBe(409);
-    expect(state.body).toMatchObject({ success: false, code: 409, data: null, trace_id: 'trace-price' });
-    expect(prisma.course.updateMany).not.toHaveBeenCalled();
+    expect(state.status).toBe(200);
+    expect(state.body).toMatchObject({ success: true, data: { price: 100, draftPrice: 200, draftRevision: 3 } });
+    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1', draftRevision: 2 },
+      data: expect.objectContaining({ draftPrice: 200, draftRevision: { increment: 1 } }),
+    }));
     expect(prisma.course.update).not.toHaveBeenCalled();
   });
 });

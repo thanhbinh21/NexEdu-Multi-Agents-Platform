@@ -1,4 +1,5 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
@@ -6,6 +7,8 @@ import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { deleteSession } from '../lib/redis';
 import { writeAuditLog } from '../lib/audit';
+import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
+import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -20,6 +23,14 @@ const updatePasswordSchema = z.object({
   password: z.string().min(8, 'Mat khau toi thieu 8 ky tu'),
 });
 
+const creatorCredentialCommandSchema = z.object({
+  status: z.enum(['ACTIVE', 'REVOKED', 'SUSPENDED']),
+  reason: z.string().trim().min(10).max(1000),
+  idempotencyKey: z.string().trim().min(8).max(160),
+  commandId: z.string().trim().min(8).max(160).optional(),
+  expectedVersion: z.number().int().positive().optional(),
+});
+
 const updateConfigSchema = z.object({
   key: z.string().min(2).max(100),
   value: z.unknown(),
@@ -29,6 +40,8 @@ const updateConfigSchema = z.object({
 const updateTicketSchema = z.object({
   status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']).optional(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH']).optional(),
+  reason: z.string().trim().min(5).max(1000).optional(),
+  expectedCaseVersion: z.coerce.number().int().positive().optional(),
 });
 
 const replySchema = z.object({
@@ -58,10 +71,14 @@ const SUPPORT_TICKET_SELECT = {
   createdAt: true,
   updatedAt: true,
   closedAt: true,
+  contextVerifiedAt: true,
+  contextEvidenceHash: true,
+  caseVersion: true,
   replies: {
     orderBy: { createdAt: 'asc' as const },
-    select: { id: true, ticketId: true, authorId: true, authorRole: true, message: true, createdAt: true },
+      select: { id: true, ticketId: true, authorId: true, authorRole: true, message: true, createdAt: true },
   },
+  caseEvents: { orderBy: { createdAt: 'asc' as const } },
 } as const;
 
 const configValidators: Record<string, (value: unknown) => string | null> = {
@@ -172,13 +189,9 @@ export class AdminService {
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
-    const legacyInstructorOverride = role === 'INSTRUCTOR' && String(existing.role) === 'STUDENT';
     const isPromotingToAdmin = role === 'ADMIN';
-    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role)) && !legacyInstructorOverride) {
-      throw new HttpException({ success: false, code: 409, message: 'Account type cannot be switched. Use a separate Creator account and Creator application.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
-    }
-    if (legacyInstructorOverride && reason.length < 5) {
-      throw new HttpException({ success: false, code: 400, message: 'Legacy role override is disabled for new accounts; a documented migration reason is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role))) {
+      throw new HttpException({ success: false, code: 409, message: 'Use the Creator application on this same account; approval preserves identity and learning history.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
     const updated = await this.prisma.user.update({ where: { id }, data: { role: role as any }, select: USER_SELECT });
@@ -188,24 +201,233 @@ export class AdminService {
   }
 
   async updateUserStatus(id: string, body: any, adminId: string, traceId: string) {
-    const { status } = body;
-    if (!status || !VALID_STATUSES.includes(status.toUpperCase() as any)) {
+    const status = String(body?.status || '').toUpperCase();
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : 'Admin status transition';
+    const idempotencyKey = typeof body?.idempotencyKey === 'string' && body.idempotencyKey.trim()
+      ? body.idempotencyKey.trim()
+      : `user-status:${id}:${status}:${traceId}`;
+    if (!status || !VALID_STATUSES.includes(status as any)) {
       throw new HttpException({ success: false, code: 400, message: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}`, data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
 
-    const isRestricting = status.toUpperCase() === 'BANNED' || status.toUpperCase() === 'SUSPENDED';
-    const [updated] = await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id }, data: { status: status.toUpperCase() as any }, select: USER_SELECT }),
-      ...(isRestricting ? [this.prisma.refreshToken.deleteMany({ where: { userId: id } })] : []),
-    ]);
+    const isRestricting = status === 'BANNED' || status === 'SUSPENDED';
+    const creatorAccount = existing.role === 'CREATOR' || existing.role === 'INSTRUCTOR';
+    const command = createGovernanceCommand({
+      commandId: typeof body?.commandId === 'string' && body.commandId.trim() ? body.commandId.trim() : idempotencyKey,
+      idempotencyKey,
+      command: `account.${status.toLowerCase()}`,
+      actorId: adminId,
+      actorRole: 'ADMIN',
+      reason,
+      traceId,
+      evidenceRefs: [`auth:user:${id}`],
+    });
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (creatorAccount) {
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', `creator-credential:user:${id}`);
+      }
+      const updated = await tx.user.update({ where: { id }, data: { status: status as any }, select: USER_SELECT });
+      // Account suspension and Creator contribution eligibility are separate
+      // axes. Preserve the Creator credential for an explicit credential command.
+      if (isRestricting) await tx.refreshToken.deleteMany({ where: { userId: id } });
+      return updated;
+    });
     if (isRestricting) await deleteSession(id);
 
-    logger.info({ userId: id, newStatus: status.toUpperCase(), adminId }, 'User status updated');
-    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'USER_STATUS_UPDATED', resourceType: 'USER', resourceId: id, targetLabel: updated.email, payload: { previousStatus: existing.status, nextStatus: status.toUpperCase() }, traceId }, this.prisma);
-    return { success: true, code: 200, message: 'User status updated successfully', data: updated, trace_id: traceId } as ApiResponse<any>;
+    logger.info({ userId: id, newStatus: status, adminId }, 'User status updated');
+    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'USER_STATUS_UPDATED', resourceType: 'USER', resourceId: id, targetLabel: result.email, payload: { previousStatus: existing.status, nextStatus: status, reason, policyVersion: GOVERNANCE_POLICY_VERSION, idempotencyKey }, traceId }, this.prisma);
+    return { success: true, code: 200, message: 'User status updated successfully', data: result, trace_id: traceId } as ApiResponse<any>;
+  }
+
+  async updateCreatorCredential(id: string, body: any, adminId: string, traceId: string) {
+    const parsed = creatorCredentialCommandSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid Creator credential command', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const command = parsed.data;
+    const commandId = command.commandId || command.idempotencyKey;
+    const governanceCommand = createGovernanceCommand({
+      commandId,
+      idempotencyKey: command.idempotencyKey,
+      command: `creator-credential.${command.status.toLowerCase()}`,
+      actorId: adminId,
+      actorRole: 'ADMIN',
+      reason: command.reason,
+      traceId,
+      ...(command.expectedVersion === undefined ? {} : { expectedVersion: command.expectedVersion }),
+      evidenceRefs: [`auth:creator-credential:${id}`],
+    });
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Serialize requests that reuse a target, idempotency key, or command ID.
+      // Sorting the lock names gives concurrent commands a consistent order.
+      const lockNames = [
+        `creator-credential:idempotency:${command.idempotencyKey}`,
+        `creator-credential:command:${commandId}`,
+        `creator-credential:user:${id}`,
+      ].sort();
+      for (const lockName of lockNames) {
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', lockName);
+      }
+
+      const duplicate = await tx.creatorCredentialDecision.findFirst({
+        where: { OR: [{ idempotencyKey: command.idempotencyKey }, { commandId }] },
+        include: { credential: { select: { id: true, userId: true } } },
+      });
+      if (duplicate) {
+        const expectedHash = hashEvidence({
+          userId: id,
+          credentialId: duplicate.credentialId,
+          fromStatus: duplicate.fromStatus,
+          toStatus: command.status,
+          reason: command.reason,
+          expectedVersion: command.expectedVersion ?? null,
+        });
+        if (
+          duplicate.credential.userId !== id
+          || duplicate.toStatus !== command.status
+          || duplicate.reason !== command.reason
+          || duplicate.commandId !== commandId
+          || duplicate.evidenceHash !== expectedHash
+        ) {
+          throw new HttpException({ success: false, code: 409, message: 'Credential command key conflicts with another target or transition', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+        }
+        const [user, credential, approvedApplication] = await Promise.all([
+          tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
+          tx.creatorCredential.findUnique({ where: { userId: id }, select: { id: true, userId: true, status: true, version: true } }),
+          tx.instructorRequest.findFirst({ where: { userId: id, status: 'approved', requestType: 'APPLICATION' }, select: { id: true } }),
+        ]);
+        if (!user || !credential) {
+          throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+        }
+        return { user, applicationId: approvedApplication?.id ?? null, credential, replayed: true, appliedStatus: duplicate.toStatus };
+      }
+
+      const [user, approvedApplication] = await Promise.all([
+        tx.user.findUnique({ where: { id }, select: { id: true, role: true, status: true } }),
+        tx.instructorRequest.findFirst({
+          where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
+          select: { id: true },
+        }),
+      ]);
+      if (!user) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+      if (!['CREATOR', 'INSTRUCTOR'].includes(String(user.role)) || user.status !== 'ACTIVE' || !approvedApplication) {
+        throw new HttpException({ success: false, code: 409, message: 'Creator credential changes require an active account with an approved Creator application', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      }
+
+      // Approved applications historically imply an active credential. Materialize
+      // that compatibility state before applying the explicit lifecycle command.
+      const credential = await tx.creatorCredential.upsert({
+        where: { userId: id },
+        create: { userId: id, status: 'ACTIVE', reason: 'Approved Creator application compatibility state', reviewedBy: adminId },
+        update: {},
+        select: { id: true, userId: true, status: true, version: true },
+      });
+      if (command.expectedVersion !== undefined && command.expectedVersion !== credential.version) {
+        throw new HttpException({ success: false, code: 409, message: 'Creator credential changed; reload its current version before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      }
+
+      if (credential.status !== command.status) {
+        const transition = await tx.creatorCredential.updateMany({
+          where: { id: credential.id, status: credential.status, version: credential.version },
+          data: {
+            status: command.status,
+            version: { increment: 1 },
+            reason: command.reason,
+            effectiveAt: new Date(),
+            reviewedBy: adminId,
+          },
+        });
+        if (transition.count !== 1) {
+          throw new HttpException({ success: false, code: 409, message: 'Creator credential changed during review', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+        }
+
+        const action = command.status === 'ACTIVE' ? 'REACTIVATE' : command.status === 'SUSPENDED' ? 'SUSPEND' : 'REVOKE';
+        await tx.creatorCredentialDecision.create({
+          data: {
+            id: crypto.randomUUID(),
+            credentialId: credential.id,
+            commandId: governanceCommand.commandId,
+            idempotencyKey: governanceCommand.idempotencyKey,
+            action,
+            fromStatus: credential.status,
+            toStatus: command.status,
+            actorId: governanceCommand.actorId,
+            actorRole: governanceCommand.actorRole,
+            reason: governanceCommand.reason,
+            policyVersion: governanceCommand.policyVersion,
+            traceId: governanceCommand.traceId,
+            evidenceHash: hashEvidence({ userId: id, credentialId: credential.id, fromStatus: credential.status, toStatus: command.status, reason: command.reason, expectedVersion: command.expectedVersion ?? null }),
+          },
+        });
+        await writeAuditLog({
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          action: 'CREATOR_CREDENTIAL_UPDATED',
+          resourceType: 'CREATOR_CREDENTIAL',
+          resourceId: credential.id,
+          targetLabel: id,
+          payload: { applicationId: approvedApplication.id, previousStatus: credential.status, nextStatus: command.status, version: credential.version + 1, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          traceId,
+        }, tx);
+      } else {
+        await tx.creatorCredentialDecision.create({
+          data: {
+            id: crypto.randomUUID(),
+            credentialId: credential.id,
+            commandId: governanceCommand.commandId,
+            idempotencyKey: governanceCommand.idempotencyKey,
+            action: 'CONFIRM',
+            fromStatus: credential.status,
+            toStatus: command.status,
+            actorId: governanceCommand.actorId,
+            actorRole: governanceCommand.actorRole,
+            reason: governanceCommand.reason,
+            policyVersion: governanceCommand.policyVersion,
+            traceId: governanceCommand.traceId,
+            evidenceHash: hashEvidence({ userId: id, credentialId: credential.id, fromStatus: credential.status, toStatus: command.status, reason: command.reason, expectedVersion: command.expectedVersion ?? null }),
+          },
+        });
+        await writeAuditLog({
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          action: 'CREATOR_CREDENTIAL_CONFIRMED',
+          resourceType: 'CREATOR_CREDENTIAL',
+          resourceId: credential.id,
+          targetLabel: id,
+          payload: { applicationId: approvedApplication.id, status: credential.status, version: credential.version, reason: command.reason, idempotencyKey: command.idempotencyKey },
+          traceId,
+        }, tx);
+      }
+
+      const currentCredential = credential.status === command.status
+        ? credential
+        : await tx.creatorCredential.findUnique({ where: { id: credential.id }, select: { id: true, userId: true, status: true, version: true } });
+      if (!currentCredential) throw new HttpException({ success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+      return { user, applicationId: approvedApplication.id, credential: currentCredential, replayed: false, appliedStatus: command.status };
+    });
+
+    return {
+      success: true,
+      code: 200,
+      message: result.replayed ? 'Credential command already applied' : 'Creator credential status updated; account access and learning history remain independent.',
+      data: {
+        userId: id,
+        role: result.user.role,
+        accountStatus: result.user.status,
+        applicationId: result.applicationId,
+        ...(result.replayed ? { appliedStatus: result.appliedStatus } : {}),
+        credentialId: result.credential.id,
+        credentialStatus: result.credential.status,
+        credentialVersion: result.credential.version,
+        eligible: result.user.status === 'ACTIVE' && ['CREATOR', 'INSTRUCTOR'].includes(String(result.user.role)) && result.credential.status === 'ACTIVE' && Boolean(result.applicationId),
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
   }
 
   async updateUserPassword(id: string, body: any, adminId: string, traceId: string) {
@@ -288,6 +510,15 @@ export class AdminService {
     const parsed = updateConfigSchema.safeParse(body);
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid payload', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    if (parsed.data.key === 'platform_fee_pct' || parsed.data.key === 'instructor_revenue_pct') {
+      throw new HttpException({
+        success: false,
+        code: 409,
+        message: 'Commercial fee policy is owned by Payment Service; Auth SystemConfig is read-only for this key',
+        data: null,
+        trace_id: traceId,
+      } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
     const configError = configValidators[parsed.data.key]?.(parsed.data.value);
     if (configError) {
@@ -420,11 +651,51 @@ export class AdminService {
     const ticket = await this.prisma.supportTicket.findUnique({ where: { id } });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     const status = parsed.data.status;
-    const closedAt = status === 'CLOSED' ? new Date() : status ? null : ticket.closedAt;
-    const updated = await this.prisma.supportTicket.update({
-      where: { id },
-      data: { status: status ?? ticket.status, priority: parsed.data.priority ?? ticket.priority, closedAt },
-      select: SUPPORT_TICKET_SELECT,
+    if (parsed.data.expectedCaseVersion !== undefined && parsed.data.expectedCaseVersion !== ticket.caseVersion) {
+      throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    }
+    if (!status && !parsed.data.priority) {
+      throw new HttpException({ success: false, code: 400, message: 'A case status or priority change is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    if (ticket.status === 'CLOSED' && status && status !== 'OPEN' && status !== 'CLOSED') {
+      throw new HttpException({ success: false, code: 409, message: 'Closed cases must be reopened before reassignment', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+    }
+    if (ticket.status === 'CLOSED' && status === 'OPEN' && !parsed.data.reason) {
+      throw new HttpException({ success: false, code: 400, message: 'A reopen reason is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
+    }
+    const nextStatus = status ?? ticket.status;
+    const closedAt = nextStatus === 'CLOSED' ? (ticket.closedAt || new Date()) : null;
+    const eventType = ticket.status === 'CLOSED' && nextStatus === 'OPEN'
+      ? 'CASE_REOPENED'
+      : status && status !== ticket.status
+        ? 'STATUS_CHANGED'
+        : 'PRIORITY_CHANGED';
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.supportTicket.updateMany({
+        where: {
+          id,
+          ...(parsed.data.expectedCaseVersion !== undefined ? { caseVersion: parsed.data.expectedCaseVersion } : { caseVersion: ticket.caseVersion }),
+        },
+        data: {
+          status: nextStatus,
+          priority: parsed.data.priority ?? ticket.priority,
+          closedAt,
+          caseVersion: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      await tx.supportCaseEvent.create({
+        data: {
+          ticketId: id,
+          eventType,
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          reason: parsed.data.reason || `Case ${eventType.toLowerCase()}`,
+          evidenceHash: hashEvidence({ ticketId: id, previousVersion: ticket.caseVersion, nextStatus, nextPriority: parsed.data.priority ?? ticket.priority }),
+          metadata: { previousStatus: ticket.status, nextStatus, previousPriority: ticket.priority, nextPriority: parsed.data.priority ?? ticket.priority, traceId },
+        },
+      });
+      return tx.supportTicket.findUniqueOrThrow({ where: { id }, select: SUPPORT_TICKET_SELECT });
     });
     await writeAuditLog({
       actorId: adminId,
@@ -433,7 +704,7 @@ export class AdminService {
       resourceType: 'SUPPORT_TICKET',
       resourceId: updated.id,
       targetLabel: updated.subject,
-      payload: { before: ticket, after: updated },
+      payload: { before: ticket, after: updated, reason: parsed.data.reason || null, policyVersion: GOVERNANCE_POLICY_VERSION },
       traceId,
     }, this.prisma);
     const userMap = await this.fetchUsers([updated.userId, ...updated.replies.map((reply) => reply.authorId)]);
@@ -450,16 +721,37 @@ export class AdminService {
     if (ticket.status === 'CLOSED') {
       throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
-    const [reply, updated] = await this.prisma.$transaction([
-      this.prisma.supportTicketReply.create({
+    const [reply, updated] = await this.prisma.$transaction(async (tx) => {
+      const createdReply = await tx.supportTicketReply.create({
         data: { ticketId: id, authorId: adminId, authorRole: 'ADMIN', message: parsed.data.message },
-      }),
-      this.prisma.supportTicket.update({
+      });
+      const updatedTicket = await tx.supportTicket.update({
         where: { id },
-        data: ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {},
+        data: ticket.status === 'OPEN' ? { status: 'IN_PROGRESS', caseVersion: { increment: 1 } } : {},
         select: SUPPORT_TICKET_SELECT,
-      }),
-    ]);
+      });
+      await tx.supportCaseEvent.create({
+        data: {
+          ticketId: id,
+          eventType: 'REPLY_ADDED',
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          metadata: { replyId: createdReply.id },
+        },
+      });
+      await enqueueAuthNotificationIntent(tx, {
+        recipientUserId: ticket.userId,
+        type: 'SUPPORT_CASE_UPDATED',
+        title: 'Yeu cau ho tro co phan hoi moi',
+        body: parsed.data.message,
+        eventId: `support-reply:${ticket.id}:${createdReply.id}`,
+        metadata: { ticketId: ticket.id, route: `/support/${ticket.id}` },
+        sourceResourceType: 'SUPPORT_TICKET',
+        sourceResourceId: ticket.id,
+        traceId,
+      });
+      return [createdReply, updatedTicket] as const;
+    });
     await writeAuditLog({
       actorId: adminId,
       actorRole: 'ADMIN',

@@ -1,21 +1,20 @@
 import crypto from 'node:crypto';
-import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Optional, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
-import { of, type Observable } from 'rxjs';
+import { CallHandler, Controller, ExecutionContext, Get, Injectable, NestInterceptor, Optional, Patch, Post, Req, Res, ServiceUnavailableException, UseGuards, UseInterceptors } from '@nestjs/common';
+import { of, from, mergeMap, type Observable } from 'rxjs';
 import { z } from 'zod';
 import {
   buildCuratedPathProjection,
   projectSkillGap,
-  recommendNextAction,
+  selectJourneyScope,
   type ApiResponse,
   type ProficiencyLevel,
-  type RecommendationCandidate,
   type SkillEvidenceInput,
   type SkillGapProjection,
 } from '@lms/types';
-import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { AuthGuard, InstructorGuard, hashEvidence, internalHeaders } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getLearningPathVersionSnapshot } from '../lib/course-client.js';
+import { getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../lib/course-client.js';
 import {
   classifyRetrievalPurpose,
   deterministicRetrievalGrader,
@@ -39,6 +38,8 @@ const goalSchema = z.object({
   }).optional(),
   pathVersionId: z.string().trim().min(1).max(160).optional(),
   packVersionId: z.string().trim().min(1).max(160).optional(),
+  expectedActivePlanId: z.string().max(160).nullable().optional(),
+  idempotencyKey: z.string().trim().min(8).max(160).optional(),
 });
 const skillGapSchema = z.object({
   goalPlanId: z.string().trim().min(1).max(160).optional(),
@@ -86,6 +87,13 @@ const reviewSchema = z.object({
   reviewNotes: z.string().trim().max(10000).optional(),
   rubricResult: z.record(z.object({ score: z.number().int().min(0).max(100), note: z.string().max(2000).optional() })).default({}),
 });
+const disputeSchema = z.object({
+  reason: z.string().trim().min(5).max(5000),
+});
+const resolveDisputeSchema = z.object({
+  status: z.enum(['RESOLVED', 'DISMISSED']),
+  resolution: z.string().trim().min(5).max(5000),
+});
 const reviewItemSchema = z.object({
   skillKey: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(5).max(5000),
@@ -100,11 +108,20 @@ const reviewItemSchema = z.object({
 const reviewAnswerSchema = z.object({
   response: z.string().trim().min(1).max(5000),
 });
+const foundationPracticeAttemptSchema = z.object({
+  goalPlanId: z.string().max(160).nullable().optional(),
+  packVersionId: z.string().trim().min(1).max(160),
+  unitId: z.string().trim().min(1).max(160),
+  unitKey: z.string().trim().min(2).max(120),
+  practiceKey: z.string().trim().min(2).max(120),
+  response: z.string().trim().min(1).max(4000),
+  selfReportedCorrect: z.boolean(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+});
 
 const DELAYED_RECALL_TERMINATION_DAYS = 3650;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const GAP_POLICY_VERSION = 'evidence-weighted-v1';
-const RECOMMENDATION_POLICY_VERSION = 'lexicographic-v1';
 
 function traceId(req: Request): string {
   return (req.headers['x-trace-id'] as string) || '';
@@ -137,19 +154,8 @@ function jsonStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
-function pinnedRetrievalProducerIds(snapshot: unknown): string[] {
-  if (!Array.isArray(snapshot)) return [];
-  const ids = snapshot.flatMap((requirement) => {
-    if (!requirement || typeof requirement !== 'object' || Array.isArray(requirement)) return [];
-    const criteria = (requirement as { criteria?: unknown }).criteria;
-    if (!Array.isArray(criteria)) return [];
-    return criteria.flatMap((criterion) => {
-      if (!criterion || typeof criterion !== 'object' || Array.isArray(criterion)) return [];
-      const item = criterion as { source?: unknown; producerVersionId?: unknown };
-      return item.source === 'RETRIEVAL' && typeof item.producerVersionId === 'string' ? [item.producerVersionId] : [];
-    });
-  });
-  return [...new Set(ids)];
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 @Injectable()
@@ -166,7 +172,25 @@ export class FoundationFeatureInterceptor implements NestInterceptor {
         trace_id: traceId(request),
       }));
     }
-    return next.handle();
+    const request = context.switchToHttp().getRequest<Request>();
+    const actor = userId(request);
+    if (!actor || request.url?.includes('/api/public/')) return next.handle();
+    return from((async () => {
+      const response = context.switchToHttp().getResponse<Response>();
+      try {
+        const owner = await fetch(`${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(actor)}`, { headers: internalHeaders('learning-service', traceId(request)), signal: AbortSignal.timeout(8000) });
+        if (owner.status === 404) return response.status(403).json({ success: false, code: 403, message: 'Account unavailable; private history retained', data: null, trace_id: traceId(request) });
+        if (!owner.ok) throw new Error('Auth dependency unavailable');
+        const body: unknown = await owner.json();
+        const data = isRecord(body) && body.success === true && isRecord(body.data) ? body.data : null;
+        const status = data?.status;
+        if (!data || data.id !== actor || typeof status !== 'string' || !['ACTIVE', 'SUSPENDED', 'BANNED'].includes(status)) {
+          throw new Error('Auth owner identity or status is unavailable');
+        }
+        if (status !== 'ACTIVE') return response.status(403).json({ success: false, code: 403, message: 'Account restricted; private history retained', data: null, trace_id: traceId(request) });
+        return null;
+      } catch { return response.status(503).json({ success: false, code: 503, message: 'Account dependency unavailable; retry with the same context', data: null, trace_id: traceId(request) }); }
+    })()).pipe(mergeMap(result => result ? of(result) : next.handle()));
   }
 }
 
@@ -219,16 +243,32 @@ function persistedGap(row: { skillKey: string; requiredLevel: number; observedLe
   };
 }
 
-function reasonForAction(action: string): string {
+function reasonForGoalAction(action: string, reasonCode: string): string {
+  const reasonMessages: Record<string, string> = {
+    SELF_CHECK_TRY_FIRST: 'Thử tự kiểm tra trước; đọc lại mô hình khi cần.',
+    FOUNDATION_READ_FIRST: 'Đọc mô hình và tự kiểm tra để tiếp tục.',
+    SELF_CHECK_NEEDS_REVISIT: 'Xem lại lời giải và thử lại phần cần ôn.',
+    SELF_PRACTICE_RECORDED_NOT_MASTERY: 'Đã đi qua lượt tự luyện. Bạn có thể đọc lại hoặc chọn nhu cầu khác; tự kiểm tra không tạo mastery hay VERIFIED.',
+    OUTSIDE_COVERAGE: 'Trọng tâm này chưa có trong phạm vi gói. Chọn một outcome được hỗ trợ hoặc khám phá các lựa chọn có giới hạn.',
+  };
+  if (reasonMessages[reasonCode]) return reasonMessages[reasonCode];
+  if (action === 'RESELECT_PACK') {
+    if (reasonCode === 'GOAL_REQUIRED') return 'Chọn goal để xác định kiến thức cần học.';
+    if (reasonCode === 'PACK_WITHDRAWN') return 'Phiên bản đã bị rút; xem lý do và bản thay thế trước khi chọn tiếp tục.';
+    if (reasonCode === 'PACK_RETIRED') return 'Goal Pack đã ngừng phục vụ; chọn bản đang được xuất bản.';
+    if (reasonCode === 'PACK_MISSING') return 'Không tìm thấy phiên bản đã ghim; lịch sử vẫn được giữ nguyên.';
+    return 'Chọn Goal Pack đã xuất bản để tiếp tục hành trình.';
+  }
   const messages: Record<string, string> = {
-    NEEDS_REVISION: 'Có submission cần được hoàn thiện lại.',
-    RETRIEVAL_DUE: 'Có review đã đến hạn để củng cố ghi nhớ.',
-    RESUME_UNIT: 'Tiếp tục unit đang học để tạo evidence.',
-    PRACTICAL_TASK: 'Một practical task đã đủ điều kiện để thực hành.',
-    BLOCKING_GAP: 'Ưu tiên skill gap đang chặn path hiện tại.',
-    NEXT_CURATED_UNIT: 'Bắt đầu unit tiếp theo trong curated path.',
-    SELECT_PATH: 'Chọn một curated path phù hợp với goal.',
-    SET_GOAL: 'Chọn goal để tạo learning plan.',
+    REVISE_PRACTICE: 'Hoàn thiện bài thực hành cần sửa trước khi tiếp tục.',
+    VERIFY_CLAIM: 'Kiểm chứng lại kiến thức bằng review đã đến hạn.',
+    RETRIEVAL_DUE: 'Ôn tập claim đã đến hạn để củng cố ghi nhớ.',
+    TAKE_KNOWLEDGE_CHECK: 'Kiểm tra kiến thức bằng câu hỏi gắn với unit này.',
+    START_PRACTICE: 'Thực hành bằng bài tập được gắn trực tiếp với goal này.',
+    LEARN_UNIT: 'Học unit kế tiếp hỗ trợ phần kiến thức còn thiếu.',
+    WAIT_UNTIL: 'Bạn đã có evidence; đợi đến lịch kiểm chứng tiếp theo.',
+    GOAL_ACHIEVED: 'Evidence hiện có đã đáp ứng các yêu cầu của goal.',
+    BLOCKED: 'Hiện chưa có bước tiếp theo đủ điều kiện; kiểm tra blocker trước khi tiếp tục.',
     NO_ACTION: 'Hiện chưa có learning action đủ điều kiện.',
   };
   return messages[action] ?? 'Tiếp tục learning plan.';
@@ -314,8 +354,13 @@ export class FoundationController {
       let requirementHash: string | null = null;
       if (parsed.data.packVersionId) {
         packSnapshot = await getGoalLearningPackVersionSnapshot(parsed.data.packVersionId);
-        if (!packSnapshot || packSnapshot.status !== 'PUBLISHED' || packSnapshot.goalId !== parsed.data.goalId) return fail(res, trace, 400, 'Goal plan phải pin published pack cùng goal');
+        if (!packSnapshot || packSnapshot.goalId !== parsed.data.goalId || !['PUBLISHED', 'RETIRED'].includes(packSnapshot.status)) return fail(res, trace, 400, 'Goal plan phải pin published pack cùng goal');
         if (packSnapshot.requirements.length === 0) return fail(res, trace, 409, 'Published pack chưa có structured requirements');
+        if (packSnapshot.isFoundation) {
+          const units = packSnapshot.units.map(unit => ({ key: String(unit.key), conceptKey: typeof unit.conceptKey === 'string' ? unit.conceptKey : null, prerequisiteKeys: jsonStrings(unit.prerequisiteKeys) }));
+          const scope = new Set(selectJourneyScope(units, parsed.data.topicKey).map(unit => unit.key));
+          packSnapshot = { ...packSnapshot, requirements: packSnapshot.requirements.filter(requirement => requirement.unitKeys.some(key => scope.has(key))) };
+        }
         requirementHash = crypto.createHash('sha256').update(JSON.stringify(packSnapshot.requirements)).digest('hex');
       }
       if (parsed.data.pathVersionId) {
@@ -325,6 +370,24 @@ export class FoundationController {
       const plan = await this.prisma.$transaction(async (tx) => {
         if (typeof (tx as any).$executeRawUnsafe === 'function') {
           await (tx as any).$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        }
+        const current = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
+        const dedupeKey = parsed.data.idempotencyKey ? `${id}:M3_GOAL:${parsed.data.idempotencyKey}` : null;
+        const payloadHash = crypto.createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex');
+        if (dedupeKey) {
+          const previous = await tx.learningJourneyEvent.findUnique({ where: { dedupeKey } });
+          if (previous) {
+            if ((previous.metadata as any)?.payloadHash !== payloadHash) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+            return tx.goalPlan.findFirst({ where: { id: previous.goalPlanId!, userId: id } });
+          }
+        }
+        if (parsed.data.expectedActivePlanId !== undefined && (current?.id ?? null) !== parsed.data.expectedActivePlanId) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+        if (packSnapshot?.status === 'RETIRED') {
+          const previouslyPinnedPlan = await tx.goalPlan.findFirst({
+            where: { userId: id, goalId: parsed.data.goalId, packVersionId: parsed.data.packVersionId },
+            select: { id: true },
+          });
+          if (!previouslyPinnedPlan) throw new Error('RETIRED_PACK_NOT_PREVIOUSLY_PINNED');
         }
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
         const next = await tx.goalPlan.create({ data: {
@@ -345,7 +408,7 @@ export class FoundationController {
           knowledgeStatePolicyVersion: packSnapshot ? KNOWLEDGE_STATE_POLICY_VERSION : undefined,
           policyVersion: GAP_POLICY_VERSION,
         } });
-        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: `${next.id}:GOAL_SELECTED`, metadata: parsed.data } });
+        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: dedupeKey ?? `${next.id}:GOAL_SELECTED`, metadata: { ...parsed.data, payloadHash, predecessorPlanId: current?.id ?? null, explicitTransition: true } } });
         const retrievalDefinitionIds = [...new Set((packSnapshot?.requirements ?? []).flatMap((requirement) => requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL' && criterion.producerVersionId).map((criterion) => criterion.producerVersionId!)))];
         if (retrievalDefinitionIds.length > 0) {
           const definitions = await tx.retrievalDefinition.findMany({ where: { id: { in: retrievalDefinitionIds } } });
@@ -363,7 +426,10 @@ export class FoundationController {
       });
       return created(res, trace, plan, 'Goal plan đã được lưu');
     } catch (error) {
+      if (error instanceof Error && error.message === 'JOURNEY_CONTEXT_CONFLICT') return fail(res, trace, 409, 'Goal context changed or idempotency payload conflict; reload before confirming');
+      if (error instanceof Error && error.message === 'RETIRED_PACK_NOT_PREVIOUSLY_PINNED') return fail(res, trace, 400, 'A retired pack can only be selected by a learner who previously pinned that goal version');
       if (error instanceof Error && error.message === 'RETRIEVAL_DEFINITION_NOT_READY') return fail(res, trace, 409, 'Published pack retrieval definition is unavailable; learner state was not provisioned');
+      if (error instanceof ServiceUnavailableException) return fail(res, trace, 503, 'Dịch vụ nội dung tạm gián đoạn; giữ lựa chọn và thử lại cùng lượt');
       return fail(res, trace, 500, 'Không thể lưu goal plan');
     }
   }
@@ -525,96 +591,115 @@ export class FoundationController {
   async nextRecommendation(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const id = userId(req);
-    const now = new Date();
+    if (!this.goalJourney) return fail(res, trace, 503, 'Learning journey capability is unavailable');
     try {
-      const [plan, activeTask, activeEnrollment, gapRows, pathSnapshot] = await Promise.all([
-        this.prisma.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } }),
-        this.prisma.practicalSubmission.findFirst({
-          where: {
-            userId: id,
-            status: 'NEEDS_REVISION',
-            task: {
-              submissions: {
-                none: {
-                  userId: id,
-                  status: { in: ['SUBMITTED', 'APPROVED', 'UNDER_REVIEW'] },
-                },
-              },
-            },
-          },
-          orderBy: { submittedAt: 'asc' },
-          include: { task: true },
-        }),
-        this.prisma.enrollment.findFirst({ where: { userId: id, revokedAt: null }, orderBy: { enrolledAt: 'desc' }, select: { courseId: true, id: true } }),
-        this.prisma.skillGapProjection?.findMany?.({ where: { userId: id }, orderBy: [{ gapStatus: 'asc' }, { skillKey: 'asc' }] }) ?? [],
-        this.prisma.learnerPathSnapshot?.findFirst?.({ where: { userId: id, status: 'ACTIVE' }, orderBy: { computedAt: 'desc' } }) ?? null,
-      ]);
-      const retrievalProducerIds = pinnedRetrievalProducerIds(plan?.requirementSnapshot);
-      const dueReviews = plan && retrievalProducerIds.length > 0
-        ? await this.prisma.spacedReviewItem.findFirst({
-            where: {
-              userId: id,
-              outcomeItem: false,
-              purpose: 'DELAYED_RECALL',
-              sourceId: { in: retrievalProducerIds },
-              OR: [{ dueAt: { lte: now } }, { cohort: { delayedRecallAt: { lte: now } } }],
-            },
-            orderBy: { dueAt: 'asc' },
-          })
+      const journey = await this.goalJourney.getCurrent(id);
+      const plan = journey.goalPlanId
+        ? await this.prisma.goalPlan.findFirst({ where: { id: journey.goalPlanId, userId: id } })
         : null;
-      const journey = plan && this.goalJourney ? await this.goalJourney.getCurrent(id) : null;
-      const goalAchieved = journey?.nextAction?.action === 'GOAL_ACHIEVED';
-      const candidates: RecommendationCandidate[] = plan ? [] : [{ action: 'SET_GOAL', targetType: 'GOAL', targetId: 'goal', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true }];
-      if (plan && !goalAchieved && activeTask) candidates.push({ action: 'NEEDS_REVISION', targetType: 'PRACTICAL_SUBMISSION', targetId: activeTask.id, estimatedMinutes: 15, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
-      if (plan && !goalAchieved && dueReviews && !dueReviews.outcomeItem) candidates.push({ action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: dueReviews.id, estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: [dueReviews.itemVersion || 'v1', dueReviews.schedulerVersion || 'fixed-v1'] });
-      if (plan && !goalAchieved && activeEnrollment) {
-        // T5: RESUME_UNIT chỉ add khi enrollment phục vụ goal hiện tại.
-        // Nếu plan có packVersionId, lấy courseIds goal yêu cầu từ pack units.
-        // Nếu enrollment.courseId không nằm trong tập đó → bỏ qua (enrollment
-        // là từ khóa học khác, không liên quan đến goal hiện tại).
-        let enrollmentServesGoal = false;
-        const goalCourseIds = new Set<string>();
-        if (plan.packVersionId) {
-          try {
-            const packSnapshotForGoal = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
-            for (const unit of packSnapshotForGoal?.units ?? []) {
-              const courseId = (unit as { courseId?: unknown }).courseId;
-              if (typeof courseId === 'string') goalCourseIds.add(courseId);
-            }
-          } catch {
-            // Không đủ dữ liệu scope thì không tạo recommendation sai goal.
-          }
-        } else if (plan.pathVersionId) {
-          try {
-            // Path projection items do not own courseId; resolve scope from the pinned
-            // published path definition instead of trusting a derived learner snapshot.
-            const pathDefinitionForGoal = await getLearningPathVersionSnapshot(plan.pathVersionId);
-            if (pathDefinitionForGoal?.status === 'PUBLISHED') {
-              for (const item of pathDefinitionForGoal.items) {
-                if (typeof item.courseId === 'string') goalCourseIds.add(item.courseId);
-              }
-            }
-          } catch {
-            // Không đủ dữ liệu scope thì không tạo recommendation sai goal.
-          }
-        }
-        enrollmentServesGoal = goalCourseIds.has(activeEnrollment.courseId);
-        if (enrollmentServesGoal) {
-          candidates.push({ action: 'RESUME_UNIT', targetType: 'COURSE', targetId: activeEnrollment.courseId, estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
-        }
-      }
-      const persistedGaps = (gapRows as Array<{ skillKey: string; gapStatus: string }>).filter((gap) => gap.gapStatus === 'GAP' || gap.gapStatus === 'UNKNOWN');
-      if (plan && !goalAchieved && persistedGaps[0]) candidates.push({ action: 'BLOCKING_GAP', targetType: 'SKILL', targetId: persistedGaps[0].skillKey, blockingSkillIds: [persistedGaps[0].skillKey], authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
-      const pathItems = (pathSnapshot?.snapshot as { items?: Array<{ id: string; eligibility?: string; estimatedMinutes?: number; definitionVersions?: string[] }> } | null)?.items ?? [];
-      const nextPathItem = pathItems.find((item) => item.eligibility === 'ELIGIBLE');
-      if (plan && !goalAchieved && nextPathItem) candidates.push({ action: 'NEXT_CURATED_UNIT', targetType: 'LEARNING_PATH_ITEM', targetId: nextPathItem.id, estimatedMinutes: nextPathItem.estimatedMinutes ?? 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true, definitionVersions: nextPathItem.definitionVersions });
-      if (plan && !goalAchieved && !pathSnapshot) candidates.push({ action: 'SELECT_PATH', targetType: 'LEARNING_PATH', targetId: 'path', authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true });
-      const recommendation = recommendNextAction({ candidates, policyVersion: RECOMMENDATION_POLICY_VERSION });
-      if (this.prisma.recommendationSnapshot?.create) await this.prisma.recommendationSnapshot.create({ data: { userId: id, goalPlanId: plan?.id ?? null, action: recommendation.action, targetType: recommendation.targetType, targetId: recommendation.targetId, reasonCode: recommendation.reasonCode, blockingSkillIds: recommendation.blockingSkillIds, alternatives: recommendation.alternatives, policyVersion: recommendation.policyVersion, definitionVersions: recommendation.definitionVersions, generatedAt: new Date(recommendation.generatedAt) } });
-      return ok(res, trace, { ...recommendation, reason: reasonForAction(recommendation.action), goalPlan: plan });
-
+      const packLifecycle = 'packLifecycle' in journey ? journey.packLifecycle : null;
+      const replacement = packLifecycle?.replacement;
+      const lifecycleReason = packLifecycle?.status === 'WITHDRAWN'
+        ? [
+            packLifecycle.reason?.trim() || (packLifecycle.status === 'WITHDRAWN' ? 'Phiên bản đã bị rút.' : null),
+            replacement ? `Phiên bản thay thế: ${replacement.title} · v${replacement.version}.` : null,
+          ].filter(Boolean).join(' ')
+        : null;
+      return ok(res, trace, {
+        ...journey.nextAction,
+        blockingSkillIds: [],
+        alternatives: [],
+        policyVersion: 'actionPolicyVersion' in journey ? journey.actionPolicyVersion : 'foundation-journey-v1',
+        definitionVersions: [],
+        reason: lifecycleReason || reasonForGoalAction(journey.nextAction.action, journey.nextAction.reasonCode),
+        packLifecycle,
+        resumeAllowed: 'resumeAllowed' in journey ? journey.resumeAllowed : false,
+        availability: 'availability' in journey ? journey.availability : undefined,
+        goalPlan: plan,
+      });
     } catch {
-      return fail(res, trace, 500, 'Không thể tạo recommendation');
+      return fail(res, trace, 503, 'Chưa tải được bước học tiếp theo; giữ nguyên mục tiêu và thử lại');
+    }
+  }
+
+  @Get('api/goal-plans/history')
+  @UseGuards(AuthGuard)
+  async goalHistory(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    try {
+      const plans = await this.prisma.goalPlan.findMany({ where: { userId: userId(req) }, orderBy: { updatedAt: 'desc' } });
+      const versionIds = [...new Set(plans.map((plan) => plan.packVersionId).filter((id): id is string => Boolean(id)))];
+      const lifecycleEntries = await Promise.all(versionIds.map(async (id) => [id, await getGoalPackVersionLifecycle(id)] as const));
+      const lifecycleByVersionId = new Map(lifecycleEntries);
+      const history = plans.map((plan) => {
+        if (!plan.packVersionId) return { ...plan, packLifecycle: null, resumeAllowed: true };
+        const packLifecycle = lifecycleByVersionId.get(plan.packVersionId) ?? null;
+        return {
+          ...plan,
+          packLifecycle,
+          resumeAllowed: Boolean(packLifecycle?.contentAvailable && ['PUBLISHED', 'RETIRED'].includes(packLifecycle.status)),
+        };
+      });
+      return ok(res, traceId(req), history);
+    }
+    catch { return fail(res, traceId(req), 503, 'Goal history unavailable; retry'); }
+  }
+
+  @Post('api/goal-plans/:planId/resume')
+  @UseGuards(AuthGuard)
+  async resumeGoal(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const command = z.object({ expectedActivePlanId: z.string().max(160).nullable(), idempotencyKey: z.string().min(8).max(160) }).safeParse(req.body);
+    if (!command.success) return fail(res, traceId(req), 400, 'Expected active context and logical key required');
+    const id = userId(req);
+    const ownerDenial: { current: { code: string; message: string } | null } = { current: null };
+    try {
+      const target = await this.prisma.goalPlan.findFirst({ where: { id: req.params.planId, userId: id } });
+      if (!target) return fail(res, traceId(req), 404, 'Owner goal not found');
+      const result = await this.prisma.$transaction(async tx => {
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        if (target.packVersionId) {
+          // Recheck owner state after the actor lock so a withdrawal that
+          // lands while this command waits cannot be resumed or replayed.
+          const packLifecycle = await getGoalPackVersionLifecycle(target.packVersionId);
+          if (!packLifecycle) {
+            ownerDenial.current = { code: 'GOAL_PACK_MISSING', message: 'Pinned version missing; history retained' };
+            throw new Error(ownerDenial.current.code);
+          }
+          if (packLifecycle.status === 'WITHDRAWN') {
+            const reason = packLifecycle.reason?.trim();
+            const replacement = packLifecycle.replacement
+              ? ` Phiên bản thay thế: ${packLifecycle.replacement.title} · v${packLifecycle.replacement.version}.`
+              : ' Chưa có phiên bản thay thế.';
+            ownerDenial.current = { code: 'GOAL_PACK_WITHDRAWN', message: `Phiên bản đã bị rút${reason ? `: ${reason}` : '.'}${replacement} Lịch sử và bằng chứng được giữ nguyên.` };
+            throw new Error(ownerDenial.current.code);
+          }
+          if (!packLifecycle.contentAvailable || !['PUBLISHED', 'RETIRED'].includes(packLifecycle.status)) {
+            ownerDenial.current = { code: 'GOAL_PACK_UNAVAILABLE', message: 'Pinned version unavailable; history retained' };
+            throw new Error(ownerDenial.current.code);
+          }
+          const pinnedSnapshot = await getGoalLearningPackVersionSnapshot(target.packVersionId);
+          if (!pinnedSnapshot || pinnedSnapshot.id !== target.packVersionId) {
+            ownerDenial.current = { code: 'GOAL_PACK_UNAVAILABLE', message: 'Pinned version unavailable; history retained' };
+            throw new Error(ownerDenial.current.code);
+          }
+        }
+        const dedupeKey = `${id}:M3_RESUME:${command.data.idempotencyKey}`;
+        const previous = await tx.learningJourneyEvent.findUnique({ where: { dedupeKey } });
+        if (previous) {
+          if (previous.goalPlanId !== target.id || JSON.stringify((previous.metadata as any)?.command) !== JSON.stringify(command.data)) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+          return target;
+        }
+        const active = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' } });
+        if ((active?.id ?? null) !== command.data.expectedActivePlanId) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+        await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
+        const resumed = await tx.goalPlan.update({ where: { id: target.id }, data: { status: 'ACTIVE' } });
+        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: target.id, eventType: 'GOAL_RESUMED', dedupeKey, metadata: { command: command.data, predecessorPlanId: active?.id ?? null, packVersionId: target.packVersionId } } });
+        return resumed;
+      });
+      return ok(res, traceId(req), result);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'JOURNEY_CONTEXT_CONFLICT') return fail(res, traceId(req), 409, 'Resume unavailable or context changed; reload history before confirming');
+      if (ownerDenial.current && error instanceof Error && error.message === ownerDenial.current.code) return fail(res, traceId(req), 409, ownerDenial.current.message);
+      return fail(res, traceId(req), 503, 'Resume unavailable or context changed; reload history before confirming');
     }
   }
 
@@ -680,10 +765,27 @@ export class FoundationController {
     const trace = traceId(req);
     if (!this.goalJourney) return fail(res, trace, 503, 'Learning journey capability is unavailable');
     try {
-      return ok(res, trace, await this.goalJourney.getCurrent(userId(req)));
+      const versionId = typeof req.query.packVersionId === 'string' ? req.query.packVersionId : null;
+      if (typeof req.query.goalPlanId === 'string') {
+        const current = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE', id: req.query.goalPlanId, ...(versionId ? { packVersionId: versionId } : {}) } });
+        if (!current) return fail(res, trace, 409, 'Goal context changed; return to the current journey');
+        const journey = await this.goalJourney.getCurrent(userId(req));
+        if (journey.goalPlanId !== current.id || (versionId && 'packVersionId' in journey && journey.packVersionId !== versionId)) return fail(res, trace, 409, 'Goal context changed while loading; return to the current journey');
+        return ok(res, trace, journey);
+      }
+      return ok(res, trace, versionId ? await this.goalJourney.getExploration(userId(req), versionId) : await this.goalJourney.getCurrent(userId(req)));
     } catch {
-      return fail(res, trace, 500, 'Không thể tính learning journey hiện tại');
+      return fail(res, trace, 503, 'Journey dependency unavailable; giữ nguyên phiên bản và thử lại');
     }
+  }
+
+  @Get('api/public/learning-journey')
+  async publicLearningJourney(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const versionId = typeof req.query.packVersionId === 'string' ? req.query.packVersionId : null;
+    if (!versionId || versionId.length > 160) return fail(res, traceId(req), 400, 'Exact pack version required');
+    if (!this.goalJourney) return fail(res, traceId(req), 503, 'Journey unavailable');
+    try { return ok(res, traceId(req), await this.goalJourney.getExploration(null, versionId)); }
+    catch { return fail(res, traceId(req), 503, 'Journey dependency unavailable; retry this version'); }
   }
 
   @Get('api/creator/practical-tasks')
@@ -745,7 +847,22 @@ export class FoundationController {
         const skillKeys = (candidate as { skillKeys?: unknown }).skillKeys;
         return Array.isArray(skillKeys) ? skillKeys.filter((value): value is string => typeof value === 'string') : [];
       });
-      const taskScope = [...new Set(goalSkillKeys)].map((skillKey) => ({ skillKeys: { array_contains: [skillKey] } }));
+      const pinnedPracticalTaskIds = [...new Set(snapshot.flatMap((candidate: unknown) => {
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return [];
+        const criteria = (candidate as { criteria?: unknown }).criteria;
+        if (!Array.isArray(criteria)) return [];
+        return criteria.flatMap((criterion: unknown) => {
+          if (!criterion || typeof criterion !== 'object' || Array.isArray(criterion)) return [];
+          const value = criterion as { source?: unknown; producerVersionId?: unknown };
+          return value.source === 'PRACTICAL' && typeof value.producerVersionId === 'string'
+            ? [value.producerVersionId]
+            : [];
+        });
+      }))];
+      const taskScope = [
+        ...[...new Set(goalSkillKeys)].map((skillKey) => ({ skillKeys: { array_contains: [skillKey] } })),
+        ...(pinnedPracticalTaskIds.length > 0 ? [{ id: { in: pinnedPracticalTaskIds } }] : []),
+      ];
       const tasks = await this.prisma.practicalTask.findMany({
         where: {
           status: 'PUBLISHED',
@@ -869,6 +986,7 @@ export class FoundationController {
       }
       const submission = await this.prisma.practicalSubmission.findUnique({ where: { id: req.params.submissionId }, include: { task: true, reviews: { orderBy: { reviewedAt: 'asc' } } } });
       if (!submission) return fail(res, trace, 404, 'Không tìm thấy submission');
+      if (role(req) === 'ADMIN') return fail(res, trace, 403, 'Admin only coordinates practical disputes');
       if (role(req) !== 'ADMIN' && submission.task.createdBy !== userId(req)) return fail(res, trace, 403, 'Không có quyền review submission');
       const reviewed = await this.prisma.$transaction(async (tx) => {
         const priorReviews = await tx.practicalReview.findMany({
@@ -934,6 +1052,157 @@ export class FoundationController {
       return ok(res, trace, reviewed, 'Submission đã được review');
     } catch {
       return fail(res, trace, 500, 'Không thể review submission');
+    }
+  }
+
+  @Post('api/practical-submissions/:submissionId/disputes')
+  @UseGuards(AuthGuard)
+  async createPracticalDispute(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = disputeSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Dispute is invalid');
+    try {
+      const submission = await this.prisma.practicalSubmission.findUnique({ where: { id: req.params.submissionId }, select: { id: true, userId: true, status: true } });
+      if (!submission) return fail(res, trace, 404, 'Submission not found');
+      if (submission.userId !== userId(req)) return fail(res, trace, 403, 'Only the submission owner can open a dispute');
+      const open = await this.prisma.practicalDispute.findFirst({ where: { submissionId: submission.id, reporterId: userId(req), status: 'OPEN' } });
+      if (open) return ok(res, trace, open, 'Dispute already exists');
+      const dispute = await this.prisma.practicalDispute.create({ data: { submissionId: submission.id, reporterId: userId(req), reason: parsed.data.reason, evidenceHash: hashEvidence({ submissionId: submission.id, status: submission.status, reason: parsed.data.reason }) } });
+      return created(res, trace, dispute, 'Dispute created');
+    } catch {
+      return fail(res, trace, 500, 'Unable to create practical dispute');
+    }
+  }
+
+  @Get('api/foundation/practice-attempts')
+  @UseGuards(AuthGuard)
+  async listFoundationPracticeAttempts(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    try {
+      const rows = await this.prisma.foundationPracticeAttempt.findMany({
+        where: {
+          userId: userId(req),
+          ...(typeof req.query.attemptId === 'string' ? { id: req.query.attemptId } : {}),
+          ...(typeof req.query.packVersionId === 'string' ? { packVersionId: req.query.packVersionId } : {}),
+          ...(typeof req.query.unitKey === 'string' ? { unitKey: req.query.unitKey } : {}),
+        },
+        orderBy: { attemptedAt: 'desc' },
+        take: 100,
+        select: { id: true, goalPlanId: true, packVersionId: true, unitId: true, unitKey: true, practiceKey: true, response: true, isCorrect: true, attemptedAt: true },
+      });
+      return ok(res, trace, rows.map((row) => ({ ...row, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false })));
+    } catch {
+      return fail(res, trace, 500, 'Không thể tải lịch sử tự kiểm tra Foundation');
+    }
+  }
+
+  @Post('api/foundation/practice-attempts')
+  @UseGuards(AuthGuard)
+  async recordFoundationPracticeAttempt(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = foundationPracticeAttemptSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Practice attempt không hợp lệ');
+    const input = parsed.data;
+    const id = userId(req);
+    if (!id) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const prior = await this.prisma.foundationPracticeAttempt.findFirst({ where: { userId: id, idempotencyKey: input.idempotencyKey } });
+      if (prior) {
+        if (prior.packVersionId !== input.packVersionId || prior.unitId !== input.unitId || prior.unitKey !== input.unitKey || prior.practiceKey !== input.practiceKey || prior.response !== input.response || prior.isCorrect !== input.selfReportedCorrect || (input.goalPlanId !== undefined && prior.goalPlanId !== input.goalPlanId)) {
+          return fail(res, trace, 409, 'Idempotency key đã được dùng cho một self-check khác');
+        }
+        return ok(res, trace, { ...prior, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Practice attempt already recorded');
+      }
+      const pack = await getGoalLearningPackVersionSnapshot(input.packVersionId);
+      if (!pack) return fail(res, trace, 409, 'Foundation version không còn được phục vụ; lịch sử được giữ nguyên');
+      if (pack.id !== input.packVersionId || pack.isFoundation !== true) return fail(res, trace, 404, 'Foundation practice không tồn tại');
+      if (!['PUBLISHED', 'RETIRED'].includes(pack.status)) return fail(res, trace, 409, 'Foundation version không còn nhận practice attempt mới');
+
+      const unit = pack.units.find((candidate) => candidate.id === input.unitId && candidate.key === input.unitKey
+        && candidate.courseId === null && candidate.courseVersionId === null && candidate.lessonVersionId === null);
+      const practiceItems: unknown = unit?.practiceItems;
+      const hasPracticeItem = Array.isArray(practiceItems) && practiceItems.some((item) =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+        && (item as Record<string, unknown>).key === input.practiceKey,
+      );
+      if (!unit || !hasPracticeItem) return fail(res, trace, 400, 'Practice attempt phải khớp unit và item trong Foundation version đã pin');
+
+      let goalPlanId: string | null = null;
+      if (pack.status === 'RETIRED') {
+        const priorPin = await this.prisma.goalPlan.findFirst({
+          where: { userId: id, goalId: pack.goalId, packVersionId: pack.id },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true },
+        });
+        if (!priorPin) return fail(res, trace, 409, 'A retired pack only accepts attempts from a learner who pinned that version');
+        goalPlanId = priorPin.id;
+      }
+      if (input.goalPlanId !== undefined) goalPlanId = input.goalPlanId;
+      const attempt = await this.prisma.$transaction(async tx => {
+        if (typeof (tx as any).$executeRawUnsafe === 'function') await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        if (input.goalPlanId) {
+          const expectedPlan = await tx.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id, status: 'ACTIVE', packVersionId: pack.id }, select: { id: true } });
+          if (!expectedPlan) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+        } else if (input.goalPlanId === undefined && pack.status !== 'RETIRED') {
+          const activePlan = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE', packVersionId: pack.id }, orderBy: { updatedAt: 'desc' }, select: { id: true } });
+          goalPlanId = activePlan?.id ?? null;
+        }
+        return tx.foundationPracticeAttempt.create({ data: {
+        userId: id,
+        goalPlanId,
+        packVersionId: pack.id,
+        unitId: input.unitId,
+        unitKey: input.unitKey,
+        practiceKey: input.practiceKey,
+        response: input.response,
+        isCorrect: input.selfReportedCorrect,
+        idempotencyKey: input.idempotencyKey,
+      } });
+      });
+      return created(res, trace, { ...attempt, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Foundation practice attempt saved');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'JOURNEY_CONTEXT_CONFLICT') return fail(res, trace, 409, 'Goal context changed; reload before saving');
+      if (error instanceof ServiceUnavailableException) return fail(res, trace, 503, 'Chưa xác minh được phiên bản do dịch vụ nội dung gián đoạn; thử lưu lại cùng lượt');
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        const prior = await this.prisma.foundationPracticeAttempt.findFirst({ where: { userId: id, idempotencyKey: input.idempotencyKey } });
+        if (prior && prior.packVersionId === input.packVersionId && prior.unitId === input.unitId && prior.unitKey === input.unitKey && prior.practiceKey === input.practiceKey && prior.response === input.response && prior.isCorrect === input.selfReportedCorrect && (input.goalPlanId === undefined || prior.goalPlanId === input.goalPlanId)) {
+          return ok(res, trace, { ...prior, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Practice attempt already recorded');
+        }
+        return fail(res, trace, 409, 'Practice attempt conflicted with an existing request');
+      }
+      return fail(res, trace, 500, 'Không thể lưu lịch sử tự kiểm tra Foundation');
+    }
+  }
+
+  @Get('api/admin/practical-disputes')
+  @UseGuards(AuthGuard)
+  async listPracticalDisputes(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    if (role(req) !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
+    try {
+      const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : 'OPEN';
+      const disputes = await this.prisma.practicalDispute.findMany({ where: { status }, orderBy: { createdAt: 'asc' }, take: 100, include: { submission: { include: { task: { select: { title: true, createdBy: true } } } } } });
+      return ok(res, trace, disputes, 'Practical disputes fetched');
+    } catch {
+      return fail(res, trace, 500, 'Unable to load practical disputes');
+    }
+  }
+
+  @Patch('api/admin/practical-disputes/:disputeId')
+  @UseGuards(AuthGuard)
+  async resolvePracticalDispute(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    if (role(req) !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
+    const parsed = resolveDisputeSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Resolution is invalid');
+    try {
+      const dispute = await this.prisma.practicalDispute.findUnique({ where: { id: req.params.disputeId } });
+      if (!dispute) return fail(res, trace, 404, 'Practical dispute not found');
+      if (dispute.status !== 'OPEN') return ok(res, trace, dispute, 'Practical dispute already resolved');
+      const updated = await this.prisma.practicalDispute.update({ where: { id: dispute.id }, data: { status: parsed.data.status, resolution: parsed.data.resolution, resolvedById: userId(req), resolvedAt: new Date() } });
+      return ok(res, trace, updated, 'Practical dispute resolved');
+    } catch {
+      return fail(res, trace, 500, 'Unable to resolve practical dispute');
     }
   }
 

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { hashEvidence } from '@lms/nestjs-common';
 import { AdminService } from '../../src/admin/admin.service';
 
-const auditMock = vi.hoisted(() => ({ writeAuditLog: vi.fn() }));
+const auditMock = vi.hoisted(() => ({ writeAuditLog: vi.fn(), deleteSession: vi.fn() }));
 vi.mock('../../src/lib/audit', () => auditMock);
-vi.mock('../../src/lib/redis', () => ({ deleteSession: vi.fn() }));
+vi.mock('../../src/lib/redis', () => ({ deleteSession: auditMock.deleteSession }));
 
-describe('AdminService instructor override', () => {
+describe('AdminService Creator role policy', () => {
   const prisma = {
     user: { findUnique: vi.fn(), update: vi.fn() },
   };
@@ -17,24 +18,197 @@ describe('AdminService instructor override', () => {
     prisma.user.update.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'INSTRUCTOR' });
   });
 
-  it('requires a reason before an admin grants the instructor role', async () => {
-    await expect(service.updateUserRole('user-1', { role: 'INSTRUCTOR' }, 'admin-1', 'trace-role'))
-      .rejects.toMatchObject({ status: 400 });
-
-    expect(prisma.user.update).not.toHaveBeenCalled();
-  });
-
-  it('records the reason in the audit event for an instructor override', async () => {
-    await service.updateUserRole(
+  it('requires reviewed application approval instead of direct learner-to-Creator role changes', async () => {
+    await expect(service.updateUserRole(
       'user-1',
       { role: 'INSTRUCTOR', reason: 'Manual approval after identity verification' },
       'admin-1',
       'trace-role',
+    )).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({ message: 'Use the Creator application on this same account; approval preserves identity and learning history.' }),
+    });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdminService Creator credential lifecycle', () => {
+  const tx = {
+    $executeRawUnsafe: vi.fn(),
+    user: { findUnique: vi.fn(), update: vi.fn() },
+    instructorRequest: { findFirst: vi.fn() },
+    creatorCredential: { findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
+    creatorCredentialDecision: { findFirst: vi.fn(), create: vi.fn() },
+  };
+  const prisma = {
+    user: { findUnique: vi.fn() },
+    creatorCredential: { findUnique: vi.fn() },
+    $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
+  };
+  const service = new AdminService(prisma as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    tx.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
+    tx.instructorRequest.findFirst.mockResolvedValue({ id: 'application-1' });
+    tx.creatorCredential.findUnique.mockImplementation(async ({ where }: any) => where.id
+      ? { id: 'credential-1', userId: 'creator-1', status: 'REVOKED', version: 2 }
+      : null);
+    tx.creatorCredential.upsert.mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'ACTIVE', version: 1 });
+    tx.creatorCredential.updateMany.mockResolvedValue({ count: 1 });
+    tx.creatorCredentialDecision.findFirst.mockResolvedValue(null);
+    tx.creatorCredentialDecision.create.mockResolvedValue({ id: 'decision-1' });
+  });
+
+  it('revokes only the Creator credential and retains the active learner account', async () => {
+    const result = await service.updateCreatorCredential(
+      'creator-1',
+      { status: 'REVOKED', reason: 'S7 contribution access check', idempotencyKey: 'credential-revoke-creator-1' },
+      'admin-1',
+      'trace-credential-revoke',
     );
 
-    expect(auditMock.writeAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({ payload: expect.objectContaining({ reason: 'Manual approval after identity verification' }) }),
-      prisma,
+    expect(result.data).toMatchObject({
+      userId: 'creator-1',
+      credentialStatus: 'REVOKED',
+      accountStatus: 'ACTIVE',
+      eligible: false,
+    });
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledTimes(3);
+    expect(tx.$executeRawUnsafe.mock.calls.every(([statement]) => statement.includes('pg_advisory_xact_lock'))).toBe(true);
+    expect(tx.creatorCredential.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'creator-1' },
+      create: expect.objectContaining({ userId: 'creator-1', status: 'ACTIVE' }),
+    }));
+    expect(tx.creatorCredential.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'credential-1', status: 'ACTIVE', version: 1 }),
+      data: expect.objectContaining({ status: 'REVOKED', version: { increment: 1 } }),
+    }));
+    expect(tx.creatorCredentialDecision.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ fromStatus: 'ACTIVE', toStatus: 'REVOKED', action: 'REVOKE', actorId: 'admin-1' }),
+    }));
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).toHaveBeenCalled();
+  });
+
+  it('supports an explicit credential reactivation without changing account status', async () => {
+    tx.creatorCredential.upsert.mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'REVOKED', version: 2 });
+    tx.creatorCredential.findUnique.mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'ACTIVE', version: 3 });
+
+    const result = await service.updateCreatorCredential(
+      'creator-1',
+      { status: 'ACTIVE', reason: 'Approved credential reactivation', idempotencyKey: 'credential-reactivate-creator-1', expectedVersion: 2 },
+      'admin-1',
+      'trace-credential-reactivate',
     );
+
+    expect(result.data).toMatchObject({ credentialStatus: 'ACTIVE', accountStatus: 'ACTIVE', eligible: true, credentialVersion: 3 });
+    expect(tx.creatorCredential.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'REVOKED', version: 2 }),
+      data: expect.objectContaining({ status: 'ACTIVE', version: { increment: 1 } }),
+    }));
+    expect(tx.creatorCredentialDecision.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'REACTIVATE', fromStatus: 'REVOKED', toStatus: 'ACTIVE' }),
+    }));
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it('records a no-op command so an idempotent replay cannot undo a later transition', async () => {
+    const command = { status: 'ACTIVE', reason: 'Confirm approved Creator access', idempotencyKey: 'credential-confirm-creator-1' };
+    tx.creatorCredential.upsert.mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'ACTIVE', version: 4 });
+    tx.creatorCredentialDecision.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        credentialId: 'credential-1',
+        commandId: command.idempotencyKey,
+        idempotencyKey: command.idempotencyKey,
+        fromStatus: 'ACTIVE',
+        toStatus: 'ACTIVE',
+        reason: command.reason,
+        evidenceHash: hashEvidence({ userId: 'creator-1', credentialId: 'credential-1', fromStatus: 'ACTIVE', toStatus: 'ACTIVE', reason: command.reason, expectedVersion: null }),
+        credential: { id: 'credential-1', userId: 'creator-1' },
+      });
+
+    const first = await service.updateCreatorCredential('creator-1', command, 'admin-1', 'trace-confirm-first');
+    expect(first.data).toMatchObject({ credentialStatus: 'ACTIVE', credentialVersion: 4, eligible: true });
+    expect(tx.creatorCredential.updateMany).not.toHaveBeenCalled();
+    expect(tx.creatorCredentialDecision.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'CONFIRM', fromStatus: 'ACTIVE', toStatus: 'ACTIVE' }),
+    }));
+
+    tx.creatorCredential.findUnique.mockResolvedValue({ id: 'credential-1', userId: 'creator-1', status: 'REVOKED', version: 5 });
+    const replay = await service.updateCreatorCredential('creator-1', command, 'admin-1', 'trace-confirm-replay');
+
+    expect(replay.message).toBe('Credential command already applied');
+    expect(replay.data).toMatchObject({ appliedStatus: 'ACTIVE', credentialStatus: 'REVOKED', credentialVersion: 5, eligible: false });
+    expect(tx.creatorCredential.updateMany).not.toHaveBeenCalled();
+    expect(tx.creatorCredentialDecision.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an idempotency key already owned by another user', async () => {
+    tx.creatorCredentialDecision.findFirst.mockResolvedValue({
+      credentialId: 'credential-other',
+      commandId: 'credential-revoke-creator-1',
+      reason: 'S7 contribution access check',
+      toStatus: 'REVOKED',
+      credential: { id: 'credential-other', userId: 'other-creator' },
+    });
+
+    await expect(service.updateCreatorCredential(
+      'creator-1',
+      { status: 'REVOKED', reason: 'S7 contribution access check', idempotencyKey: 'credential-revoke-creator-1' },
+      'admin-1',
+      'trace-credential-owner',
+    )).rejects.toMatchObject({ status: 409 });
+
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(tx.creatorCredential.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdminService account status lifecycle', () => {
+  const credential = {
+    upsert: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  };
+  const tx = {
+    $executeRawUnsafe: vi.fn(),
+    user: { update: vi.fn() },
+    refreshToken: { deleteMany: vi.fn() },
+    creatorCredential: credential,
+    creatorCredentialDecision: { create: vi.fn() },
+  };
+  const prisma = {
+    user: { findUnique: vi.fn() },
+    $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
+  };
+  const service = new AdminService(prisma as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR', status: 'ACTIVE' });
+    tx.user.update.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR', status: 'SUSPENDED' });
+    tx.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+  });
+
+  it('suspends account sessions without overwriting the independent Creator credential', async () => {
+    const result = await service.updateUserStatus(
+      'creator-1',
+      { status: 'SUSPENDED', reason: 'S7 stale-token access check', idempotencyKey: 'account-suspend-creator-1' },
+      'admin-1',
+      'trace-account-suspend',
+    );
+
+    expect(result.data.status).toBe('SUSPENDED');
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(auditMock.deleteSession).toHaveBeenCalledWith('creator-1');
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), 'creator-credential:user:creator-1');
+    expect(credential.upsert).not.toHaveBeenCalled();
+    expect(credential.update).not.toHaveBeenCalled();
+    expect(credential.updateMany).not.toHaveBeenCalled();
+    expect(tx.creatorCredentialDecision.create).not.toHaveBeenCalled();
   });
 });

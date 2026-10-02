@@ -154,6 +154,7 @@ export function ProfileSettings() {
         mimeType: file.type || 'image/jpeg',
         size: file.size,
         type: 'IMAGE',
+        accessClass: 'PUBLIC_CATALOG',
       });
 
       if (!presigned.success || !presigned.data) {

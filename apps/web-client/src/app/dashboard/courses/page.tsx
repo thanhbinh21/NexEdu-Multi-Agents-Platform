@@ -63,7 +63,7 @@ export default function MyCoursesPage() {
     return {
       total: list.length,
       completed: list.filter((item) => item.completionOutcome === 'COMPLETED').length,
-      inProgress: list.filter((item) => item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'COMPLETED').length,
+      inProgress: list.filter((item) => item.accessStatus === 'ACTIVE' && item.completionOutcome !== 'COMPLETED').length,
     };
   }, [items]);
 
@@ -72,9 +72,9 @@ export default function MyCoursesPage() {
     return (items ?? []).filter((item) => {
       const matchesFilter =
         filter === 'all'
-        || (filter === 'in-progress' && item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'COMPLETED')
+        || (filter === 'in-progress' && item.accessStatus === 'ACTIVE' && item.completionOutcome !== 'COMPLETED')
         || (filter === 'completed' && item.completionOutcome === 'COMPLETED');
-      const matchesSearch = !query || item.title.toLowerCase().includes(query);
+      const matchesSearch = !query || Boolean(item.title?.toLowerCase().includes(query));
       return matchesFilter && matchesSearch;
     });
   }, [filter, items, search]);
@@ -185,6 +185,7 @@ export default function MyCoursesPage() {
                 const progress = item.progressPercent ?? 0;
                 const isDone = item.completionOutcome === 'COMPLETED';
                 const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
+                const isUnavailable = item.accessStatus === 'UNAVAILABLE';
                 const href = `/learn/${item.id}`;
                 return (
                   <Card
@@ -195,13 +196,13 @@ export default function MyCoursesPage() {
                       {item.thumbnail && (
                         <div className="-mx-5 -mt-5 h-36 overflow-hidden bg-muted">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={item.thumbnail} alt={item.title} className="size-full object-cover" />
+                          <img src={item.thumbnail} alt={item.title ?? 'Ảnh khóa học'} className="size-full object-cover" />
                         </div>
                       )}
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <h3 className="line-clamp-2 text-base font-bold text-foreground leading-snug">
-                            {item.title || 'Khóa học'}
+                            {item.title || 'Khóa học đã ghi danh'}
                           </h3>
                           <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                             <Clock className="size-3.5" />
@@ -214,6 +215,8 @@ export default function MyCoursesPage() {
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
                             isRevoked
                               ? 'bg-rose-100 text-rose-800'
+                              : isUnavailable
+                              ? 'bg-amber-100 text-amber-800'
                               : isDone
                               ? 'bg-emerald-100 text-emerald-800'
                               : 'bg-primary/10 text-primary'
@@ -226,14 +229,14 @@ export default function MyCoursesPage() {
                           ) : (
                             <PlayCircle className="size-3.5" />
                           )}
-                          {isRevoked ? 'Đã thu hồi' : isDone ? 'Hoàn thành' : 'Đang học'}
+                          {isRevoked ? 'Đã thu hồi' : isUnavailable ? (isDone ? 'Hoàn thành · nội dung không khả dụng' : 'Nội dung không khả dụng') : isDone ? 'Hoàn thành' : 'Đang học'}
                         </span>
                       </div>
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs font-semibold text-muted-foreground">
                           <span>Tiến độ</span>
                           <span>
-                            {progress}% · {item.completedLessons}/{item.totalLessons} bài
+                            {item.progressPercent === null ? '— · Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? '—'}/${item.totalLessons ?? '—'} bài`}
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
@@ -245,9 +248,9 @@ export default function MyCoursesPage() {
                           />
                         </div>
                       </div>
-                      {isRevoked ? (
+                      {isRevoked || isUnavailable ? (
                         <Button disabled variant="outline" className="w-full rounded-xl font-bold">
-                          Không khả dụng
+                          {isRevoked ? 'Đã thu hồi' : 'Không khả dụng'}
                         </Button>
                       ) : (
                         <Button asChild className="w-full gap-2 rounded-xl font-bold shadow-xs">

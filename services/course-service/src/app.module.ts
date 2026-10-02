@@ -9,6 +9,7 @@ import { DlqModule } from './dlq/dlq.module.js';
 import { HealthController } from './health/health.controller.js';
 import { InstructorModule } from './instructor/instructor.module.js';
 import { InternalModule } from './internal/internal.module.js';
+import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
 import { LessonModule } from './lesson/lesson.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
@@ -27,6 +28,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     InstructorModule,
     AdminModule,
     InternalModule,
+    ReconciliationModule,
     DlqModule,
     FoundationModule,
     GoalPackModule,

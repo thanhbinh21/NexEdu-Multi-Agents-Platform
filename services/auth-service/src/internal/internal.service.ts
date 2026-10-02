@@ -11,7 +11,7 @@ export class InternalService {
   async getUser(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true },
     });
     if (!user) {
       throw new HttpException(
@@ -30,22 +30,55 @@ export class InternalService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const application = await this.prisma.instructorRequest.findFirst({
-      where: { userId: id }, orderBy: { createdAt: 'desc' }, select: { status: true, id: true },
-    });
+    const [application, approvedApplication] = await Promise.all([
+      this.prisma.instructorRequest.findFirst({
+        where: { userId: id },
+        orderBy: { createdAt: 'desc' },
+        select: { status: true, id: true, requestType: true },
+      }),
+      this.prisma.instructorRequest.findFirst({
+        where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
+        select: { id: true },
+      }),
+    ]);
+    const credential = this.prisma.creatorCredential
+      ? await this.prisma.creatorCredential.findUnique({
+        where: { userId: id },
+        select: { id: true, status: true, version: true, policyVersion: true, reason: true, effectiveAt: true, reviewedBy: true, appealStatus: true },
+      })
+      : null;
     const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
+    const credentialStatus = credential ? credential.status : (approvedApplication ? 'ACTIVE' : 'REVOKED');
     return {
       success: true,
       code: 200,
       message: 'OK',
       data: {
-        eligible: creatorRole && user.status === 'ACTIVE' && application?.status === 'approved',
+        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && (application?.status === 'approved' || Boolean(approvedApplication)),
         role: user.role,
+        accountStatus: user.status,
+        credentialStatus,
+        credential,
         applicationStatus: application?.status || 'not_submitted',
         applicationId: application?.id || null,
+        applicationType: application?.requestType || 'APPLICATION',
       },
       trace_id: traceId,
     } as ApiResponse<any>;
+  }
+
+  async getCreatorCredentialHistory(id: string, traceId: string) {
+    const credential = await this.prisma.creatorCredential.findUnique({
+      where: { userId: id },
+      include: { decisions: { orderBy: { createdAt: 'desc' }, take: 100 } },
+    });
+    if (!credential) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return { success: true, code: 200, message: 'Creator credential history fetched', data: credential, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getUsersBatch(body: any, traceId: string) {

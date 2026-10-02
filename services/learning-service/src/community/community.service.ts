@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
 import { getUsersBatch, type UserSummary } from '../lib/auth-client.js';
 import { getCourseById, getTechnologyOpportunityById } from '../lib/course-client.js';
 import {
@@ -292,27 +293,37 @@ export class CommunityService {
     };
   }
 
-  async resolveReport(reportId: string, statusInput: unknown, reasonInput: unknown, actor: CommunityActor) {
+  async resolveReport(reportId: string, statusInput: unknown, reasonInput: unknown, actor: CommunityActor, commandIdInput?: unknown) {
     const status = normalizeCommunityText(statusInput, 20)?.toUpperCase();
     const reason = normalizeCommunityText(reasonInput, 1000);
     if (!status || !['RESOLVED', 'DISMISSED'].includes(status) || !reason) return { error: 'VALIDATION' as const };
     const current = await this.prisma.communityReport.findUnique({ where: { id: reportId }, select: { id: true, questionId: true } });
     if (!current) return { error: 'NOT_FOUND' as const };
+    const commandId = typeof commandIdInput === 'string' && commandIdInput.trim()
+      ? commandIdInput.trim()
+      : `community-report:${reportId}:${status}`;
+    const duplicate = await this.prisma.communityModerationAction.findUnique({ where: { commandId } });
+    if (duplicate) return { item: { id: reportId, status, resolvedAt: duplicate.createdAt } };
     const resolvedAt = new Date();
     const report = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.communityReport.update({ where: { id: reportId }, data: { status, resolvedById: actor.userId, resolvedAt } });
-      await tx.communityModerationAction.create({ data: { questionId: current.questionId, actorId: actor.userId, action: `REPORT_${status}`, reason } });
+      await tx.communityModerationAction.create({ data: { questionId: current.questionId, commandId, actorId: actor.userId, action: `REPORT_${status}`, reason, policyVersion: GOVERNANCE_POLICY_VERSION, evidenceHash: hashEvidence({ reportId, status, reason }) } });
       return updated;
     });
     return { item: { id: report.id, status: report.status, resolvedAt: report.resolvedAt } };
   }
 
-  async moderate(threadId: string, actionInput: unknown, reasonInput: unknown, actor: CommunityActor) {
+  async moderate(threadId: string, actionInput: unknown, reasonInput: unknown, actor: CommunityActor, commandIdInput?: unknown) {
     const action = normalizeCommunityText(actionInput, 40)?.toUpperCase();
     const reason = normalizeCommunityText(reasonInput, 1000);
     if (!action || !['HIDE', 'RESTORE', 'LOCK', 'UNLOCK'].includes(action) || !reason) return { error: 'VALIDATION' as const };
     const thread = await this.prisma.question.findUnique({ where: { id: threadId }, select: { id: true } });
     if (!thread) return { error: 'NOT_FOUND' as const };
+    const commandId = typeof commandIdInput === 'string' && commandIdInput.trim()
+      ? commandIdInput.trim()
+      : `community-moderation:${threadId}:${action}`;
+    const duplicate = await this.prisma.communityModerationAction.findUnique({ where: { commandId } });
+    if (duplicate) return { item: { threadId, action, reason, commandId } };
     const data = action === 'HIDE'
       ? { isHidden: true, hiddenReason: reason }
       : action === 'RESTORE'
@@ -322,9 +333,9 @@ export class CommunityService {
           : { lockedAt: null, lockedReason: null };
     await this.prisma.$transaction([
       this.prisma.question.update({ where: { id: threadId }, data }),
-      this.prisma.communityModerationAction.create({ data: { questionId: threadId, actorId: actor.userId, action, reason } }),
+      this.prisma.communityModerationAction.create({ data: { questionId: threadId, commandId, actorId: actor.userId, action, reason, policyVersion: GOVERNANCE_POLICY_VERSION, evidenceHash: hashEvidence({ threadId, action, reason }) } }),
     ]);
-    return { item: { threadId, action, reason } };
+    return { item: { threadId, action, reason, commandId } };
   }
 
   private normalizeThreadInput(input: CommunityInput, partial = false) {

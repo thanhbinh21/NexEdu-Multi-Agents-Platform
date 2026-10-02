@@ -385,3 +385,41 @@ export async function stopLearningOutboxWorker(): Promise<void> {
     }
   }
 }
+
+export async function requeueLearningOutbox(
+  outboxId: string,
+  actorId: string,
+  reason: string,
+): Promise<{ id: string; status: string; topic: string }> {
+  const event = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
+  if (!event) throw new Error('OUTBOX_NOT_FOUND');
+  if (event.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
+  if (!reason.trim()) throw new Error('OUTBOX_REASON_REQUIRED');
+
+  const validation = validateLearningOutboxPayload(event.topic, event.payload);
+  if (!validation.success || !isUuid(event.id) || !identityMatches(event, validation.data)) {
+    throw new Error('OUTBOX_PAYLOAD_INVALID');
+  }
+
+  const data = validation.data as Record<string, unknown>;
+  let domainExists = false;
+  if (event.topic === TOPICS.ENROLLMENT_CREATED) {
+    domainExists = Boolean(await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true } }));
+  } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
+    domainExists = Boolean(await prisma.enrollment.findUnique({ where: { id: String(data.enrollment_id) }, select: { id: true } }));
+  } else if (event.topic === TOPICS.CERTIFICATE_ISSUED) {
+    domainExists = Boolean(await prisma.certificate.findUnique({ where: { certificateNumber: String(data.certificate_number) }, select: { id: true } }));
+  } else if (event.topic === TOPICS.QA_QUESTION_CREATED) {
+    domainExists = Boolean(await prisma.question.findUnique({ where: { id: String(data.question_id) }, select: { id: true } }));
+  } else if (event.topic === TOPICS.QA_ANSWER_CREATED) {
+    domainExists = Boolean(await prisma.answer.findUnique({ where: { id: String(data.answer_id) }, select: { id: true } }));
+  }
+  if (!domainExists) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+
+  const changed = await prisma.outboxEvent.updateMany({
+    where: { id: outboxId, status: 'FAILED' },
+    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: `Manual requeue by ${actorId}: ${reason.trim()}` },
+  });
+  if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
+  return { id: outboxId, status: 'PENDING', topic: event.topic };
+}

@@ -1,4 +1,5 @@
 import { logger } from '@lms/logger';
+import { internalHeaders } from '@lms/nestjs-common';
 import { fetchCourseWithCircuitBreaker } from './http.js';
 
 /**
@@ -7,7 +8,6 @@ import { fetchCourseWithCircuitBreaker } from './http.js';
  */
 
 const COURSE_SERVICE_URL = process.env.COURSE_SERVICE_URL || 'http://localhost:3002';
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 export interface CourseLite {
   id: string;
@@ -32,10 +32,8 @@ export async function fetchCourseById(
     const res = await fetchCourseWithCircuitBreaker(url, {
       method: 'GET',
       headers: {
+        ...internalHeaders('payment-service', traceId),
         'Content-Type': 'application/json',
-        'x-trace-id': traceId || '',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
       },
     });
 

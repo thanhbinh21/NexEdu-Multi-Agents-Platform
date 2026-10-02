@@ -14,7 +14,7 @@ NexEdu is being developed and verified with seeded development data. The current
 
 ## Decision
 
-Phase 19 will close with a reproducible engineering evaluation over frozen development fixtures. It will assess deterministic evidence interpretation, path/action behavior, role isolation, recovery, measurement reproducibility and performance. Human learning effectiveness, retention lift, usability validation with participants and general learner outcomes remain `NOT_EVALUATED`.
+Engineering evaluation uses frozen development fixtures; this design decision does not assert closure. Historical 2026-09-10 Phase 19 disposition remains HOLD (8/9) in the [evaluation artifact](../evidence/phase-19/phase-19-engineering-evaluation-2026-09-10.json). It will assess deterministic evidence interpretation, path/action behavior, role isolation, recovery, measurement reproducibility and performance. Human learning effectiveness, retention lift, usability validation with participants and general learner outcomes remain `NOT_EVALUATED`.
 
 The human-study protocol remains a later optional track. Fixture records must be labeled and excluded from effectiveness denominators.
 

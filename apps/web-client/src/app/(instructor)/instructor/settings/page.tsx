@@ -67,9 +67,10 @@ function validateBankProfile(params: { bankAccount: string; bankName: string; ac
 
 export default function InstructorChannelSettingsPage() {
   const [summary, setSummary] = useState<InstructorEarningsSummary | null>(null);
-  const [earnings, setEarnings] = useState<InstructorEarningDto[]>([]);
-  const [payouts, setPayouts] = useState<InstructorPayoutDto[]>([]);
+  const [earnings, setEarnings] = useState<InstructorEarningDto[] | null>(null);
+  const [payouts, setPayouts] = useState<InstructorPayoutDto[] | null>(null);
   const [payoutCapability, setPayoutCapability] = useState<{ enabled: boolean } | null>(null);
+  const [payoutProfileLoaded, setPayoutProfileLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -86,55 +87,86 @@ export default function InstructorChannelSettingsPage() {
   async function loadData() {
     setLoading(true);
     setLoadError('');
-    const [summaryRes, earningsRes, profileRes, payoutsRes, capabilityRes] = await Promise.all([
-      getInstructorEarningsSummaryAction(),
-      getInstructorEarningsAction(),
-      getInstructorPayoutProfileAction(),
-      getMyInstructorPayoutsAction(),
-      getInstructorPayoutCapabilityAction(),
-    ]);
+    setSummary(null);
+    setEarnings(null);
+    setPayouts(null);
+    setPayoutCapability(null);
+    setPayoutProfileLoaded(false);
+    setBankName('');
+    setAccountHolder('');
+    setBankAccountMasked('');
+    try {
+      const [summaryRes, earningsRes, profileRes, payoutsRes, capabilityRes] = await Promise.all([
+        getInstructorEarningsSummaryAction(),
+        getInstructorEarningsAction(),
+        getInstructorPayoutProfileAction(),
+        getMyInstructorPayoutsAction(),
+        getInstructorPayoutCapabilityAction(),
+      ]);
+      const failures: string[] = [];
 
-    if (!summaryRes.success) {
-      setLoadError(summaryRes.message || 'Không thể tải dữ liệu doanh thu.');
+      if (summaryRes.success && summaryRes.data) {
+        setSummary(summaryRes.data);
+        setPayoutAmount(summaryRes.data.availableBalance > 0 ? String(Math.floor(summaryRes.data.availableBalance)) : '');
+      } else {
+        failures.push(summaryRes.message || 'Không thể tải tổng thu nhập.');
+      }
+      if (earningsRes.success && earningsRes.data) setEarnings(earningsRes.data);
+      else failures.push(earningsRes.message || 'Không thể tải danh sách earning.');
+      if (payoutsRes.success && payoutsRes.data) setPayouts(payoutsRes.data);
+      else failures.push(payoutsRes.message || 'Không thể tải lịch sử payout.');
+      if (capabilityRes.success && capabilityRes.data) setPayoutCapability(capabilityRes.data);
+      else failures.push(capabilityRes.message || 'Không thể xác minh payout capability.');
+      if (profileRes.success) {
+        setPayoutProfileLoaded(true);
+        if (profileRes.data) {
+          setBankName(profileRes.data.bankName);
+          setAccountHolder(profileRes.data.accountHolder);
+          setBankAccountMasked(profileRes.data.bankAccountMasked);
+        }
+      } else {
+        failures.push(profileRes.message || 'Không thể tải hồ sơ ngân hàng.');
+      }
+      setLoadError(failures.join(' '));
+    } catch {
+      setSummary(null);
+      setEarnings(null);
+      setPayouts(null);
+      setPayoutCapability(null);
+      setPayoutProfileLoaded(false);
+      setLoadError('Không tải được dữ liệu thanh toán. Hãy kiểm tra kết nối rồi làm mới trang.');
+    } finally {
+      setLoading(false);
     }
-    if (summaryRes.success && summaryRes.data) {
-      setSummary(summaryRes.data);
-      setPayoutAmount(summaryRes.data.availableBalance > 0 ? String(Math.floor(summaryRes.data.availableBalance)) : '');
-    }
-    if (earningsRes.success && earningsRes.data) setEarnings(earningsRes.data);
-    if (payoutsRes.success && payoutsRes.data) setPayouts(payoutsRes.data);
-    if (capabilityRes.success && capabilityRes.data) setPayoutCapability(capabilityRes.data);
-    if (profileRes.success && profileRes.data) {
-      setBankName(profileRes.data.bankName);
-      setAccountHolder(profileRes.data.accountHolder);
-      setBankAccountMasked(profileRes.data.bankAccountMasked);
-    }
-    setLoading(false);
   }
 
   useEffect(() => {
     return scheduleTask(() => void loadData());
   }, []);
 
-  const hasPendingPayout = useMemo(() => payouts.some((item) => item.status === 'PENDING'), [payouts]);
+  const hasPendingPayout = useMemo(() => (payouts ?? []).some((item) => item.status === 'PENDING'), [payouts]);
   const parsedPayoutAmount = Number(payoutAmount || 0);
-  const latestShare = earnings.find((earning) => earning.revenueSharePct > 0 || earning.platformFeePct > 0);
-  const instructorSharePct = latestShare?.revenueSharePct ? Math.round(latestShare.revenueSharePct * 100) : 70;
-  const platformSharePct = latestShare?.platformFeePct ? Math.round(latestShare.platformFeePct * 100) : 100 - instructorSharePct;
-  const recentEarnings = earnings.slice(0, 5);
+  const recentEarnings = (earnings ?? []).slice(0, 5);
   const payoutBlockReason = useMemo(() => {
-    if (payoutCapability && !payoutCapability.enabled) return 'Tính năng tạo payout hiện chưa được bật trong pilot settlement.';
+    if (!payoutCapability) return 'Chưa xác minh được khả năng rút tiền. Hãy thử tải lại trước khi gửi yêu cầu.';
+    if (!payoutCapability.enabled) return 'Tính năng tạo payout hiện chưa được bật trong pilot settlement.';
     if (!summary || summary.availableBalance <= 0) return 'Chưa có số dư khả dụng để rút.';
+    if (!payoutProfileLoaded) return 'Không thể xác minh hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
     if (!bankAccountMasked) return 'Vui lòng lưu thông tin ngân hàng trước khi rút tiền.';
+    if (payouts === null) return 'Không thể xác minh yêu cầu payout đang chờ. Tải lại trước khi gửi yêu cầu mới.';
     if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
     if (!Number.isFinite(parsedPayoutAmount) || parsedPayoutAmount <= 0) return 'Nhập số tiền muốn rút lớn hơn 0.';
     if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
-  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, summary]);
+  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutProfileLoaded, payouts, summary]);
   const canRequestPayout = payoutCapability?.enabled === true && !payoutBlockReason && !requestingPayout;
 
   async function savePayoutProfile() {
     setStatusMessage(null);
+    if (!payoutProfileLoaded) {
+      setStatusMessage({ type: 'error', message: 'Chưa xác minh được hồ sơ ngân hàng. Làm mới dữ liệu trước khi lưu.' });
+      return;
+    }
     const validationMessage = validateBankProfile({ bankAccount, bankName, accountHolder });
     if (validationMessage) {
       setStatusMessage({ type: 'error', message: validationMessage });
@@ -220,29 +252,33 @@ export default function InstructorChannelSettingsPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard
             label="Số dư khả dụng"
-            value={loading ? '...' : (summary ? formatVND(summary.availableBalance) : '0 đ')}
-            hint="Có thể gửi yêu cầu rút"
+            value={loading ? '...' : (summary ? formatVND(summary.availableBalance) : '—')}
+            hint={payoutCapability?.enabled === true
+              ? 'Payout đang bật; yêu cầu còn phụ thuộc số dư, hồ sơ và xử lý của admin.'
+              : payoutCapability === null
+                ? 'Chưa xác minh được khả năng rút tiền.'
+                : 'Payout chưa được bật; số dư chưa thể rút qua sản phẩm.'}
             icon={<Wallet className="size-5" />}
             tone="success"
           />
           <MetricCard
             label="Đã rút"
-            value={loading ? '...' : (summary ? formatVND(summary.withdrawnBalance) : '0 đ')}
+            value={loading ? '...' : (summary ? formatVND(summary.withdrawnBalance) : '—')}
             hint="Payout đã chi trả"
             icon={<ArrowDownToLine className="size-5" />}
             tone="default"
           />
           <MetricCard
             label="Tổng thu nhập"
-            value={loading ? '...' : (summary ? formatVND(summary.totalEarned) : '0 đ')}
+            value={loading ? '...' : (summary ? formatVND(summary.totalEarned) : '—')}
             hint="Net earning sau phí"
             icon={<ShieldCheck className="size-5" />}
             tone="primary"
           />
           <MetricCard
             label="Đơn hàng"
-            value={loading ? '...' : (summary ? summary.totalOrders.toLocaleString('vi-VN') : '0')}
-            hint="Đơn đã hoàn tất"
+            value={loading ? '...' : (summary ? summary.totalOrders.toLocaleString('vi-VN') : '—')}
+            hint="Đơn có earning chưa được đánh dấu hoàn tiền"
             icon={<CreditCard className="size-5" />}
             tone="default"
           />
@@ -261,7 +297,7 @@ export default function InstructorChannelSettingsPage() {
           <CardContent className="grid gap-3 pt-5 md:grid-cols-4">
             {[
               ['1', 'Đơn hàng hoàn tất', 'Học viên thanh toán thành công.'],
-              ['2', 'Ghi nhận earning', `Creator nhận ${instructorSharePct}%, nền tảng giữ ${platformSharePct}%.`],
+              ['2', 'Ghi nhận earning', 'Tỷ lệ phí được lưu theo từng đơn và hiển thị trong chi tiết earning.'],
               ['3', 'Số dư khả dụng', 'Khoản đủ điều kiện sẽ cộng vào balance.'],
               ['4', 'Yêu cầu rút tiền', 'Admin duyệt, từ chối hoặc đánh dấu đã chi trả.'],
             ].map(([step, title, description]) => (
@@ -289,6 +325,10 @@ export default function InstructorChannelSettingsPage() {
               {bankAccountMasked ? (
                 <div className="rounded-xl border border-emerald-300/70 bg-emerald-50/60 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
                   Đang lưu: {bankName} - {bankAccountMasked} - {accountHolder}
+                </div>
+              ) : !payoutProfileLoaded ? (
+                <div role="status" className="rounded-xl border border-amber-300/70 bg-amber-50/60 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+                  {loading ? 'Đang tải hồ sơ ngân hàng...' : 'Không xác minh được hồ sơ ngân hàng. Làm mới dữ liệu trước khi lưu thay đổi.'}
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
@@ -328,7 +368,7 @@ export default function InstructorChannelSettingsPage() {
                 type="button"
                 className="rounded-xl font-bold shadow-xs"
                 onClick={savePayoutProfile}
-                disabled={saving || !bankAccount || !bankName.trim() || !accountHolder.trim()}
+                disabled={saving || !payoutProfileLoaded || !bankAccount || !bankName.trim() || !accountHolder.trim()}
               >
                 {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4" />}
                 Lưu thông tin ngân hàng
@@ -349,8 +389,14 @@ export default function InstructorChannelSettingsPage() {
             <CardContent className="space-y-4 pt-5">
               {payoutCapability?.enabled !== true ? (
                 <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm text-amber-900">
-                  <p className="font-bold">{loading ? 'Đang kiểm tra payout capability' : 'Payout chưa khả dụng trong pilot'}</p>
-                  <p className="mt-1 text-xs">Earnings vẫn ở chế độ read-only. Tính năng tạo payout chỉ hiển thị sau khi capability được xác nhận bật.</p>
+                  <p className="font-bold">
+                    {loading ? 'Đang kiểm tra payout capability' : payoutCapability === null ? 'Không kiểm tra được payout capability' : 'Payout chưa khả dụng trong pilot'}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {payoutCapability === null
+                      ? 'Trạng thái rút tiền chưa được xác minh. Hãy thử tải lại trước khi dựa vào số dư.'
+                      : 'Earnings vẫn được ghi nhận. Tính năng tạo payout chỉ khả dụng sau khi capability được bật.'}
+                  </p>
                 </div>
               ) : (
                 <>
@@ -398,6 +444,8 @@ export default function InstructorChannelSettingsPage() {
             <CardContent className="pt-5">
               {loading ? (
                 <LoadingState title="Đang tải lịch sử payout..." />
+              ) : payouts === null ? (
+                <p role="status" className="text-sm text-muted-foreground">Không tải được lịch sử payout. Làm mới trang để thử lại.</p>
               ) : payouts.length === 0 ? (
                 <EmptyState
                   icon={Wallet}
@@ -444,6 +492,8 @@ export default function InstructorChannelSettingsPage() {
             <CardContent className="space-y-3 pt-5">
               {loading ? (
                 <LoadingState title="Đang tải earning..." />
+              ) : earnings === null ? (
+                <p role="status" className="text-sm text-muted-foreground">Không tải được earning. Làm mới trang để thử lại.</p>
               ) : recentEarnings.length === 0 ? (
                 <EmptyState
                   icon={ShieldCheck}
@@ -459,8 +509,13 @@ export default function InstructorChannelSettingsPage() {
                       <StatusBadge status={earning.status} size="sm" />
                     </div>
                     <p className="mt-1 text-xs font-semibold text-muted-foreground">
-                      Đơn {earning.orderId.slice(0, 8)} · Phí nền tảng {formatVND(earning.platformFee)}
+                      Đơn {earning.orderId.slice(0, 8)} · Phí nền tảng {formatVND(earning.platformFee)} ({Math.round(earning.platformFeePct * 100)}%)
                     </p>
+                    {earning.orderStatus === 'REFUNDED' && earning.status === 'WITHDRAWN' && (
+                      <p role="status" className="mt-2 text-xs font-semibold text-amber-800">
+                        Đơn đã hoàn tiền sau payout. Số tiền đã trả chưa được tự trừ và cần đối soát riêng.
+                      </p>
+                    )}
                   </div>
                 ))
               )}

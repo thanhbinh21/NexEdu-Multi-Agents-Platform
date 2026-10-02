@@ -17,6 +17,7 @@ export interface OrderDto {
   paymentMethod: 'sepay' | 'vnpay';
   paymentCode: string;
   paymentQrUrl?: string | null;
+  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;

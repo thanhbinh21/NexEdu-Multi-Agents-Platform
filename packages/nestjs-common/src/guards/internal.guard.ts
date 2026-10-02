@@ -1,6 +1,8 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { ApiResponse } from '@lms/types';
+import { createInternalToken, INTERNAL_SCOPES_METADATA_KEY, type InternalScope } from '../governance';
 import {
   readHeaderValue,
   readTraceId,
@@ -10,6 +12,8 @@ import {
 
 @Injectable()
 export class InternalGuard implements CanActivate {
+  constructor(private readonly reflector?: Reflector) {}
+
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request & {
       userId?: string;
@@ -17,20 +21,43 @@ export class InternalGuard implements CanActivate {
       userEmail?: string;
       user?: { userId: string; userRole: string; userEmail: string };
       internalCaller?: string;
+      internalScopes?: string[];
     }>();
     const headers = request.headers as Record<string, HeaderValue>;
     const traceId = readTraceId(headers);
     const providedSecret = readHeaderValue(headers['x-internal-secret']);
     const expected = process.env.INTERNAL_SERVICE_SECRET || '';
+    const caller = readHeaderValue(headers['x-internal-call']);
+    const providedToken = readHeaderValue(headers['x-internal-token']);
+    const requiredScopes = this.reflector?.getAllAndOverride<InternalScope[]>(INTERNAL_SCOPES_METADATA_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]) || [];
+    const knownCallers = new Set((process.env.INTERNAL_SERVICE_CALLERS || 'auth-service,course-service,learning-service,payment-service,media-service,notification-service').split(',').map((item) => item.trim()).filter(Boolean));
 
-    if (!expected || !providedSecret || providedSecret !== expected) {
+    const sharedSecretValid = Boolean(expected && providedSecret && providedSecret === expected);
+    const scopedTokenValid = Boolean(caller && providedToken && providedToken === createInternalToken(caller, expected));
+    if (!sharedSecretValid || !caller || !knownCallers.has(caller)) {
       const body: ApiResponse<null> = {
         success: false,
         code: 403,
-        message: 'Forbidden — invalid internal secret',
+        message: 'Forbidden - invalid scoped internal caller',
         data: null,
         trace_id: traceId,
       };
+      throw new HttpException(body, HttpStatus.FORBIDDEN);
+    }
+
+    const configuredScopes = readCallerScopes(caller);
+    const allowedScopes = configuredScopes.explicit ? configuredScopes.scopes : defaultCallerScopes(caller);
+    if (requiredScopes.length > 0 && !requiredScopes.every((scope) => allowedScopes.has(scope))) {
+      const body: ApiResponse<null> = { success: false, code: 403, message: 'Forbidden - internal scope is not allowed', data: null, trace_id: traceId };
+      throw new HttpException(body, HttpStatus.FORBIDDEN);
+    }
+    // Scoped caller tokens are the default trust boundary. Set the flag to
+    // false only for a deliberate compatibility window during rollout.
+    if (process.env.INTERNAL_REQUIRE_SCOPED_TOKEN !== 'false' && !scopedTokenValid) {
+      const body: ApiResponse<null> = { success: false, code: 403, message: 'Forbidden - scoped caller token is required', data: null, trace_id: traceId };
       throw new HttpException(body, HttpStatus.FORBIDDEN);
     }
 
@@ -42,7 +69,32 @@ export class InternalGuard implements CanActivate {
       request.userEmail = user.userEmail;
       request.user = user;
     }
-    request.internalCaller = readHeaderValue(headers['x-internal-call']);
+    request.internalCaller = caller;
+    request.internalScopes = [...allowedScopes];
     return true;
   }
+}
+
+function readCallerScopes(caller: string): { explicit: boolean; scopes: Set<string> } {
+  try {
+    const rawValue = process.env.INTERNAL_SERVICE_SCOPES;
+    if (!rawValue) return { explicit: false, scopes: new Set() };
+    const raw = JSON.parse(rawValue) as Record<string, unknown>;
+    const scopes = raw[caller];
+    return { explicit: true, scopes: new Set(Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === 'string') : []) };
+  } catch {
+    return { explicit: true, scopes: new Set() };
+  }
+}
+
+function defaultCallerScopes(caller: string): Set<InternalScope> {
+  const map: Record<string, InternalScope[]> = {
+    'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check'],
+    'course-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'learning:read', 'course:read', 'course:reconciliation:read'],
+    'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read'],
+    'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'payment:order:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
+    'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate'],
+    'notification-service': ['auth:user:read'],
+  };
+  return new Set(map[caller] || []);
 }
