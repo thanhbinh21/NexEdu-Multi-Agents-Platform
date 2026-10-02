@@ -84,7 +84,7 @@ export default async function InstructorsPage({
                   </h2>
                   {(instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED') ? (
                     <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                      <ShieldCheck className="size-3.5" /> Hồ sơ đã được xem xét
+                      <ShieldCheck className="size-3.5" /> Đã duyệt quyền publish
                     </span>
                   ) : null}
                   <p className="mt-1 line-clamp-2 min-h-8 text-xs font-bold uppercase tracking-wide text-primary">

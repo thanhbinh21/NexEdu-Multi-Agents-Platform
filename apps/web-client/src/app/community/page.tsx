@@ -1,41 +1,61 @@
 import Link from 'next/link';
 import { MessageCircle, Plus, Search, SlidersHorizontal } from 'lucide-react';
-import { getCommunityTopicsAction, listCommunityThreadsAction } from '@/app/actions/community';
+import { getCommunityTopicsAction, listCommunityThreadsAction, type CommunityQuery } from '@/app/actions/community';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
-function buildHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number }) {
+function buildHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number; returnTo?: string | null }) {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) if (value) query.set(key, String(value));
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'returnTo') {
+      const safeReturnTo = normalizeReturnIntent(typeof value === 'string' ? value : null);
+      if (safeReturnTo) query.set(key, safeReturnTo);
+    } else if (value) query.set(key, String(value));
+  }
   return query.toString() ? `/community?${query.toString()}` : '/community';
 }
 
-function composerHref(params: { contextType?: string; contextId?: string }) {
+function composerHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number; returnTo?: string | null }) {
   const href = buildHref(params);
   return href === '/community' ? '/community/new' : href.replace('/community?', '/community/new?');
 }
 
 export default async function CommunityPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const params = await searchParams;
-  const query = {
+  const returnTo = normalizeReturnIntent(params.returnTo);
+  const filters: CommunityQuery & { returnTo: string | null } = {
     search: params.search,
     topic: params.topic,
-    type: params.type === 'QUESTION' || params.type === 'DISCUSSION' ? params.type : undefined,
+    type: params.type === 'QUESTION' ? 'QUESTION' : params.type === 'DISCUSSION' ? 'DISCUSSION' : undefined,
     sort: params.sort === 'active' || params.sort === 'unanswered' ? params.sort : 'latest',
-    contextType: params.contextType === 'COURSE' || params.contextType === 'NEWS' ? params.contextType : undefined,
+    contextType: params.contextType === 'COURSE' ? 'COURSE' : params.contextType === 'NEWS' ? 'NEWS' : undefined,
     contextId: params.contextId,
     page: Math.max(1, Number(params.page) || 1),
+    returnTo,
+  };
+  const requestQuery = {
+    search: filters.search,
+    topic: filters.topic,
+    type: filters.type,
+    sort: filters.sort,
+    contextType: filters.contextType,
+    contextId: filters.contextId,
+    page: filters.page,
     limit: 12,
   } as const;
-  const [result, topicsResult] = await Promise.all([listCommunityThreadsAction(query), getCommunityTopicsAction()]);
+  const communityHref = buildHref(filters);
+  const query = { ...requestQuery, returnTo };
+  const [result, topicsResult] = await Promise.all([listCommunityThreadsAction(requestQuery), getCommunityTopicsAction()]);
   const topics = topicsResult.success && topicsResult.data ? topicsResult.data.topics : [];
   const items = result.success && result.data ? result.data.items : [];
   const pagination = result.success && result.data ? result.data.pagination : null;
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-10">
+      {returnTo ? <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><span aria-hidden="true">←</span>Quay lại nhu cầu trước</Link> : null}
       <PublicPageHeader
         eyebrow="NexEdu Community"
         title="Hỏi đúng, chia sẻ thật, học cùng nhau."
@@ -44,6 +64,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
       />
 
       <form action="/community" className="glass-panel grid gap-3 rounded-2xl border-white/70 p-4 md:grid-cols-[1fr_auto_auto_auto]">
+        {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
         {query.contextType ? <input type="hidden" name="contextType" value={query.contextType} /> : null}
         {query.contextId ? <input type="hidden" name="contextId" value={query.contextId} /> : null}
         <div className="relative block">
@@ -91,7 +112,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
       {topics.length > 0 ? (
         <nav aria-label="Chủ đề Community" className="flex flex-wrap gap-2">
           <Link
-            href={buildHref({ search: params.search, type: params.type, sort: params.sort, contextType: query.contextType, contextId: query.contextId })}
+            href={buildHref({ ...filters, topic: undefined })}
             className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
               !params.topic ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-primary/10 text-primary hover:bg-primary/15'
             }`}
@@ -101,7 +122,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
           {topics.map((topic) => (
             <Link
               key={topic}
-              href={buildHref({ search: params.search, topic, type: params.type, sort: params.sort, contextType: query.contextType, contextId: query.contextId })}
+              href={buildHref({ ...filters, topic })}
               className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
                 params.topic === topic ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-primary/10 text-primary hover:bg-primary/15'
               }`}
@@ -118,7 +139,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
           variant="error"
           title="Community tạm thời chưa khả dụng"
           description="Không thể tải danh sách lúc này. Bạn có thể thử lại hoặc quay lại sau."
-          action={<Button asChild variant="outline" className="rounded-xl"><Link href={buildHref(query)}>Thử lại</Link></Button>}
+          action={<Button asChild variant="outline" className="rounded-xl"><Link href={communityHref}>Thử lại</Link></Button>}
         />
       ) : items.length === 0 ? (
         <PublicState
@@ -145,7 +166,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
                 <span>{item.replyCount} phản hồi</span>
               </div>
               <h2 className="mt-2.5 text-xl font-bold tracking-tight text-foreground">
-                <Link href={`/community/threads/${item.id}`} className="transition-colors hover:text-primary">
+                <Link href={withNestedReturnIntent(`/community/threads/${encodeURIComponent(item.id)}`, communityHref)} className="transition-colors hover:text-primary">
                   {item.title}
                 </Link>
               </h2>

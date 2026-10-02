@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TechnologyController } from '../../src/technology/technology.controller.js';
 
 vi.mock('../../src/lib/auth-client.js', () => ({
+  checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(async () => ({ eligible: true, role: 'CREATOR', applicationStatus: 'approved', applicationId: 'application-1' })),
 }));
 
@@ -37,6 +38,75 @@ describe('TechnologyController', () => {
     expect(prisma.technologyOpportunity.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'DRAFT', ownerId: 'creator-1' }) }));
   });
 
+  it('blocks revoked Creator draft create and update before database access', async () => {
+    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(checkCreatorMutationEligibility)
+      .mockResolvedValueOnce({ allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' })
+      .mockResolvedValueOnce({ allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' });
+    const createResponse = response();
+    const updateResponse = response();
+
+    await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, createResponse);
+    await controller.update({
+      params: { id: 'opportunity-1' }, body: payload,
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {},
+    } as any, updateResponse);
+
+    expect(createResponse.statusCode).toBe(403);
+    expect(updateResponse.statusCode).toBe(403);
+    expect(prisma.technologyOpportunity.findUnique).not.toHaveBeenCalled();
+    expect(prisma.technologyOpportunity.create).not.toHaveBeenCalled();
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
+  it('allows an active pending Creator with no credential to create and edit private drafts', async () => {
+    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(checkCreatorMutationEligibility)
+      .mockResolvedValueOnce({
+        allowed: true,
+        eligibility: {
+          eligible: false, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'REVOKED', credential: null,
+          applicationStatus: 'pending', applicationId: 'application-1',
+        },
+      })
+      .mockResolvedValueOnce({
+        allowed: true,
+        eligibility: {
+          eligible: false, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'REVOKED', credential: null,
+          applicationStatus: 'pending', applicationId: 'application-1',
+        },
+      });
+    prisma.technologyOpportunity.create.mockResolvedValue({ ...payload, id: 'opportunity-2', status: 'DRAFT', ownerId: 'creator-1' });
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({ ...payload, id: 'opportunity-2', status: 'DRAFT', ownerId: 'creator-1' });
+    prisma.technologyOpportunity.update.mockResolvedValue({ ...payload, id: 'opportunity-2', status: 'DRAFT', ownerId: 'creator-1' });
+    const createResponse = response();
+    const updateResponse = response();
+
+    await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, createResponse);
+    await controller.update({
+      params: { id: 'opportunity-2' }, body: payload,
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {},
+    } as any, updateResponse);
+
+    expect(createResponse.statusCode).toBe(201);
+    expect(updateResponse.statusCode).toBe(200);
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String), { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed with 503 when eligibility service is unavailable', async () => {
+    const { checkCreatorMutationEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
+      allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked',
+    });
+    const res = response();
+
+    await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
+
+    expect(res.statusCode).toBe(503);
+    expect(prisma.technologyOpportunity.create).not.toHaveBeenCalled();
+  });
+
   it('rejects publishing an opportunity with unpublished unit mapping', async () => {
     prisma.technologyOpportunity.findUnique.mockResolvedValue({ ...payload, id: 'opportunity-1', ownerId: 'creator-1', learningUnitIds: ['11111111-1111-4111-8111-111111111111'] });
     prisma.learningUnit.count.mockResolvedValue(0);
@@ -68,6 +138,63 @@ describe('TechnologyController', () => {
     expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
   });
 
+  it('rejects editing a published opportunity into an empty Unit mapping and keeps it unchanged', async () => {
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({
+      ...payload, id: 'opportunity-1', ownerId: 'creator-1', status: 'PUBLISHED',
+    });
+    const res = response();
+
+    await controller.update({
+      params: { id: 'opportunity-1' }, body: { ...payload, learningUnitIds: [] },
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {},
+    } as any, res);
+
+    expect(res.statusCode).toBe(422);
+    expect(prisma.learningUnit.count).not.toHaveBeenCalled();
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
+  it('rechecks Creator eligibility before changing published opportunity content', async () => {
+    const { fetchCreatorEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(fetchCreatorEligibility).mockResolvedValueOnce({ eligible: false, role: 'CREATOR', applicationStatus: 'rejected', applicationId: 'application-1' });
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({
+      ...payload, id: 'opportunity-1', ownerId: 'creator-1', status: 'PUBLISHED',
+      learningUnitIds: ['11111111-1111-4111-8111-111111111111'],
+    });
+    const res = response();
+
+    await controller.update({
+      params: { id: 'opportunity-1' },
+      body: { ...payload, learningUnitIds: ['11111111-1111-4111-8111-111111111111'] },
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {},
+    } as any, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(prisma.learningUnit.count).not.toHaveBeenCalled();
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a published opportunity source that duplicates another published item', async () => {
+    const unitId = '11111111-1111-4111-8111-111111111111';
+    prisma.technologyOpportunity.findUnique.mockResolvedValue({
+      ...payload, id: 'opportunity-1', ownerId: 'creator-1', status: 'PUBLISHED', learningUnitIds: [unitId],
+    });
+    prisma.learningUnit.count.mockResolvedValue(1);
+    prisma.technologyOpportunity.findFirst.mockResolvedValue({ id: 'opportunity-2' });
+    const res = response();
+
+    await controller.update({
+      params: { id: 'opportunity-1' }, body: { ...payload, learningUnitIds: [unitId] },
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {},
+    } as any, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(prisma.technologyOpportunity.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceUrl: payload.sourceUrl, status: 'PUBLISHED', NOT: { id: 'opportunity-1' } },
+    }));
+    expect(prisma.technologyOpportunity.update).not.toHaveBeenCalled();
+  });
+
   it('does not expose operation metadata on the public list', async () => {
     prisma.technologyOpportunity.findMany.mockResolvedValue([{
       ...payload,
@@ -86,12 +213,19 @@ describe('TechnologyController', () => {
   });
 
   it('allows a pending Creator to save a private draft', async () => {
-    const { fetchCreatorEligibility } = await import('../../src/lib/auth-client.js');
-    vi.mocked(fetchCreatorEligibility).mockResolvedValueOnce({ eligible: false, role: 'CREATOR', applicationStatus: 'pending', applicationId: 'application-1' });
+    const { checkCreatorMutationEligibility, fetchCreatorEligibility } = await import('../../src/lib/auth-client.js');
+    vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
+      allowed: true,
+      eligibility: {
+        eligible: false, role: 'CREATOR', accountStatus: 'ACTIVE', credentialStatus: 'REVOKED', credential: null,
+        applicationStatus: 'pending', applicationId: 'application-1',
+      },
+    });
     prisma.technologyOpportunity.create.mockResolvedValue({ ...payload, id: 'opportunity-2', status: 'DRAFT', ownerId: 'creator-1' });
     const res = response();
     await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
     expect(res.statusCode).toBe(201);
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String), { allowDraftPreparation: true });
     expect(fetchCreatorEligibility).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
@@ -15,6 +15,8 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
+import { useAppSelector } from '@/lib/redux/hooks';
+import { resolveSupportTicketRequest } from '@/lib/support-ticket';
 import {
   createSupportTicketAction,
   getMySupportTicketsAction,
@@ -34,7 +36,25 @@ const CATEGORY_LABEL: Record<SupportTicketCategory, string> = {
 export default function DashboardSupportPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const requestedTicketValues = searchParams.getAll('ticketId');
+  const ticketRequest = resolveSupportTicketRequest(requestedTicketValues);
+  const hasRequestedTicket = ticketRequest.kind !== 'none';
+  const requestedTicketQuery = JSON.stringify(requestedTicketValues);
+  const { user, isAuthenticated } = useAppSelector((state) => state.auth);
+  const ownerId = user?.id;
+  const currentOwnerId = useRef(ownerId);
+  currentOwnerId.current = ownerId;
+  const currentTicketQuery = useRef(requestedTicketQuery);
+  currentTicketQuery.current = requestedTicketQuery;
+  const loadVersion = useRef(0);
+  const loadScope = JSON.stringify([ownerId ?? null, requestedTicketQuery]);
+  const previousLoadScope = useRef(loadScope);
+  if (previousLoadScope.current !== loadScope) {
+    previousLoadScope.current = loadScope;
+    loadVersion.current += 1;
+  }
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
+  const [ticketsOwnerId, setTicketsOwnerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [replying, setReplying] = useState(false);
@@ -52,33 +72,73 @@ export default function DashboardSupportPage() {
     sourceRoute: `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`,
   }), [pathname, searchParams]);
 
-  async function loadTickets() {
+  async function loadTickets(requestOwnerId = ownerId) {
+    const version = ++loadVersion.current;
+    const requestTicketQuery = requestedTicketQuery;
+    if (!requestOwnerId) {
+      setTickets([]);
+      setTicketsOwnerId(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    const result = await getMySupportTicketsAction();
+    const result = await getMySupportTicketsAction(requestOwnerId);
+    if (version !== loadVersion.current || currentOwnerId.current !== requestOwnerId || currentTicketQuery.current !== requestTicketQuery) return;
     if (result.success && result.data) {
       const data = result.data;
       setTickets(data);
-      setSelectedId((current) => current || data[0]?.id || '');
+      setTicketsOwnerId(requestOwnerId);
+      const requestedTicketAvailable = ticketRequest.kind === 'none'
+        || (ticketRequest.kind === 'ticket' && data.some((ticket) => ticket.id === ticketRequest.id));
+      setSelectedId((current) => {
+        if (ticketRequest.kind === 'invalid') return '__invalid_requested_ticket__';
+        if (ticketRequest.kind === 'ticket') return ticketRequest.id;
+        return data.some((ticket) => ticket.id === current) ? current : data[0]?.id || '';
+      });
+      if (hasRequestedTicket && !requestedTicketAvailable) {
+        setStatus({ type: 'error', message: 'Không tìm thấy ticket hoặc tài khoản hiện tại không có quyền xem ticket này.' });
+      } else if (hasRequestedTicket) {
+        setStatus(null);
+      }
     } else {
       const message = result.message || 'Không thể tải yêu cầu hỗ trợ.';
       setStatus({ type: 'error', message });
       toast('error', 'Tải hỗ trợ thất bại', message);
     }
-    setLoading(false);
+    if (version === loadVersion.current && currentOwnerId.current === requestOwnerId && currentTicketQuery.current === requestTicketQuery) setLoading(false);
   }
 
   useEffect(() => {
-    return scheduleTask(() => void loadTickets());
-  }, []);
+    setSubmitting(false);
+    setReplying(false);
+  }, [ownerId]);
 
-  const selectedTicket = tickets.find((ticket) => ticket.id === selectedId) || tickets[0] || null;
+  useEffect(() => {
+    setTickets([]);
+    setTicketsOwnerId(null);
+    setSelectedId('');
+    setReplyMessage('');
+    if (!isAuthenticated || !ownerId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    return scheduleTask(() => void loadTickets(ownerId));
+  }, [isAuthenticated, ownerId, requestedTicketQuery]);
+
+  const currentTickets = ticketsOwnerId === ownerId ? tickets : [];
+  const selectedTicket = currentTickets.find((ticket) => ticket.id === selectedId)
+    || (selectedId ? null : currentTickets[0] || null);
   const stats = useMemo(() => ({
-    total: tickets.length,
-    open: tickets.filter((ticket) => ticket.status === 'OPEN' || ticket.status === 'IN_PROGRESS').length,
-    resolved: tickets.filter((ticket) => ticket.status === 'RESOLVED' || ticket.status === 'CLOSED').length,
-  }), [tickets]);
+    total: currentTickets.length,
+    open: currentTickets.filter((ticket) => ticket.status === 'OPEN' || ticket.status === 'IN_PROGRESS').length,
+    resolved: currentTickets.filter((ticket) => ticket.status === 'RESOLVED' || ticket.status === 'CLOSED').length,
+  }), [currentTickets]);
 
   async function submitTicket() {
+    const requestOwnerId = ownerId;
+    if (!requestOwnerId) return;
+    const requestTicketQuery = requestedTicketQuery;
     setStatus(null);
     setSubmitting(true);
     const result = await createSupportTicketAction({
@@ -87,25 +147,32 @@ export default function DashboardSupportPage() {
       category: form.category,
       priority: form.category === 'PAYMENT' || form.category === 'SYSTEM' ? 'HIGH' : 'NORMAL',
       ...ticketContext,
-    });
+    }, requestOwnerId);
+    if (currentOwnerId.current !== requestOwnerId) return;
     if (result.success && result.data) {
       setStatus({ type: 'success', message: 'Đã gửi yêu cầu hỗ trợ.' });
       toast('success', 'Đã gửi yêu cầu hỗ trợ');
       setForm({ subject: '', description: '', category: 'OTHER' });
-      await loadTickets();
-      setSelectedId(result.data.id);
+      if (currentTicketQuery.current === requestTicketQuery) {
+        await loadTickets(requestOwnerId);
+        if (currentOwnerId.current !== requestOwnerId || currentTicketQuery.current !== requestTicketQuery) return;
+        setSelectedId(result.data.id);
+      }
     } else {
       const message = result.message || 'Không thể gửi yêu cầu hỗ trợ.';
       setStatus({ type: 'error', message });
       toast('error', 'Gửi yêu cầu thất bại', message);
     }
-    setSubmitting(false);
+    if (currentOwnerId.current === requestOwnerId) setSubmitting(false);
   }
 
   async function submitReply() {
     if (!selectedTicket || !replyMessage.trim()) return;
+    const requestOwnerId = ownerId;
+    if (!requestOwnerId) return;
     setReplying(true);
-    const result = await replySupportTicketAction(selectedTicket.id, replyMessage.trim());
+    const result = await replySupportTicketAction(selectedTicket.id, replyMessage.trim(), requestOwnerId);
+    if (currentOwnerId.current !== requestOwnerId) return;
     if (result.success && result.data) {
       setReplyMessage('');
       setTickets((items) => items.map((item) => (item.id === result.data?.id ? result.data : item)));
@@ -115,7 +182,7 @@ export default function DashboardSupportPage() {
       setStatus({ type: 'error', message });
       toast('error', 'Gửi phản hồi thất bại', message);
     }
-    setReplying(false);
+    if (currentOwnerId.current === requestOwnerId) setReplying(false);
   }
 
   return (
@@ -227,7 +294,7 @@ export default function DashboardSupportPage() {
           <CardContent className="pt-6">
             {loading ? (
               <LoadingState title="Đang tải ticket..." />
-            ) : tickets.length === 0 ? (
+            ) : currentTickets.length === 0 ? (
               <EmptyState
                 icon={Headphones}
                 title="Bạn chưa gửi yêu cầu hỗ trợ nào"
@@ -236,7 +303,7 @@ export default function DashboardSupportPage() {
             ) : (
               <div className="grid gap-4 xl:grid-cols-[280px_1fr]">
                 <div className="space-y-2">
-                  {tickets.map((ticket) => (
+                  {currentTickets.map((ticket) => (
                     <button
                       key={ticket.id}
                       type="button"

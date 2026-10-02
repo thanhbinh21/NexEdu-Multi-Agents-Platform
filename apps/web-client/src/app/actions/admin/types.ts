@@ -22,6 +22,9 @@ export interface AdminReviewDto {
   rating: number;
   comment?: string | null;
   isFlagged: boolean;
+  moderationStatus?: 'VISIBLE' | 'HIDDEN' | string;
+  moderationReason?: string | null;
+  moderationVersion?: number;
   createdAt: string;
   course?: { title?: string | null } | null;
   courseTitle?: string | null;

@@ -1,4 +1,5 @@
 import type { GoalJourneyDto } from '@/app/actions/learning';
+import { normalizeReturnIntent } from './return-intent';
 
 const DEFAULT_RETURN_PATH = '/dashboard';
 
@@ -7,9 +8,9 @@ const DEFAULT_RETURN_PATH = '/dashboard';
  * callers reject late responses after a learner switches goal or pack.
  */
 export function getGoalJourneyContextKey(journey: GoalJourneyDto | null | undefined): string {
-  if (!journey?.goalPlanId) return 'journey:none';
+  if (!journey) return 'journey:none';
   return [
-    journey.goalPlanId,
+    journey.goalPlanId ?? journey.mode ?? 'exploration',
     journey.goalId ?? '',
     journey.packVersionId ?? '',
     journey.knowledgeStateRevision ?? '',
@@ -35,24 +36,28 @@ export function getSafeJourneyReturnPath(value: string | null | undefined): stri
   return isSafeJourneyReturnPath(value) ? value : DEFAULT_RETURN_PATH;
 }
 
-export function buildLearningUnitHref(unitId: string, returnTo = DEFAULT_RETURN_PATH): string {
+export function buildLearningUnitHref(unitId: string, returnTo = DEFAULT_RETURN_PATH, goalPlanId?: string | null): string {
   const safeUnitId = encodeURIComponent(unitId);
-  const safeReturnTo = getSafeJourneyReturnPath(returnTo);
-  return `/learn/unit/${safeUnitId}?returnTo=${encodeURIComponent(safeReturnTo)}`;
+  const safeReturnTo = normalizeReturnIntent(returnTo) ?? DEFAULT_RETURN_PATH;
+  return `/learn/unit/${safeUnitId}?returnTo=${encodeURIComponent(safeReturnTo)}${goalPlanId ? `&goalPlanId=${encodeURIComponent(goalPlanId)}` : ''}`;
 }
 
 export function getJourneyStatusCopy(journey: GoalJourneyDto): string {
-  if (journey.status === 'NO_ACTIVE_GOAL') return 'Chọn một mục tiêu để bắt đầu hành trình học.';
-  if (journey.status === 'NEEDS_PUBLISHED_PACK') return 'Mục tiêu đã lưu; hãy chọn một gói kiến thức đã phát hành.';
+  if (journey.status === 'NO_ACTIVE_GOAL') return 'Bạn có thể học tự do hoặc chọn một mục tiêu để lưu phạm vi học.';
+  if (journey.status === 'NEEDS_PUBLISHED_PACK') return 'Nhu cầu đã lưu. Chỉ ghim gói đã phát hành khi scope và prerequisite phù hợp; nếu chưa có gói phù hợp, bạn vẫn có thể khám phá nội dung công khai.';
   if (journey.status === 'PACK_RETIRED') return 'Gói kiến thức hiện tại không còn khả dụng; hãy chọn gói mới.';
 
   switch (journey.nextAction.action) {
+    case 'NO_ACTION':
+      return journey.progression?.completedSelfPractice ? 'Đã đi qua lượt tự luyện. Bạn có thể đọc lại hoặc chọn nhu cầu khác; tự kiểm tra không tạo mastery hay VERIFIED.' : 'Chọn nội dung để tiếp tục khám phá.';
+    case 'LEARN_UNIT':
+      return journey.nextAction.reasonCode === 'SELF_CHECK_NEEDS_REVISIT' ? 'Xem lại lời giải và thử lại phần cần ôn.' : journey.nextAction.reasonCode === 'SELF_CHECK_TRY_FIRST' ? 'Thử tự kiểm tra trước; đọc lại mô hình khi cần.' : 'Đọc mô hình và tự kiểm tra để tiếp tục.';
     case 'GOAL_ACHIEVED':
-      return 'Bạn đã đạt mục tiêu này theo các phần đã được kiểm chứng.';
+      return 'Các yêu cầu kiến thức đã ghim cho hành trình này đang đạt theo bằng chứng hiện có; điều này không xác nhận outcome khác ngoài scope của gói.';
     case 'WAIT_UNTIL':
       return 'Bạn đã hoàn thành bước hiện tại; hệ thống sẽ kiểm tra lại khi đến thời điểm phù hợp.';
     case 'BLOCKED':
-      return 'Một phần cần được xử lý trước khi bạn tiếp tục.';
+      return journey.nextAction.reasonCode === 'OUTSIDE_COVERAGE' ? 'Trọng tâm này chưa có trong phạm vi gói. Chọn một outcome được hỗ trợ hoặc khám phá các lựa chọn có giới hạn.' : 'Một phần cần được xử lý trước khi bạn tiếp tục.';
     case 'START_PRACTICE':
     case 'REVISE_PRACTICE':
       return 'Bước tiếp theo là thực hành để kiểm tra khả năng áp dụng kiến thức.';

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Lightbulb, Rss } from 'lucide-react';
+import { ArrowLeft, Lightbulb, Rss } from 'lucide-react';
 import { listTechnologyOpportunitiesAction } from '@/app/actions/technology';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { RadarHero } from '@/components/technology/radar-hero';
 import { RadarFilters } from '@/components/technology/radar-filters';
 import { RadarCard } from '@/components/technology/radar-card';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 export default async function TechnologyPage({
   searchParams,
@@ -14,6 +15,7 @@ export default async function TechnologyPage({
   searchParams: Promise<Record<string, string>>;
 }) {
   const params = await searchParams;
+  const returnTo = normalizeReturnIntent(typeof params.returnTo === 'string' ? params.returnTo : null);
   const page = Math.max(1, Number(params.page) || 1);
   const tab = params.tab === 'latest' ? 'latest' : 'trending';
   const topic = params.topic || undefined;
@@ -40,6 +42,7 @@ export default async function TechnologyPage({
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-10">
+      {returnTo ? <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><ArrowLeft className="size-4" />Quay lại nhu cầu trước</Link> : null}
       <PublicPageHeader
         eyebrow="Technology Radar"
         title={
@@ -52,7 +55,7 @@ export default async function TechnologyPage({
 
       {/* Hero Section for Top Signal Items */}
       {isHeroEligible && heroItems.length > 0 ? (
-        <RadarHero items={heroItems} />
+        <RadarHero items={heroItems} returnTo={returnTo} />
       ) : null}
 
       {/* 2-Dimensional Filters (Type + Topic + Time Window) */}
@@ -61,6 +64,7 @@ export default async function TechnologyPage({
         currentType={type}
         currentTopic={topic}
         currentWindow={timeWindow}
+        returnTo={returnTo}
       />
 
       {/* Results Header */}
@@ -80,7 +84,7 @@ export default async function TechnologyPage({
           variant="error"
           action={
             <Button asChild className="rounded-xl shadow-xs">
-              <Link href="/technology">Thử lại</Link>
+              <Link href={withNestedReturnIntent('/technology', returnTo)}>Thử lại</Link>
             </Button>
           }
           title="Chưa tải được cập nhật công nghệ"
@@ -93,7 +97,7 @@ export default async function TechnologyPage({
           description="Không tìm thấy mục nào tương ứng với tiêu chí bạn chọn. Hãy thử chọn tất cả loại hoặc chủ đề khác."
           action={
             <Button asChild className="rounded-xl shadow-xs">
-              <Link href="/technology">Xem tất cả cập nhật</Link>
+              <Link href={withNestedReturnIntent('/technology', returnTo)}>Xem tất cả cập nhật</Link>
             </Button>
           }
         />
@@ -101,7 +105,7 @@ export default async function TechnologyPage({
         <div className="space-y-8">
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             {feedItems.map((item) => (
-              <RadarCard key={item.id} item={item} />
+              <RadarCard key={item.id} item={item} returnTo={returnTo} />
             ))}
           </div>
 

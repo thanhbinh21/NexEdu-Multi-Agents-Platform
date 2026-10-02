@@ -22,6 +22,12 @@ enum NotificationType {
   QA_QUESTION_CREATED
   QA_ANSWER_CREATED
   LESSON_COMPLETED
+  CREATOR_APPLICATION
+  CREATOR_CREDENTIAL
+  EARNING_AVAILABLE
+  PAYOUT_UPDATED
+  SUPPORT_CASE_UPDATED
+  MODERATION_DECISION
   SYSTEM
 }
 
@@ -58,13 +64,21 @@ model Notification {
   /// Idempotency key — dung event_id tu Kafka envelope de chong duplicate.
   eventId   String?             @unique @map("event_id")
   traceId   String?             @map("trace_id")
+  sourceService      String?     @map("source_service")
+  sourceResourceType String?     @map("source_resource_type")
+  sourceResourceId   String?     @map("source_resource_id")
+  attemptCount       Int         @default(0) @map("attempt_count")
+  lastError          String?     @map("last_error")
 
   readAt    DateTime?           @map("read_at")
   sentAt    DateTime?           @map("sent_at")
   createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, readAt])
   @@index([type])
+  @@index([status, createdAt])
+  @@index([sourceService, sourceResourceType, sourceResourceId])
   @@map("notifications")
 }

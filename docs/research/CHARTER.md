@@ -1,7 +1,9 @@
 # NexEdu thesis research charter
 
-**Status:** `CANONICAL DIRECTION — EVALUATION NOT STARTED`
-**Effective date:** 2026-09-06
+**Status:** `THESIS RESEARCH QUESTION — HUMAN EFFECTIVENESS NOT_EVALUATED`
+**Effective date:** 2026-09-06; authority reconciliation 2026-10-02.
+
+Product direction và execution scope thuộc [Master Roadmap](../roadmap/MASTER-PRODUCT-ROADMAP.md) và M-stage registers. Backend research candidate khác O1–O4 v6 supported-live; charter không mở human study hoặc M4/M5/M7.
 
 ## Problem
 
@@ -37,3 +39,11 @@ Control and treatment must use the same content pool, rubric, support level and 
 ## Relationship to AI/Agent
 
 AI/Agent can become a later experimental extension after the learning loop and measurements are stable. Any Agent study must define its own baseline, expected outcome, context boundary and safety gates. It is not required to validate this charter.
+
+## Necessary thesis evidence
+
+- [Measurement contract](MEASUREMENT.md), [raw FIXTURE bundle](../evidence/phase-17/engineering-bundle-2026-09-10/manifest.json) và [generated report](../evidence/phase-17/engineering-report-2026-09-10/report.md): provenance, missingness và instrumentation reproducibility; không human outcome. Raw JSON/JSONL và report JSON/CSV là machine-readable input/output, không status docs trùng lặp.
+- [Frozen engineering scenario manifest](../evidence/phase-18/phase-18-frozen-rehearsal-2026-09-10.json) là output mặc định của `services/learning-service/src/scripts/rehearse-phase18.ts`, giữ actual fixture/path/metric evidence; [evaluation disposition](../evidence/phase-19/phase-19-engineering-evaluation-2026-09-10.json) giữ HOLD 8/9 đúng ngày.
+- [Backend runtime gate 2026-09-21](../evidence/phase-24/phase-24-runtime-gate-2026-09-21.md): actual API/owner-state lineage, controlled due-time advancement, dirty source và independent review chưa đạt. W2 acceptance tối thiểu đã chuyển vào [M1 §16](../../tasks/audits/next-stage/M1-product-commitment-and-platform-responsibility.md#16-inherited-acceptance-and-residual-boundaries); candidate/handoff files chưa freeze đã bị xóa, không có human sessions được ghi nhận.
+- [AI draft benchmark 2026-09-20](../evidence/phase-23/p23-03-2026-09-20/P23-03-REPORT.md): frozen corpus/manifest, all runs, summary, negative results và blank human-review template giữ để kiểm tra PARTIAL/DEFER. Persistence mock; không learner-facing promotion hoặc AI effectiveness.
+- [Human-study design](PROTOCOL.md) giữ intervention/held-out/missingness rules cần cho khóa luận; chưa activate và phải re-freeze trước thu human data. W3/W4 execution plans không còn authority; practice-coach/Agent chưa có comparative evaluation, M5 chưa mở.

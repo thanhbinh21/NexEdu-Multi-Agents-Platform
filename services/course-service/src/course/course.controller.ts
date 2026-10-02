@@ -10,10 +10,10 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
-import { AuthGuard, canonicalRole, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, canonicalRole, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { CoursePromiseSchema, CourseOutcomeMappingSchema, hasUsableLessonContent } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
-import { fetchCreatorEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../lib/auth-client.js';
 
 // Schema tao khoa hoc
 const createCourseSchema = z.object({
@@ -21,10 +21,44 @@ const createCourseSchema = z.object({
   description: z.string().optional(),
   price: z.number().min(0, 'Gia phai >= 0').default(0),
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).default('BEGINNER'),
-  categoryId: z.string().uuid('Category khong hop le').optional(),
+  categoryId: z.string().min(1, 'Category khong hop le').optional(),
 });
 
 // Schema cap nhat khoa hoc
+const courseAuthoringDraftSchema = z.object({
+  promise: z.object({
+    outcomes: z.array(z.string().max(1_000)).max(100),
+    targetLearners: z.array(z.string().max(1_000)).max(100),
+    prerequisites: z.array(z.string().max(1_000)).max(100),
+    workload: z.string().max(2_000),
+    guidedLearningMinutes: z.number().int().min(0).nullable(),
+    optionalPracticeMinutes: z.number().int().min(0).nullable(),
+    language: z.string().min(2).max(20),
+    completionSummary: z.string().max(4_000),
+    accessibilitySummary: z.string().max(2_000).optional(),
+    supportPromise: z.object({
+      hasDirectSupport: z.boolean(),
+      supportedTypes: z.array(z.enum(['QA_QUESTION', 'PRACTICAL_REVIEW', 'COMMUNITY_DISCUSSION'])).optional(),
+      expectedResponseWindowHours: z.number().int().min(1).nullable().optional(),
+      supportTermsSummary: z.string().max(2_000).optional(),
+      exclusions: z.array(z.string().max(500)).optional(),
+    }).strict().nullable().optional(),
+    instructorRelevanceStatement: z.string().max(2_000).nullable().optional(),
+  }).strict(),
+  completionPolicy: z.object({
+    requiredAssessmentKeys: z.array(z.string().min(1).max(200)).max(100),
+    outcomeMappings: z.array(z.object({
+      outcome: z.string().max(1_000),
+      lessonKeys: z.array(z.string().max(200)).max(100),
+      assessmentVersionIds: z.array(z.string().max(200)).max(100),
+      assessmentEvidence: z.array(z.object({
+        assessmentVersionId: z.string().max(200),
+        itemKeys: z.array(z.string().max(200)).max(200),
+      }).strict()).max(100),
+    }).strict()).max(100),
+  }).strict(),
+}).strict();
+
 const updateCourseSchema = z.object({
   title: z.string().min(3).optional(),
   description: z.string().optional(),
@@ -32,8 +66,17 @@ const updateCourseSchema = z.object({
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).optional(),
   status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
   thumbnail: z.string().url().optional(),
-  categoryId: z.string().uuid('Category khong hop le').nullable().optional(),
+  categoryId: z.string().min(1, 'Category khong hop le').nullable().optional(),
+  authoringDraft: courseAuthoringDraftSchema.optional(),
   expectedRevision: z.number().int().min(0).optional(),
+}).superRefine((value, context) => {
+  if (value.authoringDraft !== undefined && value.expectedRevision === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['expectedRevision'],
+      message: 'expectedRevision is required when saving Course authoring fields.',
+    });
+  }
 });
 
 const publishCourseSchema = z.object({
@@ -42,7 +85,16 @@ const publishCourseSchema = z.object({
   requiredAssessmentKeys: z.array(z.string().min(1)).default([]),
   minPassScore: z.number().min(0).max(100).optional(),
   outcomeMappings: z.array(CourseOutcomeMappingSchema).optional(),
+  expectedSourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
+
+type CoursePublishPreflightDto = {
+  ready: boolean;
+  blockers: Array<{ code: string; message: string }>;
+  sourceFingerprint?: string;
+  lessonCount?: number;
+  assessmentCount?: number;
+};
 
 const certificateTemplateSchema = z.object({
   name: z.string().trim().min(2, 'Ten chung chi toi thieu 2 ky tu').max(120),
@@ -60,7 +112,6 @@ const reviewBodySchema = z.object({
 });
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 interface CourseCacheInvalidationOptions {
   includePriceRange?: boolean;
@@ -70,10 +121,10 @@ interface CourseCacheInvalidationOptions {
 async function invalidateCourseDiscoveryCaches(options: CourseCacheInvalidationOptions = {}): Promise<void> {
   const staticKeys: string[] = [];
   if (options.includePriceRange) {
-    staticKeys.push('cache:courses:price-range');
+    staticKeys.push('cache:courses:price-range', 'cache:courses:price-range:public-v1');
   }
   if (options.includeCategories) {
-    staticKeys.push('cache:categories:all');
+    staticKeys.push('cache:categories:all', 'cache:categories:public-v1');
   }
 
   await Promise.all([
@@ -91,6 +142,16 @@ function buildCacheKey(prefix: string, params: Record<string, unknown>): string 
   return `${prefix}:${hash}`;
 }
 
+function publicCourseCatalogWhere(): Prisma.CourseWhereInput {
+  return {
+    AND: [
+      { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
+      { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
+      { NOT: { slug: 'foundation-runtime-publish-verification' } },
+    ],
+  };
+}
+
 function generateSlug(title: string): string {
   return title
     .toLowerCase()
@@ -100,8 +161,15 @@ function generateSlug(title: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function serializeCourse<T extends { price: unknown }>(course: T): Omit<T, 'price'> & { price: number } {
-  return { ...course, price: Number(course.price) };
+function serializeCourse<T extends { price: unknown; draftPrice?: unknown; authoringDraft?: unknown }>(
+  course: T,
+): Omit<T, 'price' | 'draftPrice' | 'authoringDraft'> & { price: number; draftPrice?: number | null } {
+  const { price, draftPrice, authoringDraft: _authoringDraft, ...rest } = course;
+  return {
+    ...rest,
+    price: Number(price),
+    ...(draftPrice === undefined ? {} : { draftPrice: draftPrice === null ? null : Number(draftPrice) }),
+  };
 }
 
 function inferSourceType(videoUrl?: string | null): 'UPLOAD' | 'YOUTUBE' {
@@ -138,7 +206,7 @@ function normalizeReviewComment(comment?: string) {
 
 async function recalculateCourseRating(courseId: string, tx: PrismaTransactionClient) {
   const aggregate = await tx.review.aggregate({
-    where: { courseId, isFlagged: false },
+    where: { courseId, moderationStatus: 'VISIBLE' },
     _avg: { rating: true },
     _count: { rating: true },
   });
@@ -163,9 +231,7 @@ async function getUserCourseCompletionState(userId: string, courseId: string, tr
       `${LEARNING_SERVICE_URL}/internal/courses/${courseId}/completion?userId=${userId}`,
       {
         headers: {
-          'x-internal-call': 'course-service',
-          'x-internal-secret': INTERNAL_SERVICE_SECRET,
-          'x-trace-id': traceId,
+          ...internalHeaders('course-service', traceId),
         },
       },
     );
@@ -203,6 +269,20 @@ export class CourseController {
     private readonly prisma: PrismaService,
     private readonly courseVersionService: CourseVersionService,
   ) {}
+
+  private async creatorMutationBlock(req: Request, res: Response, traceId: string): Promise<Response | null> {
+    const userId = req.user?.userId || String(req.headers['x-user-id'] || '');
+    const userRole = req.user?.userRole || String(req.headers['x-user-role'] || '');
+    const decision = await checkCreatorMutationEligibility(userId, userRole, traceId);
+    if (decision.allowed) return null;
+    return res.status(decision.statusCode).json({
+      success: false,
+      code: decision.statusCode,
+      message: decision.message,
+      data: null,
+      trace_id: traceId,
+    } satisfies ApiResponse<null>);
+  }
 
   private async generateUniqueSlug(title: string, excludeId?: string): Promise<string> {
     const base = generateSlug(title);
@@ -317,7 +397,7 @@ export class CourseController {
       }),
       this.prisma.review.groupBy({
         by: ['rating'] as const,
-        where: { courseId, isFlagged: false },
+        where: { courseId, moderationStatus: 'VISIBLE' },
         orderBy: { rating: 'desc' },
         _count: { _all: true },
       }),
@@ -360,7 +440,7 @@ export class CourseController {
       const minRating = req.query.minRating !== undefined ? Number(req.query.minRating) : undefined;
       const level = (req.query.level as string)?.toUpperCase() || '';
 
-      const where: Prisma.CourseWhereInput = { status: 'PUBLISHED' };
+      const where: Prisma.CourseWhereInput = { status: 'PUBLISHED', ...publicCourseCatalogWhere() };
       const keyword = q || search;
       const ratingFloor = minRating ?? rating;
       const effectiveMinPrice = minPrice !== undefined && !isNaN(minPrice) ? minPrice : undefined;
@@ -394,17 +474,17 @@ export class CourseController {
 
       const [categories, priceAgg] = await Promise.all([
         cacheGet(
-          'cache:categories:all',
+          'cache:categories:public-v1',
           () => this.prisma.category.findMany({
-            include: { _count: { select: { courses: { where: { status: 'PUBLISHED' } } } } },
+            include: { _count: { select: { courses: { where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() } } } } },
             orderBy: { order: 'asc' },
           }),
           600,
         ),
         cacheGet(
-          'cache:courses:price-range',
+          'cache:courses:price-range:public-v1',
           () => this.prisma.course.aggregate({
-            where: { status: 'PUBLISHED' },
+            where: { status: 'PUBLISHED', ...publicCourseCatalogWhere() },
             _min: { price: true },
             _max: { price: true },
           }),
@@ -413,6 +493,7 @@ export class CourseController {
       ]);
 
       const listCacheKey = buildCacheKey('cache:courses:list', {
+        publicCatalogPolicy: 'm1-fixture-exclusion-v2',
         keyword, categorySlug, sortBy, minPrice: effectiveMinPrice, maxPrice: effectiveMaxPrice,
         minRating: effectiveMinRating, level: effectiveLevel, page, limit,
       });
@@ -514,7 +595,7 @@ export class CourseController {
         this.prisma.review.findMany({
           where: {
             courseId,
-            isFlagged: false,
+            moderationStatus: 'VISIBLE',
             ...(search
               ? { comment: { contains: search, mode: 'insensitive' } }
               : {}),
@@ -535,7 +616,7 @@ export class CourseController {
         this.prisma.review.count({
           where: {
             courseId,
-            isFlagged: false,
+            moderationStatus: 'VISIBLE',
             ...(search
               ? { comment: { contains: search, mode: 'insensitive' } }
               : {}),
@@ -815,7 +896,10 @@ export class CourseController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
       const course = await this.prisma.course.findFirst({
-        where: { slug: req.params.slug, status: 'PUBLISHED' },
+        where: {
+          status: 'PUBLISHED',
+          OR: [{ slug: req.params.slug }, { id: req.params.slug }],
+        },
         select: {
           id: true,
           slug: true,
@@ -927,6 +1011,8 @@ export class CourseController {
           language: activeVersion.language,
           completionSummary: activeVersion.completionSummary,
           accessibilitySummary: activeVersion.accessibilitySummary,
+          supportPromise: (activeVersion.completionPolicy as any)?.supportPromise ?? null,
+          instructorRelevanceStatement: (activeVersion.completionPolicy as any)?.instructorRelevanceStatement ?? null,
         },
         completionPolicy: activeVersion.completionPolicy,
         instructor: instructorProfile
@@ -961,6 +1047,7 @@ export class CourseController {
       const relatedCoursesRaw = await this.prisma.course.findMany({
         where: {
           status: 'PUBLISHED',
+          ...publicCourseCatalogWhere(),
           id: { not: course.id },
           categoryId: course.categoryId ?? undefined,
         },
@@ -1085,6 +1172,7 @@ export class CourseController {
         success: true, code: 200, message: 'Course fetched',
         data: {
           ...serializeCourse(course),
+          authoringDraft: course.authoringDraft ?? null,
           activeVersionId: course.versions[0]?.id ?? null,
           activeVersionNumber: course.versions[0]?.versionNumber ?? null,
           completionPolicy: course.versions[0]?.completionPolicy ?? null,
@@ -1097,6 +1185,8 @@ export class CourseController {
             language: course.versions[0].language,
             completionSummary: course.versions[0].completionSummary,
             accessibilitySummary: course.versions[0].accessibilitySummary,
+            supportPromise: (course.versions[0].completionPolicy as any)?.supportPromise ?? null,
+            instructorRelevanceStatement: (course.versions[0].completionPolicy as any)?.instructorRelevanceStatement ?? null,
           } : null,
         }, trace_id: traceId,
       };
@@ -1140,6 +1230,8 @@ export class CourseController {
   async createInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
 
     try {
       const payload = certificateTemplateSchema.parse(req.body);
@@ -1184,6 +1276,8 @@ export class CourseController {
     const instructorId = req.user?.userId || '';
     const userRole = req.user?.userRole || '';
     const templateId = req.params.id;
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
 
     try {
       const payload = certificateTemplateSchema.partial().parse(req.body);
@@ -1251,6 +1345,8 @@ export class CourseController {
     const instructorId = req.user?.userId || '';
     const userRole = req.user?.userRole || '';
     const templateId = req.params.id;
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
 
     try {
       const template = await this.prisma.certificateTemplate.findUnique({ where: { id: templateId } });
@@ -1363,6 +1459,8 @@ export class CourseController {
     const instructorId = req.user?.userId || '';
     const userRole = req.user?.userRole || '';
     const courseId = req.params.id;
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
 
     try {
       const payload = updateCourseTemplatesSchema.parse(req.body);
@@ -1480,7 +1578,7 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
-      const guard = await this.computePublishGuard(course.id, course.thumbnail ?? '', Number(course.price));
+      const guard = await this.computePublishGuard(course.id, course.thumbnail ?? '', Number(course.draftPrice ?? course.price));
 
       const response: ApiResponse<PublishGuardState> = {
         success: true,
@@ -1492,6 +1590,73 @@ export class CourseController {
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'getCoursePublishGuard');
+    }
+  }
+
+  /** POST /api/instructor/courses/:id/publish-preflight - same read-only validators as publish */
+  @Post('api/instructor/courses/:id/publish-preflight')
+  @Roles('instructor', 'admin')
+  @UseGuards(AuthGuard, RoleGuard)
+  async preflightCoursePublish(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const instructorId = req.user?.userId || '';
+    const userRole = req.user?.userRole || '';
+    const courseId = req.params.id;
+    const respondWithBlocker = (code: string, message: string, httpCode = 200) => {
+      const response: ApiResponse<CoursePublishPreflightDto> = {
+        success: true,
+        code: 200,
+        message: 'Course publish preflight completed',
+        data: { ready: false, blockers: [{ code, message }] },
+        trace_id: traceId,
+      };
+      return res.status(httpCode).json(response);
+    };
+
+    try {
+      const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+      if (!course) {
+        const notFound: ApiResponse<null> = { success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId };
+        return res.status(404).json(notFound);
+      }
+      if (course.instructorId !== instructorId && userRole.toLowerCase() !== 'admin') {
+        const forbidden: ApiResponse<null> = { success: false, code: 403, message: 'Forbidden — not your course', data: null, trace_id: traceId };
+        return res.status(403).json(forbidden);
+      }
+      if (canonicalRole(userRole) === 'creator') {
+        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
+        if (!eligibility?.eligible) return respondWithBlocker('CREATOR_REVIEW_REQUIRED', 'Creator cần được duyệt hồ sơ trước khi publish nội dung.');
+      }
+
+      const payload = publishCourseSchema.parse(req.body ?? {});
+      const basicValidationError = await this.validateCourseBeforePublish(
+        course.id,
+        payload.thumbnail?.trim() || course.thumbnail || '',
+        Number(course.draftPrice ?? course.price),
+        traceId,
+      );
+      if (basicValidationError) return respondWithBlocker('COURSE_CONTENT_NOT_READY', basicValidationError.message);
+
+      const result = await this.courseVersionService.preflight(course.id, {
+        promise: payload.promise,
+        requiredAssessmentKeys: payload.requiredAssessmentKeys,
+        minPassScore: payload.minPassScore,
+        outcomeMappings: payload.outcomeMappings,
+        thumbnail: payload.thumbnail?.trim() || course.thumbnail || '',
+        traceId,
+      });
+      const response: ApiResponse<CoursePublishPreflightDto> = {
+        success: true,
+        code: 200,
+        message: 'Course publish preflight completed',
+        data: { ...result, blockers: [] },
+        trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof z.ZodError) return respondWithBlocker('PUBLISH_INPUT_INVALID', err.errors[0]?.message || 'Course publish input is invalid.');
+      if (err instanceof HttpException) return respondWithBlocker('PUBLISH_CONTRACT_INVALID', err.message);
+      return handlePrismaError(err, res, traceId, 'preflightCoursePublish');
     }
   }
 
@@ -1572,6 +1737,8 @@ export class CourseController {
   async createCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
+    const blocked = await this.creatorMutationBlock(req, res, traceId);
+    if (blocked) return blocked;
     try {
       const validated = createCourseSchema.parse(req.body);
       const slug = await this.generateUniqueSlug(validated.title);
@@ -1617,7 +1784,7 @@ export class CourseController {
     const userRole = req.user?.userRole || '';
     try {
       const validated = updateCourseSchema.parse(req.body);
-      const { expectedRevision, ...courseChanges } = validated;
+      const { expectedRevision, ...validatedChanges } = validated;
 
       // P2-03 & ADR-006: Direct publish via generic update is forbidden.
       if (validated.status === 'PUBLISHED') {
@@ -1646,29 +1813,33 @@ export class CourseController {
         return res.status(403).json(forbidden);
       }
 
+      const blocked = await this.creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
+
       if (expectedRevision !== undefined && course.draftRevision !== expectedRevision) {
         const conflict: ApiResponse<unknown> = {
           success: false,
           code: 409,
           message: 'Bản nháp đã được cập nhật ở nơi khác. Tải bản mới nhất trước khi lưu lại.',
-          data: serializeCourse(course),
+          data: { ...serializeCourse(course), authoringDraft: course.authoringDraft ?? null },
           trace_id: traceId,
         };
         return res.status(409).json(conflict);
       }
 
-      // Block price update trên PUBLISHED course — phải unpublish trước khi đổi giá
-      const priceChanging = courseChanges.price !== undefined && Number(courseChanges.price) !== Number(course.price);
-      if (priceChanging && course.status === 'PUBLISHED') {
-        const conflict: ApiResponse<null> = {
-          success: false,
-          code: 409,
-          message: 'Không thể thay đổi giá sau khi đã phát hành — unpublish khóa học rồi cập nhật giá và publish lại',
-          data: null,
-          trace_id: traceId,
-        };
-        return res.status(409).json(conflict);
-      }
+      const { price: requestedPrice, ...nonPriceChanges } = validatedChanges;
+      const publicPriceChanged = course.status !== 'PUBLISHED'
+        && requestedPrice !== undefined && Number(requestedPrice) !== Number(course.price);
+      // A published offer stays live until the publisher commits a new immutable
+      // version. Keep its pending price separately so failed publish can be retried.
+      const courseChanges = {
+        ...nonPriceChanges,
+        ...(requestedPrice === undefined
+          ? {}
+          : course.status === 'PUBLISHED'
+            ? { draftPrice: requestedPrice }
+            : { price: requestedPrice }),
+      };
 
       let slug = course.slug;
       if (validated.title && validated.title !== course.title) {
@@ -1687,7 +1858,7 @@ export class CourseController {
             success: false,
             code: 409,
             message: 'Bản nháp đã được cập nhật ở nơi khác. Tải bản mới nhất trước khi lưu lại.',
-            data: latest ? serializeCourse(latest) : null,
+            data: latest ? { ...serializeCourse(latest), authoringDraft: latest.authoringDraft ?? null } : null,
             trace_id: traceId,
           };
           return res.status(409).json(conflict);
@@ -1701,17 +1872,16 @@ export class CourseController {
       }
 
       const statusChanged = courseChanges.status !== undefined && courseChanges.status !== course.status;
-      const priceChanged = courseChanges.price !== undefined && Number(courseChanges.price) !== Number(course.price);
       const categoryChanged = courseChanges.categoryId !== undefined && courseChanges.categoryId !== course.categoryId;
 
       await invalidateCourseDiscoveryCaches({
-        includePriceRange: statusChanged || priceChanged,
+        includePriceRange: statusChanged || publicPriceChanged,
         includeCategories: statusChanged || categoryChanged,
       });
 
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Course updated successfully',
-        data: serializeCourse(updated), trace_id: traceId,
+        data: { ...serializeCourse(updated), authoringDraft: updated.authoringDraft ?? null }, trace_id: traceId,
       };
       return res.status(200).json(response);
     } catch (err) {
@@ -1759,6 +1929,8 @@ export class CourseController {
         };
         return res.status(403).json(forbidden);
       }
+      const blocked = await this.creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       // Creator accounts may prepare drafts before their first application is
       // approved, but every publish command must enforce the same eligibility
@@ -1779,7 +1951,7 @@ export class CourseController {
       }
 
       const nextThumbnail = payload.thumbnail?.trim() || course.thumbnail || '';
-      const nextPrice = Number(course.price);
+      const nextPrice = Number(course.draftPrice ?? course.price);
       const publishValidationError = await this.validateCourseBeforePublish(course.id, nextThumbnail, nextPrice, traceId);
       if (publishValidationError) {
         return res.status(publishValidationError.code).json(publishValidationError);
@@ -1792,6 +1964,7 @@ export class CourseController {
         outcomeMappings: payload.outcomeMappings,
         thumbnail: nextThumbnail,
         traceId,
+        expectedSourceFingerprint: payload.expectedSourceFingerprint,
       });
       const publishedCourse = await this.prisma.course.findUnique({ where: { id: course.id } });
       if (!publishedCourse) throw new Error('Published course projection could not be reloaded');

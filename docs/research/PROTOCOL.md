@@ -1,13 +1,11 @@
 # Evaluation Protocol & Feasibility Specification
 
-**Authority:** Canonical Study Protocol
+**Authority:** Thesis study-design draft; product/execution authority là [Master Roadmap](../roadmap/MASTER-PRODUCT-ROADMAP.md).
 **Date:** 2026-09-09
 **Status:** `DRAFT — TECHNICAL READINESS REASSESSMENT REQUIRED; HUMAN STUDY GATE NOT_STARTED`
 **Target Intervention:** Deterministic Gap-based Pruned Unit Path (Treatment) vs. Fixed Curated Unit Path (Control)
 
-> **Current roadmap correction (2026-09-10):** This document remains a future human-study draft and is not the authority for current Phase 19. The active roadmap closes Phase 19 with engineering evaluation on frozen development fixtures; human learning effectiveness is `NOT_EVALUATED`. Any pack, rubric or version names below require re-freeze in a later human-study phase and must not be presented as current runtime evidence.
-
-> **Authority note (2026-09-09):** This protocol remains the research design draft. Fixture rehearsal evidence does not freeze the protocol or establish technical readiness. Phase 18 must close its real Neon, authenticated Web → Kong and server-assigned rehearsal gates before this document becomes effective for a human study.
+> **Boundary 2026-10-02:** Human study chưa activate; effectiveness `NOT_EVALUATED`. Backend versions dưới đây là historical candidate, không phải O1–O4 v6 supported-live. M1–M3 closure không freeze study hoặc cho phép recruitment. Trước thu dữ liệu phải re-freeze source/content/rubric/policy và analysis, có independent reviewer, participants/consent và authorization riêng.
 
 ---
 
@@ -76,7 +74,7 @@ $$\text{Analysis Unit} = \text{Subject ID} \times \text{Goal Plan ID} \times \te
 
 ---
 
-## 4. Human Gate — Phase 17-U & Feasibility Checklist
+## 4. Human Gate & Feasibility Checklist
 
 ```text
 [TECHNICAL READY]
@@ -84,15 +82,15 @@ $$\text{Analysis Unit} = \text{Subject ID} \times \text{Goal Plan ID} \times \te
         ▼ (Yêu cầu có người tham gia thật)
 [Human Gate Check]
   ├── 1. Xác nhận người học & người chấm thực tế, có consent và cam kết thời gian
-  ├── 2. Formative usability observation (Phase 17-U) với task script chuẩn
+  ├── 2. Formative usability observation  với task script chuẩn
   ├── 3. Sửa chữa các friction/bugs phát hiện trong usability
-  ├── 4. Khóa (Freeze) toàn bộ system, content pack (v4), rubric (v1), và analysis spec
+  ├── 4. Khóa (Freeze) toàn bộ system, content pack, rubric và analysis spec được chọn
         │
-        ├── Đạt đủ điều kiện ──► [RESEARCH READY] (Mở Phase 19)
+        ├── Đạt đủ điều kiện ──► [RESEARCH READY] (chỉ khi study được authorize)
         └── Không đủ điều kiện ─► [ENGINEERING / FEASIBILITY ONLY]
 ```
 
-### 4.1 Quy trình Formative Usability (Phase 17-U Script)
+### 4.1 Quy trình Formative Usability
 1. **Task 1 (Onboarding & Goal Selection):** Người học chọn mục tiêu, xem learning pack, kích hoạt goal plan.
 2. **Task 2 (Learning Unit & Exposure):** Người học đọc nội dung Mental model, kiểm tra knowledge check. Xác nhận heartbeat và exposure được server ghi nhận.
 3. **Task 3 (Practical Task & Submission):** Người học thực hiện bài thực hành và nộp bài. Xác minh dữ liệu nộp có provenance đầy đủ.

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
@@ -8,9 +8,31 @@ import { enqueueEnrollmentCreatedOutbox } from '../lib/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+
+const COURSE_STATUS_VALUES = new Set(['DRAFT', 'PUBLISHED', 'ARCHIVED']);
+const COURSE_VERSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function hasEnrollmentCourseSnapshot(course: unknown, courseId: string): course is {
+  id: string;
+  status: string;
+  price: number;
+  activeVersionId: string | null;
+} {
+  if (!course || typeof course !== 'object' || Array.isArray(course)) return false;
+  const value = course as Record<string, unknown>;
+  return value.id === courseId
+    && typeof value.status === 'string'
+    && COURSE_STATUS_VALUES.has(value.status)
+    && typeof value.price === 'number'
+    && Number.isFinite(value.price)
+    && value.price >= 0
+    && (value.activeVersionId === null
+      || (typeof value.activeVersionId === 'string' && COURSE_VERSION_ID_PATTERN.test(value.activeVersionId)));
+}
 
 @Controller()
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class EnrollmentController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -23,12 +45,23 @@ export class EnrollmentController {
 
     try {
       // Lay thong tin khoa hoc tu course-service
-      const course = await getCourseById(courseId);
+      const course = await getCourseById(courseId, { throwOnUnavailable: true });
       if (!course) {
         const response: ApiResponse<null> = {
           success: false, code: 404, message: 'Không tìm thấy khóa học', data: null, trace_id: traceId,
         };
         return res.status(404).json(response);
+      }
+
+      if (!hasEnrollmentCourseSnapshot(course, courseId)) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 503,
+          message: 'Course response unavailable; retry enrollment',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(503).json(response);
       }
 
       if (course.status !== 'PUBLISHED') {
@@ -125,6 +158,16 @@ export class EnrollmentController {
       return res.status(201).json(response);
     } catch (err) {
       logger.error({ err, userId, courseId, traceId }, 'enrollCourse failed');
+      if (err instanceof ServiceUnavailableException) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 503,
+          message: 'Course dependency unavailable; retry enrollment',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(503).json(response);
+      }
       const response: ApiResponse<null> = {
         success: false, code: 500, message: 'Lỗi hệ thống', data: null, trace_id: traceId,
       };
@@ -198,28 +241,30 @@ export class EnrollmentController {
         }
       }
 
-      // Lay thong tin course va course-version tu course-service (parallel, best-effort)
+      // A dependency outage is not an empty course. Missing 404s stay nullable so
+      // the library can preserve the enrollment without inventing source data.
       const courseDetails: Record<string, any> = {};
       const versionDetails: Record<string, any> = {};
-      await Promise.allSettled([
+      await Promise.all([
         ...courseIds.map(async (id) => {
-          const c = await getCourseById(id);
+          const c = await getCourseById(id, { throwOnUnavailable: true });
           if (c) courseDetails[id] = c;
         }),
         ...enrollments.filter((e) => e.courseVersionId).map(async (e) => {
-          const v = await getCourseVersionById(e.courseVersionId!);
+          const v = await getCourseVersionById(e.courseVersionId!, { throwOnUnavailable: true });
           if (v) versionDetails[e.courseVersionId!] = v;
         }),
       ]);
-
       const result = enrollments.map((e) => {
-        const course = courseDetails[e.courseId] || {};
+        const course = courseDetails[e.courseId] || null;
         const version = e.courseVersionId ? versionDetails[e.courseVersionId] : null;
+        const isVersionedEnrollment = Boolean(e.courseVersionId);
+        const curriculumAvailable = isVersionedEnrollment ? Boolean(version) : Boolean(course);
 
-        let totalLessons = course.totalLessons || 0;
-        let completedLessons = completedMap[e.courseId] || 0;
-        let requiredLessonCount = totalLessons;
-        let completedRequiredLessonCount = completedLessons;
+        let totalLessons: number | null = curriculumAvailable ? course?.totalLessons ?? 0 : null;
+        let completedLessons: number | null = curriculumAvailable ? completedMap[e.courseId] || 0 : null;
+        let requiredLessonCount: number | null = totalLessons;
+        let completedRequiredLessonCount: number | null = completedLessons;
         const currentVersionLessonIds = version
           ? new Set<string>(version.sections.flatMap((section: { lessons: Array<{ id: string }> }) => section.lessons).map((lesson: { id: string }) => lesson.id))
           : new Set<string>();
@@ -237,15 +282,18 @@ export class EnrollmentController {
           completedLessons = completedRequiredLessonCount;
         }
 
-        const progressPercent = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
+        const progressPercent = totalLessons === null || completedLessons === null
+          ? null
+          : totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
         const decision = completionDecisions.find((candidate) => (
           candidate.enrollmentId === e.id
           && (!e.courseVersionId || candidate.courseVersionId === e.courseVersionId)
         ));
-        const isVersionedEnrollment = Boolean(e.courseVersionId);
         const versionedStates = version
           ? resumeStates.filter((state) => state.enrollmentId === e.id && currentVersionLessonIds.has(state.lessonVersionId))
-          : [];
+          : isVersionedEnrollment
+            ? resumeStates.filter((state) => state.enrollmentId === e.id)
+            : [];
         const totalVersionedWatchedSeconds = versionedStates.reduce((total, state) => total + (state.positionSec || 0), 0);
         const latestVersionedState = versionedStates.reduce<typeof versionedStates[number] | null>(
           (latest, state) => (!latest || state.updatedAt > latest.updatedAt ? state : latest),
@@ -259,17 +307,17 @@ export class EnrollmentController {
           : lastWatchedMap[e.courseId] || e.enrolledAt;
 
         return {
-          id: course.id || e.courseId,
-          title: course.title || 'Khóa học',
-          slug: course.slug || e.courseId,
-          thumbnail: course.thumbnail || null,
+          id: e.courseId,
+          title: course?.title ?? version?.title ?? null,
+          slug: course?.slug ?? null,
+          thumbnail: course?.thumbnail ?? null,
           totalLessons,
-          totalDuration: course.totalDuration || 0,
-          level: course.level || 'BEGINNER',
-          instructorId: course.instructorId || '',
+          totalDuration: course?.totalDuration ?? null,
+          level: course?.level ?? null,
+          instructorId: course?.instructorId ?? null,
           enrolledAt: e.enrolledAt,
           enrollmentType: e.orderId.startsWith('FREE-') ? 'FREE' : 'PAID',
-          progressPercent: Math.min(progressPercent, 100),
+          progressPercent: progressPercent === null ? null : Math.min(progressPercent, 100),
           completedLessons,
           totalWatchedSeconds,
           lastLessonId: isVersionedEnrollment
@@ -277,7 +325,9 @@ export class EnrollmentController {
             : lastLessonMap[e.courseId] || null,
           lastAccessedAt,
           courseVersionId: e.courseVersionId ?? null,
-          accessStatus: e.revokedAt ? 'REVOKED' : 'ACTIVE',
+          courseAvailability: course ? 'AVAILABLE' : 'UNAVAILABLE',
+          curriculumAvailability: curriculumAvailable ? 'AVAILABLE' : 'UNAVAILABLE',
+          accessStatus: e.revokedAt ? 'REVOKED' : curriculumAvailable ? 'ACTIVE' : 'UNAVAILABLE',
           requiredLessonCount,
           completedRequiredLessonCount,
           // Only a persisted CompletionDecision can claim completion eligibility.
@@ -294,6 +344,16 @@ export class EnrollmentController {
       return res.status(200).json(response);
     } catch (err) {
       logger.error({ err, userId, traceId }, 'getMyEnrollments failed');
+      if (err instanceof ServiceUnavailableException) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 503,
+          message: 'Course dependency unavailable; retry the library',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(503).json(response);
+      }
       const response: ApiResponse<null> = {
         success: false, code: 500, message: 'Lỗi hệ thống', data: null, trace_id: traceId,
       };
@@ -311,13 +371,25 @@ export class EnrollmentController {
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { userId_courseId: { userId, courseId } },
+        select: { courseVersionId: true, enrolledAt: true, revokedAt: true },
       });
 
-      const response: ApiResponse<{ enrolled: boolean; enrolledAt: Date | null }> = {
+      const status = !enrollment ? 'NOT_ENROLLED' : enrollment.revokedAt ? 'REVOKED' : 'ACTIVE';
+      const response: ApiResponse<{
+        status: typeof status;
+        enrolled: boolean;
+        enrolledAt: Date | null;
+        courseVersionId: string | null;
+      }> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: { enrolled: Boolean(enrollment && !enrollment.revokedAt), enrolledAt: enrollment?.enrolledAt ?? null },
+        data: {
+          status,
+          enrolled: status === 'ACTIVE',
+          enrolledAt: enrollment?.enrolledAt ?? null,
+          courseVersionId: enrollment?.courseVersionId ?? null,
+        },
         trace_id: traceId,
       };
       return res.status(200).json(response);

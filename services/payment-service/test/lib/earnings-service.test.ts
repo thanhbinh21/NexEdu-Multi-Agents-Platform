@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const database = vi.hoisted(() => ({ $transaction: vi.fn() }));
 const audit = vi.hoisted(() => ({ writeAuditLog: vi.fn() }));
-const notifications = vi.hoisted(() => ({ createInternalNotification: vi.fn() }));
+const notifications = vi.hoisted(() => ({ enqueuePaymentNotificationIntent: vi.fn() }));
 
 vi.mock('../../src/lib/prisma.js', () => ({ default: database }));
 vi.mock('../../src/lib/audit.js', () => audit);
-vi.mock('../../src/lib/auth-client.js', () => notifications);
+vi.mock('../../src/lib/notification-outbox.js', () => notifications);
 
 const { createInstructorEarning } = await import('../../src/lib/earnings-service.js');
 
@@ -44,7 +44,7 @@ describe('createInstructorEarning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     audit.writeAuditLog.mockResolvedValue(undefined);
-    notifications.createInternalNotification.mockResolvedValue(undefined);
+    notifications.enqueuePaymentNotificationIntent.mockResolvedValue(undefined);
   });
 
   it('uses split captured on order and checks completed state under order lock', async () => {
@@ -61,7 +61,7 @@ describe('createInstructorEarning', () => {
       platformFeePct: { toNumber: expect.any(Function) },
       status: 'AVAILABLE',
     }) });
-    expect(notifications.createInternalNotification).toHaveBeenCalledOnce();
+    expect(notifications.enqueuePaymentNotificationIntent).toHaveBeenCalledOnce();
   });
 
   it('ignores completion delivered after order refund', async () => {
@@ -70,7 +70,7 @@ describe('createInstructorEarning', () => {
     await createInstructorEarning('order-1', 'instructor-1', 'course-1', 100);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
-    expect(notifications.createInternalNotification).not.toHaveBeenCalled();
+    expect(notifications.enqueuePaymentNotificationIntent).not.toHaveBeenCalled();
   });
 
   it('does not duplicate earning side effects on repeated delivery', async () => {
@@ -79,7 +79,7 @@ describe('createInstructorEarning', () => {
     await createInstructorEarning('order-1', 'instructor-1', 'course-1', 100);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
-    expect(notifications.createInternalNotification).not.toHaveBeenCalled();
+    expect(notifications.enqueuePaymentNotificationIntent).not.toHaveBeenCalled();
   });
 
   it('rejects a payment event that differs from accepted order', async () => {

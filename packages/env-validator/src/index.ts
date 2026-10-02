@@ -68,6 +68,8 @@ const paymentEnvSchema = z.object({
 // Service discovery noi bo (payment -> course de verify price)
 const internalServiceEnvSchema = z.object({
   COURSE_SERVICE_URL: z.string().url('COURSE_SERVICE_URL must be valid URL').optional(),
+  PAYMENT_SERVICE_URL: z.string().url('PAYMENT_SERVICE_URL must be valid URL').optional(),
+  LEARNING_SERVICE_URL: z.string().url('LEARNING_SERVICE_URL must be valid URL').optional(),
   AUTH_SERVICE_URL: z.string().url('AUTH_SERVICE_URL must be valid URL').optional(),
   NOTIFICATION_SERVICE_URL: z.string().url('NOTIFICATION_SERVICE_URL must be valid URL').optional(),
   WEB_APP_URL: z.string().url('WEB_APP_URL must be valid URL').optional(),

@@ -5,6 +5,7 @@ import axios from 'axios';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
+import { internalHeaders } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateTokenPair, verifyToken } from '../lib/jwt';
 import { setSession, deleteSession } from '../lib/redis';
@@ -404,10 +405,8 @@ export class AuthService {
           {
             timeout: 5_000,
             headers: {
+              ...internalHeaders('auth-service', traceId, env.INTERNAL_SERVICE_SECRET),
               'Content-Type': 'application/json',
-              'x-internal-call': 'auth-service',
-              'x-internal-secret': env.INTERNAL_SERVICE_SECRET,
-              'x-trace-id': traceId,
             },
           },
         );

@@ -7,7 +7,7 @@ export default function CreatorApplicationPage() {
         <div className="max-w-2xl space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">Creator application</p>
           <h1 className="text-4xl font-bold tracking-tight">Chia sẻ kiến thức có giá trị</h1>
-          <p className="text-muted-foreground">Gửi proof-of-work, kinh nghiệm và chủ đề bạn muốn xây dựng. Admin chỉ duyệt hồ sơ Creator lần đầu; nội dung sau đó được publish qua validation của hệ thống.</p>
+          <p className="text-muted-foreground">Gửi hồ sơ trên tài khoản đang học. Lịch sử, mục tiêu và quyền học giữ cùng danh tính khi hồ sơ chờ duyệt, bị từ chối hoặc được duyệt. Creator có thể đóng góp miễn phí, không cần Course. Admin duyệt quyền đóng góp; việc này không xác nhận độ chính xác, quyền sử dụng hoặc review chuyên môn độc lập cho từng nội dung. Sau khi được duyệt, làm mới phiên để nhận quyền mới.</p>
         </div>
         <BecomeInstructorForm />
       </div>

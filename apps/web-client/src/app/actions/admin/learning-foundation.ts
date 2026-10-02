@@ -1,6 +1,7 @@
 'use server';
 
 import { callApi } from '@/lib/api-client';
+import type { CreatorGoalPackDraftDto, CreatorGoalPackDraftInput } from '@/app/actions/instructor';
 
 export interface AdminGoalPackVersionDto {
   id: string;
@@ -8,7 +9,13 @@ export interface AdminGoalPackVersionDto {
   goalId: string;
   status: string;
   publishedAt: string | null;
+  updatedAt?: string;
   unitCount: number;
+  internalReview?: { authority?: string; reviewedBy?: string; reviewedAt?: string; contentHash?: string; note?: string } | Record<string, unknown>;
+  changeSummary?: string | null;
+  replacementVersionId?: string | null;
+  withdrawalReason?: string | null;
+  lifecycleEvents?: unknown[];
 }
 
 export interface AdminGoalPackDto {
@@ -17,7 +24,25 @@ export interface AdminGoalPackDto {
   title: string;
   description: string | null;
   ownerId: string;
+  isFoundation: boolean;
   versions: AdminGoalPackVersionDto[];
+}
+
+export interface AdminFoundationDraftDto extends CreatorGoalPackDraftDto {
+  isFoundation: true;
+  changeSummary: string | null;
+  internalReview: { authority?: string; reviewedBy?: string; reviewedAt?: string; contentHash?: string; note?: string } | Record<string, unknown>;
+  lifecycleEvents: unknown[];
+  replacementVersionId: string | null;
+  withdrawalReason: string | null;
+}
+
+export interface FoundationDraftVersionResultDto {
+  id: string;
+  packId: string;
+  version: number;
+  updatedAt: string;
+  status: string;
 }
 
 export interface AdminSkillFrameworkDto {
@@ -59,4 +84,36 @@ export async function publishGoalPackVersionAction(versionId: string) {
     { method: 'POST' },
     true,
   );
+}
+
+export async function getAdminFoundationDraftAction(versionId: string) {
+  return callApi<AdminFoundationDraftDto>(`/course/api/admin/foundation-pack-versions/${encodeURIComponent(versionId)}`, { method: 'GET' }, true);
+}
+
+export async function createAdminFoundationDraftAction(input: CreatorGoalPackDraftInput & { changeSummary: string }) {
+  return callApi<FoundationDraftVersionResultDto>('/course/api/admin/foundation-packs', { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function updateAdminFoundationDraftAction(versionId: string, input: CreatorGoalPackDraftInput & { changeSummary: string; expectedUpdatedAt: string }) {
+  return callApi<FoundationDraftVersionResultDto>(`/course/api/admin/foundation-pack-versions/${encodeURIComponent(versionId)}`, { method: 'PUT', body: JSON.stringify(input) }, true);
+}
+
+export async function reviewAdminFoundationDraftAction(versionId: string, input: { expectedUpdatedAt: string; note: string }) {
+  return callApi<{ id: string; updatedAt: string; internalReview: AdminFoundationDraftDto['internalReview'] }>(`/course/api/admin/foundation-pack-versions/${encodeURIComponent(versionId)}/review`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function publishAdminFoundationDraftAction(versionId: string, expectedUpdatedAt: string) {
+  return callApi<{ id: string; version: number; status: string; publishedAt: string | null }>(`/course/api/goal-pack-versions/${encodeURIComponent(versionId)}/publish`, { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) }, true);
+}
+
+export async function withdrawAdminFoundationVersionAction(versionId: string, input: { expectedUpdatedAt: string; reason: string; commandId: string }) {
+  return callApi<{ id: string; status: string; replacementVersionId: string | null; withdrawalReason: string }>(`/course/api/admin/foundation-pack-versions/${encodeURIComponent(versionId)}/withdraw`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function restoreAdminFoundationVersionAction(versionId: string, input: { expectedUpdatedAt: string; reason: string; commandId: string }) {
+  return callApi<FoundationDraftVersionResultDto>(`/course/api/admin/foundation-pack-versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function exportAdminFoundationPackAction(key: string) {
+  return callApi<{ exportVersion: number; exportedAt: string; pack: unknown }>(`/course/api/admin/foundation-packs/${encodeURIComponent(key)}/export`, { method: 'GET' }, true);
 }

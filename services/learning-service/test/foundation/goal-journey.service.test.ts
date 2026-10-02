@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalJourneyService } from '../../src/foundation/goal-journey.service.js';
-import { getGoalLearningPackVersionSnapshot } from '../../src/lib/course-client.js';
+import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 vi.mock('../../src/lib/course-client.js', () => ({
   getGoalLearningPackVersionSnapshot: vi.fn(),
+  getGoalPackVersionLifecycle: vi.fn(),
 }));
 
 function basePrisma() {
   return {
     goalPlan: { findFirst: vi.fn() },
+    foundationPracticeAttempt: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
     enrollment: { findMany: vi.fn().mockResolvedValue([]) },
     practicalSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
     spacedReviewItem: { findFirst: vi.fn().mockResolvedValue(null) },
     assessmentVersion: { findFirst: vi.fn().mockResolvedValue(null) },
+    objectiveAssessmentEvidence: { findFirst: vi.fn().mockResolvedValue(null) },
   } as any;
 }
 
@@ -26,6 +29,41 @@ describe('GoalJourneyService', () => {
     knowledgeState = { getCurrent: vi.fn() };
     service = new GoalJourneyService(prisma, knowledgeState);
     vi.mocked(getGoalLearningPackVersionSnapshot).mockReset();
+    vi.mocked(getGoalPackVersionLifecycle).mockReset().mockImplementation(async (id) => ({
+      id, packKey: 'foundation', title: 'Foundation', version: 6, status: 'PUBLISHED', contentAvailable: true, reason: null, replacement: null,
+    }));
+  });
+
+  it('uses latest exact-version self-checks inside prerequisite closure without granting knowledge', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'focused', goalId: 'FOUNDATION', packVersionId: 'v6', topicKey: 'O2', experience: 'SOME_EXPERIENCE', weeklyBudgetMinutes: 15 });
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'unknown', projections: [{ claimKey: 'claim', state: 'UNKNOWN', verified: false }] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'v6', packKey: 'GOAL_PUBLIC_WEB_API_FOUNDATION', version: 6, isFoundation: true, goalId: 'FOUNDATION', title: 'Foundation', status: 'PUBLISHED',
+      requirements: [{ claimKey: 'claim', unitKeys: ['O1', 'O2'] }],
+      units: [1, 2, 3].map(n => ({ id: `unit-${n}`, key: `O${n}`, title: `Outcome ${n}`, order: n, prerequisiteKeys: n === 2 ? ['O1'] : [], estimatedMinutes: 20, courseId: null, practiceItems: [{ key: 'check' }] })),
+    } as any);
+    prisma.foundationPracticeAttempt.findMany.mockResolvedValue([
+      { id: 'correct-new', unitId: 'unit-1', practiceKey: 'check', isCorrect: true },
+      { id: 'wrong-old', unitId: 'unit-1', practiceKey: 'check', isCorrect: false },
+    ]);
+    const partial = await service.getCurrent('learner');
+    expect(prisma.foundationPracticeAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'learner', packVersionId: 'v6' } }));
+    expect(partial).toMatchObject({ progression: { recorded: 1, total: 2 }, placement: { schedule: { remainingUnitMinutes: 20, estimatedWeeksAtBudget: 2 } }, nextAction: { targetId: 'unit-2' }, claims: [{ state: 'UNKNOWN', verified: false }], goalAchievement: { achieved: false } });
+    expect(partial.path?.units.map(unit => unit.key)).toEqual(['O1', 'O2']);
+    prisma.foundationPracticeAttempt.findMany.mockResolvedValue([
+      { id: 'correct-2', unitId: 'unit-2', practiceKey: 'check', isCorrect: true },
+      { id: 'correct-new', unitId: 'unit-1', practiceKey: 'check', isCorrect: true },
+    ]);
+    expect(await service.getCurrent('learner')).toMatchObject({ progression: { completedSelfPractice: true }, placement: { schedule: { remainingUnitMinutes: 0, estimatedWeeksAtBudget: 0 } }, nextAction: { action: 'NO_ACTION', reasonCode: 'SELF_PRACTICE_RECORDED_NOT_MASTERY' }, goalAchievement: { achieved: false } });
+  });
+
+  it('keeps retired exploration private to learners with their own historical pin', async () => {
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({ id: 'v5', packKey: 'foundation', version: 5, isFoundation: true, title: 'Foundation', status: 'RETIRED', units: [], requirements: [] } as any);
+    expect(await service.getExploration(null, 'v5')).toMatchObject({ availability: 'ACCESS_REQUIRED', nextAction: { reasonCode: 'RETIRED_VERSION_REQUIRES_PRIOR_PIN' } });
+    expect(prisma.foundationPracticeAttempt.findMany).not.toHaveBeenCalled();
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'historical-pin' });
+    expect(await service.getExploration('owner', 'v5')).toMatchObject({ status: 'READY', mode: 'EXPLORATION' });
+    expect(prisma.goalPlan.findFirst).toHaveBeenCalledWith({ where: { userId: 'owner', packVersionId: 'v5' }, select: { id: true } });
   });
 
   it('returns an explicit reselection action when there is no active goal or pack', async () => {
@@ -39,9 +77,30 @@ describe('GoalJourneyService', () => {
   it('fails closed when the pinned pack is no longer published', async () => {
     prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-1', packVersionId: 'pack-v1' });
     vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(null);
+    vi.mocked(getGoalPackVersionLifecycle).mockResolvedValue(null);
 
-    expect(await service.getCurrent('learner-1')).toMatchObject({ status: 'PACK_RETIRED', packVersionId: 'pack-v1', nextAction: { action: 'RESELECT_PACK', reasonCode: 'PACK_RETIRED' } });
+    expect(await service.getCurrent('learner-1')).toMatchObject({ status: 'PACK_RETIRED', availability: 'MISSING', packVersionId: 'pack-v1', packLifecycle: null, resumeAllowed: false, nextAction: { action: 'RESELECT_PACK', reasonCode: 'PACK_MISSING' } });
     expect(knowledgeState.getCurrent).not.toHaveBeenCalled();
+  });
+
+  it('projects withdrawn lifecycle reason and replacement without allowing resume', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-withdrawn', goalId: 'FOUNDATION', packVersionId: 'v5' });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(null);
+    vi.mocked(getGoalPackVersionLifecycle).mockResolvedValue({
+      id: 'v5', packKey: 'GOAL_PUBLIC_WEB_API_FOUNDATION', title: 'Web/API Foundation', version: 5,
+      status: 'WITHDRAWN', contentAvailable: false, reason: 'Superseded after a correction.',
+      replacement: { id: 'v6', version: 6, title: 'Web/API Foundation', packKey: 'GOAL_PUBLIC_WEB_API_FOUNDATION', status: 'WITHDRAWN', contentAvailable: false },
+    });
+
+    const result = await service.getCurrent('learner-1');
+
+    expect(result).toMatchObject({
+      status: 'PACK_RETIRED', availability: 'WITHDRAWN', goalPlanId: 'plan-withdrawn', packVersionId: 'v5', resumeAllowed: false,
+      packLifecycle: { status: 'WITHDRAWN', reason: 'Superseded after a correction.', replacement: { id: 'v6', version: 6, status: 'WITHDRAWN', contentAvailable: false } },
+      nextAction: { action: 'RESELECT_PACK', reasonCode: 'PACK_WITHDRAWN' },
+    });
+    expect(knowledgeState.getCurrent).not.toHaveBeenCalled();
+    expect(prisma.foundationPracticeAttempt.findMany).not.toHaveBeenCalled();
   });
 
   it('projects one canonical path from the published pack and current evidence', async () => {
@@ -74,6 +133,167 @@ describe('GoalJourneyService', () => {
     const result = await service.getCurrent('learner-1');
 
     expect(result.nextAction).toMatchObject({ action: 'TAKE_KNOWLEDGE_CHECK', targetType: 'KNOWLEDGE_CHECK', targetId: 'check-1' });
+  });
+
+  it('places beginners into public foundation content and experienced learners into a diagnostic without granting mastery', async () => {
+    const pack = {
+      id: 'pack-public', packKey: 'public-foundation', title: 'Public foundation', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: '2026-09-07T00:00:00Z', targetClaims: ['claim-1'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'claim-1', description: 'HTTP response states', conceptKeys: ['http.response'], skillKeys: ['web.http'], unitKeys: ['unit-http'], criteria: [{ key: 'objective', source: 'OBJECTIVE' }] }],
+      units: [{ id: 'public-unit-1', key: 'unit-http', title: 'Read HTTP responses', order: 1, conceptKey: 'http.response', prerequisiteKeys: [], estimatedMinutes: 100, courseId: null, courseVersionId: null, freshnessAt: '2026-09-01T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    };
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(pack);
+    prisma.enrollment.findMany.mockResolvedValue([]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue({ id: 'check-http', contentUnitKey: 'unit-http' });
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'empty-state', projections: [] });
+
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-beginner', goalId: 'FOUNDATION', timeframe: 'ONE_MONTH', experience: 'BEGINNER', topicKey: 'unit-http', weeklyBudgetMinutes: 15, packVersionId: 'pack-public',
+    });
+    const beginner = await service.getCurrent('learner-beginner');
+
+    expect(beginner.path.units[0]).toMatchObject({ status: 'KEEP', entitled: true });
+    expect(beginner.nextAction).toMatchObject({ action: 'LEARN_UNIT', targetId: 'public-unit-1', reasonCode: 'BEGINNER_STARTS_WITH_FOUNDATION' });
+    expect(beginner.placement).toMatchObject({
+      focus: { status: 'SUPPORTED', matchedUnitKey: 'unit-http' },
+      entryMode: 'FOUNDATION_FIRST',
+      schedule: { remainingUnitMinutes: 100, weeklyBudgetMinutes: 15, estimatedWeeksAtBudget: 7, timeframeWeeks: 4, requiredWeeklyBudgetMinutes: 25, meetsTimeframe: false },
+    });
+
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-experienced', goalId: 'FOUNDATION', timeframe: 'ONE_MONTH', experience: 'WORKING_DEVELOPER', topicKey: 'unit-http', weeklyBudgetMinutes: 60, packVersionId: 'pack-public',
+    });
+    const experienced = await service.getCurrent('learner-experienced');
+
+    expect(experienced.path.units[0]).toMatchObject({ status: 'KEEP', entitled: true });
+    expect(experienced.nextAction).toMatchObject({ action: 'TAKE_KNOWLEDGE_CHECK', targetId: 'check-http' });
+    expect(experienced.placement).toMatchObject({
+      entryMode: 'EVIDENCE_FIRST',
+      schedule: { weeklyBudgetMinutes: 60, estimatedWeeksAtBudget: 2, meetsTimeframe: true },
+    });
+    expect(experienced.path.units[0].status).not.toBe('SKIP');
+  });
+
+  it('keeps a beginner on the first public Unit when pack has practice but no diagnostic producer', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-beginner', goalId: 'FOUNDATION', timeframe: 'FLEXIBLE', experience: 'BEGINNER', weeklyBudgetMinutes: 30, packVersionId: 'pack-public' });
+    prisma.enrollment.findMany.mockResolvedValue([]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue(null);
+    prisma.practicalTask = { findFirst: vi.fn().mockResolvedValue({ id: 'practice-http', estimatedMinutes: 20 }) };
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'empty-state', projections: [] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-public', packKey: 'public-foundation', title: 'Public foundation', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: '2026-09-07T00:00:00Z', targetClaims: ['claim-1'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'claim-1', description: 'HTTP response states', conceptKeys: ['http.response'], skillKeys: ['web.http'], unitKeys: ['unit-http'], criteria: [{ key: 'practical', source: 'PRACTICAL' }] }],
+      units: [{ id: 'public-unit-1', key: 'unit-http', title: 'Read HTTP responses', order: 1, conceptKey: 'http.response', prerequisiteKeys: [], estimatedMinutes: 25, courseId: null, courseVersionId: null, freshnessAt: '2026-09-01T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    });
+
+    const result = await service.getCurrent('learner-beginner');
+
+    expect(result.nextAction).toMatchObject({ action: 'LEARN_UNIT', targetId: 'public-unit-1', reasonCode: 'BEGINNER_STARTS_WITH_FOUNDATION' });
+    expect(result.path.units[0]).toMatchObject({ status: 'KEEP', entitled: true });
+  });
+
+  it('reports a custom topic outside the pinned pack using exact keys, without changing evidence-based path decisions', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({
+      id: 'plan-kubernetes', goalId: 'FOUNDATION', timeframe: 'FLEXIBLE', experience: 'SOME_EXPERIENCE', topicKey: 'Kubernetes', weeklyBudgetMinutes: 120, packVersionId: 'pack-public',
+    });
+    prisma.enrollment.findMany.mockResolvedValue([]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue({ id: 'check-http', contentUnitKey: 'unit-http' });
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'empty-state', projections: [] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-public', packKey: 'public-foundation', title: 'Public foundation', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: '2026-09-07T00:00:00Z', targetClaims: ['claim-1'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'claim-1', description: 'HTTP response states', conceptKeys: ['http.response'], skillKeys: ['web.http'], unitKeys: ['unit-http'], criteria: [{ key: 'objective', source: 'OBJECTIVE' }] }],
+      units: [{ id: 'public-unit-1', key: 'unit-http', title: 'Read HTTP responses', order: 1, conceptKey: 'http.response', prerequisiteKeys: [], estimatedMinutes: 20, courseId: null, courseVersionId: null, freshnessAt: '2026-09-01T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    });
+
+    const result = await service.getCurrent('learner-kubernetes');
+
+    expect(result.placement.focus).toMatchObject({ status: 'OUTSIDE_COVERAGE', requestedKey: 'Kubernetes', supportedUnitKeys: [] });
+    expect(result.nextAction).toMatchObject({ action: 'BLOCKED', targetId: null, reasonCode: 'OUTSIDE_COVERAGE' });
+    expect(result.path.units).toEqual([]);
+  });
+
+  it('moves to the pinned practical after objective evidence is satisfied', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-partial-claim', goalId: 'FOUNDATION', packVersionId: 'pack-v1', requirementVersion: 'pack-v1:1', requirementHash: 'hash-1' });
+    prisma.enrollment.findMany.mockResolvedValue([{ courseId: 'course-1', courseVersionId: 'course-version-1' }]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue({ id: 'check-already-passed', contentUnitKey: 'retry-unit' });
+    prisma.practicalTask = { findFirst: vi.fn().mockResolvedValue({ id: 'pinned-practical', estimatedMinutes: 25 }) };
+    prisma.objectiveAssessmentEvidence.findFirst.mockResolvedValue({
+      definitionVersion: 'check-v1', isPassed: true, percentage: 100,
+      provenance: { itemResults: [{ itemKey: 'objective-item', isCorrect: true, pointsEarned: 1, maxPoints: 1 }] },
+    });
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'state-rev-partial', projections: [{
+      claimKey: 'retry', state: 'INSUFFICIENT', missingCriteria: ['practical'],
+    }] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-v1', packKey: 'backend-retry', title: 'Retry', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: '2026-09-07T00:00:00Z', targetClaims: ['retry'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'retry', description: 'Retry', conceptKeys: ['retry'], skillKeys: ['backend.retry'], unitKeys: ['retry-unit'], criteria: [
+        { key: 'objective', source: 'OBJECTIVE', producerVersionId: 'check-already-passed' },
+        { key: 'practical', source: 'PRACTICAL', producerVersionId: 'pinned-practical' },
+      ] }],
+      units: [{ id: 'unit-1', key: 'retry-unit', title: 'Retry decision model', order: 1, conceptKey: 'retry', prerequisiteKeys: [], estimatedMinutes: 20, courseId: 'course-1', courseVersionId: 'course-version-1', freshnessAt: '2026-09-01T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    });
+
+    const result = await service.getCurrent('learner-1');
+
+    expect(prisma.objectiveAssessmentEvidence.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'learner-1', assessmentVersionId: 'check-already-passed', purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE' },
+    }));
+    expect(prisma.practicalTask.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'pinned-practical' }),
+    }));
+    expect(result.nextAction).toMatchObject({ action: 'START_PRACTICE', targetType: 'PRACTICAL_TASK', targetId: 'pinned-practical' });
+  });
+
+  it('keeps the pinned knowledge check available after a failed objective attempt', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-failed-objective', goalId: 'FOUNDATION', packVersionId: 'pack-v1', requirementVersion: 'pack-v1:1', requirementHash: 'hash-1' });
+    prisma.enrollment.findMany.mockResolvedValue([{ courseId: 'course-1', courseVersionId: 'course-version-1' }]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue({ id: 'check-v1', contentUnitKey: 'retry-unit' });
+    prisma.objectiveAssessmentEvidence.findFirst.mockResolvedValue({
+      definitionVersion: 'check-v1', isPassed: false, percentage: 40,
+      provenance: { itemResults: [{ itemKey: 'objective-item', isCorrect: false, pointsEarned: 0, maxPoints: 1 }] },
+    });
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'state-rev-failed', projections: [{
+      claimKey: 'retry', state: 'INSUFFICIENT', missingCriteria: ['practical'],
+    }] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-v1', packKey: 'backend-retry', title: 'Retry', description: null, goalId: 'FOUNDATION', version: 1, status: 'PUBLISHED', publishedAt: '2026-09-07T00:00:00Z', targetClaims: ['retry'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'retry', description: 'Retry', conceptKeys: ['retry'], skillKeys: ['backend.retry'], unitKeys: ['retry-unit'], criteria: [
+        { key: 'objective', source: 'OBJECTIVE', producerVersionId: 'check-v1', itemKeys: ['objective-item'], minScore: 70 },
+        { key: 'practical', source: 'PRACTICAL', producerVersionId: 'pinned-practical' },
+      ] }],
+      units: [{ id: 'unit-1', key: 'retry-unit', title: 'Retry decision model', order: 1, conceptKey: 'retry', prerequisiteKeys: [], estimatedMinutes: 20, courseId: 'course-1', courseVersionId: 'course-version-1', freshnessAt: '2026-09-01T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    });
+
+    const result = await service.getCurrent('learner-1');
+
+    expect(result.nextAction).toMatchObject({ action: 'TAKE_KNOWLEDGE_CHECK', targetType: 'KNOWLEDGE_CHECK', targetId: 'check-v1' });
+  });
+
+  it('resolves only the objective and practical producers pinned to the active goal', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-exact-producers', goalId: 'FOUNDATION', packVersionId: 'pack-v2', requirementVersion: 'pack-v2:2', requirementHash: 'hash-2' });
+    prisma.enrollment.findMany.mockResolvedValue([{ courseId: 'course-1', courseVersionId: 'course-version-2' }]);
+    prisma.assessmentVersion.findFirst.mockResolvedValue({ id: 'objective-v2', contentUnitKey: 'retry-unit' });
+    prisma.practicalTask = { findFirst: vi.fn().mockResolvedValue({ id: 'practical-v2', estimatedMinutes: 25 }) };
+    knowledgeState.getCurrent.mockResolvedValue({ status: 'READY', revision: 'state-rev-2', projections: [] });
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue({
+      id: 'pack-v2', packKey: 'backend-retry', title: 'Retry', description: null, goalId: 'FOUNDATION', version: 2, status: 'PUBLISHED', publishedAt: '2026-09-27T00:00:00Z', targetClaims: ['retry'], prerequisites: [], sourceReferences: [],
+      requirements: [{ claimKey: 'retry', description: 'Retry', conceptKeys: ['retry'], skillKeys: ['backend.retry'], unitKeys: ['retry-unit'], criteria: [
+        { key: 'objective', source: 'OBJECTIVE', producerVersionId: 'objective-v2' },
+        { key: 'practical', source: 'PRACTICAL', producerVersionId: 'practical-v2' },
+      ] }],
+      units: [{ id: 'unit-2', key: 'retry-unit', title: 'Retry decision model', order: 1, conceptKey: 'retry', prerequisiteKeys: [], estimatedMinutes: 20, courseId: 'course-1', courseVersionId: 'course-version-2', freshnessAt: '2026-09-27T00:00:00Z', courseVersion: { status: 'PUBLISHED' } }],
+    });
+
+    const result = await service.getCurrent('learner-1');
+
+    expect(prisma.assessmentVersion.findFirst).toHaveBeenCalledWith({
+      where: { status: 'PUBLISHED', purpose: 'KNOWLEDGE_CHECK', id: 'objective-v2' },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, contentUnitKey: true },
+    });
+    expect(prisma.practicalTask.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ goalId: 'FOUNDATION', status: 'PUBLISHED', id: 'practical-v2' }),
+    }));
+    expect(result.nextAction).toMatchObject({ action: 'TAKE_KNOWLEDGE_CHECK', targetId: 'objective-v2' });
   });
 
   it('does not substitute another practical task when a pinned producer is unavailable', async () => {

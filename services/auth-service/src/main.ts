@@ -8,6 +8,8 @@ import { HttpExceptionFilter } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { initEnv } from './lib/env';
 import { initRedis, closeRedis } from './lib/redis';
+import { PrismaService } from './prisma/prisma.service';
+import { startAuthNotificationOutboxWorker, stopAuthNotificationOutboxWorker } from './notification-outbox/notification-outbox';
 
 async function bootstrap() {
   const env = initEnv();
@@ -34,11 +36,14 @@ async function bootstrap() {
   const port = process.env.PORT || 3001;
   await app.listen(port);
 
+  startAuthNotificationOutboxWorker(app.get(PrismaService));
+
   logger.info(`[AUTH-SERVICE] Da khoi dong tren port ${port}`);
   logger.info(`Moi truong: ${process.env.NODE_ENV}`);
 
   const shutdown = async (signal: string) => {
     logger.info(`${signal} — dang tat auth-service`);
+    stopAuthNotificationOutboxWorker();
     await app.close();
     await closeRedis();
     logger.info('Auth service closed');

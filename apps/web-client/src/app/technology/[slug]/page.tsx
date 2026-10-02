@@ -2,8 +2,6 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
   ArrowLeft,
-  ArrowUpRight,
-  BookOpen,
   CalendarDays,
   CheckCircle2,
   ExternalLink,
@@ -18,11 +16,16 @@ import {
 } from 'lucide-react';
 import type { Metadata } from 'next';
 import { getTechnologyOpportunityAction } from '@/app/actions/technology';
-import { PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
+import { MappedLearningBridge } from '@/components/learning/mapped-learning-bridge';
+import { flattenPublicLearningUnits } from '@/lib/learning-resource-bridge';
+import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ returnTo?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -57,8 +60,11 @@ function getItemBadge(itemType?: string, contentType?: string) {
   }
 }
 
-export default async function TechnologyDetailPage({ params }: PageProps) {
+export default async function TechnologyDetailPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
+  const requestedReturnTo = (await searchParams).returnTo;
+  const returnTo = typeof requestedReturnTo === 'string' ? normalizeReturnIntent(requestedReturnTo) : null;
+  const technologyListHref = withNestedReturnIntent('/technology', returnTo);
   const result = await getTechnologyOpportunityAction(slug);
 
   if (!result.success || !result.data) {
@@ -66,6 +72,8 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
   }
 
   const item = result.data;
+  const packsResult = item.contentType === 'EDITORIAL' ? await getPublicGoalLearningPacksAction() : null;
+  const publicUnits = flattenPublicLearningUnits(packsResult?.success ? packsResult.data : null);
   const badge = getItemBadge(item.itemType, item.contentType);
   const BadgeIcon = badge.icon;
   const publishedDate = new Date(item.publishedAt).toLocaleDateString('vi-VN', {
@@ -80,9 +88,9 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
       {/* Back button */}
       <div>
         <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
-          <Link href="/technology">
+          <Link href={returnTo || technologyListHref}>
             <ArrowLeft className="size-4" />
-            Quay lại Technology Radar
+            {returnTo ? 'Quay lại nhu cầu trước' : 'Quay lại Technology Radar'}
           </Link>
         </Button>
       </div>
@@ -166,6 +174,14 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
             {item.whatItDoes || item.impactSummary || item.summary.slice(0, 240)}
           </p>
         </div>
+
+        {item.contentType === 'EDITORIAL' && (item.affectedAudience || item.learningNeed) ? (
+          <section className="space-y-3 rounded-2xl border border-border/70 bg-background/60 p-5" aria-labelledby="editorial-learning-context-title">
+            <h2 id="editorial-learning-context-title" className="text-base font-bold tracking-tight text-foreground">Cập nhật này liên quan đến việc học thế nào?</h2>
+            {item.affectedAudience ? <p className="text-sm leading-6 text-muted-foreground"><strong className="text-foreground">Phù hợp với:</strong> {item.affectedAudience}</p> : null}
+            {item.learningNeed ? <p className="text-sm leading-6 text-muted-foreground"><strong className="text-foreground">Nhu cầu học tập:</strong> {item.learningNeed}</p> : null}
+          </section>
+        ) : null}
 
         {/* Section: Primary Finding (for Papers) */}
         {item.primaryFinding ? (
@@ -256,27 +272,14 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
           </div>
         ) : null}
 
-        {/* Section: Related Learning Units in NexEdu (only if mapped) */}
-        {item.learningUnitIds && item.learningUnitIds.length > 0 ? (
-          <section className="space-y-3 rounded-2xl border border-primary/30 bg-primary/5 p-5">
-            <h2 className="flex items-center gap-2 text-base font-bold text-primary">
-              <BookOpen className="size-4" />
-              Nội dung học tập tương ứng trên NexEdu
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {item.learningNeed || 'NexEdu đã liên kết cập nhật công nghệ này với các bài thực hành và kiểm tra kiến thức cụ thể:'}
-            </p>
-            <div className="flex flex-wrap gap-2 pt-2">
-              {item.learningUnitIds.map((unitId, index) => (
-                <Button key={unitId} asChild size="sm" variant="default" className="gap-2">
-                  <Link href={`/learn/unit/${unitId}?returnTo=/technology/${encodeURIComponent(item.slug)}`}>
-                    <BookOpen className="size-3.5" />
-                    {index === 0 ? 'Bắt đầu học phần liên quan' : `Phần học tập #${index + 1}`}
-                  </Link>
-                </Button>
-              ))}
-            </div>
-          </section>
+        {item.contentType === 'EDITORIAL' && (item.learningUnitIds.length > 0 || item.conceptKeys.length > 0) ? (
+          <MappedLearningBridge
+            units={publicUnits}
+            targetUnitIds={item.learningUnitIds}
+            targetConceptKeys={item.conceptKeys}
+            returnTo={`/technology/${encodeURIComponent(item.slug)}`}
+            resourceLabel="bản cập nhật công nghệ này"
+          />
         ) : null}
 
         {/* Section: Tags */}
@@ -312,7 +315,7 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
             ) : null}
 
             <Button asChild size="sm" variant="outline" className="gap-2">
-              <Link href={`/community?contextType=NEWS&contextId=${encodeURIComponent(item.id)}`}>
+              <Link href={withNestedReturnIntent(`/community?contextType=NEWS&contextId=${encodeURIComponent(item.id)}`, returnTo)}>
                 <MessageSquare className="size-3.5" />
                 Thảo luận trên Community
               </Link>
@@ -320,7 +323,7 @@ export default async function TechnologyDetailPage({ params }: PageProps) {
           </div>
 
           <Button asChild variant="ghost" size="sm">
-            <Link href="/technology">
+            <Link href={technologyListHref}>
               <ArrowLeft className="size-3.5" /> Về danh sách
             </Link>
           </Button>

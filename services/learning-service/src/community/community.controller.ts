@@ -1,6 +1,7 @@
 import { Controller, Delete, Get, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { CommunityService, type CommunityActor } from './community.service.js';
 
 function traceId(req: Request): string {
@@ -86,7 +87,7 @@ export class CommunityController {
   }
 
   @Post('api/community/threads')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async create(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -98,7 +99,7 @@ export class CommunityController {
   }
 
   @Patch('api/community/threads/:threadId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async update(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -110,7 +111,7 @@ export class CommunityController {
   }
 
   @Delete('api/community/threads/:threadId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async remove(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -122,7 +123,7 @@ export class CommunityController {
   }
 
   @Post('api/community/threads/:threadId/replies')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async reply(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -134,7 +135,7 @@ export class CommunityController {
   }
 
   @Patch('api/community/threads/:threadId/replies/:replyId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async updateReply(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -146,7 +147,7 @@ export class CommunityController {
   }
 
   @Delete('api/community/threads/:threadId/replies/:replyId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async removeReply(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -158,7 +159,7 @@ export class CommunityController {
   }
 
   @Post('api/community/threads/:threadId/reports')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async report(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     try {
@@ -171,7 +172,7 @@ export class CommunityController {
   }
 
   @Get('api/admin/community/reports')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async reports(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     const currentActor = actor(req);
@@ -185,14 +186,14 @@ export class CommunityController {
   }
 
   @Patch('api/admin/community/reports/:reportId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async resolveReport(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     const currentActor = actor(req);
     if (currentActor.role !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
     try {
       const input = body(req);
-      const result = await this.community.resolveReport(req.params.reportId, input.status, input.reason, currentActor);
+      const result = await this.community.resolveReport(req.params.reportId, input.status, input.reason, currentActor, input.commandId);
       return result.error ? errorResponse(res, trace, result.error) : ok(res, trace, result.item, 200, 'Community report resolved');
     } catch (error) {
       return errorResponse(res, trace, error instanceof Error ? error.message : undefined);
@@ -200,14 +201,14 @@ export class CommunityController {
   }
 
   @Post('api/admin/community/threads/:threadId/moderate')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async moderate(@Req() req: Request, @Res() res: Response) {
     const trace = traceId(req);
     const currentActor = actor(req);
     if (currentActor.role !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
     try {
       const input = body(req);
-      const result = await this.community.moderate(req.params.threadId, input.action, input.reason, currentActor);
+      const result = await this.community.moderate(req.params.threadId, input.action, input.reason, currentActor, input.commandId);
       return result.error ? errorResponse(res, trace, result.error) : ok(res, trace, result.item, 200, 'Community moderation applied');
     } catch (error) {
       return errorResponse(res, trace, error instanceof Error ? error.message : undefined);

@@ -4,6 +4,7 @@ const password = process.env.E2E_PASSWORD || '12345678';
 const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
 // Use the development Creator account unless the environment overrides it.
 const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
+const studentId = process.env.E2E_STUDENT_FREE_ID || 'nexedu-canonical-student-free';
 const gatewayUrl = process.env.E2E_GATEWAY_URL || 'http://localhost:8000';
 
 async function login(page: Page, email: string, destination: RegExp) {
@@ -35,6 +36,11 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Access and recovery acceptance', () => {
+  test('expired order history session offers login and preserves its return destination', async ({ page }) => {
+    await page.goto('/dashboard/orders');
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fdashboard%2Forders$/);
+  });
+
   test('Scenario 1: Learner interacts with learning foundation and triggers heartbeat telemetry', async ({ page }) => {
     await login(page, studentEmail, /\/dashboard/);
 
@@ -110,7 +116,7 @@ test.describe('Access and recovery acceptance', () => {
   });
 
   test('Scenario 5: Admin revokes entitlement and learner UI recovers with an access explanation', async ({ page, context }) => {
-    const learnerId = 'nexedu-demo-student-free';
+    const learnerId = studentId;
 
     await context.clearCookies();
     await login(page, studentEmail, /\/dashboard/);

@@ -69,7 +69,7 @@ export default async function InstructorProfilePublicPage({
 
             {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
               <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
-                <ShieldCheck className="size-4" /> Hồ sơ Creator đã được xem xét
+                <ShieldCheck className="size-4" /> Đã duyệt quyền publish
               </div>
             ) : null}
 
@@ -125,7 +125,7 @@ export default async function InstructorProfilePublicPage({
         <section className="space-y-4">
           <div>
             <h2 className="text-xl font-bold">Vì sao bạn có thể tham khảo Creator này?</h2>
-            <p className="text-sm font-medium text-muted-foreground">Thông tin Creator đã khai báo và được xem xét khi duyệt hồ sơ. Các liên kết là tự cung cấp — không được xác minh độc lập.</p>
+            <p className="text-sm font-medium text-muted-foreground">Hồ sơ được duyệt để cấp quyền publish; thông tin chuyên môn do Creator tự khai. Các liên kết Creator cung cấp chưa được xác minh độc lập.</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="glass-panel rounded-2xl border-white/70 p-5">

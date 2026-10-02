@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, Target, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ export const GUEST_GOAL_DRAFT_KEY = 'nexedu.guest-goal-draft.v1';
 
 export function GuestGoalPrompt({ triggerLabel = 'Nói mục tiêu của bạn' }: { triggerLabel?: string }) {
   const router = useRouter();
+  const outcomeFieldId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [outcome, setOutcome] = useState('');
 
@@ -42,9 +43,9 @@ export function GuestGoalPrompt({ triggerLabel = 'Nói mục tiêu của bạn' 
             <div><p className="text-sm font-bold uppercase tracking-wide text-primary">Bắt đầu từ outcome</p><h2 className="mt-2 text-2xl font-bold tracking-tight">Bạn muốn học hoặc làm được gì?</h2></div>
             <Button type="button" variant="ghost" size="icon" aria-label="Đóng" onClick={() => dialogRef.current?.close()}><X className="size-5" /></Button>
           </div>
-          <label htmlFor="guest-goal-outcome" className="space-y-2 text-sm font-semibold">
+          <label htmlFor={outcomeFieldId} className="space-y-2 text-sm font-semibold">
             <span>Mục tiêu ngắn của bạn</span>
-            <textarea id="guest-goal-outcome" value={outcome} onChange={(event) => setOutcome(event.target.value)} maxLength={2000} autoFocus placeholder="Ví dụ: Tôi muốn xây một API Node.js có thể retry an toàn." className="min-h-32 w-full rounded-2xl border border-border/70 bg-white/80 p-3 text-sm font-normal leading-6 outline-none focus:ring-2 focus:ring-primary/30" />
+            <textarea id={outcomeFieldId} value={outcome} onChange={(event) => setOutcome(event.target.value)} maxLength={2000} autoFocus placeholder="Ví dụ: Tôi muốn xây một API Node.js có thể retry an toàn." className="min-h-32 w-full rounded-2xl border border-border/70 bg-white/80 p-3 text-sm font-normal leading-6 outline-none focus:ring-2 focus:ring-primary/30" />
           </label>
           <p className="text-xs leading-5 text-muted-foreground">Bạn có thể viết trước. Sau khi đăng nhập, NexEdu sẽ khôi phục nguyên văn để bạn chọn goal và nội dung phù hợp trước khi lưu.</p>
           <div className="flex justify-end gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={() => dialogRef.current?.close()}>Để sau</Button><Button type="button" className="rounded-xl" disabled={outcome.trim().length < 3} onClick={continueToAuth}>Tiếp tục đăng nhập</Button></div>

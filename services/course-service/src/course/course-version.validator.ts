@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import type { CoursePromise, CompletionPolicySnapshot } from '@lms/types';
 
+export const CourseSupportPromiseSchema = z.object({
+  hasDirectSupport: z.boolean(),
+  supportedTypes: z.array(z.enum(['QA_QUESTION', 'PRACTICAL_REVIEW', 'COMMUNITY_DISCUSSION'])).optional(),
+  expectedResponseWindowHours: z.number().int().min(1).nullable().optional(),
+  supportTermsSummary: z.string().max(2_000).optional(),
+  exclusions: z.array(z.string().max(500)).optional(),
+});
+
 export const CoursePromiseSchema = z.object({
   outcomes: z.array(z.string().min(1)).min(1, 'Phải có ít nhất 1 outcome'),
   targetLearners: z.array(z.string().min(1)).min(1, 'Phải có ít nhất 1 đối tượng người học'),
@@ -11,6 +19,8 @@ export const CoursePromiseSchema = z.object({
   language: z.string().default('vi'),
   completionSummary: z.string().min(5, 'Phải có tóm tắt điều kiện hoàn thành'),
   accessibilitySummary: z.string().optional(),
+  supportPromise: CourseSupportPromiseSchema.nullable().optional(),
+  instructorRelevanceStatement: z.string().max(2_000).nullable().optional(),
 });
 
 export const LessonCompletionRuleSchema = z.object({
@@ -35,6 +45,8 @@ export const CompletionPolicySnapshotSchema = z.object({
   requiredAssessmentKeys: z.array(z.string()).default([]),
   minPassScore: z.number().min(0).max(100).optional(),
   outcomeMappings: z.array(CourseOutcomeMappingSchema).optional(),
+  supportPromise: CourseSupportPromiseSchema.nullable().optional(),
+  instructorRelevanceStatement: z.string().max(2_000).nullable().optional(),
 });
 
 export function validateCoursePromise(data: unknown): CoursePromise {

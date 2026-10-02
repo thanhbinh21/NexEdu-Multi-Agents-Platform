@@ -6,6 +6,7 @@ import {
   Param,
   Body,
   Query,
+  Put,
   UseGuards,
   HttpException,
   HttpStatus,
@@ -27,6 +28,7 @@ import {
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
+  UpdateAssessmentDraftSchema,
 } from './assessment.dto.js';
 
 @Controller('api/assessment-attempts')
@@ -112,6 +114,24 @@ export class AssessmentAuthoringController {
     );
   }
 
+  @Get('authoring')
+  async listDrafts(
+    @Query() query: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = AssessmentReferenceQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment authoring query', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.listAssessmentDrafts(userId, userRole, parsed.data.courseId),
+      'Assessment drafts retrieved',
+      traceId,
+    );
+  }
+
   @Post()
   async create(
     @Body() body: unknown,
@@ -124,6 +144,25 @@ export class AssessmentAuthoringController {
       throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment body', 400, traceId), 400);
     }
     return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId);
+  }
+
+  @Put(':assessmentId/draft')
+  async updateDraft(
+    @Param('assessmentId') assessmentId: string,
+    @Body() body: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = UpdateAssessmentDraftSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment draft body', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.updateAssessmentDraft(userId, userRole, assessmentId, parsed.data),
+      'Assessment draft saved',
+      traceId,
+    );
   }
 
   @Post(':assessmentId/publish')

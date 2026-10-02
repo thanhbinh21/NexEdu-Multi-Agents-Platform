@@ -8,7 +8,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { queueAutoSttForLesson } from '../lib/transcript-jobs.js';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 // ─── Validation Schemas ───────────────────────────────────────────────────────
 
@@ -41,6 +42,14 @@ const reorderLessonsSchema = z.object({
   ).min(1, 'At least one lesson required to reorder'),
 });
 
+async function creatorMutationBlock(req: Request, res: Response, traceId: string): Promise<Response | null> {
+  const userId = req.user?.userId || String(req.headers['x-user-id'] || '');
+  const userRole = req.user?.userRole || String(req.headers['x-user-role'] || '');
+  const decision = await checkCreatorMutationEligibility(userId, userRole, traceId);
+  if (decision.allowed) return null;
+  return res.status(decision.statusCode).json({ success: false, code: decision.statusCode, message: decision.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+}
+
 function isYoutubeUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -67,7 +76,6 @@ function validateLessonVideoSource(sourceType: 'UPLOAD' | 'YOUTUBE', videoUrl?: 
 }
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 async function checkEnrollment(userId: string, courseId: string, courseVersionId: string, traceId: string): Promise<boolean> {
   try {
@@ -75,9 +83,7 @@ async function checkEnrollment(userId: string, courseId: string, courseVersionId
       `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${encodeURIComponent(userId)}&courseId=${encodeURIComponent(courseId)}&courseVersionId=${encodeURIComponent(courseVersionId)}`,
       {
         headers: {
-          'x-internal-call': 'course-service',
-          'x-internal-secret': INTERNAL_SERVICE_SECRET,
-          'x-trace-id': traceId,
+          ...internalHeaders('course-service', traceId),
         },
       },
     );
@@ -125,6 +131,8 @@ export class LessonController {
         const response: ApiResponse<null> = { success: false, code: ownership.status!, message: ownership.error, data: null, trace_id: traceId };
         return res.status(ownership.status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const validated = createLessonSchema.parse(req.body);
       const sourceError = validateLessonVideoSource(validated.sourceType, validated.videoUrl);
@@ -201,6 +209,8 @@ export class LessonController {
         const response: ApiResponse<null> = { success: false, code: ownership.status!, message: ownership.error, data: null, trace_id: traceId };
         return res.status(ownership.status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const validated = updateLessonSchema.parse(req.body);
 
@@ -282,6 +292,8 @@ export class LessonController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       await this.prisma.lesson.delete({
         where: { id: req.params.lessonId, chapterId: req.params.chapterId },
@@ -317,6 +329,8 @@ export class LessonController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const { lessons } = reorderLessonsSchema.parse(req.body);
 

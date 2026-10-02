@@ -39,7 +39,7 @@ export function SharedFooter() {
             <p className="text-lg font-bold">NexEdu Academy</p>
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
-            NexEdu giúp bạn biết cần học gì, học từ ai đáng tin, học đúng phần cần thiết và theo kịp công nghệ mới.
+            NexEdu hướng đến kiến thức công nghệ có scope và nguồn rõ. Creator chịu trách nhiệm nội dung mình công bố; phạm vi hỗ trợ hiển thị theo từng resource.
           </p>
         </div>
 

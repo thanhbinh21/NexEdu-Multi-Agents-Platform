@@ -38,12 +38,37 @@ describe('Course publish command', () => {
       user: { userId: 'owner-1', userRole: 'ADMIN' }, body: { promise }, query: {}, method: 'POST', url: '' };
   }
 
+  it('accepts a canonical category ID returned by the category API', async () => {
+    const categoryId = 'nexedu-canonical-category-2';
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.course.create = vi.fn().mockResolvedValue({
+      id: 'course-1', title: 'Canonical category course', slug: 'canonical-category-course',
+      categoryId, instructorId: 'owner-1', price: 0,
+    });
+    const res = response();
+
+    await controller.createCourse({
+      headers: { 'x-trace-id': 'trace-category' },
+      params: {},
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { title: 'Canonical category course', categoryId },
+      query: {}, method: 'POST', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.data.categoryId).toBe(categoryId);
+    expect(prisma.course.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ categoryId }),
+    }));
+  });
+
   it('returns lesson totals in the instructor course list projection', async () => {
     prisma.course.findMany.mockResolvedValue([{
       id: 'course-1', title: 'Foundation course', slug: 'foundation-course', status: 'PUBLISHED', price: 0,
       thumbnail: null, enrollmentCount: 3, totalLessons: 4, totalDuration: 900, level: 'BEGINNER',
       updatedAt: new Date('2026-09-26T00:00:00Z'), createdAt: new Date('2026-09-20T00:00:00Z'),
       _count: { chapters: 2 },
+      versions: [],
     }]);
     const res = response();
 

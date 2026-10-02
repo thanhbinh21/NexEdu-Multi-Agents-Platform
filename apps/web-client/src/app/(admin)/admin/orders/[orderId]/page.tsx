@@ -262,7 +262,7 @@ export default function AdminOrderEventPage({ params }: PageProps) {
       </div>
 
       <PageHeader
-        eyebrow="Tài chính · Event Sourcing"
+        eyebrow="Tài chính · Order operations"
         title="Lịch sử sự kiện đơn hàng"
         description={`Mã đơn: ${orderId}`}
         variant="workspace"
@@ -271,7 +271,7 @@ export default function AdminOrderEventPage({ params }: PageProps) {
       <div className="grid gap-3 sm:grid-cols-3">
         {[
           {
-            title: '📋 Event Sourcing (đang xem)',
+            title: '📋 Lịch sử lifecycle bất biến',
             desc: 'Lifecycle trạng thái của từng payment order: ORDER_CREATED → COMPLETED/FAILED/EXPIRED',
             active: true,
           },

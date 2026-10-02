@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, ErrorState } from '@/components/ui/empty-state';
+import { withReturnIntent } from '@/lib/return-intent';
 import { ContinuePaymentButton } from './ContinuePaymentButton';
 
 function formatCurrency(amount: number, currency: string) {
@@ -21,12 +22,9 @@ function courseLabel(order: OrderDto) {
   return order.courseTitle || `Khóa học ${order.courseId.slice(0, 8)}...`;
 }
 
-function canRetryPayment(status: OrderDto['status']) {
-  return status === 'PENDING' || status === 'EXPIRED' || status === 'FAILED';
-}
-
 export async function OrderHistory() {
   const result = await getMyOrdersAction();
+  const sessionExpired = !result.success && result.code === 401;
   const orders = result.data ?? [];
   const completedCount = orders.filter((order) => order.status === 'COMPLETED').length;
   const pendingCount = orders.filter((order) => order.status === 'PENDING').length;
@@ -40,7 +38,7 @@ export async function OrderHistory() {
       <PageHeader
         eyebrow="Thanh toán"
         title="Lịch sử đơn hàng"
-        description="Theo dõi trạng thái thanh toán và lịch sử giao dịch. Khi tiếp tục thanh toán, hệ thống luôn tạo mã QR SePay hợp lệ mới."
+        description="Theo dõi trạng thái thanh toán và lịch sử giao dịch. Khi tiếp tục thanh toán, hệ thống kiểm tra đơn rồi hiển thị thông tin QR còn hiệu lực."
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
@@ -96,7 +94,15 @@ export async function OrderHistory() {
       {!result.success && (
         <ErrorState
           title="Không thể tải danh sách đơn hàng"
-          description={result.message || 'Đã xảy ra sự cố khi tải dữ liệu đơn hàng.'}
+          description={sessionExpired ? (
+            <>
+              Phiên đăng nhập đã hết hạn.{' '}
+              <Link className="font-semibold text-primary underline underline-offset-4" href={withReturnIntent('/login', '/dashboard/orders')}>
+                Đăng nhập lại
+              </Link>{' '}
+              để tiếp tục xem đơn hàng.
+            </>
+          ) : result.message || 'Đã xảy ra sự cố khi tải dữ liệu đơn hàng.'}
         />
       )}
 
@@ -132,17 +138,16 @@ export async function OrderHistory() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 md:justify-end">
-                {canRetryPayment(order.status) && (
-                  <ContinuePaymentButton orderId={order.id} label={order.status === 'PENDING' ? 'Tiếp tục thanh toán' : 'Thanh toán lại'} />
-                )}
-                {order.status === 'COMPLETED' && (
-                  <Button asChild size="sm" variant="outline" className="gap-2 rounded-xl font-bold bg-white/70 shadow-xs">
-                    <Link href={`/learn/${order.courseId}`}>
-                      <ArrowRight className="size-4" />
-                      Vào học
-                    </Link>
-                  </Button>
-                )}
+                <ContinuePaymentButton
+                  order={order}
+                  label={order.status === 'PENDING'
+                    ? 'Tiếp tục thanh toán'
+                    : order.status === 'COMPLETED'
+                      ? 'Kiểm tra quyền học'
+                      : order.status === 'REFUNDED'
+                        ? 'Xem trạng thái'
+                        : 'Thanh toán lại'}
+                />
               </div>
             </CardContent>
           </Card>

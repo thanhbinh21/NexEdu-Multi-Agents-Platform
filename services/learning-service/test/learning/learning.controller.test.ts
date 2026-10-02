@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { LearningController } from '../../src/learning/learning.controller.js';
 
 const courseClientMock = vi.hoisted(() => ({
@@ -7,12 +8,17 @@ const courseClientMock = vi.hoisted(() => ({
   getCourseVersionById: vi.fn(),
 }));
 
+const paymentClientMock = vi.hoisted(() => ({
+  getPaymentEntitlementEvidence: vi.fn(),
+}));
+
 const outboxMock = vi.hoisted(() => ({
   enqueueQaQuestionCreatedOutbox: vi.fn(),
   enqueueQaAnswerCreatedOutbox: vi.fn(),
 }));
 
 vi.mock('../../src/lib/course-client.js', () => courseClientMock);
+vi.mock('../../src/lib/payment-client.js', () => paymentClientMock);
 vi.mock('../../src/lib/outbox.js', () => outboxMock);
 
 describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)', () => {
@@ -37,11 +43,12 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       completionDecision: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
-      lessonResumeState: { findMany: vi.fn().mockResolvedValue([]) },
-      lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]) },
+      lessonResumeState: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), upsert: vi.fn() },
+      lessonCompletionEvidence: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn(), create: vi.fn() },
       enrollment: {
         findUnique: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
       },
       supportActionAudit: {
         findUnique: vi.fn(),
@@ -54,6 +61,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         update: vi.fn(),
       },
       answer: { create: vi.fn() },
+      $queryRaw: vi.fn(),
       $transaction: vi.fn((cb) => cb(mockPrisma)),
     };
 
@@ -62,6 +70,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     completionService = { reconcileEnrollment: vi.fn() };
     outboxMock.enqueueQaQuestionCreatedOutbox.mockResolvedValue({ id: 'outbox-question', created: true });
     outboxMock.enqueueQaAnswerCreatedOutbox.mockResolvedValue({ id: 'outbox-answer', created: true });
+    paymentClientMock.getPaymentEntitlementEvidence.mockReset();
     controller = new LearningController(mockPrisma, completionService);
   });
 
@@ -141,6 +150,63 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
   });
 
+  it('reports Course and pinned-version outages as retryable owner unavailability', async () => {
+    courseClientMock.getCourseById.mockRejectedValueOnce(new ServiceUnavailableException('Course dependency unavailable'));
+
+    const courseUnavailable = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-course-unavailable' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(courseUnavailable).toMatchObject({
+      success: false, code: 503, message: expect.stringContaining('Course service is temporarily unavailable'),
+      data: null, trace_id: 'trace-course-unavailable',
+    });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+    });
+    courseClientMock.getCourseVersionById.mockRejectedValueOnce(new ServiceUnavailableException('Course dependency unavailable'));
+
+    const versionUnavailable = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-version-unavailable' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(versionUnavailable).toMatchObject({
+      success: false, code: 503, message: expect.stringContaining('Course service is temporarily unavailable'),
+      data: null, trace_id: 'trace-version-unavailable',
+    });
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
+    expect(mockPrisma.lessonResumeState.findMany).not.toHaveBeenCalled();
+  });
+
+  it('preserves 404 for a missing course and 409 for a missing pinned version', async () => {
+    courseClientMock.getCourseById.mockResolvedValueOnce(null);
+
+    const missingCourse = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-course-missing' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+    expect(missingCourse).toMatchObject({ success: false, code: 404, data: null, trace_id: 'trace-course-missing' });
+
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValueOnce(null);
+
+    const missingVersion = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-version-missing' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+    expect(missingVersion).toMatchObject({ success: false, code: 409, data: null, trace_id: 'trace-version-missing' });
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
+  });
+
   it('returns curriculum for an enrolled learner', async () => {
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
     courseClientMock.getCourseById.mockResolvedValue({
@@ -159,7 +225,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 200, data: { enrolled: true, chapters: [] } });
-    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1');
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
   });
 
   it('returns completed evidence even when no resume heartbeat exists', async () => {
@@ -203,6 +269,49 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         source: 'VERSIONED_EVIDENCE',
       }),
     ]);
+  });
+
+  it('validates a YouTube watch threshold against the player-reported media duration', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null,
+    });
+    mockPrisma.lessonResumeState.findUnique.mockResolvedValue({
+      id: 'resume-1', enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', positionSec: 156,
+    });
+    mockPrisma.lessonResumeState.upsert.mockResolvedValue({ id: 'resume-1', positionSec: 156 });
+    mockPrisma.lessonCompletionEvidence.findUnique.mockResolvedValue(null);
+    mockPrisma.lessonCompletionEvidence.create.mockResolvedValue({ id: 'evidence-1' });
+    mockPrisma.lessonProgress.upsert.mockResolvedValue({ id: 'progress-1', isCompleted: true, lastWatched: 156 });
+    completionService.reconcileEnrollment.mockResolvedValue({
+      decision: { outcome: 'INELIGIBLE', evidenceSummary: { completedLessonKeys: ['lesson:lesson-1'] } },
+      certificate: null,
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', versionNumber: 1,
+      completionPolicy: { requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] },
+      sections: [{ lessons: [{
+        id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1', title: 'YouTube lesson', order: 1,
+        type: 'VIDEO', videoSource: 'YOUTUBE', videoUrl: 'https://www.youtube.com/watch?v=abc123def45',
+        duration: 900, isRequired: true, isFree: true,
+        completionRule: { type: 'WATCH_THRESHOLD', thresholdPercent: 80 },
+      }] }],
+    });
+
+    const response = await controller.completeLesson({
+      headers: { 'x-trace-id': 'trace-youtube-duration' },
+      params: { lessonId: 'lesson-1' },
+      body: { courseId: 'course-1', mediaDurationSec: 194 },
+      query: {}, method: 'POST', url: '/api/lessons/lesson-1/complete',
+      user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-youtube-duration' });
+    expect(mockPrisma.lessonCompletionEvidence.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        evidenceSnapshot: { watchedSeconds: 156, totalDuration: 194 },
+        ruleType: 'WATCH_THRESHOLD',
+      }),
+    });
   });
 
   it('does not count evidence from another course version in the current progress view', async () => {
@@ -381,6 +490,252 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     expect(result).toMatchObject({ success: true, code: 200, data: { enrollmentId: 'enrollment-1', outcome: 'REVOKED' } });
     expect(mockPrisma.enrollment.update).not.toHaveBeenCalled();
+    expect(mockPrisma.supportActionAudit.create).not.toHaveBeenCalled();
+  });
+
+  it('restores a free enrollment with a version-bound compare-and-set and trusted actor audit', async () => {
+    const expectedRevokedAt = '2026-08-29T00:00:00.000Z';
+    const request = {
+      userId: 'learner-1',
+      courseId: 'course-1',
+      courseVersionId: 'version-1',
+      expectedRevokedAt,
+      reason: 'Restore after access review',
+      idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000001',
+    };
+    const originalRevocation = {
+      id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      orderId: 'FREE-enrollment-1', enrolledAt: new Date('2026-08-10T00:00:00.000Z'),
+      revokedAt: new Date(expectedRevokedAt), revocationReason: 'Entitlement mismatch',
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue(originalRevocation);
+    mockPrisma.enrollment.updateMany.mockResolvedValue({ count: 1 });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', status: 'RETIRED', price: 0,
+    });
+
+    const response = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-free' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-from-gateway',
+      body: { ...request, actorId: 'attacker-controlled' },
+    } as any);
+
+    expect(response).toMatchObject({
+      success: true, code: 200,
+      data: { outcome: 'RESTORED', enrollmentId: 'enrollment-1', courseVersionId: 'version-1' },
+    });
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
+    expect(paymentClientMock.getPaymentEntitlementEvidence).not.toHaveBeenCalled();
+    expect(mockPrisma.enrollment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+        revokedAt: new Date(expectedRevokedAt),
+      },
+      data: { revokedAt: null, revocationReason: null },
+    });
+    expect(mockPrisma.supportActionAudit.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: 'admin-from-gateway', action: 'RESTORE_ENROLLMENT', resourceType: 'ENROLLMENT',
+        resourceId: 'enrollment-1', reason: request.reason, idempotencyKey: request.idempotencyKey,
+        request: { ...request },
+        result: expect.objectContaining({
+          outcome: 'RESTORED',
+          originalRevocation: { revokedAt: expectedRevokedAt, reason: 'Entitlement mismatch' },
+          evidence: { type: 'FREE_ORDER', orderId: 'FREE-enrollment-1', courseVersionPrice: 0 },
+        }),
+      }),
+    });
+    expect(mockPrisma.certificate.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('restores a paid enrollment only with matching authoritative payment evidence', async () => {
+    const expectedRevokedAt = '2026-08-29T00:00:00.000Z';
+    const request = {
+      userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1', expectedRevokedAt,
+      reason: 'Restore paid access', idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000002',
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-paid', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      orderId: 'order-paid-1', enrolledAt: new Date('2026-08-10T00:00:00.000Z'),
+      revokedAt: new Date(expectedRevokedAt), revocationReason: 'Temporary hold',
+    });
+    mockPrisma.enrollment.updateMany.mockResolvedValue({ count: 1 });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', status: 'PUBLISHED', price: 199000,
+    });
+    const paymentEvidence = {
+      orderId: 'order-paid-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      amount: '199000', currency: 'VND', status: 'COMPLETED', paidAt: '2026-08-10T00:00:00.000Z',
+      providerTransactionId: 'provider-transaction-1', authoritative: true, evidenceHash: 'payment-hash-1',
+    };
+    paymentClientMock.getPaymentEntitlementEvidence.mockResolvedValue({ ok: true, data: paymentEvidence });
+
+    const response = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-paid' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+
+    expect(response).toMatchObject({ success: true, code: 200, data: { outcome: 'RESTORED' } });
+    expect(paymentClientMock.getPaymentEntitlementEvidence).toHaveBeenCalledWith({
+      orderId: 'order-paid-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1', traceId: 'trace-restore-paid',
+    });
+    expect(mockPrisma.supportActionAudit.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ result: expect.objectContaining({ evidence: { type: 'PAYMENT', ...paymentEvidence } }) }),
+    });
+  });
+
+  it('replays restore only for the same trusted actor and exact request', async () => {
+    const request = {
+      userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      expectedRevokedAt: '2026-08-29T00:00:00.000Z', reason: 'Restore after access review',
+      idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000003',
+    };
+    const priorResult = {
+      enrollmentId: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      outcome: 'RESTORED',
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue({
+      actorId: 'admin-1', action: 'RESTORE_ENROLLMENT', resourceType: 'ENROLLMENT', resourceId: 'enrollment-1',
+      request: { ...request }, result: priorResult,
+    });
+
+    const replay = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-replay' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+    expect(replay).toMatchObject({ success: true, code: 200, data: priorResult });
+    expect(mockPrisma.enrollment.updateMany).not.toHaveBeenCalled();
+
+    const collision = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-collision' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-2', body: request,
+    } as any);
+    expect(collision).toMatchObject({ success: false, code: 409 });
+
+    const changedPayload = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-changed-payload' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: { ...request, reason: 'Different support reason' },
+    } as any);
+    expect(changedPayload).toMatchObject({ success: false, code: 409 });
+    expect(mockPrisma.enrollment.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.enrollment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('validates a concurrent restore by rereading the unique audit before replay', async () => {
+    const request = {
+      userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      expectedRevokedAt: '2026-08-29T00:00:00.000Z', reason: 'Restore after access review',
+      idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000006',
+    };
+    const priorAudit = {
+      actorId: 'admin-1', action: 'RESTORE_ENROLLMENT', resourceType: 'ENROLLMENT', resourceId: 'enrollment-1',
+      request: { ...request },
+      result: {
+        enrollmentId: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+        outcome: 'RESTORED',
+      },
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(priorAudit);
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      orderId: 'FREE-enrollment-1', revokedAt: new Date(request.expectedRevokedAt), revocationReason: 'Hold',
+    });
+    mockPrisma.enrollment.updateMany.mockResolvedValue({ count: 0 });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', status: 'PUBLISHED', price: 0,
+    });
+
+    const response = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-race' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+
+    expect(response).toMatchObject({ success: true, code: 200, data: priorAudit.result });
+    expect(mockPrisma.enrollment.updateMany).toHaveBeenCalledOnce();
+    expect(mockPrisma.supportActionAudit.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale revocation and version mismatches without owner, payment, or write calls', async () => {
+    const request = {
+      userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      expectedRevokedAt: '2026-08-29T00:00:00.000Z', reason: 'Restore after access review',
+      idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000004',
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-2',
+      orderId: 'FREE-enrollment-1', revokedAt: new Date('2026-08-30T00:00:00.000Z'), revocationReason: 'New hold',
+    });
+
+    const response = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-stale' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+
+    expect(response).toMatchObject({ success: false, code: 409 });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+    expect(paymentClientMock.getPaymentEntitlementEvidence).not.toHaveBeenCalled();
+    expect(mockPrisma.enrollment.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.supportActionAudit.create).not.toHaveBeenCalled();
+  });
+
+  it('fails closed for invalid free-order evidence and Course or Payment outages', async () => {
+    const request = {
+      userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      expectedRevokedAt: '2026-08-29T00:00:00.000Z', reason: 'Restore after access review',
+      idempotencyKey: '7857e3cc-702b-4ad3-8cad-900000000005',
+    };
+    const enrollment = {
+      id: 'enrollment-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+      orderId: 'FREE-enrollment-1', revokedAt: new Date(request.expectedRevokedAt), revocationReason: 'Hold',
+    };
+    mockPrisma.supportActionAudit.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue(enrollment);
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', status: 'PUBLISHED', price: 10,
+    });
+
+    const invalidFree = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-free-invalid' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+    expect(invalidFree).toMatchObject({ success: false, code: 409 });
+
+    courseClientMock.getCourseVersionById.mockRejectedValue(new Error('Course unavailable'));
+    const courseUnavailable = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-course-down' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+    expect(courseUnavailable).toMatchObject({ success: false, code: 503 });
+
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-1', courseId: 'course-1', status: 'PUBLISHED', price: 10,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ ...enrollment, orderId: 'order-paid-1' });
+    paymentClientMock.getPaymentEntitlementEvidence.mockResolvedValue({ ok: false, status: 503, message: 'Payment evidence unavailable' });
+    const paymentUnavailable = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-payment-down' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+    expect(paymentUnavailable).toMatchObject({ success: false, code: 503 });
+
+    paymentClientMock.getPaymentEntitlementEvidence.mockResolvedValue({
+      ok: true,
+      data: {
+        orderId: 'order-paid-1', userId: 'learner-1', courseId: 'course-1', courseVersionId: 'version-1',
+        amount: '10', currency: 'VND', status: 'COMPLETED', paidAt: null, providerTransactionId: null,
+        authoritative: false, evidenceHash: 'untrusted-hash',
+      },
+    });
+    const invalidPayment = await controller.adminRestoreEnrollment({
+      headers: { 'x-trace-id': 'trace-restore-payment-invalid' }, params: {}, query: {}, method: 'POST',
+      url: '/api/admin/support/restore-enrollment', userId: 'admin-1', body: request,
+    } as any);
+    expect(invalidPayment).toMatchObject({ success: false, code: 409 });
+
+    expect(mockPrisma.enrollment.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.supportActionAudit.create).not.toHaveBeenCalled();
   });
 

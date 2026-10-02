@@ -89,18 +89,47 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
       await withRetry(() =>
         this.prisma.notification.update({
           where: { id: params.notificationId },
-          data: { status: 'SENT', sentAt: new Date() },
+          data: { status: 'SENT', sentAt: new Date(), attemptCount: { increment: 1 }, lastError: null },
         }),
       );
     } catch (err) {
       await withRetry(() =>
         this.prisma.notification.update({
           where: { id: params.notificationId },
-          data: { status: 'FAILED' },
+          data: { status: 'FAILED', attemptCount: { increment: 1 }, lastError: err instanceof Error ? err.message : String(err) },
         }),
       );
       throw err;
     }
+  }
+
+  async retryNotification(notificationId: string): Promise<{ id: string; status: string }> {
+    const notification = await this.prisma.notification.findUnique({ where: { id: notificationId } });
+    if (!notification) throw new Error('NOTIFICATION_NOT_FOUND');
+    if (notification.status !== 'FAILED') throw new Error('NOTIFICATION_NOT_RETRYABLE');
+    if (notification.channel !== 'EMAIL') throw new Error('NOTIFICATION_CHANNEL_NOT_RETRYABLE');
+
+    const userData = await getUserData(notification.userId);
+    if (!userData) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+    const metadata = (notification.metadata && typeof notification.metadata === 'object' && !Array.isArray(notification.metadata))
+      ? notification.metadata as Record<string, unknown>
+      : {};
+    let html: string;
+    let subject: string;
+    if (notification.type === 'PAYMENT_SUCCESS') {
+      html = getPaymentSuccessTemplate(userData.name, Number(metadata.amount || 0), String(metadata.currency || 'VND'), String(metadata.orderId || ''));
+      subject = 'Thanh toan thanh cong don hang tren LMS';
+    } else if (notification.type === 'ENROLLMENT_CREATED') {
+      html = getEnrollmentCreatedTemplate(userData.name);
+      subject = 'Ghi danh thanh cong khoa hoc tren LMS';
+    } else {
+      throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
+    }
+
+    await withRetry(() => this.prisma.notification.update({ where: { id: notification.id }, data: { status: 'PENDING', lastError: null } }));
+    await this.deliverEmail({ notificationId: notification.id, eventId: notification.eventId || notification.id, to: userData.email, subject, html });
+    const updated = await this.prisma.notification.findUnique({ where: { id: notification.id }, select: { id: true, status: true } });
+    return updated || { id: notification.id, status: 'SENT' };
   }
 
   async replayDeadLetter(topic: string, payload: unknown): Promise<void> {

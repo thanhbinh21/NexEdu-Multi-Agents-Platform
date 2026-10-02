@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { ChevronLeft, ChevronRight, Flag, MessageSquare, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flag, MessageSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import {
@@ -19,7 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
-import { getAdminReviews, flagAdminReview, deleteAdminReview } from '@/app/actions/admin';
+import { getAdminReviews, flagAdminReview } from '@/app/actions/admin';
 import type { AdminReviewDto, PaginationDto } from '@/app/actions/admin/types';
 
 function StarRating({ rating }: { rating: number }) {
@@ -40,6 +41,7 @@ export default function AdminReviewsPage() {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [flagFilter, setFlagFilter] = useState('');
+  const [moderationReason, setModerationReason] = useState('');
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -78,6 +80,11 @@ export default function AdminReviewsPage() {
 
   const handleToggleFlag = (reviewId: string, currentFlagged: boolean) => {
     const nextFlagged = !currentFlagged;
+    const reason = moderationReason.trim();
+    if (reason.length < 5) {
+      toast('error', 'Thiếu lý do moderation', 'Nhập lý do tối thiểu 5 ký tự trước khi thay đổi trạng thái review.');
+      return;
+    }
     setConfirmDialog({
       isOpen: true,
       title: nextFlagged ? 'Gắn cờ đánh giá' : 'Bỏ cờ đánh giá',
@@ -87,7 +94,7 @@ export default function AdminReviewsPage() {
       variant: nextFlagged ? 'danger' : 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const res = await flagAdminReview(reviewId, nextFlagged);
+        const res = await flagAdminReview(reviewId, nextFlagged, reason, `admin-review:${reviewId}:${nextFlagged ? 'HIDE' : 'REINSTATE'}:${Date.now()}`);
         setActionLoading(false);
         if (res.success) {
           toast('success', nextFlagged ? 'Đã gắn cờ đánh giá' : 'Đã bỏ cờ đánh giá');
@@ -99,32 +106,12 @@ export default function AdminReviewsPage() {
     });
   };
 
-  const handleDelete = (reviewId: string) => {
-    setConfirmDialog({
-      isOpen: true,
-      title: 'Xóa đánh giá',
-      message: 'Bạn có chắc muốn xóa đánh giá này? Hành động không thể hoàn tác.',
-      variant: 'danger',
-      onConfirm: async () => {
-        setActionLoading(true);
-        const res = await deleteAdminReview(reviewId);
-        setActionLoading(false);
-        if (res.success) {
-          toast('success', 'Đã xóa đánh giá');
-          fetchReviews();
-          return;
-        }
-        toast('error', 'Xóa đánh giá thất bại', res.message || 'Vui lòng thử lại.');
-      },
-    });
-  };
-
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="Kiểm duyệt"
         title="Quản lý đánh giá"
-        description="Kiểm duyệt, gắn cờ và xóa các đánh giá vi phạm chính sách nền tảng."
+        description="Kiểm duyệt, ẩn và khôi phục các đánh giá theo chính sách nền tảng."
         variant="workspace"
       />
 
@@ -144,6 +131,15 @@ export default function AdminReviewsPage() {
                   { label: 'Đã gắn cờ', value: 'true' },
                   { label: 'Chưa gắn cờ', value: 'false' },
                 ]}
+              />
+            </div>
+            <div className="w-full sm:w-80">
+              <Input
+                aria-label="Lý do moderation"
+                placeholder="Lý do moderation (bắt buộc)"
+                value={moderationReason}
+                onChange={(event) => setModerationReason(event.target.value)}
+                maxLength={1000}
               />
             </div>
           </div>
@@ -166,13 +162,15 @@ export default function AdminReviewsPage() {
                     <TableHead className="font-bold text-muted-foreground">Người đánh giá</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Điểm</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Nội dung</TableHead>
-                    <TableHead className="font-bold text-muted-foreground">Gắn cờ</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
                     <TableHead className="font-bold text-muted-foreground">Ngày</TableHead>
                     <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {reviews.map((r) => (
+                  {reviews.map((r) => {
+                    const isHidden = r.moderationStatus === 'HIDDEN' || (r.moderationStatus === undefined && r.isFlagged);
+                    return (
                     <TableRow key={r.id} className="border-b border-white/40 hover:bg-white/50">
                       <TableCell className="max-w-44 truncate font-bold text-foreground">
                         {r.course?.title || r.courseTitle || '—'}
@@ -187,11 +185,11 @@ export default function AdminReviewsPage() {
                         {r.comment || '—'}
                       </TableCell>
                       <TableCell>
-                        {r.isFlagged ? (
-                          <StatusBadge status="FLAGGED" size="sm" />
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
+                        <StatusBadge
+                          status={isHidden ? 'HIDDEN' : 'VISIBLE'}
+                          customLabel={isHidden ? 'HIDDEN' : 'VISIBLE'}
+                          size="sm"
+                        />
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {new Date(r.createdAt).toLocaleDateString('vi-VN')}
@@ -199,27 +197,19 @@ export default function AdminReviewsPage() {
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-2">
                           <Button
-                            variant={r.isFlagged ? 'outline' : 'secondary'}
+                            variant={isHidden ? 'outline' : 'secondary'}
                             size="sm"
                             className="rounded-xl text-xs font-semibold gap-1 bg-white/70 shadow-xs"
-                            onClick={() => handleToggleFlag(r.id, r.isFlagged)}
+                            onClick={() => handleToggleFlag(r.id, isHidden)}
                           >
                             <Flag className="size-3" />
-                            {r.isFlagged ? 'Bỏ cờ' : 'Gắn cờ'}
-                          </Button>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            className="rounded-xl text-xs font-bold shadow-xs"
-                            onClick={() => handleDelete(r.id)}
-                            aria-label="Xóa đánh giá"
-                          >
-                            <Trash2 className="size-3" />
+                            {isHidden ? 'Khôi phục' : 'Ẩn review'}
                           </Button>
                         </div>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>

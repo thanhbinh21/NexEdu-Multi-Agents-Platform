@@ -5,13 +5,16 @@ import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { validatePaymentServiceEnv } from '@lms/env-validator';
+import { loadSePayConfig } from './lib/sepay.js';
 import prisma from './lib/prisma.js';
 import { startPaymentOutboxWorker, stopPaymentOutboxWorker } from './lib/outbox.js';
+import { startPaymentNotificationOutboxWorker, stopPaymentNotificationOutboxWorker } from './lib/notification-outbox.js';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
 import { AppModule } from './app.module.js';
 import { PaymentExceptionFilter } from './common/filters/payment-exception.filter.js';
 
 validatePaymentServiceEnv();
+loadSePayConfig();
 
 const PORT = process.env.PORT || 3003;
 
@@ -31,6 +34,7 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new PaymentExceptionFilter());
 
   await app.listen(PORT);
+  startPaymentNotificationOutboxWorker();
   logger.info(`[PAYMENT-SERVICE] Listening on port ${PORT}`);
   logger.info(`NODE_ENV: ${process.env.NODE_ENV}`);
 
@@ -47,6 +51,7 @@ async function bootstrap(): Promise<void> {
 
     try {
       await app.close();
+      stopPaymentNotificationOutboxWorker();
       await stopPaymentOutboxWorker();
       await stopKafkaConsumers();
       await prisma.$disconnect();

@@ -13,23 +13,23 @@ import { EmptyState, ErrorState } from '@/components/ui/empty-state';
 
 const highlights = [
   {
-    title: 'Học theo mục tiêu',
-    description: 'Bắt đầu từ điều bạn muốn làm, xác định phần còn thiếu rồi học đúng đơn vị kiến thức cần thiết.',
+    title: 'Bắt đầu từ nhu cầu',
+    description: 'Nêu điều bạn muốn học; chỉ nội dung có scope được công bố mới được nối thành mục tiêu học tập.',
     icon: BookOpen,
   },
   {
-    title: 'Kiến thức có căn cứ',
-    description: 'Nguồn, phạm vi áp dụng, ví dụ và cách kiểm chứng được đặt ngay cạnh phần kiến thức.',
+    title: 'Kiến thức có phạm vi rõ',
+    description: 'Xem nguồn tham khảo, prerequisite, phạm vi áp dụng và cách thử của từng phần kiến thức.',
     icon: ShieldCheck,
   },
   {
-    title: 'Học từ Creator đáng tin',
-    description: 'Xem chuyên môn, kinh nghiệm và proof-of-work để chọn người tạo nội dung phù hợp.',
+    title: 'Tìm hiểu người đóng góp',
+    description: 'Xem thông tin Creator tự công bố và nội dung cụ thể; duyệt hồ sơ không xác nhận mọi nội dung.',
     icon: Users,
   },
   {
-    title: 'Theo kịp công nghệ',
-    description: 'Cập nhật có nguồn được nối với concept và cơ hội học tập, thay vì chỉ là một feed tin tức.',
+    title: 'Khám phá thay đổi công nghệ',
+    description: 'Bài cập nhật có nguồn có thể gợi ý kiến thức liên quan; bài viết ngoài coverage không tự thành mục tiêu được hỗ trợ.',
     icon: Compass,
   },
 ];
@@ -50,14 +50,14 @@ export default async function Home() {
       <section className="grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr]">
         <div className="space-y-7">
           <span className="inline-flex rounded-full border border-primary/20 bg-primary/10 px-4 py-1.5 text-overline text-primary">
-            Nền tảng học tập thế hệ mới
+            Học kiến thức công nghệ theo phạm vi rõ
           </span>
           <div className="space-y-4">
             <h1 className="text-display font-extrabold tracking-tight text-foreground">
-              Học kỹ năng thực chiến cùng <span className="text-primary">NexEdu</span>
+              Học điều bạn cần hiểu cùng <span className="text-primary">NexEdu</span>
             </h1>
             <p className="max-w-2xl text-body font-medium leading-relaxed text-muted-foreground">
-              Khám phá khóa học chất lượng và theo dõi tiến độ học tập của bạn theo từng bài học.
+              Khám phá kiến thức công khai, xem prerequisite và phạm vi của từng resource. Goal bạn nhập là nhu cầu; nội dung đã công bố mới xác định phần NexEdu đang hỗ trợ.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -86,15 +86,15 @@ export default async function Home() {
             <div className="rounded-2xl border border-white/70 bg-white/60 p-5">
               <div className="mb-5 flex items-center justify-between">
                 <div>
-                  <p className="text-overline text-primary">Không gian học tập</p>
-                  <h2 className="mt-1 text-2xl font-bold text-foreground">Curriculum và tiến độ học tập</h2>
+                  <p className="text-overline text-primary">Khám phá và học</p>
+                  <h2 className="mt-1 text-2xl font-bold text-foreground">Theo dõi phần kiến thức đã công bố</h2>
                 </div>
                 <div className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xs">
                   <ShieldCheck className="size-6" />
                 </div>
               </div>
               <div className="space-y-3">
-                {['Theo dõi tiến độ từng bài', 'Tiếp tục từ bài học gần nhất', 'Gửi ticket khi cần hỗ trợ'].map((item) => (
+                {['Xem scope và prerequisite của resource', 'Theo dõi tiến độ theo nội dung đã ghim', 'Khám phá nội dung public trước khi mua Course'].map((item) => (
                   <div key={item} className="flex items-center gap-3 rounded-xl bg-white/70 px-4 py-3 text-sm font-semibold text-foreground">
                     <span className="size-2 rounded-full bg-primary" />
                     {item}
@@ -110,7 +110,7 @@ export default async function Home() {
         <SectionHeader
           eyebrow="Khóa học nổi bật"
           title="Bắt đầu với nội dung đã xuất bản"
-          description="Các khóa học được cập nhật theo lộ trình nghề nghiệp và đồng bộ với trải nghiệm học tập mới."
+          description="Course có outcome, phiên bản, quyền truy cập và hỗ trợ riêng. Gói kiến thức công khai có đường học miễn phí; xem từng trang để biết phạm vi và điều kiện cụ thể."
           actions={
             <Button asChild variant="outline" className="rounded-xl bg-white/70 font-semibold shadow-xs">
               <Link href="/courses">

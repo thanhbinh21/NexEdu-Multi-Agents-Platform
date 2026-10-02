@@ -153,7 +153,13 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         toast('error', 'Duyệt thất bại', message);
         return;
       }
-      toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành Creator.`);
+      toast(
+        'success',
+        detail.requestType === 'EVIDENCE_UPDATE' ? 'Đã xử lý cập nhật hồ sơ' : 'Đã duyệt hồ sơ Creator',
+        detail.requestType === 'EVIDENCE_UPDATE'
+          ? `Cập nhật hồ sơ của ${detail.fullName} đã được xử lý; quyền publish hiện tại được giữ nguyên. Thao tác này không chứng nhận chuyên môn độc lập.`
+          : `${detail.fullName} được phép publish nội dung; loại tài khoản Creator không thay đổi.`,
+      );
       onBackToList();
     } catch {
       setDetailError('Không thể kết nối để duyệt hồ sơ Creator.');
@@ -240,7 +246,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                       rows={3}
                       value={rejectReason}
                       onChange={(event) => setRejectReason(event.target.value)}
-                      placeholder="Nhập lý do để học viên bổ sung hồ sơ..."
+                      placeholder="Nhập lý do để Creator bổ sung hồ sơ..."
                       className="w-full resize-none rounded-xl border border-white/70 bg-white/70 px-3 py-2 text-xs outline-none focus:border-primary shadow-xs"
                     />
                   </div>
@@ -261,14 +267,16 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
             <Card className="glass-panel rounded-2xl border-white/70">
               <CardHeader className="border-b border-white/50 pb-4">
-                <CardTitle className="text-base font-bold text-foreground">Thông tin hồ sơ ứng tuyển</CardTitle>
+              <CardTitle className="text-base font-bold text-foreground">{detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật hồ sơ Creator' : 'Hồ sơ Creator'}</CardTitle>
                 <CardDescription className="text-xs text-muted-foreground">
-                  {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ admin thẩm định và phê duyệt.'}
-                  {normalizeStatus(detail.status) === 'APPROVED' && 'Đơn đã được duyệt; tài khoản đã đủ quyền tạo và xuất bản khóa học.'}
-                  {normalizeStatus(detail.status) === 'REJECTED' && 'Đơn đã bị từ chối. Lý do từ chối hiển thị trực tiếp cho học viên.'}
+                  {detail.requestType === 'EVIDENCE_UPDATE' ? 'Admin xử lý bản cập nhật hồ sơ; trạng thái này không xác nhận chuyên môn độc lập hoặc chất lượng nội dung.' : null}
+                  {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ Admin xử lý.'}
+                  {normalizeStatus(detail.status) === 'APPROVED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền publish đã có không đổi.' : 'Đơn đã được duyệt; Creator có thể xuất bản nội dung. Việc duyệt cấp quyền publish, không xác nhận mọi nội dung.')}
+                  {normalizeStatus(detail.status) === 'REJECTED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật này bị từ chối; quyền publish đã có vẫn được giữ.' : 'Đơn đã bị từ chối. Lý do từ chối hiển thị trực tiếp cho Creator.')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-5 md:grid-cols-2 pt-5">
+                <Field label="Loại hồ sơ" value={detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật thông tin Creator' : 'Đăng ký Creator'} />
                 <Field label="Email" value={detail.email} />
                 <Field label="Điện thoại" value={detail.phone} />
                 <Field label="Chuyên môn" value={detail.expertise} />
@@ -297,14 +305,20 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               isOpen={confirmDialog.isOpen}
               onClose={() => setConfirmDialog({ isOpen: false, mode: null })}
               onConfirm={confirmDialog.mode === 'reject' ? handleReject : handleApprove}
-              title={confirmDialog.mode === 'reject' ? 'Từ chối đơn Creator' : 'Duyệt đơn Creator'}
+              title={confirmDialog.mode === 'reject'
+                ? detail.requestType === 'EVIDENCE_UPDATE' ? 'Từ chối cập nhật hồ sơ' : 'Từ chối hồ sơ Creator'
+                : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật hồ sơ' : 'Duyệt hồ sơ Creator'}
               message={
                 confirmDialog.mode === 'reject'
-                  ? 'Bạn có chắc muốn từ chối đơn này? Lý do từ chối sẽ được lưu và thông báo cho học viên.'
-                  : 'Bạn có chắc muốn duyệt hồ sơ này và kích hoạt quyền Creator cho người dùng?'
+                  ? detail.requestType === 'EVIDENCE_UPDATE'
+                    ? 'Bạn có chắc muốn từ chối yêu cầu cập nhật này? Lý do sẽ được gửi cho Creator; quyền publish đã có vẫn được giữ.'
+                    : 'Bạn có chắc muốn từ chối hồ sơ này? Lý do sẽ được gửi cho Creator để họ bổ sung.'
+                  : detail.requestType === 'EVIDENCE_UPDATE'
+                    ? 'Duyệt yêu cầu sẽ ghi nhận trạng thái xử lý hồ sơ. Quyền publish hiện tại của Creator không đổi; thao tác này không chứng nhận chuyên môn độc lập.'
+                    : 'Duyệt hồ sơ này sẽ cấp quyền publish nội dung cho Creator. Tài khoản vẫn giữ loại Creator; nội dung vẫn cần đáp ứng policy riêng.'
               }
               variant={confirmDialog.mode === 'reject' ? 'danger' : 'default'}
-              confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : 'Duyệt'}
+              confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật' : 'Duyệt hồ sơ'}
               loading={actionLoading}
             />
           </>
@@ -318,7 +332,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
       <PageHeader
         eyebrow="Người dùng"
         title="Quản lý đơn đăng ký Creator"
-        description="Xem thống kê và thẩm định hồ sơ học viên gửi đơn đăng ký trở thành Creator."
+        description="Xử lý hồ sơ Creator và cấp quyền publish. Việc duyệt không xác nhận chuyên môn độc lập hoặc chất lượng của mọi nội dung Creator."
         variant="workspace"
       />
 
@@ -338,9 +352,9 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         <>
           {stats && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <MetricCard label="Tổng đơn" value={stats.total} hint="Toàn bộ đơn đã gửi" icon={<FileText className="size-5" />} tone="default" />
+              <MetricCard label="Tổng hồ sơ" value={stats.total} hint="Đăng ký và cập nhật thông tin" icon={<FileText className="size-5" />} tone="default" />
               <MetricCard label="Chờ xem xét" value={stats.pending} hint="Cần thẩm định" icon={<Clock className="size-5" />} tone="warning" />
-              <MetricCard label="Đã duyệt" value={stats.approved} hint="Đã thành Creator" icon={<CheckCircle2 className="size-5" />} tone="success" />
+              <MetricCard label="Đã duyệt" value={stats.approved} hint="Hồ sơ hoặc cập nhật đã xử lý" icon={<CheckCircle2 className="size-5" />} tone="success" />
               <MetricCard label="Đã từ chối" value={stats.rejected} hint="Không đủ điều kiện" icon={<XCircle className="size-5" />} tone={stats.rejected > 0 ? 'danger' : 'default'} />
             </div>
           )}
@@ -354,8 +368,8 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               {requests.length === 0 ? (
                 <EmptyState
                   icon={UserCheck}
-                  title="Chưa có đơn đăng ký nào"
-                  description="Khi có học viên gửi đơn đăng ký Creator, hồ sơ sẽ hiển thị tại đây."
+                  title="Chưa có hồ sơ cần xem"
+                  description="Hồ sơ Creator và cập nhật bằng chứng sẽ hiển thị tại đây."
                 />
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-white/70">
@@ -363,6 +377,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                     <TableHeader>
                       <TableRow className="border-b border-white/50 hover:bg-transparent">
                         <TableHead className="font-bold text-muted-foreground">Họ tên</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Loại hồ sơ</TableHead>
                         <TableHead className="font-bold text-muted-foreground">Email</TableHead>
                         <TableHead className="font-bold text-muted-foreground">Chuyên môn</TableHead>
                         <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
@@ -374,6 +389,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                       {requests.map((request) => (
                         <TableRow key={request.id} className="border-b border-white/40 hover:bg-white/50">
                           <TableCell className="font-bold text-foreground">{request.fullName}</TableCell>
+                          <TableCell className="text-xs font-medium text-foreground">{request.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật bằng chứng' : 'Đăng ký'}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{request.email}</TableCell>
                           <TableCell className="text-xs font-medium text-foreground">{request.expertise}</TableCell>
                           <TableCell><StatusBadge status={request.status} size="sm" /></TableCell>

@@ -23,15 +23,15 @@ export default function LoginPage() {
               Trở Lại Với <span className="text-primary">Hành Trình</span><br />Học Tập Của Bạn
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg">
-              Đăng nhập để tiếp tục mục tiêu đang theo đuổi, xem phần kiến thức còn thiếu và bắt đầu đúng hoạt động tiếp theo.
+              Đăng nhập để lưu nhu cầu, kiểm tra phạm vi đã công bố và theo dõi bước tiếp theo khi có nội dung phù hợp.
             </p>
           </div>
 
           <div className="pt-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
             {[
-              ['Mục tiêu rõ ràng', 'Biết mình cần học gì để tiến bộ.'],
-              ['Kiến thức có nguồn', 'Học qua ví dụ, phản ví dụ và cách kiểm chứng.'],
-              ['Bước tiếp theo', 'Tiếp tục đúng hoạt động thay vì tự tìm trong khóa học.'],
+              ['Mục tiêu rõ ràng', 'Ghi lại nhu cầu học; nội dung đã công bố xác định phạm vi hỗ trợ.'],
+              ['Kiến thức có nguồn', 'Kiểm tra phạm vi, prerequisite và nguồn được công bố của từng resource.'],
+              ['Bước tiếp theo', 'Theo dõi hoạt động tiếp theo gắn với nội dung đã chọn.'],
             ].map(([title, description]) => (
               <div key={title} className="rounded-2xl border border-border/60 bg-white/60 p-4 shadow-sm">
                 <p className="text-sm font-semibold">{title}</p>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Award, BookOpen, Clock3, Compass, MessageCircle, Target, TrendingUp } from 'lucide-react';
-import { getDashboardData } from '@/app/actions/dashboard';
+import { getDashboardData, type DashboardData, type DashboardSourceStatus } from '@/app/actions/dashboard';
 import type { MyCourseSummary } from '@/app/actions/learning';
 import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
 import { GoalOnboarding, type LearningGoalId } from '@/components/learning/goal-onboarding';
@@ -16,7 +16,39 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from '@/components/ui/toast';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-type DashboardPayload = Awaited<ReturnType<typeof getDashboardData>>['data'];
+type DashboardPayload = DashboardData;
+
+function retainLastKnownDashboardSources(next: DashboardPayload, previous: DashboardPayload | null): DashboardPayload {
+  const libraryAvailable = next.sourceStatus.library === 'available';
+  const catalogAvailable = next.sourceStatus.catalog === 'available';
+  const certificatesAvailable = next.sourceStatus.certificates === 'available';
+  const myCourses = libraryAvailable ? next.myCourses : previous?.myCourses ?? null;
+  const recommendedCourses = catalogAvailable ? next.recommendedCourses : previous?.recommendedCourses ?? null;
+  const certificates = certificatesAvailable ? next.stats.certificates : previous?.stats.certificates ?? null;
+  const courses = myCourses ?? [];
+
+  const sourceStatus: DashboardData['sourceStatus'] = {
+    library: libraryAvailable ? 'available' : myCourses !== null ? 'stale' : 'unavailable',
+    catalog: catalogAvailable ? 'available' : recommendedCourses !== null ? 'stale' : 'unavailable',
+    certificates: certificatesAvailable ? 'available' : certificates !== null ? 'stale' : 'unavailable',
+  };
+
+  return {
+    ...next,
+    sourceStatus,
+    myCourses,
+    recommendedCourses,
+    activeCourses: libraryAvailable ? next.activeCourses : previous?.activeCourses ?? null,
+    stats: {
+      totalHours: libraryAvailable ? next.stats.totalHours : previous?.stats.totalHours ?? null,
+      coursesCompleted: libraryAvailable ? next.stats.coursesCompleted : previous?.stats.coursesCompleted ?? null,
+      certificates,
+    },
+    sourceErrors: (Object.entries(sourceStatus) as Array<[keyof DashboardData['sourceStatus'], DashboardSourceStatus]>)
+      .filter(([, status]) => status !== 'available')
+      .map(([source]) => ({ library: 'Thư viện khóa học', catalog: 'Catalog khóa học', certificates: 'Chứng chỉ' })[source]),
+  };
+}
 
 function formatLastAccess(course: MyCourseSummary) {
   const value = course.lastAccessedAt || course.enrolledAt;
@@ -27,6 +59,7 @@ export default function DashboardOverviewPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAppSelector((state) => state.auth);
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [dataUserId, setDataUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedGoalId, setSelectedGoalId] = useState<LearningGoalId | undefined>();
@@ -39,41 +72,59 @@ export default function DashboardOverviewPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    const requestUserId = user?.id;
+    if (!isAuthenticated || !requestUserId) {
       router.push('/login');
       return;
     }
+    if (dataUserId && dataUserId !== requestUserId) {
+      setData(null);
+      setDataUserId(null);
+    }
     let active = true;
     const fetchData = async () => {
-      setLoading(true);
-      const res = await getDashboardData();
-      if (!active) return;
-      if (res.success && res.data) {
-        setData(res.data);
-        setErrorMessage('');
-      } else {
+      try {
+        const res = await getDashboardData(requestUserId);
+        if (!active) return;
+        if (res.success && res.data) {
+          setData((current) => retainLastKnownDashboardSources(res.data!, dataUserId === requestUserId ? current : null));
+          setDataUserId(requestUserId);
+          setErrorMessage(res.data.sourceErrors.length ? `Chưa tải được: ${res.data.sourceErrors.join(', ')}. Dữ liệu gần nhất được giữ ở chế độ chỉ đọc; lỗi nguồn không có nghĩa lịch sử bị mất.` : '');
+        } else {
+          const message = 'Không thể tải dữ liệu dashboard. Vui lòng thử lại.';
+          setErrorMessage(message);
+          toast('error', 'Tải dashboard thất bại', message);
+        }
+      } catch {
+        if (!active) return;
         const message = 'Không thể tải dữ liệu dashboard. Vui lòng thử lại.';
         setErrorMessage(message);
         toast('error', 'Tải dashboard thất bại', message);
+      } finally {
+        if (active) setLoading(false);
       }
-      setLoading(false);
     };
     void fetchData();
     return () => {
       active = false;
     };
-  }, [dashboardReloadKey, isAuthenticated, router]);
+  }, [dashboardReloadKey, isAuthenticated, router, user?.id]);
 
-  const dashboardCourses = data?.myCourses;
-  const myCourses: MyCourseSummary[] = useMemo(() => dashboardCourses || [], [dashboardCourses]);
+  const currentUserData = user && dataUserId === user.id ? data : null;
+  const dashboardCourses = currentUserData?.myCourses;
+  const myCourses: MyCourseSummary[] = useMemo(() => dashboardCourses ?? [], [dashboardCourses]);
 
-  if (!user || loading) {
+  if (!user || (loading && !currentUserData)) {
     return <DashboardSkeleton />;
   }
 
-  const enrolledCount = myCourses.length;
-  const completedCount = myCourses.filter((course) => course.completionOutcome === 'COMPLETED').length;
-  const inProgressCount = myCourses.filter((course) => course.accessStatus !== 'REVOKED' && course.completionOutcome !== 'COMPLETED').length;
+  const libraryStatus = currentUserData?.sourceStatus.library ?? 'unavailable';
+  const libraryIsCurrent = libraryStatus === 'available';
+  const enrolledCount = currentUserData?.myCourses === null || !currentUserData ? '—' : myCourses.length.toLocaleString('vi-VN');
+  const completedCount = currentUserData?.stats.coursesCompleted === null || !currentUserData ? '—' : currentUserData.stats.coursesCompleted.toLocaleString('vi-VN');
+  const inProgressCount = libraryIsCurrent || libraryStatus === 'stale'
+    ? myCourses.filter((course) => course.accessStatus === 'ACTIVE' && course.completionOutcome !== 'COMPLETED').length.toLocaleString('vi-VN')
+    : '—';
   const nextCourses = [...myCourses]
     .sort((a, b) => new Date(b.lastAccessedAt || b.enrolledAt).getTime() - new Date(a.lastAccessedAt || a.enrolledAt).getTime())
     .slice(0, 3);
@@ -113,22 +164,22 @@ export default function DashboardOverviewPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <MetricCard
           label="Trong thư viện"
-          value={enrolledCount.toLocaleString('vi-VN')}
-          hint="Nội dung bạn có thể tiếp tục"
+          value={enrolledCount}
+          hint={libraryStatus === 'stale' ? 'Giá trị lần tải trước; hiện chưa xác nhận' : libraryIsCurrent ? 'Nội dung bạn có thể tiếp tục' : 'Chưa tải được dữ liệu thư viện'}
           icon={<BookOpen className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Khóa học đang học"
-          value={inProgressCount.toLocaleString('vi-VN')}
-          hint="Khóa học chưa hoàn tất"
+          value={inProgressCount}
+          hint={libraryStatus === 'stale' ? 'Giá trị lần tải trước; hiện chưa xác nhận' : libraryIsCurrent ? 'Khóa học chưa hoàn tất' : 'Chưa tải được dữ liệu thư viện'}
           icon={<Clock3 className="size-5" />}
           tone="primary"
         />
         <MetricCard
           label="Đã hoàn tất"
-          value={completedCount.toLocaleString('vi-VN')}
-          hint="Kết quả trong thư viện"
+          value={completedCount}
+          hint={libraryStatus === 'stale' ? 'Giá trị lần tải trước; hiện chưa xác nhận' : libraryIsCurrent ? 'Kết quả trong thư viện' : 'Chưa tải được dữ liệu thư viện'}
           icon={<Award className="size-5" />}
           tone="success"
         />
@@ -162,7 +213,11 @@ export default function DashboardOverviewPage() {
           <div>
             <CardTitle className="text-lg font-bold text-foreground">Thư viện của bạn</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Các nội dung bạn đã có quyền truy cập, sắp xếp theo lần mở gần nhất.
+              {libraryIsCurrent
+                ? 'Các nội dung bạn đã có quyền truy cập, sắp xếp theo lần mở gần nhất.'
+                : libraryStatus === 'stale'
+                  ? 'Nguồn thư viện đang lỗi. Nội dung bên dưới là lần đọc hợp lệ gần nhất, ở chế độ chỉ đọc.'
+                  : 'Chưa thể xác nhận trạng thái thư viện. Thử lại để phân biệt lỗi tải với thư viện trống.'}
             </CardDescription>
           </div>
           <Button
@@ -175,53 +230,60 @@ export default function DashboardOverviewPage() {
           </Button>
         </CardHeader>
         <CardContent className="pt-5">
-          {nextCourses.length === 0 ? (
+          {!libraryIsCurrent && libraryStatus === 'unavailable' ? (
+            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-900">
+              Không tải được dữ liệu thư viện. Chưa thể xác nhận bạn có khóa học hay chưa.
+            </p>
+          ) : nextCourses.length === 0 && libraryIsCurrent ? (
             <EmptyState
               icon={BookOpen}
               title="Bạn chưa ghi danh khóa học nào"
-              description="Khám phá thư viện khóa học để bắt đầu lộ trình học tập."
+              description="Khóa học là tài nguyên bổ trợ tùy chọn; mục tiêu học tập của bạn vẫn dẫn dắt lộ trình."
               actionLabel="Khám phá khóa học"
               actionHref="/courses"
             />
-          ) : (
+          ) : nextCourses.length > 0 ? (
             <div className="grid gap-4 md:grid-cols-3">
               {nextCourses.map((course) => {
                 const isCompleted = course.completionOutcome === 'COMPLETED';
                 const isRevoked = course.accessStatus === 'REVOKED' || course.completionOutcome === 'REVOKED';
+                const isUnavailable = course.accessStatus === 'UNAVAILABLE';
                 return (
                   <button
                     key={course.id}
                     type="button"
-                    disabled={isRevoked}
+                    disabled={isRevoked || isUnavailable}
                     onClick={() => {
-                      if (!isRevoked) router.push(`/learn/${course.id}`);
+                      if (!isRevoked && !isUnavailable) router.push(`/learn/${course.id}`);
                     }}
                     className="glass-panel rounded-2xl border-white/80 p-4 text-left transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass hover:border-primary/30 disabled:cursor-not-allowed disabled:opacity-70"
                   >
                     <div className="mb-3 flex items-start justify-between gap-3">
-                      <p className="line-clamp-2 text-sm font-bold text-foreground">{course.title}</p>
+                      <p className="line-clamp-2 text-sm font-bold text-foreground">{course.title || 'Khóa học đã ghi danh'}</p>
                       {isCompleted && <Award className="size-5 shrink-0 text-emerald-600" />}
                     </div>
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span className="text-muted-foreground">Tiến độ</span>
-                        <span className={isRevoked ? 'text-rose-600' : isCompleted ? 'text-emerald-700' : 'text-primary'}>
-                          {isRevoked ? 'Đã thu hồi' : `${course.progressPercent}%`}
+                        <span className={isRevoked ? 'text-rose-600' : isUnavailable ? 'text-amber-700' : isCompleted ? 'text-emerald-700' : 'text-primary'}>
+                          {isRevoked ? 'Đã thu hồi' : isUnavailable && course.progressPercent === null ? 'Không khả dụng' : `${course.progressPercent ?? 0}%`}
                         </span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-slate-200">
                         <div
                           className={`h-full rounded-full transition-all duration-700 ${
-                            isRevoked ? 'bg-rose-500' : isCompleted ? 'bg-emerald-500' : 'bg-primary'
+                            isRevoked ? 'bg-rose-500' : isUnavailable ? 'bg-amber-500' : isCompleted ? 'bg-emerald-500' : 'bg-primary'
                           }`}
-                          style={{ width: `${Math.min(100, course.progressPercent)}%` }}
+                          style={{ width: `${Math.min(100, course.progressPercent ?? 0)}%` }}
                         />
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {isRevoked
                           ? 'Quyền học đã bị thu hồi'
-                          : `${course.completedLessons}/${course.totalLessons} bài · Lần học gần nhất: ${formatLastAccess(course)}`}
-                        {!isCompleted && !isRevoked && course.progressPercent >= 100
+                          : isUnavailable
+                            ? `Không thể mở khóa học hiện tại${course.curriculumAvailability === 'UNAVAILABLE' ? '; tiến độ chưa xác định' : ''}`
+                            : `${course.completedLessons ?? '—'}/${course.totalLessons ?? '—'} bài · Lần học gần nhất: ${formatLastAccess(course)}`}
+                        {!isCompleted && !isRevoked && !isUnavailable && (course.progressPercent ?? 0) >= 100
                           ? ' · Đang chờ đánh giá điều kiện'
                           : ''}
                       </p>
@@ -230,6 +292,10 @@ export default function DashboardOverviewPage() {
                 );
               })}
             </div>
+          ) : (
+            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-900">
+              Lần đọc hợp lệ gần nhất không có nội dung nào. Nguồn hiện lỗi nên trạng thái có thể đã thay đổi.
+            </p>
           )}
         </CardContent>
       </Card>

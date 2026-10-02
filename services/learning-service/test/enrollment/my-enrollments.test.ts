@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { EnrollmentController } from '../../src/enrollment/enrollment.controller.js';
 import * as courseClient from '../../src/lib/course-client.js';
 
@@ -117,6 +118,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
             totalLessons: 2,
             progressPercent: 50, // 1/2 = 50%
             completionOutcome: 'IN_PROGRESS',
+            courseAvailability: 'AVAILABLE',
+            curriculumAvailability: 'AVAILABLE',
+            accessStatus: 'ACTIVE',
             totalWatchedSeconds: 42,
             lastLessonId: 'lesson-1',
           }),
@@ -178,5 +182,82 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
         missingRequirements: [],
       })],
     }));
+  });
+
+  it('returns the library as unavailable when Course is down instead of completed zero-lesson entries', async () => {
+    prismaMock.completionDecision.findMany.mockResolvedValue([
+      {
+        enrollmentId: 'enrollment-1',
+        courseVersionId: 'version-1',
+        outcome: 'COMPLETED',
+        evaluatedAt: new Date('2026-09-12T02:00:00Z'),
+        missingRequirements: [],
+      },
+    ]);
+    vi.mocked(courseClient.getCourseById).mockRejectedValueOnce(
+      new ServiceUnavailableException('Course dependency unavailable'),
+    );
+    vi.mocked(courseClient.getCourseVersionById).mockRejectedValueOnce(
+      new ServiceUnavailableException('Course dependency unavailable'),
+    );
+
+    const res = await controller.getMyEnrollments({
+      user: { userId: 'user-1' },
+      headers: { 'x-trace-id': 'trace-course-down' },
+      params: {},
+      query: {},
+    } as any);
+
+    expect(res).toMatchObject({
+      success: false,
+      code: 503,
+      data: null,
+      trace_id: 'trace-course-down',
+    });
+  });
+
+  it('keeps a pinned completed enrollment when the version is missing without inventing access or progress', async () => {
+    prismaMock.enrollment.findMany.mockResolvedValueOnce([{
+      id: 'completed-enrollment',
+      userId: 'user-1',
+      courseId: 'missing-course',
+      courseVersionId: 'missing-version',
+      orderId: 'FREE-LEGACY',
+      enrolledAt: new Date('2026-08-20T00:00:00Z'),
+    }]);
+    prismaMock.completionDecision.findMany.mockResolvedValueOnce([{
+      enrollmentId: 'completed-enrollment',
+      courseVersionId: 'missing-version',
+      outcome: 'COMPLETED',
+      missingRequirements: [],
+    }]);
+    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce(null);
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce(null);
+
+    const res = await controller.getMyEnrollments({
+      user: { userId: 'user-1' },
+      headers: { 'x-trace-id': 'trace-course-missing' },
+      params: {},
+      query: {},
+    } as any);
+
+    expect(res).toMatchObject({
+      success: true,
+      code: 200,
+      data: [expect.objectContaining({
+        id: 'missing-course',
+        title: null,
+        slug: null,
+        thumbnail: null,
+        totalLessons: null,
+        completedLessons: null,
+        progressPercent: null,
+        completionOutcome: 'COMPLETED',
+        courseAvailability: 'UNAVAILABLE',
+        curriculumAvailability: 'UNAVAILABLE',
+        accessStatus: 'UNAVAILABLE',
+      })],
+      trace_id: 'trace-course-missing',
+    });
   });
 });

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { internalHeaders } from '@lms/nestjs-common';
 
 type AttachmentDecision = {
   allowed: boolean;
@@ -9,6 +10,26 @@ type AttachmentDecision = {
 type CourseInfo = { id: string; instructorId: string };
 type LessonInfo = { id: string; courseId: string };
 type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string }> };
+type EnrollmentStatus = { enrolled: boolean; courseVersionId: string | null; reason: string };
+
+function isCourseInfo(value: unknown, expectedId: string): value is CourseInfo {
+  if (!value || typeof value !== 'object') return false;
+  const course = value as Record<string, unknown>;
+  return course.id === expectedId && typeof course.instructorId === 'string' && course.instructorId.length > 0;
+}
+
+function isCourseVersionMediaInfo(value: unknown): value is CourseVersionMediaInfo {
+  if (!value || typeof value !== 'object') return false;
+  const versions = (value as Record<string, unknown>).versions;
+  return Array.isArray(versions) && versions.every((version) => (
+    Boolean(version)
+    && typeof version === 'object'
+    && typeof (version as Record<string, unknown>).courseId === 'string'
+    && Boolean((version as Record<string, unknown>).courseId)
+    && typeof (version as Record<string, unknown>).courseVersionId === 'string'
+    && Boolean((version as Record<string, unknown>).courseVersionId)
+  ));
+}
 
 @Injectable()
 export class CourseAttachmentAuthorizationService {
@@ -23,54 +44,66 @@ export class CourseAttachmentAuthorizationService {
     traceId: string;
   }): Promise<AttachmentDecision> {
     if (input.accessClass === 'PUBLIC_CATALOG') return { allowed: true };
-    if (input.actorRole.toUpperCase() === 'ADMIN' || input.uploaderId === input.actorId) return { allowed: true };
+    const account = await this.authorizeActiveAccount(input.actorId, input.traceId);
+    if (!account.allowed) return account;
+    if (input.actorRole.toUpperCase() === 'ADMIN') return { allowed: true };
     if (input.accessClass !== 'COURSE_CONTENT') {
+      if (input.uploaderId === input.actorId) return this.authorizeCreatorPreview(input.actorId, input.traceId);
       return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
     }
     if (!input.courseId) return { allowed: false, status: 403, message: 'Forbidden - private media asset' };
 
     const course = await this.fetchInternal<CourseInfo>(`/internal/courses/${input.courseId}`, input.traceId);
     if (!course.ok) return course.decision;
-    if (course.data.instructorId === input.actorId) return { allowed: true };
+    if (course.data.id !== input.courseId || typeof course.data.instructorId !== 'string' || !course.data.instructorId) {
+      return { allowed: false, status: 503, message: 'Course authorization data is invalid' };
+    }
+    let creatorCheckUnavailable = false;
+    if (course.data.instructorId === input.actorId || input.uploaderId === input.actorId) {
+      const creatorAccess = await this.authorizeCreatorPreview(input.actorId, input.traceId);
+      if (creatorAccess.allowed) return creatorAccess;
+      creatorCheckUnavailable = creatorAccess.status === 503;
+    }
 
-    if (input.accessClass === 'COURSE_CONTENT' && input.mediaType === 'VIDEO') {
-      const references = await this.fetchInternal<CourseVersionMediaInfo>(
-        `/internal/media-assets/${encodeURIComponent(input.mediaAssetId)}/course-versions`,
-        input.traceId,
-      );
-      if (!references.ok) return references.decision;
-      const pinnedVersions = references.data.versions.filter((item) => item.courseId === input.courseId);
-      if (pinnedVersions.length === 0) {
-        return { allowed: false, status: 403, message: 'Media is not part of a published course version' };
-      }
-
-      const learningServiceUrl = this.getLearningServiceUrl();
-      if (!learningServiceUrl || !this.getInternalServiceSecret()) {
-        return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
-      }
-      const checks = await Promise.all(pinnedVersions.map((version) => this.fetchJson<{ enrolled?: boolean }>(
-        `${learningServiceUrl}/internal/enrollment/check?userId=${encodeURIComponent(input.actorId)}&courseId=${encodeURIComponent(version.courseId)}&courseVersionId=${encodeURIComponent(version.courseVersionId)}`,
-        input.traceId,
-      )));
-      if (checks.some((check) => check.ok && check.data.enrolled)) return { allowed: true };
-      if (checks.some((check) => !check.ok)) {
-        return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
-      }
-      return { allowed: false, status: 403, message: 'Enrollment in the pinned course version is required' };
+    const references = await this.fetchInternal<CourseVersionMediaInfo>(
+      `/internal/media-assets/${encodeURIComponent(input.mediaAssetId)}/course-versions`,
+      input.traceId,
+    );
+    if (!references.ok) return references.decision;
+    if (!Array.isArray(references.data.versions) || references.data.versions.some((version) => (
+      !version || typeof version.courseId !== 'string' || !version.courseId
+      || typeof version.courseVersionId !== 'string' || !version.courseVersionId
+    ))) {
+      return { allowed: false, status: 503, message: 'Media version authorization data is invalid' };
+    }
+    const pinnedVersions = references.data.versions.filter((item) => item.courseId === input.courseId);
+    if (pinnedVersions.length === 0) {
+      return creatorCheckUnavailable
+        ? { allowed: false, status: 503, message: 'Creator authorization is unavailable' }
+        : { allowed: false, status: 403, message: 'Media is not part of a published course version' };
     }
 
     const learningServiceUrl = this.getLearningServiceUrl();
     if (!learningServiceUrl || !this.getInternalServiceSecret()) {
       return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
     }
-    const enrollment = await this.fetchJson<{ enrolled?: boolean }>(
-      `${learningServiceUrl}/internal/enrollment/check?userId=${encodeURIComponent(input.actorId)}&courseId=${encodeURIComponent(input.courseId)}`,
+    const checks = await Promise.all(pinnedVersions.map((version) => this.fetchJson<EnrollmentStatus>(
+      `${learningServiceUrl}/internal/enrollment/check?userId=${encodeURIComponent(input.actorId)}&courseId=${encodeURIComponent(version.courseId)}&courseVersionId=${encodeURIComponent(version.courseVersionId)}`,
       input.traceId,
-    );
-    if (!enrollment.ok) return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
-    return enrollment.data.enrolled
-      ? { allowed: true }
-      : { allowed: false, status: 403, message: 'Forbidden - enrollment is required' };
+    )));
+    if (checks.some((check) => !check.ok)) {
+      return { allowed: false, status: 503, message: 'Enrollment authorization is unavailable' };
+    }
+    if (checks.some((check) => !this.isEnrollmentStatus(check.data))) {
+      return { allowed: false, status: 503, message: 'Enrollment authorization data is invalid' };
+    }
+    if (checks.some((check, index) => (
+      check.data.enrolled === true
+      && check.data.courseVersionId === pinnedVersions[index].courseVersionId
+      && check.data.reason === 'ACTIVE'
+    ))) return { allowed: true };
+    if (creatorCheckUnavailable) return { allowed: false, status: 503, message: 'Creator authorization is unavailable' };
+    return { allowed: false, status: 403, message: 'Enrollment in the pinned course version is required' };
   }
 
   async authorizeAttachment(input: {
@@ -126,10 +159,92 @@ export class CourseAttachmentAuthorizationService {
       if (!response.data) {
         return { ok: false, decision: { allowed: false, status: 503, message: 'Course authorization is unavailable' } };
       }
+      if (/^\/internal\/courses\/[^/]+$/.test(path)) {
+        const expectedId = decodeURIComponent(path.split('/').at(-1) || '');
+        if (!isCourseInfo(response.data, expectedId)) {
+          return { ok: false, decision: { allowed: false, status: 503, message: 'Course authorization data is invalid' } };
+        }
+      }
+      if (path.includes('/course-versions')) {
+        if (!isCourseVersionMediaInfo(response.data)) {
+          return { ok: false, decision: { allowed: false, status: 503, message: 'Media version authorization data is invalid' } };
+        }
+      }
       return { ok: true, data: response.data };
     } catch {
       return { ok: false, decision: { allowed: false, status: 503, message: 'Course authorization is unavailable' } };
     }
+  }
+
+  async authorizeActiveAccount(actorId: string, traceId: string): Promise<AttachmentDecision> {
+    const authServiceUrl = this.getAuthServiceUrl();
+    if (!actorId || !authServiceUrl || !this.getInternalServiceSecret()) {
+      return { allowed: false, status: 503, message: 'Account authorization is unavailable' };
+    }
+
+    const response = await this.fetchJson<{ id?: unknown; status?: unknown }>(
+      `${authServiceUrl}/internal/users/${encodeURIComponent(actorId)}`,
+      traceId,
+    );
+    if (!response.ok) {
+      if (response.status === 404) {
+        return { allowed: false, status: 403, message: 'Account unavailable; private media access is restricted' };
+      }
+      return { allowed: false, status: 503, message: 'Account authorization is unavailable' };
+    }
+    if (
+      response.data.id !== actorId
+      || typeof response.data.status !== 'string'
+      || !['ACTIVE', 'BANNED', 'SUSPENDED'].includes(response.data.status)
+    ) {
+      return { allowed: false, status: 503, message: 'Account status is unavailable' };
+    }
+    if (response.data.status !== 'ACTIVE') {
+      return { allowed: false, status: 403, message: 'Account restricted; private media access is restricted' };
+    }
+    return { allowed: true };
+  }
+
+  async authorizePrivateCreatorUpload(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
+    const normalizedRole = actorRole.toUpperCase();
+    if (normalizedRole === 'ADMIN') return { allowed: true };
+    if (normalizedRole !== 'CREATOR') {
+      return { allowed: false, status: 403, message: 'Private media upload requires an eligible Creator account' };
+    }
+    return this.authorizeCreatorPreview(actorId, traceId);
+  }
+
+  private async authorizeCreatorPreview(actorId: string, traceId: string): Promise<AttachmentDecision> {
+    const authServiceUrl = this.getAuthServiceUrl();
+    if (!authServiceUrl || !this.getInternalServiceSecret()) {
+      return { allowed: false, status: 503, message: 'Creator authorization is unavailable' };
+    }
+    const response = await this.fetchJson<{ eligible?: boolean }>(
+      `${authServiceUrl}/internal/creators/${encodeURIComponent(actorId)}/eligibility`,
+      traceId,
+    );
+    if (!response.ok) {
+      if (response.status === 404) {
+        return { allowed: false, status: 403, message: 'Creator preview is unavailable' };
+      }
+      return { allowed: false, status: 503, message: 'Creator authorization is unavailable' };
+    }
+    if (typeof response.data.eligible !== 'boolean') {
+      return { allowed: false, status: 503, message: 'Creator authorization data is invalid' };
+    }
+    return response.data.eligible === true
+      ? { allowed: true }
+      : { allowed: false, status: 403, message: 'Creator preview is unavailable' };
+  }
+
+  private isEnrollmentStatus(value: EnrollmentStatus): boolean {
+    if (!value || typeof value.enrolled !== 'boolean') return false;
+    if (value.courseVersionId !== null && typeof value.courseVersionId !== 'string') return false;
+    if (!['ACTIVE', 'NOT_ENROLLED', 'REVOKED', 'COURSE_VERSION_MISMATCH'].includes(value.reason)) return false;
+    if (value.enrolled) {
+      return value.reason === 'ACTIVE' && typeof value.courseVersionId === 'string' && value.courseVersionId.length > 0;
+    }
+    return value.reason !== 'ACTIVE';
   }
 
   private async fetchJson<T>(url: string, traceId: string): Promise<{ ok: boolean; status: number; data: T }> {
@@ -139,14 +254,15 @@ export class CourseAttachmentAuthorizationService {
       const response = await fetch(url, {
         signal: controller.signal,
         headers: {
-          'x-internal-call': 'media-service',
-          'x-internal-secret': this.getInternalServiceSecret(),
-          'x-trace-id': traceId,
+          ...internalHeaders('media-service', traceId),
         },
       });
       if (!response.ok) return { ok: false, status: response.status, data: {} as T };
-      const payload = await response.json() as { data?: T };
-      return payload.data ? { ok: true, status: response.status, data: payload.data } : { ok: false, status: response.status, data: {} as T };
+      const payload = await response.json() as { success?: unknown; code?: unknown; data?: T };
+      if (payload.success !== true || payload.code !== response.status || !payload.data || typeof payload.data !== 'object') {
+        return { ok: false, status: 503, data: {} as T };
+      }
+      return { ok: true, status: response.status, data: payload.data };
     } catch {
       return { ok: false, status: 503, data: {} as T };
     } finally {
@@ -156,6 +272,10 @@ export class CourseAttachmentAuthorizationService {
 
   private getCourseServiceUrl(): string {
     return (process.env.COURSE_SERVICE_URL || '').replace(/\/$/, '');
+  }
+
+  private getAuthServiceUrl(): string {
+    return (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
   }
 
   private getLearningServiceUrl(): string {

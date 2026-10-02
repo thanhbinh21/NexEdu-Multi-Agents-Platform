@@ -2,13 +2,18 @@ import crypto from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   projectGoalPath,
+  projectGoalPlacement,
   resolveGoalNextAction,
+  resolveFoundationNextAction,
+  selectJourneyScope,
+  getFoundationCoverage,
+  type FoundationProgression,
   type GoalJourneyClaimInput,
   type GoalJourneyRequirementInput,
   type GoalJourneyUnitInput,
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getGoalLearningPackVersionSnapshot } from '../lib/course-client.js';
+import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../lib/course-client.js';
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
 
 export const GOAL_PATH_POLICY_VERSION = 'goal-path-v1';
@@ -81,7 +86,9 @@ function mapUnits(value: unknown, entitledCourses: Set<string>): GoalJourneyUnit
       estimatedMinutes: typeof candidate.estimatedMinutes === 'number' ? candidate.estimatedMinutes : 15,
       courseId,
       courseVersionId,
-      entitled: courseId ? entitledCourses.has(`${courseId}:${courseVersionId ?? ''}`) || entitledCourses.has(`${courseId}:`) : false,
+      // Published standalone Units are public knowledge resources. Only a Unit
+      // linked to a Course requires the matching enrollment entitlement.
+      entitled: courseId === null || entitledCourses.has(`${courseId}:${courseVersionId ?? ''}`) || entitledCourses.has(`${courseId}:`),
       // The active goal pins a published snapshot. A later version may retire
       // that snapshot for new learners, but it remains valid for the learner
       // who already started it. Explicit withdrawal is represented by a
@@ -117,19 +124,74 @@ export class GoalJourneyService {
     private readonly knowledgeState: KnowledgeStateService,
   ) {}
 
+  private async foundationJourney(userId: string | null, pack: NonNullable<Awaited<ReturnType<typeof getGoalLearningPackVersionSnapshot>>>, plan?: { id: string; topicKey?: string | null; experience?: string; timeframe?: string; weeklyBudgetMinutes?: number | null }) {
+    const allUnits = mapUnits(pack.units, new Set());
+    const scope = selectJourneyScope(allUnits, plan?.topicKey);
+    const requirements = mapRequirements(pack.requirements).filter(requirement => requirement.unitKeys.some(key => scope.some(unit => unit.key === key)));
+    const state = userId && plan ? await this.knowledgeState.getCurrent(userId, plan.id) : null;
+    const claims = state?.status === 'READY' ? mapClaims(state.projections) : [];
+    const path = projectGoalPath({ units: scope, requirements, claims, policyVersion: 'foundation-journey-v1' });
+    const attempts = userId ? await this.prisma.foundationPracticeAttempt.findMany({ where: { userId, packVersionId: pack.id }, orderBy: [{ attemptedAt: 'desc' }, { id: 'desc' }] }) : [];
+    const units: FoundationProgression['units'] = path.units.map(unit => {
+      const source = (pack.units as Array<Record<string, unknown>>).find(candidate => candidate.id === unit.id);
+      const items = Array.isArray(source?.practiceItems) ? source.practiceItems as Array<{ key: string }> : [];
+      const latest = items.map(item => attempts.find(attempt => attempt.unitId === unit.id && attempt.practiceKey === item.key)).filter(Boolean);
+      return { unitId: unit.id, unitKey: unit.key, status: latest.some(attempt => !attempt!.isCorrect) ? 'NEEDS_REVISIT' : items.length > 0 && latest.length === items.length ? 'SELF_CHECK_RECORDED' : 'NOT_STARTED', attemptIds: latest.map(attempt => attempt!.id) };
+    });
+    const progression: FoundationProgression = { revision: hash(units), units, recorded: units.filter(unit => unit.status === 'SELF_CHECK_RECORDED').length, total: units.length, completedSelfPractice: units.length > 0 && units.every(unit => unit.status === 'SELF_CHECK_RECORDED') };
+    const placement = projectGoalPlacement({ topicKey: plan?.topicKey, packTitle: pack.title, experience: plan?.experience ?? 'BEGINNER', timeframe: plan?.timeframe ?? 'FLEXIBLE', weeklyBudgetMinutes: plan?.weeklyBudgetMinutes, path: { ...path, units: path.units.map(unit => ({ ...unit, status: unit.status !== 'BLOCKED' && units.find(progress => progress.unitId === unit.id)?.status === 'SELF_CHECK_RECORDED' ? 'SKIP' as const : unit.status })) } });
+    const nextAction = scope.length > 0 ? resolveFoundationNextAction({ path, progression, entryMode: placement.entryMode }) : { action: 'BLOCKED' as const, targetType: 'GOAL', targetId: null, reasonCode: 'OUTSIDE_COVERAGE', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() };
+    return { status: 'READY' as const, mode: plan ? 'GUIDED_GOAL' as const : 'EXPLORATION' as const, availability: 'AVAILABLE' as const, coverage: getFoundationCoverage(pack.packKey, pack.version, Boolean(pack.isFoundation)), goalPlanId: plan?.id ?? null, goalId: pack.goalId, packVersionId: pack.id, knowledgeStateRevision: state?.revision ?? null, pathRevision: hash({ path, progression: progression.revision, goalPlanId: plan?.id ?? null }), pathPolicyVersion: 'foundation-journey-v1', actionPolicyVersion: 'foundation-journey-v1', claims: state?.projections ?? [], path, placement, progression, nextAction, goalAchievement: { achieved: false, claimKeys: [] }, generatedAt: new Date().toISOString() };
+  }
+
+  async getExploration(userId: string | null, versionId: string) {
+    const pack = await getGoalLearningPackVersionSnapshot(versionId);
+    const unavailable = (reasonCode: string, availability: 'MISSING' | 'ACCESS_REQUIRED') => ({ status: 'NEEDS_PUBLISHED_PACK' as const, availability, goalPlanId: null, packVersionId: versionId, path: null, nextAction: { action: 'BLOCKED' as const, targetType: 'GOAL_PACK', targetId: versionId, reasonCode, estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } });
+    if (!pack) return unavailable('VERSION_UNAVAILABLE', 'MISSING');
+    if (!pack.isFoundation || pack.units.some(unit => unit.courseId)) return unavailable('FOUNDATION_EXPLORATION_UNSUPPORTED', 'MISSING');
+    if (pack.status === 'RETIRED') {
+      const priorPin = userId ? await this.prisma.goalPlan.findFirst({ where: { userId, packVersionId: versionId }, select: { id: true } }) : null;
+      if (!priorPin) return unavailable('RETIRED_VERSION_REQUIRES_PRIOR_PIN', 'ACCESS_REQUIRED');
+    }
+    return this.foundationJourney(userId, pack);
+  }
+
   async getCurrent(userId: string) {
+    const recent = await this.prisma.foundationPracticeAttempt.findFirst({ where: { userId, goalPlanId: null }, orderBy: [{ attemptedAt: 'desc' }, { id: 'desc' }], select: { unitId: true, unitKey: true, packVersionId: true, attemptedAt: true } });
+    const result = await this.getGoalCurrent(userId);
+    if (result.status === 'NO_ACTIVE_GOAL' && recent) return this.getExploration(userId, recent.packVersionId);
+    return { ...result, recentExploration: recent };
+  }
+
+  private async getGoalCurrent(userId: string) {
     const plan = await this.prisma.goalPlan.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
     if (!plan) return { status: 'NO_ACTIVE_GOAL' as const, goalPlanId: null, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL', targetId: null, reasonCode: 'GOAL_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
-    if (!plan.packVersionId) return { status: 'NEEDS_PUBLISHED_PACK' as const, goalPlanId: plan.id, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'PACK_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
+    if (!plan.packVersionId) return { status: 'NEEDS_PUBLISHED_PACK' as const, availability: 'MISSING' as const, goalPlanId: plan.id, packVersionId: null, packLifecycle: null, resumeAllowed: false, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'PACK_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
 
     const pack = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
-    // A learner is allowed to finish the version pinned at activation time
-    // even after a newer version is published. The course owner may still
-    // explicitly withdraw access; that state is represented by a missing
-    // snapshot and remains fail-closed.
-    if (!pack || pack.status === 'DRAFT') return { status: 'PACK_RETIRED' as const, goalPlanId: plan.id, packVersionId: plan.packVersionId, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: plan.packVersionId, reasonCode: 'PACK_RETIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
+    const packLifecycle = await getGoalPackVersionLifecycle(plan.packVersionId);
+    const unavailable = (availability: 'WITHDRAWN' | 'MISSING', reasonCode: string) => ({
+      status: 'PACK_RETIRED' as const,
+      availability,
+      goalPlanId: plan.id,
+      packVersionId: plan.packVersionId,
+      packLifecycle,
+      resumeAllowed: false,
+      path: null,
+      nextAction: { action: 'RESELECT_PACK' as const, targetType: 'GOAL_PACK' as const, targetId: plan.packVersionId, reasonCode, estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() },
+    });
 
-    const requirements = mapRequirements(pack.requirements);
+    // Snapshot content stays fail-closed. A separate owner lifecycle read
+    // preserves the reason and replacement without returning withdrawn body.
+    if (packLifecycle?.status === 'WITHDRAWN') return unavailable('WITHDRAWN', 'PACK_WITHDRAWN');
+    if (!packLifecycle || !packLifecycle.contentAvailable || !pack || pack.id !== plan.packVersionId || pack.status === 'DRAFT') return unavailable('MISSING', 'PACK_MISSING');
+
+    const journeyMetadata = { packLifecycle, resumeAllowed: ['PUBLISHED', 'RETIRED'].includes(packLifecycle.status) && packLifecycle.contentAvailable };
+
+    if (pack.isFoundation && plan.policyVersion !== 'study-control-fixed') return { ...await this.foundationJourney(userId, pack, plan), ...journeyMetadata };
+
+    const scopedUnitKeys = new Set(selectJourneyScope(mapUnits(pack.units, new Set()), plan.policyVersion === 'study-control-fixed' ? null : plan.topicKey).map(unit => unit.key));
+    const requirements = mapRequirements(pack.requirements).filter(requirement => plan.policyVersion === 'study-control-fixed' || requirement.unitKeys.some(key => scopedUnitKeys.has(key)));
     const goalSkillKeys = [...new Set(requirements.flatMap((requirement) => requirement.skillKeys ?? []))];
     const goalUnitKeys = [...new Set(requirements.flatMap((requirement) => requirement.unitKeys))];
     const goalRetrievalProducerIds = [...new Set(requirements.flatMap((requirement) => (requirement.criteria ?? []).filter((c) => c.source === 'RETRIEVAL' && c.producerVersionId).map((c) => c.producerVersionId as string)))];
@@ -170,12 +232,22 @@ export class GoalJourneyService {
     const pathMode = isControlArm ? 'FIXED_CURATED' : 'GAP_PRUNED';
     const effectivePathPolicy = isControlArm ? 'fixed-curated-v1' : GOAL_PATH_POLICY_VERSION;
     const path = projectGoalPath({
-      units: mapUnits(pack.units, entitledCourses),
+      units: mapUnits(pack.units, entitledCourses).filter(unit => isControlArm || scopedUnitKeys.has(unit.key)),
       requirements,
       claims,
       policyVersion: effectivePathPolicy,
       pathMode,
     });
+    const placement = projectGoalPlacement({
+      topicKey: plan.topicKey,
+      packTitle: pack.title,
+      experience: plan.experience,
+      timeframe: plan.timeframe,
+      weeklyBudgetMinutes: plan.weeklyBudgetMinutes,
+      path,
+    });
+    // Historical fixed-curated study plans keep their assigned control behavior.
+    const entryMode = isControlArm ? 'EVIDENCE_FIRST' : placement.entryMode;
 
     const activeUnits = path.units.filter((unit) => unit.status === 'KEEP');
 
@@ -203,28 +275,42 @@ export class GoalJourneyService {
     if (this.prisma.assessmentVersion?.findFirst) {
       for (const unit of activeUnits) {
         const unitReqs = requirements.filter((r) => unit.coveredClaimKeys.includes(r.claimKey));
-        const hasUnmetObjective = unitReqs.some((req) => {
-          const proj = state.projections?.find((p) => p.claimKey === req.claimKey);
-          const objCriteria = (req.criteria ?? []).filter((c) => c.source === 'OBJECTIVE');
-          if (objCriteria.length === 0) return false;
-          return !proj || objCriteria.some((c) => proj.missingCriteria?.includes(c.key) || ['UNKNOWN', 'INSUFFICIENT', 'CONFLICT'].includes(proj.state));
-        });
-        if (hasUnmetObjective) {
-          const pinnedId = unitReqs.flatMap((r) => (r.criteria ?? []).filter((c) => c.source === 'OBJECTIVE' && c.producerVersionId).map((c) => c.producerVersionId))[0];
+        const objectiveCriteria = unitReqs.flatMap((requirement) => (requirement.criteria ?? [])
+          .filter((criterion) => criterion.source === 'OBJECTIVE')
+          .map((criterion) => ({ requirement, criterion })));
+        if (objectiveCriteria.length === 0) continue;
+
+        for (const { requirement, criterion } of objectiveCriteria) {
           const check = await this.prisma.assessmentVersion.findFirst({
             where: {
               status: 'PUBLISHED',
               purpose: 'KNOWLEDGE_CHECK',
-              ...(pinnedId ? { id: pinnedId } : { contentUnitKey: unit.key }),
+              ...(criterion.producerVersionId ? { id: criterion.producerVersionId } : { contentUnitKey: unit.key }),
             },
             orderBy: { updatedAt: 'desc' },
             select: { id: true, contentUnitKey: true },
           });
-          if (check) {
+          if (!check) continue;
+
+          const projection = state.projections?.find((claim) => claim.claimKey === requirement.claimKey);
+          if (!projection || projection.missingCriteria?.includes(criterion.key)) {
+            nextKnowledgeCheck = check;
+            break;
+          }
+
+          const producerVersionId = criterion.producerVersionId ?? check.id;
+          const evidence = await this.prisma.objectiveAssessmentEvidence.findFirst({
+            where: { userId, assessmentVersionId: producerVersionId, purpose: 'KNOWLEDGE_CHECK', status: 'ACTIVE' },
+            orderBy: { createdAt: 'desc' },
+            select: { isPassed: true, percentage: true },
+          });
+          if (!evidence || evidence.isPassed !== true
+            || (criterion.minScore !== undefined && (typeof evidence.percentage !== 'number' || evidence.percentage < criterion.minScore))) {
             nextKnowledgeCheck = check;
             break;
           }
         }
+        if (nextKnowledgeCheck) break;
       }
     }
 
@@ -303,9 +389,12 @@ export class GoalJourneyService {
       requirementHash: plan.requirementHash,
       knowledgeStateRevision: state.revision,
       policyVersion: effectivePathPolicy,
+      placement: { ...placement, entryMode },
       units: path.units.map((unit) => ({ key: unit.key, status: unit.status, reasonCodes: unit.reasonCodes, coveredClaimKeys: unit.coveredClaimKeys, entitled: unit.entitled, lifecycleAllowed: unit.lifecycleAllowed, freshness: unit.freshness })),
     });
-    const nextAction = resolveGoalNextAction({
+    const nextAction = !isControlArm && placement.focus.status === 'OUTSIDE_COVERAGE'
+      ? { action: 'BLOCKED' as const, targetType: 'GOAL', targetId: null, reasonCode: 'OUTSIDE_COVERAGE', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() }
+      : resolveGoalNextAction({
       path,
       claims,
       requirements,
@@ -315,9 +404,11 @@ export class GoalJourneyService {
       dueRetrieval: dueRetrieval ? { id: dueRetrieval.id } : undefined,
       nextKnowledgeCheck: nextKnowledgeCheck ? { id: nextKnowledgeCheck.id, estimatedMinutes: 10 } : undefined,
       nextPractice: nextPractice ? { id: nextPractice.id, estimatedMinutes: typeof nextPractice.estimatedMinutes === 'number' ? nextPractice.estimatedMinutes : undefined } : undefined,
+      entryMode,
     });
     return {
       status: 'READY' as const,
+      ...journeyMetadata,
       goalPlanId: plan.id,
       goalId: plan.goalId,
       packVersionId: plan.packVersionId,
@@ -330,6 +421,7 @@ export class GoalJourneyService {
       actionPolicyVersion: GOAL_ACTION_POLICY_VERSION,
       claims: state.projections,
       path,
+      placement: { ...placement, entryMode },
       nextAction,
       goalAchievement: nextAction.action === 'GOAL_ACHIEVED' ? { achieved: true, claimKeys: requirements.map((item) => item.claimKey) } : { achieved: false, claimKeys: [] },
       generatedAt: new Date().toISOString(),

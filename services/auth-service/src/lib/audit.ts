@@ -1,5 +1,7 @@
 import type { PrismaClient } from '../generated/prisma';
 
+type AuditClient = Pick<PrismaClient, 'auditLog'>;
+
 export interface AuditLogInput {
   actorId: string;
   actorRole: string;
@@ -11,7 +13,7 @@ export interface AuditLogInput {
   traceId?: string | null;
 }
 
-export async function writeAuditLog(input: AuditLogInput, client: PrismaClient) {
+export async function writeAuditLog(input: AuditLogInput, client: AuditClient) {
   return client.auditLog.create({
     data: {
       actorId: input.actorId,

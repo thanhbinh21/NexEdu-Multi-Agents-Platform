@@ -3,10 +3,10 @@ import { Controller, Get, Param, Patch, Post, Put, Req, Res, UseGuards } from '@
 import { z } from 'zod';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
-import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, RoleGuard, Roles, GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { fetchCreatorEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../lib/auth-client.js';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';
 
 const httpUrl = z.string().url().refine((value) => {
@@ -360,18 +360,9 @@ export class TechnologyController {
       const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } }) as OpportunityRecord | null;
       if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
       if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
-      if (role === 'CREATOR' || role === 'INSTRUCTOR') {
-        const eligibility = await fetchCreatorEligibility(actorId, traceId);
-        if (!eligibility?.eligible) return res.status(403).json({ success: false, code: 403, message: 'Creator can duoc duyet ho so truoc khi publish', data: null, trace_id: traceId });
-      }
       const unitIds = jsonStringArray(existing.learningUnitIds);
-      if (unitIds.length === 0) return res.status(422).json({ success: false, code: 422, message: 'Learning opportunity phai lien ket it nhat mot learning unit da publish', data: null, trace_id: traceId });
-      const publishedUnits = await this.prisma.learningUnit.count({
-        where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
-      });
-      if (publishedUnits !== unitIds.length) return res.status(422).json({ success: false, code: 422, message: 'Learning unit mapping chua tro den noi dung da publish', data: null, trace_id: traceId });
-      const duplicateSource = await this.prisma.technologyOpportunity.findFirst({ where: { sourceUrl: existing.sourceUrl, status: 'PUBLISHED', NOT: { id } }, select: { id: true } });
-      if (duplicateSource) return res.status(409).json({ success: false, code: 409, message: 'Nguon nay da co mot learning opportunity dang publish', data: null, trace_id: traceId });
+      const readinessIssue = await this.getPublishReadinessIssue(existing.sourceUrl, unitIds, actorId, role, traceId, id);
+      if (readinessIssue) return res.status(readinessIssue.status).json({ success: false, code: readinessIssue.status, message: readinessIssue.message, data: null, trace_id: traceId });
       const updated = await this.prisma.technologyOpportunity.update({ where: { id }, data: { status: 'PUBLISHED' } });
       return res.status(200).json({ success: true, code: 200, message: 'Da publish learning opportunity', data: present(updated as unknown as OpportunityRecord, true), trace_id: traceId });
     } catch (error) {
@@ -385,12 +376,25 @@ export class TechnologyController {
     const role = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
     const parsed = opportunitySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId });
+    const mutationEligibility = await checkCreatorMutationEligibility(actorId, role, traceId, { allowDraftPreparation: true });
+    if (!mutationEligibility.allowed) return res.status(mutationEligibility.statusCode).json({ success: false, code: mutationEligibility.statusCode, message: mutationEligibility.message, data: null, trace_id: traceId });
     try {
       if (update) {
         const id = req.params.id;
         const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id } });
         if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Khong tim thay cap nhat cong nghe', data: null, trace_id: traceId });
         if (role !== 'ADMIN' && existing.ownerId !== actorId) return res.status(403).json({ success: false, code: 403, message: 'Ban khong phai chu so huu', data: null, trace_id: traceId });
+        if (existing.status === 'PUBLISHED') {
+          const readinessIssue = await this.getPublishReadinessIssue(
+            parsed.data.sourceUrl,
+            parsed.data.learningUnitIds,
+            actorId,
+            role,
+            traceId,
+            id,
+          );
+          if (readinessIssue) return res.status(readinessIssue.status).json({ success: false, code: readinessIssue.status, message: readinessIssue.message, data: null, trace_id: traceId });
+        }
         const updated = await this.prisma.technologyOpportunity.update({
           where: { id },
           data: { ...parsed.data, status: existing.status, ownerId: existing.ownerId },
@@ -405,10 +409,74 @@ export class TechnologyController {
     }
   }
 
+  private async getPublishReadinessIssue(
+    sourceUrl: string,
+    unitIds: string[],
+    actorId: string,
+    role: string,
+    traceId: string,
+    opportunityId: string,
+  ): Promise<{ status: number; message: string } | null> {
+    if (role === 'CREATOR' || role === 'INSTRUCTOR') {
+      const eligibility = await fetchCreatorEligibility(actorId, traceId);
+      if (!eligibility?.eligible) {
+        return { status: 403, message: 'Creator can duoc duyet ho so truoc khi publish' };
+      }
+    }
+    if (unitIds.length === 0) {
+      return { status: 422, message: 'Learning opportunity phai lien ket it nhat mot learning unit da publish' };
+    }
+    const publishedUnits = await this.prisma.learningUnit.count({
+      where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
+    });
+    if (publishedUnits !== unitIds.length) {
+      return { status: 422, message: 'Learning unit mapping chua tro den noi dung da publish' };
+    }
+    const duplicateSource = await this.prisma.technologyOpportunity.findFirst({
+      where: { sourceUrl, status: 'PUBLISHED', NOT: { id: opportunityId } },
+      select: { id: true },
+    });
+    if (duplicateSource) {
+      return { status: 409, message: 'Nguon nay da co mot learning opportunity dang publish' };
+    }
+    return null;
+  }
+
   private async setHidden(id: string, isHidden: boolean, req: Request, res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
-      const row = await this.prisma.technologyOpportunity.update({ where: { id }, data: { isHidden } }) as unknown as OpportunityRecord;
+      const body = req.body as { reason?: string; commandId?: string };
+      const reason = String(body?.reason || (isHidden ? 'Technology item hidden by moderation' : 'Technology item restored')).trim();
+      if (reason.length < 5) return res.status(400).json({ success: false, code: 400, message: 'A moderation reason is required', data: null, trace_id: traceId });
+      const actorId = String(req.user?.userId || req.headers['x-user-id'] || 'unknown');
+      const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || 'ADMIN').toUpperCase();
+      const commandId = String(body?.commandId || `technology-moderation:${id}:${isHidden ? 'HIDE' : 'REINSTATE'}:${traceId}`);
+      const duplicate = await this.prisma.technologyModerationAction.findUnique({ where: { commandId } });
+      if (duplicate) {
+        const current = await this.prisma.technologyOpportunity.findUnique({ where: { id } }) as unknown as OpportunityRecord;
+        return res.status(200).json({ success: true, code: 200, message: 'Technology moderation command already applied', data: present(current, true), trace_id: traceId });
+      }
+      const existing = await this.prisma.technologyOpportunity.findUnique({ where: { id }, select: { id: true, isHidden: true } });
+      if (!existing) return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
+      const row = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.technologyOpportunity.update({ where: { id }, data: { isHidden } }) as unknown as OpportunityRecord;
+        await tx.technologyModerationAction.create({
+          data: {
+            opportunityId: id,
+            commandId,
+            action: isHidden ? 'HIDE' : 'REINSTATE',
+            fromHidden: existing.isHidden,
+            toHidden: isHidden,
+            actorId,
+            actorRole,
+            reason,
+            policyVersion: GOVERNANCE_POLICY_VERSION,
+            evidenceHash: hashEvidence({ opportunityId: id, fromHidden: existing.isHidden, toHidden: isHidden, reason }),
+            traceId,
+          },
+        });
+        return updated;
+      });
       return res.status(200).json({ success: true, code: 200, message: isHidden ? 'Technology item hidden' : 'Technology item restored', data: present(row, true), trace_id: traceId });
     } catch (error) {
       return handlePrismaError(error, res, traceId, isHidden ? 'hideTechnologyOpportunity' : 'restoreTechnologyOpportunity');

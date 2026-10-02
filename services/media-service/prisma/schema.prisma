@@ -52,6 +52,7 @@ model MediaAsset {
   url           String?                            // Public/CDN URL after upload completes
   presignedUrl  String?      @map("presigned_url") // Temporary presigned URL for upload
   presignedExp  DateTime?    @map("presigned_exp") // Presigned URL expiry
+  privateDeliveryProvenance Json? @map("private_delivery_provenance") // Owner-only provider capability checkpoint; never return in API DTOs
 
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")

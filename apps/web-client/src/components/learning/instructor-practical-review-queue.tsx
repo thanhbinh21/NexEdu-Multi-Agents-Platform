@@ -99,7 +99,7 @@ export function InstructorPracticalReviewQueue() {
     <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
       <CardHeader>
         <div className="flex items-center gap-2 text-primary"><ClipboardCheck className="size-5" /><CardTitle>Practical review queue</CardTitle></div>
-        <CardDescription>Review độc lập theo criterion; chỉ criterion có skill mapping mới tạo mastery evidence.</CardDescription>
+        <CardDescription>Review theo rubric; evidence chỉ áp dụng cho criterion có skill mapping và không xác nhận kiến thức ngoài bài thực hành.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,1.8fr)]">
         <div className="space-y-2" aria-label="Submissions chờ review">

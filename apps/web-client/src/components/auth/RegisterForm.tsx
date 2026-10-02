@@ -70,7 +70,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
         <CardTitle className="text-3xl font-bold tracking-tight">Tạo Tài Khoản</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
-          Bắt đầu với một mục tiêu học tập cụ thể
+          Nội dung công khai có thể khám phá trước; tài khoản giúp lưu nhu cầu, tiến độ và hoạt động cần nhận diện người học.
         </CardDescription>
       </CardHeader>
 

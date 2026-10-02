@@ -25,6 +25,7 @@ export interface SupportEvidenceDto {
   attempts: Array<{ id: string; attemptNumber: number; status: string; percentage: number | null; isPassed: boolean | null }>;
   supportActions: unknown[];
   timeline: SupportTimelineItem[];
+  snapshotHash?: string;
 }
 
 export async function getAdminSupportEvidenceAction(userId: string, courseId: string) {
@@ -39,6 +40,7 @@ export async function reconcileEnrollmentAction(input: {
   courseVersionId: string;
   reason: string;
   idempotencyKey: string;
+  expectedPaymentEvidenceHash?: string;
 }) {
   const result = await callApi<unknown>('/learning/api/admin/support/reconcile-enrollment', {
     method: 'POST', body: JSON.stringify(input),

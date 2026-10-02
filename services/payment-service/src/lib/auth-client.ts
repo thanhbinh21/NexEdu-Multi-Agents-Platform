@@ -1,7 +1,7 @@
 import { fetchWithTimeout } from './http.js';
+import { internalHeaders } from '@lms/nestjs-common';
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3101';
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
+const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
 
 export interface AuthUserLite {
   id: string;
@@ -17,10 +17,8 @@ export async function fetchUsersByIds(userIds: string[], traceId?: string): Prom
     const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
       method: 'POST',
       headers: {
+        ...internalHeaders('payment-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
       },
       body: JSON.stringify({ userIds: userIds.slice(0, 100) }),
     });
@@ -53,13 +51,15 @@ export async function fetchUsersByIds(userIds: string[], traceId?: string): Prom
   }
 }
 
+export type CreatorMutationDecision =
+  | { allowed: true }
+  | { allowed: false; statusCode: 403 | 503; message: string };
+
 export async function fetchAdminUsers(traceId?: string): Promise<AuthUserLite[]> {
   try {
     const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/admins`, {
       headers: {
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
+        ...internalHeaders('payment-service', traceId),
       },
     });
 
@@ -76,35 +76,36 @@ export async function fetchAdminUsers(traceId?: string): Promise<AuthUserLite[]>
   }
 }
 
-const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005';
+export async function checkCreatorMutationEligibility(
+  userId: string,
+  userRole: string | undefined,
+  traceId = '',
+): Promise<CreatorMutationDecision> {
+  const role = String(userRole || '').trim().toUpperCase();
+  if (role !== 'CREATOR' && role !== 'INSTRUCTOR') return { allowed: true };
 
-export async function createInternalNotification(input: {
-  userId: string;
-  title: string;
-  body: string;
-  eventId: string;
-  metadata?: unknown;
-  traceId?: string;
-}): Promise<void> {
   try {
-    await fetchWithTimeout(`${NOTIFICATION_SERVICE_URL}/internal/notifications`, {
-      method: 'POST',
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+      method: 'GET',
       headers: {
+        ...internalHeaders('payment-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': input.traceId || '',
       },
-      body: JSON.stringify({
-        userId: input.userId,
-        type: 'SYSTEM',
-        title: input.title,
-        body: input.body,
-        metadata: input.metadata || {},
-        eventId: input.eventId,
-      }),
     });
+    if (!response.ok) {
+      return {
+        allowed: false,
+        statusCode: response.status >= 500 ? 503 : 403,
+        message: response.status >= 500
+          ? 'Creator eligibility service is unavailable; mutation remains blocked'
+          : 'Creator credential is not available for mutation',
+      };
+    }
+    const body = await response.json() as { success?: boolean; data?: { eligible?: boolean } };
+    if (!body.success || !body.data) return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    if (!body.data.eligible) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
+    return { allowed: true };
   } catch {
-    // Notification la side effect, khong duoc lam hong flow tien.
+    return { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' };
   }
 }

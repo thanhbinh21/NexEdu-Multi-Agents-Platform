@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import type { ApiResponse } from '@lms/types';
+import type { ApiResponse, GoalPackLifecycleDto } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
@@ -275,6 +275,44 @@ export class InternalController {
     });
   }
 
+  @Get('internal/goal-pack-versions/:id/lifecycle')
+  @UseGuards(InternalGuard)
+  async getGoalPackVersionLifecycle(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, packId: true, title: true, version: true, status: true, withdrawalReason: true,
+          changeSummary: true, replacementVersionId: true, pack: { select: { key: true } } },
+      });
+      if (!version) return res.status(404).json({ success: false, code: 404, message: 'Goal pack version not found', data: null, trace_id: traceId });
+      if (!['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(version.status)) return res.status(503).json({ success: false, code: 503, message: 'Unknown pack lifecycle', data: null, trace_id: traceId });
+      const select = { id: true, title: true, version: true, status: true } as const;
+      const recorded = version.replacementVersionId ? await this.prisma.goalLearningPackVersion.findFirst({
+        where: { id: version.replacementVersionId, packId: version.packId }, select,
+      }) : null;
+      const replacement = ['WITHDRAWN', 'RETIRED'].includes(version.status)
+        && version.replacementVersionId
+        && recorded?.id !== version.id
+        ? recorded
+        : null;
+      const data: GoalPackLifecycleDto = {
+        id: version.id, packKey: version.pack.key, title: version.title, version: version.version, status: version.status as GoalPackLifecycleDto['status'],
+        contentAvailable: ['PUBLISHED', 'RETIRED'].includes(version.status),
+        reason: version.withdrawalReason?.trim() || version.changeSummary?.trim() || (version.status === 'WITHDRAWN' ? 'Nội dung đã được NexEdu rút khỏi phục vụ.' : version.status === 'RETIRED' ? 'Một phiên bản mới đã thay thế nội dung này.' : null),
+        replacement: replacement ? {
+          ...replacement,
+          packKey: version.pack.key,
+          status: replacement.status as GoalPackLifecycleDto['status'],
+          contentAvailable: ['PUBLISHED', 'RETIRED'].includes(replacement.status),
+        } : null,
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Goal pack lifecycle fetched', data, trace_id: traceId } satisfies ApiResponse<GoalPackLifecycleDto>);
+    } catch {
+      return res.status(503).json({ success: false, code: 503, message: 'Course lifecycle unavailable', data: null, trace_id: traceId });
+    }
+  }
+
   @Get('internal/goal-pack-versions/:id/snapshot')
   @UseGuards(InternalGuard)
   async getGoalPackVersionSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
@@ -283,7 +321,7 @@ export class InternalController {
       const version = await this.prisma.goalLearningPackVersion.findUnique({
         where: { id: req.params.id },
         include: {
-          pack: { select: { key: true, title: true } },
+          pack: { select: { key: true, title: true, isFoundation: true } },
           units: { orderBy: { order: 'asc' } },
         },
       });
@@ -301,6 +339,7 @@ export class InternalController {
         data: {
           id: version.id,
           packKey: version.pack.key,
+          isFoundation: version.pack.isFoundation,
           title: version.title,
           description: version.description,
           goalId: version.goalId,

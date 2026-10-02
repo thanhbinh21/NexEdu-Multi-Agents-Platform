@@ -1,4 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from './http.js';
 import { z } from 'zod';
 
@@ -7,6 +8,7 @@ const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 export interface InternalMediaReadiness {
   id: string;
+  type: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
   status: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
   courseId: string | null;
   lessonId: string | null;
@@ -23,10 +25,8 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
     const response = await fetchWithTimeout(`${MEDIA_SERVICE_URL}/internal/media-assets/readiness`, {
       method: 'POST',
       headers: {
+        ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'course-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
       },
       body: JSON.stringify({ mediaAssetIds }),
     });
@@ -37,6 +37,7 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
       success: z.literal(true),
       data: z.array(z.object({
         id: z.string().uuid(),
+        type: z.enum(['VIDEO', 'IMAGE', 'DOCUMENT']),
         status: z.enum(['PENDING', 'UPLOADED', 'PROCESSED', 'FAILED']),
         courseId: z.string().nullable(),
         lessonId: z.string().nullable(),

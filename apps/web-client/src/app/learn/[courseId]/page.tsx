@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { BookOpen, Loader2 } from 'lucide-react';
 import { getLearnDataAction } from '@/app/actions/learning';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 import { Button } from '@/components/ui/button';
 
 export default function LearnCoursePage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const origin = normalizeReturnIntent(searchParams.get('returnTo'));
   const params = useParams();
   const courseId = params.courseId as string;
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +34,7 @@ export default function LearnCoursePage() {
       const target = lastInProgress || firstIncomplete || allLessons[0];
 
       if (target) {
-        router.replace(`/learn/${courseId}/lesson/${target.id}`);
+        router.replace(`/learn/${courseId}/lesson/${target.id}${origin ? `?returnTo=${encodeURIComponent(origin)}` : ''}`);
         return;
       }
 
@@ -41,7 +44,7 @@ export default function LearnCoursePage() {
     return () => {
       active = false;
     };
-  }, [courseId, router]);
+  }, [courseId, router, origin]);
 
   if (loading) {
     return (
@@ -61,6 +64,7 @@ export default function LearnCoursePage() {
         <p className="text-sm font-semibold text-slate-700">{error}</p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="outline" onClick={() => router.refresh()}>Thử lại</Button>
+          {origin ? <Button asChild variant="ghost"><Link href={origin}>Quay lại nhu cầu học</Link></Button> : null}
           <Button asChild variant="ghost">
             <Link href="/dashboard/courses">Về khóa học của tôi</Link>
           </Button>

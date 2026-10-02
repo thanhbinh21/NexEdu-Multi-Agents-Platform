@@ -1,0 +1,40 @@
+{
+  "createdAt": "2026-10-02T13:21:50.043Z",
+  "events": [],
+  "creatorId": "0fe5d5d1-1925-4000-875f-423648cd87f5",
+  "adminId": "nexedu-canonical-admin",
+  "learnerId": "bd3885c6-3a4a-468b-8fb7-689c35ef4f98",
+  "courseId": "35a73103-db9b-4e32-8df1-f6ce0d2d93c6",
+  "courseSlug": "m3-media-delivery-acceptance-1790947311453",
+  "chapterId": "33af402a-4517-4458-98e7-e9cbf03f8314",
+  "lessonId": "02790b7e-d808-4198-aa6d-ec576f86f0af",
+  "thumbnailMediaId": "730cffbd-2db8-4c00-a455-7a7d0a43c2b8",
+  "thumbnailUrl": "https://res.cloudinary.com/dl6l1xeia/image/upload/v1/uploads/0fe5d5d1-1925-4000-875f-423648cd87f5/56094871-e2bd-4cab-8012-a85a67073994?_a=BAMAPqRk0",
+  "mediaId": "62d33d08-ec7f-4368-ba6c-e2d50e5b2253",
+  "storageKey": "cloudinary/video/authenticated/courses/35a73103-db9b-4e32-8df1-f6ce0d2d93c6/lessons/02790b7e-d808-4198-aa6d-ec576f86f0af/0b573829-d1b4-4fed-a279-79e3f0e1a0c7",
+  "privateProviderUrl": "https://res.cloudinary.com/dl6l1xeia/video/authenticated/s--BLZY4hXf--/v1790947554/courses/35a73103-db9b-4e32-8df1-f6ce0d2d93c6/lessons/02790b7e-d808-4198-aa6d-ec576f86f0af/0b573829-d1b4-4fed-a279-79e3f0e1a0c7.mp4",
+  "transcriptId": "manual-02790b7e-d808-4198-aa6d-ec576f86f0af",
+  "assessmentId": "5188303d-1464-492c-a52d-9413afded71c",
+  "assessmentVersionId": "8308ac34-a569-402d-a1af-c245d57e4966",
+  "sourceFingerprint": "95dbc8b8befcb966edfc67feb5f06783222bd53f717c028ca1153962adc56287",
+  "courseVersionId": "adb40d17-67c9-42a4-9f2b-f4fcf03a549d",
+  "learnerPreRevoke": {
+    "status": 206,
+    "bytes": 32,
+    "cacheControl": "private, no-store, max-age=0",
+    "vary": "Authorization, Cookie, Origin",
+    "contentType": "video/mp4",
+    "contentRange": "bytes 0-31/1902",
+    "noStore": true
+  },
+  "deliveryPolicy": "AUTHENTICATED_REQUEST",
+  "deliveryUrl": "/api/media/62d33d08-ec7f-4368-ba6c-e2d50e5b2253/content",
+  "copiedDelivery": {
+    "status": 401,
+    "bytes": 79
+  },
+  "unsignedProviderStatus": 206,
+  "accessTokenForFurtherChecks": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIwZmU1ZDVkMS0xOTI1LTQwMDAtODc1Zi00MjM2NDhjZDg3ZjUiLCJlbWFpbCI6Im0zLmpvdXJuZXkuMjAyNjEwMDFAbmV4ZWR1LnRlc3QiLCJyb2xlIjoiQ1JFQVRPUiIsInR5cGUiOiJhY2Nlc3MiLCJpYXQiOjE3OTA5NDc1NDcsIm5iZiI6MTc5MDk0NzU0NywiZXhwIjoxNzkwOTQ4NDQ3fQ.ITuUSg3eOpGO9_D9JOB67zYYPGquCdHVblpdnu8cfq4",
+  "learnerTokenForFurtherChecks": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJiZDM4ODVjNi0zYTRhLTQ2OGItOGZiNy02ODljMzVlZjRmOTgiLCJlbWFpbCI6Im0zLnJlc3VtZS4xNzkwOTM5MDgyMDI1QG5leGVkdS50ZXN0Iiwicm9sZSI6IkxFQVJORVIiLCJ0eXBlIjoiYWNjZXNzIiwiaWF0IjoxNzkwOTQ3NTQ4LCJuYmYiOjE3OTA5NDc1NDgsImV4cCI6MTc5MDk0ODQ0OH0.cjblX5jOwEZY4Or5cizwt4EfhQPG1uRNNIq2lYS9A3M",
+  "adminTokenForFurtherChecks": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJuZXhlZHUtY2Fub25pY2FsLWFkbWluIiwiZW1haWwiOiJhZG1pbkBuZXhlZHUudGVzdCIsInJvbGUiOiJBRE1JTiIsInR5cGUiOiJhY2Nlc3MiLCJpYXQiOjE3OTA5NDc1NDgsIm5iZiI6MTc5MDk0NzU0OCwiZXhwIjoxNzkwOTQ4NDQ4fQ.ljpDSuqOT9S20_RNyQYLX_yKEWdPflO-UlVs3HYEM5c"
+}

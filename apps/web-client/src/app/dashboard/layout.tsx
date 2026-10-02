@@ -7,6 +7,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { withReturnIntent } from '@/lib/return-intent';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -19,7 +20,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     if (!isMounted || isLoading) return;
     if (!isAuthenticated) {
-      router.replace('/login');
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(withReturnIntent('/login', currentPath));
       return;
     }
     if (isBlockedRole) {

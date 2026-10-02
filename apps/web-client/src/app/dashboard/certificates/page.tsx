@@ -47,7 +47,14 @@ export default function CertificatesPage() {
   const receivedCerts = (certificates ?? []).filter((certificate) => certificate.status === 'ISSUED');
   const nearCompletion = useMemo(
     () => (enrollments ?? [])
-      .filter((item) => item.accessStatus !== 'REVOKED' && item.completionOutcome !== 'REVOKED')
+      .filter((item): item is MyCourseSummary & { progressPercent: number; totalLessons: number; completedLessons: number } =>
+        item.accessStatus !== 'REVOKED'
+        && item.accessStatus !== 'UNAVAILABLE'
+        && item.completionOutcome !== 'REVOKED'
+        && typeof item.progressPercent === 'number'
+        && typeof item.totalLessons === 'number'
+        && typeof item.completedLessons === 'number',
+      )
       .filter((item) => item.progressPercent >= 70 && item.progressPercent < 100)
       .sort((a, b) => b.progressPercent - a.progressPercent),
     [enrollments],

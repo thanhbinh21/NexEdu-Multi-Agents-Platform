@@ -43,10 +43,10 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: 'Nội dung khóa học',
+    title: 'Nội dung Creator',
     links: [
       { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
-      { label: 'Learning foundation', description: 'Tạo và lưu goal pack draft', href: '/instructor/learning-packs', icon: FileText },
+      { label: 'Chia sẻ kiến thức', description: 'Tạo nội dung public miễn phí, không cần Course', href: '/instructor/learning-packs', icon: FileText },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },

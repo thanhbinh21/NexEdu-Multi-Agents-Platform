@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { CheckCircle2, ChevronDown, Clock3, Lock, PlayCircle } from 'lucide-react';
 import type { LearnChapterDto } from '@/app/actions/learning';
 import { cn } from '@/lib/utils';
+import { withNestedReturnIntent } from '@/lib/return-intent';
 
 function formatDuration(seconds: number) {
   if (!seconds) return '';
@@ -20,6 +21,7 @@ export interface CurriculumSidebarProps {
   completedLessons: number;
   totalLessons: number;
   progressPercent: number;
+  returnTo?: string | null;
 }
 
 export function CurriculumSidebar({
@@ -29,6 +31,7 @@ export function CurriculumSidebar({
   completedLessons,
   totalLessons,
   progressPercent,
+  returnTo,
 }: CurriculumSidebarProps) {
   const params = useParams();
   const currentLessonId = params.lessonId as string | undefined;
@@ -111,7 +114,9 @@ export function CurriculumSidebar({
                     return (
                       <Link
                         key={lesson.id}
-                        href={isAccessible ? `/learn/${courseId}/lesson/${lesson.id}` : '#'}
+                        href={isAccessible
+                          ? withNestedReturnIntent(`/learn/${courseId}/lesson/${lesson.id}`, returnTo)
+                          : '#'}
                         className={cn(
                           'group flex items-center gap-3 border-l-2 px-4 py-2.5 pl-10 transition-all',
                           isCurrent

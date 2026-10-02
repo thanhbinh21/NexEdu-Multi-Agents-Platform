@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
 import { SupportService } from '../../src/support/support.service';
 import { AdminService } from '../../src/admin/admin.service';
@@ -8,13 +8,19 @@ const prismaMock = {
     create: vi.fn(),
     findMany: vi.fn(),
     findUnique: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
     count: vi.fn(),
   },
   supportTicketReply: {
     create: vi.fn(),
   },
+  supportCaseEvent: {
+    create: vi.fn(),
+  },
   user: {
+    findUnique: vi.fn(),
     findMany: vi.fn(),
   },
   auditLog: {
@@ -53,8 +59,29 @@ describe('support Nest services', () => {
       { id: 'user-1', name: 'Hoc vien', email: 'student@example.com', role: 'STUDENT' },
       { id: 'admin-1', name: 'Admin', email: 'admin@example.com', role: 'ADMIN' },
     ]);
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', status: 'ACTIVE' });
     prismaMock.auditLog.create.mockResolvedValue({ id: 'audit-1' });
-    prismaMock.$transaction.mockImplementation(async (operations: any[]) => Promise.all(operations));
+    prismaMock.$transaction.mockImplementation(async (operation: any) => {
+      if (typeof operation === 'function') return operation(prismaMock);
+      return Promise.all(operation);
+    });
+    prismaMock.supportCaseEvent.create.mockResolvedValue({ id: 'case-event-1' });
+    prismaMock.supportTicket.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.supportTicket.findUniqueOrThrow.mockImplementation(async () => ticket({ status: 'IN_PROGRESS' }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderId: 'order-1',
+        userId: 'user-1',
+        courseId: 'course-1',
+        courseVersionId: 'version-1',
+        status: 'COMPLETED',
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('user tao va xem ticket cua minh', async () => {
@@ -84,6 +111,37 @@ describe('support Nest services', () => {
     await expect(supportService.get('ticket-1', 'user-1', 'STUDENT', 'trace-1')).rejects.toSatisfy(
       (error) => error instanceof HttpException && error.getStatus() === 403,
     );
+  });
+
+  it('blocks restricted actors from private Support reads and writes while preserving active Admin ticket access', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', status: 'SUSPENDED' });
+
+    await expect(supportService.create({
+      subject: 'Can ho tro thanh toan',
+      description: 'Toi can kiem tra giao dich vua thanh toan',
+    }, 'user-1', 'trace-restricted-create')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+    await expect(supportService.listMy('user-1', 'trace-restricted-list')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+    await expect(supportService.get('ticket-1', 'user-1', 'STUDENT', 'trace-restricted-get')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+    await expect(supportService.reply('ticket-1', { message: 'Tiep tuc xu ly' }, 'user-1', 'STUDENT', 'trace-restricted-reply')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+
+    expect(prismaMock.supportTicket.create).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicket.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicket.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
+
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'admin-1', status: 'ACTIVE' });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ userId: 'user-1' }));
+    const adminRead = await supportService.get('ticket-1', 'admin-1', 'ADMIN', 'trace-admin-get');
+    expect(adminRead.code).toBe(200);
+    expect(adminRead.data.id).toBe('ticket-1');
   });
 
   it('stores bounded learning/order context for an auditable support handoff', async () => {

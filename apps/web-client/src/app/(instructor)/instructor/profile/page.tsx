@@ -114,6 +114,7 @@ export default function InstructorProfilePage() {
         mimeType: file.type,
         size: file.size,
         type: 'IMAGE',
+        accessClass: 'PUBLIC_CATALOG',
       });
 
       if (!res.success || !res.data) throw new Error(res.message || 'Không thể lấy URL upload.');
@@ -288,7 +289,7 @@ export default function InstructorProfilePage() {
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Headline</label>
                 <Input
-                  placeholder="VD: Chuyên gia phát triển phần mềm | Creator lập trình"
+                  placeholder="VD: Creator frontend | chia sẻ React, Next.js"
                   value={headline}
                   onChange={(event) => setHeadline(event.target.value)}
                   className="rounded-xl"

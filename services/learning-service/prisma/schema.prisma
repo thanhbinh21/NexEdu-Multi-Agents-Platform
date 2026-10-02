@@ -17,6 +17,9 @@ datasource db {
 
 enum FailedEventStatus {
   PENDING
+  CLAIMED
+  FAILED_AGAIN
+  REPLAYED
   RETRIED
   RESOLVED
   IGNORED
@@ -369,6 +372,11 @@ model FailedEvent {
   status       FailedEventStatus @default(PENDING)
   createdAt    DateTime          @default(now()) @map("created_at")
   retriedAt    DateTime?         @map("retried_at")
+  claimedAt    DateTime?         @map("claimed_at")
+  claimedBy    String?           @map("claimed_by")
+  lastFailureReason String?      @map("last_failure_reason")
+  resolvedBy   String?           @map("resolved_by")
+  resolutionReason String?       @map("resolution_reason")
 
   @@unique([topic, consumerId, eventId], map: "failed_events_topic_consumer_id_event_id_key")
   @@index([status])
@@ -531,9 +539,12 @@ model CommunityReport {
 model CommunityModerationAction {
   id         String   @id @default(uuid())
   questionId String   @map("question_id")
+  commandId  String?  @unique @map("command_id")
   actorId    String   @map("actor_id")
   action     String
   reason     String   @db.Text
+  policyVersion String  @default("platform-governance.v1") @map("policy_version")
+  evidenceHash  String? @map("evidence_hash")
   createdAt  DateTime @default(now()) @map("created_at")
 
   question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -569,6 +580,7 @@ model GoalPlan {
   updatedAt                   DateTime  @updatedAt @map("updated_at")
 
   events                    LearningJourneyEvent[]
+  foundationPracticeAttempts FoundationPracticeAttempt[]
   skillGapProjections       SkillGapProjection[]
   pathSnapshots             LearnerPathSnapshot[]
   recommendationSnapshots   RecommendationSnapshot[]
@@ -597,6 +609,30 @@ model LearningJourneyEvent {
   @@index([eventType, occurredAt])
   @@index([goalPlanId, eventType])
   @@map("learning_journey_events")
+}
+
+// Free Foundation self-check history is learner-owned progress only. It never
+// participates in formal assessment, mastery, or verified outcome projections.
+model FoundationPracticeAttempt {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  goalPlanId      String?  @map("goal_plan_id")
+  packVersionId   String   @map("pack_version_id")
+  unitId          String   @map("unit_id")
+  unitKey         String   @map("unit_key")
+  practiceKey     String   @map("practice_key")
+  response        String   @db.Text
+  isCorrect       Boolean  @map("is_correct")
+  idempotencyKey  String   @map("idempotency_key")
+  attemptedAt     DateTime @default(now()) @map("attempted_at")
+
+  goalPlan GoalPlan? @relation(fields: [goalPlanId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, attemptedAt(sort: Desc)])
+  @@index([packVersionId, unitKey, attemptedAt(sort: Desc)])
+  @@index([goalPlanId, attemptedAt(sort: Desc)])
+  @@map("foundation_practice_attempts")
 }
 
 model PracticalTask {
@@ -652,6 +688,7 @@ model PracticalSubmission {
   task            PracticalTask     @relation(fields: [taskId], references: [id], onDelete: Cascade)
   masteryEvidence MasteryEvidence[]
   reviews         PracticalReview[]
+  disputes        PracticalDispute[]
 
   @@unique([taskId, userId, attemptNumber])
   @@index([userId, status])
@@ -680,6 +717,27 @@ model PracticalReview {
   @@index([reviewerId, reviewedAt])
   @@index([submissionId, status])
   @@map("practical_reviews")
+}
+
+model PracticalDispute {
+  id             String    @id @default(uuid())
+  submissionId   String    @map("submission_id")
+  reporterId     String    @map("reporter_id")
+  reason         String    @db.Text
+  status         String    @default("OPEN")
+  resolution     String?   @db.Text
+  resolvedById   String?   @map("resolved_by_id")
+  resolvedAt     DateTime? @map("resolved_at")
+  linkedReviewId String?   @map("linked_review_id")
+  evidenceHash   String?   @map("evidence_hash")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  submission PracticalSubmission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([submissionId, createdAt])
+  @@map("practical_disputes")
 }
 
 model MasteryEvidence {
