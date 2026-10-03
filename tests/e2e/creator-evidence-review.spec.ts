@@ -2,7 +2,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 
 const creatorEmail = process.env.P2_ACCEPTANCE_CREATOR_EMAIL || 'p2-creator@nexedu.test';
 const adminEmail = process.env.P2_ACCEPTANCE_ADMIN_EMAIL || 'p2-admin@nexedu.test';
-const password = process.env.NEXEDU_P2_TEST_PASSWORD || '12345678';
+const password = process.env.NEXEDU_P2_TEST_PASSWORD!;
 const creatorName = 'NexEdu Plan 2 Creator';
 
 async function login(page: Page, email: string, destination: RegExp) {

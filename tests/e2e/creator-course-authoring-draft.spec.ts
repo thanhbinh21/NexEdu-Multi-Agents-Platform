@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const creatorEmail = process.env.P2_COURSE_AUTHOR_EMAIL || 'p2-course-author@nexedu.test';
-const password = process.env.NEXEDU_P2_TEST_PASSWORD || '12345678';
+const password = process.env.NEXEDU_P2_TEST_PASSWORD!;
 const courseTitle = 'Plan 2 Course authoring draft acceptance';
 const apiBase = process.env.KONG_BASE_URL || 'http://localhost:8000';
 

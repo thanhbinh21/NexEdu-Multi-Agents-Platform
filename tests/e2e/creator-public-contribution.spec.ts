@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const creatorEmail = process.env.P2_ACCEPTANCE_CREATOR_EMAIL || 'p2-creator@nexedu.test';
-const password = process.env.NEXEDU_P2_TEST_PASSWORD || '12345678';
+const password = process.env.NEXEDU_P2_TEST_PASSWORD!;
 const packKey = 'P2_CREATOR_PUBLIC_HTTP_RETRY';
 const packTitle = 'Xử lý an toàn khi request bị timeout';
 const packDescription = 'Cách phân biệt lỗi kết nối với kết quả nghiệp vụ chưa rõ, rồi quyết định có nên thử lại request hay không.';

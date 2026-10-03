@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const creatorEmail = process.env.P2_ZERO_EARNINGS_CREATOR_EMAIL || 'p2-course-author@nexedu.test';
-const password = process.env.NEXEDU_P2_TEST_PASSWORD || '12345678';
+const password = process.env.NEXEDU_P2_TEST_PASSWORD!;
 
 async function login(page: Page) {
   await page.goto('/login');
