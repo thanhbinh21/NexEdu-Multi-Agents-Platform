@@ -3,9 +3,12 @@
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
 import { resolveAndVerifyDevelopmentTargets } from '../lib/development-targets.mjs';
+import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../lib/development-identities.cjs';
 
+loadDevelopmentIdentityEnv();
+resolveDevelopmentIdentities();
 const [{ connectionString }] = await resolveAndVerifyDevelopmentTargets(['auth']);
-const password = process.env.NEXEDU_P2_TEST_PASSWORD || '12345678';
+const password = process.env.NEXEDU_P2_TEST_PASSWORD;
 const passwordHash = await bcrypt.hash(password, 10);
 const client = new pg.Client({ connectionString });
 

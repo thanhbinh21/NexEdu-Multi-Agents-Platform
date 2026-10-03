@@ -6,16 +6,18 @@ import { PrismaClient as MediaPrisma } from '../../services/media-service/src/ge
 import { PrismaClient as NotificationPrisma } from '../../services/notification-service/src/generated/prisma/index.js';
 import { CourseVersionService } from '../../services/course-service/src/course/course-version.service.js';
 import { GoalPackController } from '../../services/course-service/src/goal-pack/goal-pack.controller.js';
-import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { CANONICAL_COURSES, type CatalogCourse } from './catalog.js';
 import { buildCanonicalCompletionAssessmentItems, buildCanonicalOutcomeMappings, selectCourseCompletionAssessmentVersion } from './canonical-course-mapping.js';
 import { resolveDevelopmentTargets, verifyDevelopmentTargets } from '../lib/development-targets.mjs';
+import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, synchronizeDevelopmentUser } from '../lib/development-identities.cjs';
 
+loadDevelopmentIdentityEnv();
+const reusableIdentities = resolveDevelopmentIdentities();
 const PREFIX = 'nexedu-canonical';
 const developmentTargets = resolveDevelopmentTargets();
 const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
-const DEMO_PASSWORD = process.env.NEXEDU_DEMO_PASSWORD ?? '12345678';
+const DEMO_PASSWORD = process.env.NEXEDU_DEMO_PASSWORD || process.env.E2E_PASSWORD!;
 const now = new Date('2026-09-22T09:00:00.000Z');
 const day = (daysAgo: number, hours = 0) => new Date(now.getTime() - (daysAgo * 24 + hours) * 3600_000);
 
@@ -61,12 +63,8 @@ const uuid = (name: string) => {
 };
 
 async function upsertUser(input: { key: string; email: string; name: string; username: string; role: string; status?: string }) {
-  const password = await bcrypt.hash(DEMO_PASSWORD, 10);
-  return auth.user.upsert({
-    where: { id: id(input.key) },
-    update: { email: input.email, name: input.name, username: input.username, role: input.role, status: input.status ?? 'ACTIVE' },
-    create: { id: id(input.key), email: input.email, name: input.name, username: input.username, role: input.role, status: input.status ?? 'ACTIVE', password, sourceType: 'CREDENTIALS' },
-  });
+  const reusable = reusableIdentities.find((identity) => identity.id === id(input.key));
+  return synchronizeDevelopmentUser(auth, { ...input, id: id(input.key), email: reusable?.email ?? input.email }, reusable?.password ?? DEMO_PASSWORD);
 }
 
 async function seedUsers() {

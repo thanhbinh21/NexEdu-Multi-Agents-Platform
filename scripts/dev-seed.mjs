@@ -4,11 +4,13 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveDevelopmentTargets, verifyDevelopmentTargets } from './lib/development-targets.mjs';
+import { loadDevelopmentIdentityEnv } from './lib/development-identities.cjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const resetRuntime = process.argv.includes('--reset-runtime');
 
+loadDevelopmentIdentityEnv();
 await verifyDevelopmentTargets(resolveDevelopmentTargets());
 
 function run(script) {

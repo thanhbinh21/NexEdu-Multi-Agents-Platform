@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const password = process.env.E2E_PASSWORD || '12345678';
+const password = process.env.E2E_PASSWORD!;
 const freeStudent = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
 const paidStudent = process.env.E2E_STUDENT_PAID_EMAIL || 'paid.learner@nexedu.test';
 const instructor = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';

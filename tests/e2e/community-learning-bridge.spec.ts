@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 
-const password = process.env.E2E_PASSWORD || '12345678';
+const password = process.env.E2E_PASSWORD!;
 const paidLearnerId = 'nexedu-canonical-student-paid';
 
 async function loginAsPaidLearner(page: Page) {

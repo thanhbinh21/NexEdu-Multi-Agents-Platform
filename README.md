@@ -33,6 +33,7 @@ pnpm dev:web
 
 # Optional development data (idempotent)
 pnpm dev:seed
+pnpm dev:seed:accounts       # synchronize only stable verification accounts; keep learning fixtures
 
 # Optional clean development reset (development targets only)
 pnpm dev:reset
@@ -48,6 +49,8 @@ pnpm test
 Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
 
 ## Baseline runtime verification commands
+
+Reusable Student/Instructor/Admin verification identities use the ignored root `.env`: `E2E_STUDENT_FREE_EMAIL`, `E2E_INSTRUCTOR_EMAIL`, `E2E_ADMIN_EMAIL`, and the existing shared `E2E_PASSWORD`. Set a generated development-only password; the demo/Plan 2 aliases use that same local value. `pnpm dev:seed:accounts` synchronizes password, role and ACTIVE status without resetting learning data or changing stable user IDs. Normal `pnpm dev:seed` and Playwright config load these values; scenario-specific users remain separate. Never put credential values in tracked files or verification reports.
 
 ```bash
 pnpm test:architecture

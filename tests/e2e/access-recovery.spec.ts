@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-const password = process.env.E2E_PASSWORD || '12345678';
+const password = process.env.E2E_PASSWORD!;
 const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test';
 // Use the development Creator account unless the environment overrides it.
 const instructorEmail = process.env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test';
@@ -134,7 +134,7 @@ test.describe('Access and recovery acceptance', () => {
     }
 
     await context.clearCookies();
-    await login(page, 'admin@nexedu.test', /\/admin/);
+    await login(page, process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test', /\/admin/);
     const revoke = await gatewayRequest(page, 'POST', '/learning/api/admin/support/revoke-enrollment', {
       userId: learnerId,
       courseId,
