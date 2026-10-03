@@ -1,4 +1,0 @@
-interface:
-  display_name: "NexEdu Plan Implementation"
-  short_description: "Implement a NexEdu Plan through evidence-backed closure"
-  default_prompt: "Use $agents-implement for the Plan/spec below. Apply any Local Rules for this invocation and continue through its Exit Gate."
