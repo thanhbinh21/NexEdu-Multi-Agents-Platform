@@ -1,7 +1,10 @@
+import type { ContributionSupportContext, CreatorContributionMetadata } from '@lms/types';
+
 export type SupportLearningContextRequest =
   | { kind: 'goal'; goalPlanId: string }
   | { kind: 'foundation-unit'; unitId: string; packVersionId?: string; unitKey?: string; goalPlanId?: string; attemptId?: string }
-  | { kind: 'foundation-attempt'; unitId: string; packVersionId: string; unitKey: string; attemptId: string; goalPlanId?: string };
+  | { kind: 'foundation-attempt'; unitId: string; packVersionId: string; unitKey: string; attemptId: string; goalPlanId?: string }
+  | ({ kind: 'contribution-unit' } & ContributionSupportContext);
 
 export type ParsedSupportLearningContext =
   | { status: 'none' }
@@ -29,9 +32,25 @@ export type VerifiedSupportLearningContext =
       attempt: { id: string; practiceKey: string; attemptedAt: string } | null;
       attemptsRead: 'available' | 'unavailable';
       attemptsMessage?: string;
+    }
+  | {
+      kind: 'contribution-unit';
+      unitId: string;
+      unitKey: string;
+      unitTitle: string;
+      packKey: string;
+      packTitle: string;
+      packVersion: number;
+      packVersionId: string;
+      classification: ContributionSupportContext['classification'];
+      contentAvailable: boolean;
+      metadata: CreatorContributionMetadata;
     };
 
 const SAFE_CONTEXT_ID = /^[A-Za-z0-9_-]{1,120}$/;
+const CONTRIBUTION_CLASSIFICATIONS: ContributionSupportContext['classification'][] = [
+  'CONTENT_CORRECTION', 'RIGHTS_DISPUTE', 'RELATION_DISPUTE', 'CREATOR_EXIT',
+];
 
 function isSafeContextId(value: string | null): value is string {
   return Boolean(value && SAFE_CONTEXT_ID.test(value));
@@ -50,25 +69,49 @@ export function normalizeSupportSourceRoute(value: string | null | undefined): s
 }
 
 export function parseSupportLearningContext(params: URLSearchParams): ParsedSupportLearningContext {
-  const keys = ['learningContext', 'lc', 'unitId', 'u', 'packVersionId', 'v', 'unitKey', 'k', 'attemptId', 'a', 'goalPlanId', 'g', 'sourceRoute'];
-  if (keys.some((key) => params.getAll(key).length > 1) || ['unitId:u', 'packVersionId:v', 'unitKey:k', 'attemptId:a', 'goalPlanId:g', 'learningContext:lc'].some((pair) => pair.split(':').every((key) => params.has(key)))) {
-    return { status: 'invalid', message: 'Ngữ cảnh có tham số trùng hoặc mâu thuẫn.' };
+  const keys = ['learningContext', 'lc', 'unitId', 'u', 'packVersionId', 'v', 'unitKey', 'k', 'attemptId', 'a', 'goalPlanId', 'g', 'classification', 'c', 'sourceRoute'];
+  if (keys.some((key) => params.getAll(key).length > 1) || ['unitId:u', 'packVersionId:v', 'unitKey:k', 'attemptId:a', 'goalPlanId:g', 'classification:c', 'learningContext:lc'].some((pair) => pair.split(':').every((key) => params.has(key)))) {
+    return { status: 'invalid', message: 'Support context has duplicate or conflicting parameters.' };
   }
   if (params.has('lc')) {
-    if (['learningContext', 'unitId', 'packVersionId', 'unitKey', 'attemptId', 'goalPlanId'].some((key) => params.has(key))) return { status: 'invalid', message: 'Ngữ cảnh trộn hai định dạng tham số.' };
-    if (params.get('lc') !== 'foundation') return { status: 'invalid', message: 'Loại ngữ cảnh không được hỗ trợ.' };
+    if (['learningContext', 'unitId', 'packVersionId', 'unitKey', 'attemptId', 'goalPlanId', 'classification'].some((key) => params.has(key))) return { status: 'invalid', message: 'Support context mixes query formats.' };
+    const aliasKind = params.get('lc');
+    if (aliasKind === 'contribution') {
+      if (['k', 'a', 'g'].some((key) => params.has(key))) return { status: 'invalid', message: 'Contribution context cannot include Foundation-only fields.' };
+      const unitId = params.get('u');
+      const packVersionId = params.get('v');
+      const classification = params.get('c') ?? 'CONTENT_CORRECTION';
+      if (!isSafeContextId(unitId) || !isSafeContextId(packVersionId) || !CONTRIBUTION_CLASSIFICATIONS.includes(classification as ContributionSupportContext['classification'])) {
+        return { status: 'invalid', message: 'Contribution context needs valid exact Unit, version, and classification IDs.' };
+      }
+      return { status: 'request', request: { kind: 'contribution-unit', unitId, packVersionId, classification: classification as ContributionSupportContext['classification'] } };
+    }
+    if (aliasKind !== 'foundation') return { status: 'invalid', message: 'Unsupported learning context.' };
+    if (params.has('c')) return { status: 'invalid', message: 'Contribution classification does not apply to Foundation context.' };
     const unitId = params.get('u');
     const optional = { packVersionId: params.get('v'), unitKey: params.get('k'), attemptId: params.get('a'), goalPlanId: params.get('g') };
-    if (!isSafeContextId(unitId) || Object.values(optional).some((value) => value !== null && !isSafeContextId(value))) return { status: 'invalid', message: 'Ngữ cảnh Foundation thiếu ID hợp lệ.' };
+    if (!isSafeContextId(unitId) || Object.values(optional).some((value) => value !== null && !isSafeContextId(value))) return { status: 'invalid', message: 'Foundation context needs valid IDs.' };
     return { status: 'request', request: { kind: 'foundation-unit', unitId, ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== null)) } };
   }
   const requestedKind = params.get('learningContext');
-  if (requestedKind && ['u', 'v', 'k', 'a', 'g'].some((key) => params.has(key))) return { status: 'invalid', message: 'Ngữ cảnh trộn hai định dạng tham số.' };
+  if (requestedKind && ['u', 'v', 'k', 'a', 'g', 'c'].some((key) => params.has(key))) return { status: 'invalid', message: 'Support context mixes query formats.' };
+  if (!requestedKind && (params.has('c') || params.has('classification'))) return { status: 'invalid', message: 'A contribution classification requires an explicit contribution context.' };
+  if (requestedKind !== 'contribution-unit' && params.has('classification')) return { status: 'invalid', message: 'Classification only applies to Creator contribution context.' };
+  if (requestedKind === 'contribution-unit') {
+    const unitId = params.get('unitId');
+    const packVersionId = params.get('packVersionId');
+    const classification = params.get('classification') ?? 'CONTENT_CORRECTION';
+    if (['unitKey', 'attemptId', 'goalPlanId'].some((key) => params.has(key)) || !isSafeContextId(unitId) || !isSafeContextId(packVersionId)
+      || !CONTRIBUTION_CLASSIFICATIONS.includes(classification as ContributionSupportContext['classification'])) {
+      return { status: 'invalid', message: 'Contribution context needs valid exact Unit, version, and classification IDs.' };
+    }
+    return { status: 'request', request: { kind: 'contribution-unit', unitId, packVersionId, classification: classification as ContributionSupportContext['classification'] } };
+  }
   if (requestedKind === 'goal') {
     const goalPlanId = params.get('goalPlanId');
     return isSafeContextId(goalPlanId)
       ? { status: 'request', request: { kind: 'goal', goalPlanId } }
-      : { status: 'invalid', message: 'Goal context thiếu ID hợp lệ để xác minh.' };
+      : { status: 'invalid', message: 'Goal context needs a valid ID to verify.' };
   }
   if (requestedKind === 'foundation-attempt') {
     const packVersionId = params.get('packVersionId');
@@ -79,22 +122,22 @@ export function parseSupportLearningContext(params: URLSearchParams): ParsedSupp
     return isSafeContextId(unitId) && isSafeContextId(packVersionId) && isSafeContextId(unitKey) && isSafeContextId(attemptId)
       && (goalPlanId === null || isSafeContextId(goalPlanId))
       ? { status: 'request', request: { kind: 'foundation-attempt', unitId, packVersionId, unitKey, attemptId, ...(goalPlanId ? { goalPlanId } : {}) } }
-      : { status: 'invalid', message: 'Attempt context thiếu version, Unit hoặc attempt ID hợp lệ để xác minh.' };
+      : { status: 'invalid', message: 'Attempt context needs valid version, Unit, and attempt IDs to verify.' };
   }
   if (requestedKind === 'foundation-unit') {
     const unitId = params.get('unitId');
     const goalPlanId = params.get('goalPlanId');
     const optional = { packVersionId: params.get('packVersionId'), unitKey: params.get('unitKey'), attemptId: params.get('attemptId') };
-    if (Object.values(optional).some((value) => value !== null && !isSafeContextId(value))) return { status: 'invalid', message: 'Version hoặc attempt ID không hợp lệ.' };
+    if (Object.values(optional).some((value) => value !== null && !isSafeContextId(value))) return { status: 'invalid', message: 'Version or attempt ID is invalid.' };
     return isSafeContextId(unitId) && (goalPlanId === null || isSafeContextId(goalPlanId))
       ? { status: 'request', request: { kind: 'foundation-unit', unitId, ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== null)), ...(goalPlanId ? { goalPlanId } : {}) } }
-      : { status: 'invalid', message: 'Foundation context thiếu Unit ID hợp lệ để xác minh.' };
+      : { status: 'invalid', message: 'Foundation context needs a valid Unit ID to verify.' };
   }
-  if (requestedKind) return { status: 'invalid', message: 'Loại ngữ cảnh học tập không được hỗ trợ.' };
+  if (requestedKind) return { status: 'invalid', message: 'Unsupported learning context.' };
 
   const sourceRoute = params.get('sourceRoute');
   if (!sourceRoute) return { status: 'none' };
-  if (sourceRoute.length > 500) return { status: 'invalid', message: 'Đường dẫn nguồn quá dài để xác minh.' };
+  if (sourceRoute.length > 500) return { status: 'invalid', message: 'Source route is too long to verify.' };
 
   let source: URL;
   try {
@@ -108,12 +151,18 @@ export function parseSupportLearningContext(params: URLSearchParams): ParsedSupp
   const goalPlanId = params.get('goalPlanId');
   return isSafeContextId(goalPlanId) || goalPlanId === null
     ? { status: 'request', request: { kind: 'foundation-unit', unitId: unitMatch[1], ...(goalPlanId ? { goalPlanId } : {}) } }
-    : { status: 'invalid', message: 'Goal context thiếu ID hợp lệ để xác minh.' };
+    : { status: 'invalid', message: 'Goal context needs a valid ID to verify.' };
 }
-
 export function supportLearningContextSourceRoute(context: VerifiedSupportLearningContext): string {
   if (context.kind === 'goal') {
     const route = `/support?learningContext=goal&goalPlanId=${encodeURIComponent(context.goalPlanId)}`;
+    if (route.length > 200) throw new Error('Support context route exceeds owner limit');
+    return route;
+  }
+
+  if (context.kind === 'contribution-unit') {
+    const compact = new URLSearchParams({ lc: 'contribution', u: context.unitId, v: context.packVersionId, c: context.classification });
+    const route = `/support?${compact.toString()}`;
     if (route.length > 200) throw new Error('Support context route exceeds owner limit');
     return route;
   }
@@ -135,6 +184,21 @@ export function formatVerifiedSupportContext(context: VerifiedSupportLearningCon
       `Goal: ${context.goalId}`,
       `Trạng thái plan: ${context.status}`,
       `Pack version ID: ${context.packVersionId ?? 'không có'}`,
+    ].join('\n');
+  }
+
+  if (context.kind === 'contribution-unit') {
+    return [
+      'Ngữ cảnh đóng góp được xác minh bằng Unit và phiên bản Creator của Course owner:',
+      `Unit ID: ${context.unitId}`,
+      `Unit key: ${context.unitKey}`,
+      `Unit: ${context.unitTitle}`,
+      `Pack: ${context.packKey} v${context.packVersion}`,
+      `Pack version ID: ${context.packVersionId}`,
+      `Author: ${context.metadata.author.displayName}`,
+      `Report classification: ${context.classification}`,
+      `Content available: ${context.contentAvailable}`,
+      'Đây là đóng góp bổ sung; không phải Foundation, mastery hoặc evidence.',
     ].join('\n');
   }
 

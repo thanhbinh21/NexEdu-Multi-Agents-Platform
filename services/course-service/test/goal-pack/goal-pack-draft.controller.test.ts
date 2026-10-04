@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/lib/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchCreatorEligibility: vi.fn(),
+  fetchInternalUsersBatch: vi.fn(async () => ({})),
 }));
 import { GoalPackController } from '../../src/goal-pack/goal-pack.controller.js';
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../../src/lib/auth-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -36,6 +37,21 @@ const emptyDraft = {
   units: [],
 };
 
+const creatorContributionDraft = {
+  schemaVersion: 1,
+  author: { kind: 'CREATOR' },
+  scopeSummary: 'A standalone guide to request and response behavior.',
+  rights: {
+    basis: 'ORIGINAL_CREATOR_CONTENT',
+    evidenceReference: 'Creator attestation',
+    hostingGranted: true,
+    retainPublishedVersions: true,
+    maintenanceAllowed: false,
+    terms: 'Host this version while it remains available.',
+  },
+  relations: [],
+};
+
 describe('Creator goal pack draft lifecycle', () => {
   it('allows a pending Creator with no credential to prepare a draft', async () => {
     vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
@@ -50,6 +66,7 @@ describe('Creator goal pack draft lifecycle', () => {
       status: 'DRAFT', ownerId: 'creator-a', publishedAt: null, updatedAt: new Date(), _count: { units: 0 },
     };
     const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       goalLearningPack: {
         findUnique: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({ id: 'pack-1', ownerId: 'creator-a' }),
@@ -103,6 +120,7 @@ describe('Creator goal pack draft lifecycle', () => {
   });
 
   it('is idempotent for repeated create requests and does not create a second version', async () => {
+    const events: string[] = [];
     const now = new Date('2026-09-20T10:00:00.000Z');
     const version = {
       id: 'version-1', packId: 'pack-1', version: 1, goalId: 'FOUNDATION', title: 'Foundation pack', description: 'A draft pack',
@@ -110,8 +128,9 @@ describe('Creator goal pack draft lifecycle', () => {
     };
     const pack = { id: 'pack-1', key: 'FOUNDATION_PACK', title: 'Foundation pack', description: 'A draft pack', ownerId: 'creator-a', versions: [] as any[] };
     const prisma: any = {
+      $queryRaw: vi.fn(async (query: TemplateStringsArray) => { events.push(query.join('')); return []; }),
       goalLearningPack: {
-        findUnique: vi.fn(async () => ({ ...pack, versions: pack.versions })),
+        findUnique: vi.fn(async () => { events.push('parent-read'); return { ...pack, versions: pack.versions }; }),
         create: vi.fn(async () => pack),
         update: vi.fn(async () => pack),
       },
@@ -135,6 +154,9 @@ describe('Creator goal pack draft lifecycle', () => {
     expect(second.statusCode).toBe(200);
     expect(second.body.data.id).toBe('version-1');
     expect(prisma.goalLearningPackVersion.create).toHaveBeenCalledTimes(1);
+    expect(events[0]).toContain('pg_advisory_xact_lock');
+    expect(events[1]).toContain('FOR UPDATE');
+    expect(events[2]).toBe('parent-read');
   });
 
   it('creates the next draft version under the same owner pack after a published version', async () => {
@@ -151,6 +173,7 @@ describe('Creator goal pack draft lifecycle', () => {
       versions: [publishedVersion],
     };
     const prisma: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       goalLearningPack: {
         findUnique: vi.fn(async () => pack),
         update: vi.fn(async () => pack),
@@ -178,10 +201,12 @@ describe('Creator goal pack draft lifecycle', () => {
 
   it('rejects a stale optimistic save with conflict and leaves units untouched', async () => {
     const updatedAt = new Date('2026-09-20T10:00:00.000Z');
+    const events: string[] = [];
     const prisma: any = {
+      $queryRaw: vi.fn(async (query: TemplateStringsArray) => { events.push(query.join('')); return []; }),
       goalLearningPackVersion: {
-        findUnique: vi.fn(async () => ({ id: 'version-1', packId: 'pack-1', version: 1, status: 'DRAFT', ownerId: 'creator-a', updatedAt, pack: { id: 'pack-1', key: 'FOUNDATION_PACK', ownerId: 'creator-a' } })),
-        updateMany: vi.fn(async () => ({ count: 0 })),
+        findUnique: vi.fn(async () => { events.push('version-read'); return { id: 'version-1', packId: 'pack-1', version: 1, status: 'DRAFT', ownerId: 'creator-a', updatedAt, pack: { id: 'pack-1', key: 'FOUNDATION_PACK', ownerId: 'creator-a' } }; }),
+        updateMany: vi.fn(async () => { events.push('version-cas'); return { count: 0 }; }),
       },
       $transaction: async (callback: (tx: any) => Promise<unknown>) => callback(prisma),
     };
@@ -215,6 +240,7 @@ describe('Creator goal pack draft lifecycle', () => {
 
   it('keeps a published version immutable', async () => {
     const prisma: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       goalLearningPackVersion: {
         findUnique: vi.fn(async () => ({ id: 'version-1', packId: 'pack-1', version: 1, status: 'PUBLISHED', ownerId: 'creator-a', updatedAt: new Date(), pack: { id: 'pack-1', key: 'FOUNDATION_PACK', ownerId: 'creator-a' } })),
       },
@@ -227,5 +253,158 @@ describe('Creator goal pack draft lifecycle', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.body.message).toContain('immutable');
+  });
+
+  it('binds Creator authorship from the saved profile and round-trips metadata on draft creation', async () => {
+    const version = {
+      id: 'version-1', packId: 'pack-1', version: 1, goalId: 'FOUNDATION', title: 'Creator pack', description: null,
+      status: 'DRAFT', ownerId: 'creator-a', publishedAt: null, updatedAt: new Date(), _count: { units: 0 },
+      contributionMetadata: { ...creatorContributionDraft, author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' } },
+    };
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPack: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'pack-1', ownerId: 'creator-a', isFoundation: false }),
+        update: vi.fn().mockResolvedValue({ id: 'pack-1' }),
+      },
+      goalLearningPackVersion: { create: vi.fn().mockResolvedValue(version) },
+    };
+    const prisma: any = {
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(null) },
+      instructorProfile: { findUnique: vi.fn().mockResolvedValue({ displayName: 'Mai Nguyen' }) },
+      $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({ body: { ...emptyDraft, contributionMetadata: creatorContributionDraft } }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(tx.goalLearningPackVersion.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        contributionMetadata: { ...creatorContributionDraft, author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' } },
+      }),
+    }));
+    expect(res.body.data.contributionMetadata.author).toEqual({ kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' });
+    expect(fetchInternalUsersBatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects forged authorship or review fields before database writes', async () => {
+    const prisma: any = { $transaction: vi.fn(), instructorProfile: { findUnique: vi.fn() } };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({ body: {
+      ...emptyDraft,
+      contributionMetadata: {
+        ...creatorContributionDraft,
+        author: { kind: 'CREATOR', id: 'creator-victim', displayName: 'Victim' },
+        internalReview: { reviewerId: 'editor-1', contentHash: 'forged' },
+      },
+    } }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.instructorProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('fails closed before writing when the Creator author snapshot is unavailable', async () => {
+    vi.mocked(fetchInternalUsersBatch).mockResolvedValueOnce({});
+    const prisma: any = {
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(null) },
+      instructorProfile: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({ body: { ...emptyDraft, contributionMetadata: creatorContributionDraft } }), res);
+
+    expect(res.statusCode).toBe(503);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(fetchInternalUsersBatch).toHaveBeenCalledWith(['creator-a'], 'trace-draft');
+  });
+
+  it('assigns the platform identity to an Admin generic sample without marking it Foundation', async () => {
+    const metadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'PLATFORM' },
+      rights: { ...creatorContributionDraft.rights, basis: 'ORIGINAL_PLATFORM_CONTENT' },
+    };
+    const version = {
+      id: 'version-platform', packId: 'pack-platform', version: 1, goalId: 'FOUNDATION', title: 'Platform sample', description: null,
+      status: 'DRAFT', ownerId: 'nexedu-foundation-platform', publishedAt: null, updatedAt: new Date(), _count: { units: 0 },
+      contributionMetadata: { ...metadata, author: { kind: 'PLATFORM', id: 'nexedu-foundation-platform', displayName: 'NexEdu' } },
+    };
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPack: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'pack-platform', ownerId: 'nexedu-foundation-platform', isFoundation: false }),
+        update: vi.fn().mockResolvedValue({ id: 'pack-platform' }),
+      },
+      goalLearningPackVersion: { create: vi.fn().mockResolvedValue(version) },
+    };
+    const prisma: any = {
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-platform' },
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+      body: { ...emptyDraft, key: 'PLATFORM_SAMPLE', contributionMetadata: metadata },
+    }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(tx.goalLearningPack.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ ownerId: 'nexedu-foundation-platform', isFoundation: false }),
+    }));
+    expect(tx.goalLearningPackVersion.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        ownerId: 'nexedu-foundation-platform',
+        contributionMetadata: { ...metadata, author: { kind: 'PLATFORM', id: 'nexedu-foundation-platform', displayName: 'NexEdu' } },
+      }),
+    }));
+  });
+
+  it('preserves the original authorship snapshot while an existing draft is edited by Admin', async () => {
+    const original = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+    };
+    const prisma: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPackVersion: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'version-1', packId: 'pack-1', version: 1, status: 'DRAFT', ownerId: 'creator-a', updatedAt: new Date(),
+          contributionMetadata: original,
+          pack: { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false },
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'version-1', packId: 'pack-1', version: 1, goalId: 'FOUNDATION', title: 'Creator pack', description: null, status: 'DRAFT', ownerId: 'creator-a', publishedAt: null, updatedAt: new Date(), _count: { units: 0 }, contributionMetadata: { ...original, scopeSummary: 'Updated by editorial administrator.' } }),
+      },
+      learningUnit: { deleteMany: vi.fn() },
+      goalLearningPack: { update: vi.fn() },
+      $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(prisma)),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).updateCreatorDraft(request({
+      method: 'PUT',
+      params: { versionId: 'version-1' },
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-edit' },
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+      body: { ...emptyDraft, key: 'CREATOR_PACK', contributionMetadata: { ...creatorContributionDraft, scopeSummary: 'Updated by editorial administrator.' }, expectedUpdatedAt: new Date().toISOString() },
+    }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(prisma.goalLearningPackVersion.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        contributionMetadata: expect.objectContaining({
+          author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+          scopeSummary: 'Updated by editorial administrator.',
+        }),
+      }),
+    }));
   });
 });

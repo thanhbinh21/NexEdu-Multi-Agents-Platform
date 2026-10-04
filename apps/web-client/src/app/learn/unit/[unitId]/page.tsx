@@ -19,6 +19,7 @@ import { listKnowledgeChecksAction, type KnowledgeCheckSummary } from '@/app/act
 import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
 import { Button } from '@/components/ui/button';
+import { ContributionProvenance } from '@/components/learning/contribution-provenance';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 import { getSafeJourneyReturnPath, getJourneyStatusCopy, buildLearningUnitHref } from '@/lib/goal-journey';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -114,7 +115,7 @@ function LearningUnitContent() {
   }, [isAuthenticated, isAuthLoading, unitId, reloadKey]);
 
   useEffect(() => {
-    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || !unit.packVersionId || unit.courseId) return;
+    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || !unit.packVersionId || unit.courseId || unit.pack.isFoundation !== true || unit.pack.coverage?.support !== 'SUPPORTED_LIVE') return;
     let active = true;
     void getCurrentLearningJourneyAction(unit.packVersionId, !isAuthenticated, isAuthenticated ? expectedGoalPlanId ?? undefined : undefined, user?.id).then(result => {
       if (!active) return;
@@ -125,7 +126,7 @@ function LearningUnitContent() {
   }, [unit, isAuthenticated, practiceAttempts, reloadKey, expectedGoalPlanId]);
 
   async function retrySave(itemKey: string, payload = pendingSaves[itemKey]) {
-    if (!payload) return;
+    if (!payload || !unit || unit.kind === 'CONTINUITY_NOTICE' || unit.pack.isFoundation !== true) return;
     setPracticeBusyKey(itemKey);
     try {
       const saved = await saveFoundationPracticeAttemptAction(payload, user?.id);
@@ -150,7 +151,7 @@ function LearningUnitContent() {
   }, [isAuthenticated, unit]);
 
   useEffect(() => {
-    if (!isAuthenticated || !unit || unit.kind === 'CONTINUITY_NOTICE' || !unit.packVersionId || unit.practiceItems?.length === 0) return;
+    if (!isAuthenticated || !unit || unit.kind === 'CONTINUITY_NOTICE' || unit.pack.isFoundation !== true || !unit.packVersionId || unit.practiceItems?.length === 0) return;
     let active = true;
     void getFoundationPracticeAttemptsAction(unit.packVersionId, unit.key, user?.id).then((result) => {
       if (!active) return;
@@ -161,7 +162,7 @@ function LearningUnitContent() {
   }, [isAuthenticated, unit, reloadKey, historyReloadKey]);
 
   async function submitPractice(item: NonNullable<GoalLearningUnitDto['practiceItems']>[number]) {
-    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || practiceBusyKey !== null || pendingSaves[item.key]) return;
+    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || unit.pack.isFoundation !== true || practiceBusyKey !== null || pendingSaves[item.key]) return;
     const answer = practiceAnswers[item.key]?.trim();
     if (!answer) {
       setPracticeResults((current) => ({ ...current, [item.key]: { isCorrect: false, expectedAnswer: '', successFeedback: '', explanation: 'Hãy chọn hoặc nhập câu trả lời trước khi kiểm tra.' } }));
@@ -199,6 +200,7 @@ function LearningUnitContent() {
   if (isAuthLoading || !unit) return <UnitState loading />;
   if (unit.kind === 'CONTINUITY_NOTICE') return <WithdrawnUnitNotice notice={unit} returnHref={returnHref} />;
 
+  const isSupportedFoundation = unit.pack.isFoundation === true && unit.pack.coverage?.support === 'SUPPORTED_LIVE';
   const verificationClaims = unit.outcomes?.length ? unit.outcomes : [unit.summary];
   const presentLearnerText = (value: string) => {
     if (value.startsWith('Inspect a concrete ')) return `Xem một tình huống thực tế về ${unit.title.toLowerCase()}.`;
@@ -207,16 +209,26 @@ function LearningUnitContent() {
     if (value.startsWith('Name the signal, expected result and stopping rule for ')) return 'Nêu tín hiệu, kết quả mong đợi và điều kiện dừng khi kiểm chứng phần này.';
     return value.replaceAll(unit.key, unit.title).replaceAll(unit.conceptKey, unit.title);
   };
+  const isContribution = unit.pack.isFoundation === false && Boolean(unit.pack.contributionMetadata);
+  const isFoundationPack = unit.pack.isFoundation === true;
   const supportQuery = new URLSearchParams({
-    learningContext: 'foundation-unit',
-    unitId: unit.id,
-    ...(unit.packVersionId ? { packVersionId: unit.packVersionId } : {}),
-    unitKey: unit.key,
-    ...(expectedGoalPlanId ? { goalPlanId: expectedGoalPlanId } : {}),
-    sourceRoute: `/learn/unit/${unit.id}${expectedGoalPlanId ? `?goalPlanId=${encodeURIComponent(expectedGoalPlanId)}` : ''}`,
-    subject: `Báo lỗi Foundation · ${unit.pack.key} v${unit.pack.version}`,
+    ...(isContribution ? {
+      learningContext: 'contribution-unit',
+      unitId: unit.id,
+      ...(unit.packVersionId ? { packVersionId: unit.packVersionId } : {}),
+      classification: 'CONTENT_CORRECTION',
+    } : isFoundationPack ? {
+      learningContext: 'foundation-unit',
+      unitId: unit.id,
+      ...(unit.packVersionId ? { packVersionId: unit.packVersionId } : {}),
+      unitKey: unit.key,
+      ...(expectedGoalPlanId ? { goalPlanId: expectedGoalPlanId } : {}),
+    } : {}),
+    sourceRoute: isContribution || isFoundationPack ? `/learn/unit/${unit.id}${expectedGoalPlanId ? `?goalPlanId=${encodeURIComponent(expectedGoalPlanId)}` : ''}` : '/support',
+    subject: `${isContribution ? 'Báo lỗi đóng góp' : 'Báo lỗi Foundation'} · ${unit.pack.key} v${unit.pack.version}`,
     message: `Phần học: ${unit.title}\n\nMô tả vấn đề và điều bạn mong đợi:`,
   });
+  const supportHref = isContribution && !unit.packVersionId ? null : `/support?${supportQuery.toString()}`;
   const exactPackRoute = `/learning-packs/${encodeURIComponent(unit.pack.key)}${unit.packVersionId ? `?versionId=${encodeURIComponent(unit.packVersionId)}` : ''}`;
   const packReturn = new URL(returnHref, 'https://nexedu.invalid');
   const packHref = packReturn.pathname === `/learning-packs/${unit.pack.key}`
@@ -231,13 +243,14 @@ function LearningUnitContent() {
           <Link href={packHref} className="text-sm font-semibold text-slate-600 hover:text-primary">Xem gói kiến thức</Link>
         </div>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>Kiến thức cốt lõi</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>{unit.pack.contributionMetadata ? 'Đóng góp bổ sung' : unit.pack.coverage?.support === 'SUPPORTED_LIVE' ? 'Kiến thức nền được NexEdu hỗ trợ' : 'Nội dung khám phá'}</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{unit.title}</h1>
           <p className="mt-3 text-base leading-7 text-slate-600">{unit.summary}</p>
           <p className="mt-4 text-xs font-medium text-slate-500">Nguồn: {unit.pack.title} · phiên bản v{unit.pack.version}{unit.courseVersion ? ` · nội dung ${unit.courseVersion.versionNumber}` : ''}</p>
         </header>
+        {unit.pack.contributionMetadata && <ContributionProvenance metadata={unit.pack.contributionMetadata} review={unit.pack.contributionReview} version={unit.pack.version} versionId={unit.packVersionId} returnTo={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(unit.id)}`, returnHref)} />}
         {unit.continuityNotice && <section role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-          <p className="font-semibold">Phiên bản Foundation này đã được thay thế.</p>
+          <p className="font-semibold">Phiên bản nội dung này đã được thay thế.</p>
           <p className="mt-1 leading-6">{unit.continuityNotice.reason} {unit.continuityNotice.contentAvailable ? 'Bạn vẫn có thể đọc nội dung đã ghim trong lịch sử.' : 'Nội dung đã được rút khỏi phục vụ.'}</p>
           {unit.continuityNotice.replacement && (unit.continuityNotice.replacement.contentAvailable && unit.continuityNotice.replacement.href ? <Link className="mt-2 inline-flex font-semibold underline underline-offset-4" href={withNestedReturnIntent(unit.continuityNotice.replacement.href, returnHref)}>Mở phiên bản v{unit.continuityNotice.replacement.version}: {unit.continuityNotice.replacement.title}</Link> : <p className="mt-2">Phiên bản thay thế đã ghi nhận v{unit.continuityNotice.replacement.version} · {unit.continuityNotice.replacement.status} · hiện không khả dụng.</p>)}
         </section>}
@@ -260,7 +273,7 @@ function LearningUnitContent() {
             return <section key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">{label}</h2><ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-700">{values.map((value) => <li key={value}>{value}</li>)}</ul></section>;
           })}
         </div>
-        {unit.practiceItems && unit.practiceItems.length > 0 && <section className="space-y-4 rounded-2xl border border-primary/20 bg-white p-5 shadow-sm" aria-labelledby="foundation-practice-title">
+        {unit.pack.isFoundation === true && unit.practiceItems && unit.practiceItems.length > 0 && <section className="space-y-4 rounded-2xl border border-primary/20 bg-white p-5 shadow-sm" aria-labelledby="foundation-practice-title">
           <div>
             <h2 id="foundation-practice-title" className="text-base font-bold text-slate-900">Tự kiểm tra và nhận lời giải</h2>
             <p className="mt-1 text-sm leading-6 text-slate-600">Đáp án được kiểm tra theo quy tắc xác định của bài. Đây là lượt tự luyện, không phải bài chấm điểm và không tạo VERIFIED hay mastery.</p>
@@ -331,7 +344,7 @@ function WithdrawnUnitNotice({ notice, returnHref }: { notice: Extract<GoalLearn
       <p className="text-sm leading-6 text-slate-700">{notice.continuityNotice.reason}</p>
       {notice.continuityNotice.replacement && !notice.continuityNotice.replacement.contentAvailable && <p className="text-sm text-slate-600">Phiên bản thay thế đã ghi nhận v{notice.continuityNotice.replacement.version} · {notice.continuityNotice.replacement.status} · hiện không khả dụng.</p>}
       <div className="flex flex-wrap gap-2">
-        {notice.continuityNotice.replacement?.contentAvailable && notice.continuityNotice.replacement.href ? <Button asChild><Link href={withNestedReturnIntent(notice.continuityNotice.replacement.href, returnHref)}>Mở nội dung thay thế v{notice.continuityNotice.replacement.version}</Link></Button> : <Button asChild><Link href={withNestedReturnIntent('/learning-packs', returnHref)}>Mở gói Foundation hiện có</Link></Button>}
+        {notice.continuityNotice.replacement?.contentAvailable && notice.continuityNotice.replacement.href ? <Button asChild><Link href={withNestedReturnIntent(notice.continuityNotice.replacement.href, returnHref)}>Mở nội dung thay thế v{notice.continuityNotice.replacement.version}</Link></Button> : <Button asChild><Link href={withNestedReturnIntent('/learning-packs', returnHref)}>Khám phá gói kiến thức khác</Link></Button>}
         <Button asChild variant="outline"><Link href={returnHref}>Quay lại mục tiêu</Link></Button>
       </div>
     </section>

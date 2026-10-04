@@ -50,7 +50,7 @@ export default async function TechnologyPage({
             Nắm bắt <span className="text-primary">công nghệ mới</span> trong vài giây
           </>
         }
-        description="Theo dõi GitHub Trending, AI model releases, framework updates và research papers đáng chú ý. Hiểu ngay dự án làm gì, độ hot hiện tại và vì sao bạn nên quan tâm."
+        description="Khám phá miễn phí các bài viết, release, GitHub repository và công nghệ nổi bật từ nguồn bên ngoài. Tech News là nguồn tham khảo tùy chọn, tách khỏi Knowledge Foundation và các bước bắt buộc của Goal."
       />
 
       {/* Hero Section for Top Signal Items */}

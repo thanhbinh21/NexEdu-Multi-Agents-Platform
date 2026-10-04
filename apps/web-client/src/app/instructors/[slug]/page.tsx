@@ -30,7 +30,7 @@ export default async function InstructorProfilePublicPage({
     );
   }
 
-  const { profile, courseCount, averageRating, courses } = result.data;
+  const { profile, courseCount, averageRating, courses, contributions = [] } = result.data;
   const activity = await getPublicCommunityUserAction(profile.instructorId);
   const socialIcons: Record<string, ReactNode> = {
     website: <Globe className="size-4" />,
@@ -147,6 +147,41 @@ export default async function InstructorProfilePublicPage({
           </div>
         </section>
       ) : null}
+
+      <section className="space-y-4" aria-labelledby="creator-contributions-title">
+        <div>
+          <h2 id="creator-contributions-title" className="text-xl font-bold">Đóng góp kiến thức public</h2>
+          <p className="text-sm font-medium text-muted-foreground">Các version được công bố và gắn với tác giả trong hồ sơ này.</p>
+        </div>
+        {contributions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border/70 bg-white/45 p-5 text-sm text-muted-foreground">Chưa có đóng góp kiến thức public.</div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {contributions.map((contribution) => (
+              <article key={contribution.versionId} className="glass-panel rounded-2xl border-white/70 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{contribution.key} · v{contribution.version}</p>
+                    <h3 className="mt-1 font-bold">{contribution.title}</h3>
+                  </div>
+                  <Link href={`/learning-packs/${encodeURIComponent(contribution.key)}?versionId=${encodeURIComponent(contribution.versionId)}`} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+                    Mở version này <ExternalLink className="size-3.5" />
+                  </Link>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${new Date(contribution.publishedAt).toLocaleDateString('vi-VN')}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
+                {contribution.metadata ? (
+                  <div className="mt-4 space-y-2 border-t border-border/50 pt-3 text-sm">
+                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NexEdu'})</span></p>
+                    <p className="whitespace-pre-wrap text-muted-foreground"><span className="font-semibold text-foreground">Phạm vi đóng góp:</span> {contribution.metadata.scopeSummary || 'Chưa có tóm tắt phạm vi.'}</p>
+                  </div>
+                ) : (
+                  <p className="mt-4 border-t border-border/50 pt-3 text-xs text-muted-foreground">Thông tin tác giả và quyền sử dụng chưa được xác minh cho version lưu trữ này.</p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
       {activity.success && activity.data ? (
         <section className="space-y-4">

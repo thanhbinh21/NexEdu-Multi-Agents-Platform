@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 import { hashEvidence, internalHeaders } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
+import { contributionSupportContextSchema, verifyContributionSupportContext } from './contribution-context';
 
 const TICKET_SELECT = {
   id: true, userId: true, courseId: true, orderId: true, sourceRoute: true, traceId: true,
@@ -28,6 +29,7 @@ const createTicketSchema = z.object({
   orderId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9_-]+$/).optional(),
   sourceRoute: z.string().trim().max(200).regex(/^\/(dashboard|learn|courses|qa|support|profile|settings)(\/|\?|$)/).optional(),
   traceId: z.string().trim().max(128).optional(),
+  contributionContext: contributionSupportContextSchema.optional(),
 });
 
 const replySchema = z.object({
@@ -121,18 +123,22 @@ export class SupportService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId } = parsed.data;
+    const { subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId, contributionContext } = parsed.data;
+    if (contributionContext && (courseId || orderId)) throw new HttpException({success:false,code:400,message:'Contribution context cannot be combined with Course or Order context',data:null,trace_id:traceId},400);
     const verified = await this.verifyContext({ userId, courseId, orderId, traceId });
+    const contribution = contributionContext ? await verifyContributionSupportContext(contributionContext, userId, traceId) : null;
+    const evidenceHash = contribution?.evidenceHash ?? verified.evidenceHash;
     const ticket = await this.prisma.$transaction(async (tx) => tx.supportTicket.create({
       data: {
         userId, courseId, orderId, sourceRoute, traceId: contextTraceId || traceId, subject, description, category, priority,
-        contextVerifiedAt: courseId || orderId ? new Date() : null,
-        contextEvidenceHash: verified.evidenceHash,
+        contextVerifiedAt: courseId || orderId || contribution ? new Date() : null,
+        contextEvidenceHash: evidenceHash,
         caseEvents: {
           create: {
             eventType: 'CASE_CREATED', actorId: userId, actorRole: 'LEARNER',
-            evidenceHash: verified.evidenceHash,
-            metadata: { courseId: courseId || null, orderId: orderId || null, courseVersionId: verified.courseVersionId },
+            evidenceHash,
+            metadata: JSON.parse(JSON.stringify({ courseId: courseId || null, orderId: orderId || null, courseVersionId: verified.courseVersionId,
+              ...(contribution ? { contributionContext: contribution.context, contributionEvidence: contribution.evidence } : {}) })),
           },
         },
       },
@@ -178,12 +184,16 @@ export class SupportService {
     if (ticket.status === 'CLOSED') throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
 
     const [reply, updated] = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.supportTicket.updateMany({
+        where: { id: ticket.id, caseVersion: ticket.caseVersion, status: ticket.status },
+        data: { ...(role === 'ADMIN' && ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}), caseVersion: { increment: 1 } },
+      });
+      if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload before replying', data: null, trace_id: traceId }, 409);
       const createdReply = await tx.supportTicketReply.create({
         data: { ticketId: ticket.id, authorId: userId, authorRole: role, message: parsed.data.message },
       });
-      const updatedTicket = await tx.supportTicket.update({
+      const updatedTicket = await tx.supportTicket.findUniqueOrThrow({
         where: { id: ticket.id },
-        data: role === 'ADMIN' && ticket.status === 'OPEN' ? { status: 'IN_PROGRESS', caseVersion: { increment: 1 } } : {},
         select: TICKET_SELECT,
       });
       await tx.supportCaseEvent.create({

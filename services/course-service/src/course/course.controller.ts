@@ -10,10 +10,11 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { withRetry } from '@lms/db-prisma';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
-import { AuthGuard, canonicalRole, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
+import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { CoursePromiseSchema, CourseOutcomeMappingSchema, hasUsableLessonContent } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 // Schema tao khoa hoc
 const createCourseSchema = z.object({
@@ -1076,7 +1077,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses - Lay danh sach khoa hoc cua giang vien */
   @Get('api/instructor/courses')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getInstructorCourses(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1147,7 +1148,7 @@ export class CourseController {
 
   /** GET /api/instructor/courses/:id - Lay chi tiet 1 khoa hoc cua giang vien */
   @Get('api/instructor/courses/:id')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getInstructorCourseById(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1199,7 +1200,7 @@ export class CourseController {
   /** GET /api/instructor/certificate-templates */
   @Get('api/instructor/certificate-templates')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async listInstructorCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1226,7 +1227,7 @@ export class CourseController {
   /** POST /api/instructor/certificate-templates */
   @Post('api/instructor/certificate-templates')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1270,7 +1271,7 @@ export class CourseController {
   /** PUT /api/instructor/certificate-templates/:id */
   @Put('api/instructor/certificate-templates/:id')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1339,7 +1340,7 @@ export class CourseController {
   /** DELETE /api/instructor/certificate-templates/:id */
   @Delete('api/instructor/certificate-templates/:id')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteInstructorCertificateTemplate(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1401,7 +1402,7 @@ export class CourseController {
   /** GET /api/instructor/courses/:id/certificate-templates */
   @Get('api/instructor/courses/:id/certificate-templates')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1453,7 +1454,7 @@ export class CourseController {
   /** PUT /api/instructor/courses/:id/certificate-templates */
   @Put('api/instructor/courses/:id/certificate-templates')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourseCertificateTemplates(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1547,7 +1548,7 @@ export class CourseController {
   /** GET /api/instructor/courses/:id/publish-guard */
   @Get('api/instructor/courses/:id/publish-guard')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCoursePublishGuard(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1596,7 +1597,7 @@ export class CourseController {
   /** POST /api/instructor/courses/:id/publish-preflight - same read-only validators as publish */
   @Post('api/instructor/courses/:id/publish-preflight')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async preflightCoursePublish(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1623,9 +1624,13 @@ export class CourseController {
         const forbidden: ApiResponse<null> = { success: false, code: 403, message: 'Forbidden — not your course', data: null, trace_id: traceId };
         return res.status(403).json(forbidden);
       }
-      if (canonicalRole(userRole) === 'creator') {
-        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
-        if (!eligibility?.eligible) return respondWithBlocker('CREATOR_REVIEW_REQUIRED', 'Creator cần được duyệt hồ sơ trước khi publish nội dung.');
+      const eligibility = await checkCreatorMutationEligibility(instructorId, userRole, traceId);
+      if (!eligibility.allowed) {
+        if (eligibility.statusCode === 503) {
+          const unavailable: ApiResponse<null> = { success: false, code: 503, message: eligibility.message, data: null, trace_id: traceId };
+          return res.status(503).json(unavailable);
+        }
+        return respondWithBlocker('CREATOR_REVIEW_REQUIRED', eligibility.message);
       }
 
       const payload = publishCourseSchema.parse(req.body ?? {});
@@ -1663,7 +1668,7 @@ export class CourseController {
   /** GET /api/courses/:id/curriculum - Lay curriculum cho giang vien/admin theo courseId */
   @Get('api/courses/:id/curriculum')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getCourseCurriculum(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1733,7 +1738,7 @@ export class CourseController {
   /** POST /api/courses - Tao khoa hoc moi */
   @Post('api/courses')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1777,7 +1782,7 @@ export class CourseController {
   /** PUT /api/courses/:id - Cap nhat khoa hoc */
   @Put('api/courses/:id')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1899,7 +1904,7 @@ export class CourseController {
   /** POST /api/courses/:id/publish - Xuat ban khoa hoc (chi owner/admin) */
   @Post('api/courses/:id/publish')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async publishCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -1936,19 +1941,7 @@ export class CourseController {
       // approved, but every publish command must enforce the same eligibility
       // boundary as the generic course update path. Admin remains the
       // operational bypass for moderation/recovery workflows.
-      if (canonicalRole(userRole) === 'creator') {
-        const eligibility = await fetchCreatorEligibility(instructorId, traceId);
-        if (!eligibility?.eligible) {
-          const forbidden: ApiResponse<null> = {
-            success: false,
-            code: 403,
-            message: 'Creator cần được duyệt hồ sơ trước khi publish nội dung',
-            data: null,
-            trace_id: traceId,
-          };
-          return res.status(403).json(forbidden);
-        }
-      }
+
 
       const nextThumbnail = payload.thumbnail?.trim() || course.thumbnail || '';
       const nextPrice = Number(course.draftPrice ?? course.price);
@@ -2016,7 +2009,7 @@ export class CourseController {
   /** DELETE /api/courses/:id - Xoa khoa hoc (chi DRAFT, admin duoc phep) */
   @Delete('api/courses/:id')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteCourse(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -2035,6 +2028,8 @@ export class CourseController {
         };
         return res.status(403).json(forbidden);
       }
+      const blocked = await this.creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
       if (course.status === 'PUBLISHED') {
         const bad: ApiResponse<null> = {
           success: false, code: 400,

@@ -66,6 +66,9 @@ export function rankGoalResourceCandidates(
 
   const seenCandidates = new Set<string>();
   return candidates.flatMap((candidate) => {
+    // External feeds/discussions are optional discovery surfaces. A mapping
+    // never turns them into reviewed knowledge for a Goal.
+    if (candidate.kind === 'TECHNOLOGY' || candidate.kind === 'DISCUSSION') return [];
     const candidateKey = `${candidate.kind}\u0000${candidate.id}\u0000${candidate.versionKey ?? ''}`;
     if (seenCandidates.has(candidateKey)) return [];
     if (candidate.access === 'UNAVAILABLE' || candidate.freshness === 'STALE') return [];

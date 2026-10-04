@@ -101,6 +101,42 @@ export type CreatorMutationDecision =
   | { allowed: true; eligibility?: CreatorEligibility }
   | { allowed: false; statusCode: 403 | 503; message: string };
 
+function isCreatorEligibility(value: unknown): value is CreatorEligibility {
+  return value !== null
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && typeof (value as { eligible?: unknown }).eligible === 'boolean';
+}
+
+function isCreatorMutationEligibility(value: unknown): value is CreatorEligibility & {
+  role: string;
+  accountStatus: string;
+  credentialStatus: string;
+  credential: { status: string } | null;
+} {
+  if (!isCreatorEligibility(value)) return false;
+
+  const data = value as CreatorEligibility & Record<string, unknown>;
+  const validRoles = ['CREATOR', 'INSTRUCTOR', 'LEARNER', 'STUDENT', 'ADMIN'];
+  const validAccountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+  const validCredentialStatuses = ['ACTIVE', 'REVOKED', 'SUSPENDED'];
+
+  if (typeof data.role !== 'string' || !validRoles.includes(data.role)) return false;
+  if (typeof data.accountStatus !== 'string' || !validAccountStatuses.includes(data.accountStatus)) return false;
+  if (typeof data.credentialStatus !== 'string' || !validCredentialStatuses.includes(data.credentialStatus)) return false;
+  if (!Object.prototype.hasOwnProperty.call(data, 'credential')) return false;
+
+  if (data.credential === null) {
+    return data.credentialStatus === 'ACTIVE' || data.credentialStatus === 'REVOKED';
+  }
+  if (data.credential === undefined || typeof data.credential !== 'object' || Array.isArray(data.credential)) return false;
+
+  const credential = data.credential as { status?: unknown };
+  return typeof credential.status === 'string'
+    && validCredentialStatuses.includes(credential.status)
+    && credential.status === data.credentialStatus;
+}
+
 export async function fetchCreatorEligibility(userId: string, traceId?: string): Promise<CreatorEligibility | null> {
   try {
     const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
@@ -111,8 +147,8 @@ export async function fetchCreatorEligibility(userId: string, traceId?: string):
       },
     });
     if (!response.ok) return null;
-    const json = (await response.json()) as { success?: boolean; data?: CreatorEligibility };
-    return json.success && json.data ? json.data : null;
+    const json = (await response.json()) as { success?: unknown; data?: unknown };
+    return json.success === true && isCreatorEligibility(json.data) ? json.data : null;
   } catch {
     return null;
   }
@@ -137,25 +173,37 @@ export async function checkCreatorMutationEligibility(
     if (!response.ok) {
       return {
         allowed: false,
-        statusCode: response.status >= 500 ? 503 : 403,
-        message: response.status >= 500
-          ? 'Creator eligibility service is unavailable; mutation remains blocked'
-          : 'Creator credential is not available for mutation',
+        statusCode: response.status === 404 ? 403 : 503,
+        message: response.status === 404
+          ? 'Creator account is not available for mutation'
+          : response.status >= 500
+            ? 'Creator eligibility service is unavailable; mutation remains blocked'
+            : 'Creator eligibility service returned an unavailable response; mutation remains blocked',
       };
     }
 
-    const json = (await response.json()) as { success?: boolean; data?: CreatorEligibility };
-    if (!json.success || !json.data) {
+    const json = (await response.json()) as { success?: unknown; code?: unknown; data?: unknown };
+    if (json.success !== true || json.code !== response.status || !isCreatorMutationEligibility(json.data)) {
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
     }
+
+    if (!['CREATOR', 'INSTRUCTOR'].includes(json.data.role)) {
+      return { allowed: false, statusCode: 403, message: 'Creator account is not available for mutation' };
+    }
+    if (json.data.accountStatus !== 'ACTIVE') {
+      return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
+    }
+    if (json.data.eligible && json.data.credentialStatus !== 'ACTIVE') {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is inconsistent; mutation remains blocked' };
+    }
+
     if (options.allowDraftPreparation) {
       // Before approval Auth reports credentialStatus REVOKED with credential:null.
       // An explicit suspension/revocation still blocks every contribution write.
-      if (!json.data.accountStatus || json.data.credential === undefined) {
-        return { allowed: false, statusCode: 503, message: 'Creator draft eligibility response is unavailable; mutation remains blocked' };
+      if (json.data.credential === null && json.data.credentialStatus === 'REVOKED') {
+        return { allowed: true, eligibility: json.data };
       }
-      if (json.data.accountStatus !== 'ACTIVE'
-        || (json.data.credential !== null && json.data.credentialStatus !== 'ACTIVE')) {
+      if (json.data.credentialStatus !== 'ACTIVE') {
         return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
       }
       return { allowed: true, eligibility: json.data };

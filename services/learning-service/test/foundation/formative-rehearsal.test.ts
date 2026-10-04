@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+const authClientMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
+vi.mock('../../src/lib/auth-client.js', () => authClientMock);
 vi.mock('../../src/lib/course-client.js', () => ({
   getGoalLearningPackVersionSnapshot: vi.fn(),
+  getGoalPackVersionLifecycle: vi.fn(),
   getLearningPathVersionSnapshot: vi.fn(),
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
 import { FoundationController } from '../../src/foundation/foundation.controller.js';
 import { GoalJourneyService } from '../../src/foundation/goal-journey.service.js';
-import { getGoalLearningPackVersionSnapshot } from '../../src/lib/course-client.js';
+import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -88,6 +91,17 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
 
   beforeEach(() => {
     vi.mocked(getGoalLearningPackVersionSnapshot).mockReset();
+    vi.mocked(getGoalPackVersionLifecycle).mockReset().mockResolvedValue({
+      id: 'pack-backend-v1',
+      packKey: 'GOAL_BACKEND_RETRY_REASONING',
+      title: 'Nền tảng Retry và Reliability cho Backend',
+      version: 1,
+      status: 'PUBLISHED',
+      contentAvailable: true,
+      reason: null,
+      replacement: null,
+    });
+    authClientMock.checkCreatorMutationEligibility.mockReset().mockResolvedValue({ allowed: true });
 
     prisma = {
       goalPlan: {
@@ -119,6 +133,9 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
         findFirst: vi.fn(),
         findMany: vi.fn(),
         create: vi.fn(),
+      },
+      foundationPracticeAttempt: {
+        findFirst: vi.fn().mockResolvedValue(null),
       },
       practicalSubmission: {
         findUnique: vi.fn(),
@@ -372,6 +389,7 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
 
       expect(res.statusCode).toBe(200);
       expect(res.body.success).toBe(true);
+      expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', 'trace-formative');
       expect(prisma.practicalSubmission.update).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({
           status: 'NEEDS_REVISION',
@@ -437,6 +455,7 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
 
       expect(res.statusCode).toBe(200);
       expect(res.body.success).toBe(true);
+      expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', 'trace-formative');
       expect(prisma.practicalSubmission.update).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({
           status: 'APPROVED',
@@ -455,8 +474,9 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
     });
   });
 
-  describe('3. Admin Support: Cross-Creator Moderation and Conflict Mediation', () => {
-    it('allows Admin to review a submission even when task was created by a different creator', async () => {
+  describe('3. Admin Support: Cross-Creator Dispute Coordination', () => {
+    // Admins coordinate disputes; Creator-owned grading and REVIEW_CONFLICT behavior remain covered in foundation.controller.test.ts.
+    it('does not let Admin grade a submission owned by another Creator', async () => {
       const task = {
         id: 'task-retry-01',
         createdBy: 'creator-different', // authored by another creator
@@ -477,26 +497,6 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
         reviews: [],
       });
 
-      prisma.practicalReview.create.mockResolvedValue({
-        id: 'rev-admin-support',
-        submissionId: 'sub-disputed',
-        reviewerId: 'admin-support-1',
-        reviewVersion: 1,
-        score: 80,
-        status: 'ACTIVE',
-      });
-
-      prisma.practicalReview.findMany.mockResolvedValue([
-        { id: 'rev-admin-support', reviewerId: 'admin-support-1', score: 80, reviewVersion: 1, rubricResult: { backoff_jitter: { score: 40 }, budget_limit: { score: 40 } }, status: 'ACTIVE' },
-      ]);
-
-      prisma.practicalSubmission.update.mockResolvedValue({
-        id: 'sub-disputed',
-        status: 'APPROVED',
-        score: 80,
-      });
-
-      // Admin calling review
       const req = request({
         score: 80,
         reviewNotes: 'Admin mediation: verified requirements meet specification threshold.',
@@ -510,76 +510,11 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
       const res = response();
       await controller.reviewSubmission(req, res);
 
-      expect(res.statusCode).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(prisma.practicalSubmission.update).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({
-          status: 'APPROVED',
-          score: 80,
-        }),
-      }));
-    });
-
-    it('flags REVIEW_CONFLICT when two reviews diverge significantly (> 20 points spread)', async () => {
-      const task = {
-        id: 'task-retry-01',
-        createdBy: 'creator-1',
-        skillKeys: ['retry_budget_model'],
-        rubric: [
-          { key: 'backoff_jitter', label: 'Exponential backoff with full jitter', maxScore: 50, weight: 1, skillKey: 'retry_budget_model' },
-          { key: 'budget_limit', label: 'Retry budget exhaustion guard', maxScore: 50, weight: 1, skillKey: 'retry_budget_model' },
-        ],
-      };
-
-      prisma.practicalSubmission.findUnique.mockResolvedValue({
-        id: 'sub-divergent',
-        userId: 'learner-1',
-        taskId: 'task-retry-01',
-        task,
-        reviews: [],
-      });
-
-      prisma.practicalReview.create.mockResolvedValue({
-        id: 'rev-second',
-        submissionId: 'sub-divergent',
-        reviewerId: 'creator-2',
-        reviewVersion: 1,
-        score: 40,
-        status: 'ACTIVE',
-      });
-
-      // Two active reviews: Review 1 scored 90, Review 2 scored 40 (spread = 50 > 20!)
-      prisma.practicalReview.findMany.mockResolvedValue([
-        { id: 'rev-first', reviewerId: 'creator-1', score: 90, reviewVersion: 1, rubricResult: { backoff_jitter: { score: 45 }, budget_limit: { score: 45 } }, status: 'ACTIVE' },
-        { id: 'rev-second', reviewerId: 'creator-2', score: 40, reviewVersion: 1, rubricResult: { backoff_jitter: { score: 20 }, budget_limit: { score: 20 } }, status: 'ACTIVE' },
-      ]);
-
-      prisma.practicalSubmission.update.mockResolvedValue({
-        id: 'sub-divergent',
-        status: 'REVIEW_CONFLICT',
-        score: 65,
-      });
-
-      const req = request({
-        score: 40,
-        reviewNotes: 'Second review disputes the jitter implementation safety.',
-        rubricResult: {
-          backoff_jitter: { score: 20 },
-          budget_limit: { score: 20 },
-        },
-      }, 'ADMIN', 'admin-user');
-      req.params = { submissionId: 'sub-divergent' };
-
-      const res = response();
-      await controller.reviewSubmission(req, res);
-
-      expect(res.statusCode).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(prisma.practicalSubmission.update).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({
-          status: 'REVIEW_CONFLICT',
-        }),
-      }));
+      expect(res.statusCode).toBe(403);
+      expect(res.body).toMatchObject({ success: false, code: 403 });
+      expect(prisma.practicalReview.create).not.toHaveBeenCalled();
+      expect(prisma.practicalSubmission.update).not.toHaveBeenCalled();
+      expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
     });
   });
 });

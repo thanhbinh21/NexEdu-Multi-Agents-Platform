@@ -5,6 +5,15 @@ import { sourceIdForReference } from '../../src/draft-assistance/draft-assistanc
 
 const source = { title: 'Approved source', uri: 'https://example.com/source', version: 'v1', excerpt: 'An approved source excerpt with enough detail for a bounded proposal.' };
 const now = new Date('2026-09-20T10:00:00.000Z');
+const applyFields = {
+  summary: 'A grounded summary that explains the central claim in clear terms.',
+  mentalModel: 'Use a bounded mental model to show how the main idea works.',
+  examples: ['A concrete example tied to the approved source.'],
+  counterexamples: ['A case where the idea should not be applied.'],
+  misconceptions: ['A common misconception to check during review.'],
+  tradeoffs: ['The main tradeoff the learner should understand.'],
+  verificationCues: ['Ask the learner to verify the claim against the source.'],
+};
 
 function input(overrides: Record<string, unknown> = {}) {
   return {
@@ -27,6 +36,51 @@ function version() {
     pack: { ownerId: 'creator-a' },
     units: [{ id: 'unit-1', title: 'Unit', conceptKey: 'concept', sourceReferences: [{ title: source.title, uri: source.uri, version: source.version }] }],
   };
+}
+
+function applyProposalFixture(casCount = 1) {
+  const internalReview = {
+    authority: 'NEXEDU_EDITORIAL', reviewerId: 'editor-1', reviewedAt: now.toISOString(), contentHash: 'a'.repeat(64),
+    note: 'Review for the previous content revision.', relationDecisions: [{ relationIndex: 0, status: 'ACCEPTED', note: 'Reviewed relation.' }],
+  };
+  const packVersion = { status: 'DRAFT', description: 'draft', internalReview };
+  const proposal = {
+    id: 'proposal-apply', requestId: 'request-apply', packVersionId: 'version-1', unitId: 'unit-1', ownerId: 'creator-a',
+    baseDraftUpdatedAt: now, sourceBundleHash: 'hash', sourceBundle: [], fields: applyFields, citations: [{ sourceId: 'a'.repeat(64) }], status: 'PROPOSED',
+    provider: 'gemini', model: 'model', promptVersion: 'prompt', schemaVersion: 'schema', usage: {}, appliedAt: null, appliedUpdatedAt: null,
+    createdAt: now, updatedAt: now, packVersion,
+  };
+  const operations: string[] = [];
+  const tx: any = {
+    $queryRaw: vi.fn(async () => {
+      operations.push('pack-lock');
+      return [{ id: 'pack-1' }];
+    }),
+    goalLearningPackVersion: {
+      updateMany: vi.fn(async ({ data }: any) => {
+        operations.push('version-cas');
+        if (casCount === 1) Object.assign(packVersion, data);
+        return { count: casCount };
+      }),
+    },
+    learningUnit: {
+      update: vi.fn(async () => {
+        operations.push('unit-write');
+        return { id: 'unit-1' };
+      }),
+    },
+    draftAssistanceProposal: {
+      update: vi.fn(async ({ data }: any) => {
+        operations.push('proposal-update');
+        return { ...proposal, ...data };
+      }),
+    },
+  };
+  const prisma: any = {
+    draftAssistanceProposal: { findUnique: vi.fn(async () => proposal) },
+    $transaction: vi.fn(async (callback: (transaction: any) => Promise<unknown>) => callback(tx)),
+  };
+  return { prisma, tx, proposal, packVersion, operations, internalReview };
 }
 
 afterEach(() => {
@@ -116,6 +170,43 @@ describe('DraftAssistanceService', () => {
     const service = new DraftAssistanceService(prisma as PrismaService);
 
     await expect(service.applyProposal('proposal-1', { expectedUpdatedAt: new Date(now.getTime() + 1000).toISOString() }, { userId: 'creator-a', role: 'CREATOR', requestId: 'request-3' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'STALE_PROPOSAL', status: 409 });
+  });
+
+  it('clears the internal review when applying a proposal', async () => {
+    const { prisma, packVersion, internalReview } = applyProposalFixture();
+    const service = new DraftAssistanceService(prisma as PrismaService);
+
+    await service.applyProposal('proposal-apply', { expectedUpdatedAt: now.toISOString() }, { userId: 'creator-a', role: 'CREATOR', requestId: 'request-apply' });
+
+    expect(packVersion.internalReview).toEqual({});
+    expect(packVersion.internalReview).not.toEqual(internalReview);
+  });
+
+  it('locks the parent pack before the version CAS and unit write', async () => {
+    const { prisma, tx, operations } = applyProposalFixture();
+    const service = new DraftAssistanceService(prisma as PrismaService);
+
+    await service.applyProposal('proposal-apply', { expectedUpdatedAt: now.toISOString() }, { userId: 'creator-a', role: 'CREATOR', requestId: 'request-apply' });
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const [queryParts, versionId] = tx.$queryRaw.mock.calls[0] as [TemplateStringsArray, string];
+    expect(queryParts.join('?')).toContain('FROM goal_learning_packs AS pack');
+    expect(queryParts.join('?')).toContain('FOR UPDATE OF pack');
+    expect(versionId).toBe('version-1');
+    expect(operations.indexOf('pack-lock')).toBeLessThan(operations.indexOf('version-cas'));
+    expect(operations.indexOf('version-cas')).toBeLessThan(operations.indexOf('unit-write'));
+  });
+
+  it('does not write the unit or accept a review when the version CAS is stale', async () => {
+    const { prisma, tx, packVersion, internalReview, operations } = applyProposalFixture(0);
+    const service = new DraftAssistanceService(prisma as PrismaService);
+
+    await expect(service.applyProposal('proposal-apply', { expectedUpdatedAt: now.toISOString() }, { userId: 'creator-a', role: 'CREATOR', requestId: 'request-apply' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'STALE_PROPOSAL', status: 409 });
+
+    expect(operations).toEqual(['pack-lock', 'version-cas']);
+    expect(tx.learningUnit.update).not.toHaveBeenCalled();
+    expect(tx.draftAssistanceProposal.update).not.toHaveBeenCalled();
+    expect(packVersion.internalReview).toEqual(internalReview);
   });
 
   it('uses the same source identity contract as the provider citation validator', () => {

@@ -1,5 +1,6 @@
 'use server';
 
+import type { CreatorContributionDraftMetadata, CreatorContributionMetadata } from '@lms/types';
 import { callApi } from '@/lib/api-client';
 
 export type CreatorGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
@@ -16,6 +17,7 @@ export interface CreatorGoalPackVersionDto {
   publishedAt: string | null;
   updatedAt: string;
   unitCount: number;
+  contributionMetadata?: CreatorContributionMetadata | null;
 }
 
 export interface CreatorGoalPackDto {
@@ -41,11 +43,33 @@ export interface CreatorGoalPackDraftInput {
   title: string;
   description: string | null;
   goalId: CreatorGoalId;
+  contributionMetadata?: CreatorContributionDraftMetadata | null;
   targetClaims: string[];
   requirements: unknown[];
   prerequisites: string[];
   sourceReferences: unknown[];
   units: unknown[];
+}
+
+export interface CreatorGoalPackLifecycleCommandInput {
+  expectedUpdatedAt: string;
+  reason: string;
+  commandId: string;
+}
+
+export interface CreatorGoalPackWithdrawResultDto {
+  id: string;
+  status: 'WITHDRAWN';
+  replacementVersionId: string | null;
+  withdrawalReason: string | null;
+}
+
+export interface CreatorGoalPackRestoreResultDto {
+  id: string;
+  packId: string;
+  version: number;
+  updatedAt: string;
+  status: 'DRAFT';
 }
 
 export interface CreatorGoalPackPreflightDto {
@@ -158,39 +182,47 @@ export interface CreatorRetrievalDefinitionDto {
   updatedAt: string;
 }
 
-export async function getCreatorGoalPacksAction() {
-  return callApi<CreatorGoalPackDto[]>('/course/api/creator/goal-packs', { method: 'GET' }, true);
+export async function getCreatorGoalPacksAction(expectedUserId?: string) {
+  return callApi<CreatorGoalPackDto[]>('/course/api/creator/goal-packs', { method: 'GET' }, true, undefined, expectedUserId);
 }
 
-export async function getCreatorGoalPackDraftAction(versionId: string) {
+export async function getCreatorGoalPackDraftAction(versionId: string, expectedUserId?: string) {
   return callApi<CreatorGoalPackDraftDto>(
     `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function createCreatorGoalPackDraftAction(input: CreatorGoalPackDraftInput) {
+export async function createCreatorGoalPackDraftAction(input: CreatorGoalPackDraftInput, expectedUserId?: string) {
   return callApi<CreatorGoalPackVersionDto>(
     '/course/api/creator/goal-packs',
     { method: 'POST', body: JSON.stringify(input) },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function updateCreatorGoalPackDraftAction(versionId: string, input: CreatorGoalPackDraftInput & { expectedUpdatedAt: string }) {
+export async function updateCreatorGoalPackDraftAction(versionId: string, input: CreatorGoalPackDraftInput & { expectedUpdatedAt: string }, expectedUserId?: string) {
   return callApi<CreatorGoalPackVersionDto>(
     `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}`,
     { method: 'PUT', body: JSON.stringify(input) },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getCreatorGoalPackPreflightAction(versionId: string) {
+export async function getCreatorGoalPackPreflightAction(versionId: string, expectedUserId?: string) {
   return callApi<CreatorGoalPackPreflightDto>(
     `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/preflight`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -229,17 +261,49 @@ export async function rejectDraftAssistanceProposalAction(proposalId: string) {
   );
 }
 
-export async function publishCreatorGoalPackAction(versionId: string) {
+export async function publishCreatorGoalPackAction(versionId: string, expectedUpdatedAt: string, expectedUserId?: string) {
+  if (!expectedUpdatedAt?.trim()) {
+    return {
+      success: false,
+      code: 400,
+      message: 'Tải lại bản nháp để publish đúng version đang hiển thị.',
+      data: null,
+      trace_id: '',
+    };
+  }
+
   return callApi<CreatorGoalPackVersionDto>(
     `/course/api/goal-pack-versions/${encodeURIComponent(versionId)}/publish`,
-    { method: 'POST' },
+    { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getCreatorAssessmentReferencesAction(courseId: string) {
+export async function withdrawCreatorGoalPackVersionAction(versionId: string, input: CreatorGoalPackLifecycleCommandInput, expectedUserId?: string) {
+  return callApi<CreatorGoalPackWithdrawResultDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/withdraw`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function restoreCreatorGoalPackVersionAction(versionId: string, input: CreatorGoalPackLifecycleCommandInput, expectedUserId?: string) {
+  return callApi<CreatorGoalPackRestoreResultDto>(
+    `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getCreatorAssessmentReferencesAction(courseId: string, expectedUserId?: string) {
   const query = new URLSearchParams({ courseId });
-  return callApi<CreatorAssessmentReferenceDto[]>(`/learning/api/assessments?${query.toString()}`, { method: 'GET' }, true);
+  return callApi<CreatorAssessmentReferenceDto[]>(`/learning/api/assessments?${query.toString()}`, { method: 'GET' }, true, undefined, expectedUserId);
 }
 
 export async function getCreatorPracticalReferencesAction(goalId?: string) {

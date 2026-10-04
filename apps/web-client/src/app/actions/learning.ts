@@ -1,5 +1,6 @@
 'use server';
 
+import type { PublicContributionEditorialReview, CreatorContributionMetadata } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -439,7 +440,9 @@ export interface GoalLearningUnitSummaryDto {
 }
 
 export interface GoalLearningPackDto {
+  contributionReview?: PublicContributionEditorialReview | null;
   coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
+  contributionMetadata?: CreatorContributionMetadata | null;
   versionId: string;
   key: string;
   title: string;
@@ -478,7 +481,7 @@ export interface GoalLearningUnitNoticeDto {
   packVersionId?: string;
   key: string;
   title: string;
-  pack: { key: string; title: string; version: number };
+  pack: { key: string; title: string; version: number; isFoundation?: boolean; contributionMetadata?: CreatorContributionMetadata | null };
   continuityNotice: FoundationContinuityNoticeDto;
 }
 
@@ -510,12 +513,16 @@ export interface GoalLearningUnitDto {
   lessonVersionId: string | null;
   packVersionId?: string | null;
   pack: {
+    isFoundation?: boolean;
+    coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
     key: string;
     title: string;
     version: number;
     goalId: string;
     id?: string;
     targetClaims?: string[];
+    contributionMetadata?: CreatorContributionMetadata | null;
+    contributionReview?: PublicContributionEditorialReview | null;
     requirements?: Array<{ claimKey: string; description: string; unitKeys: string[] }>;
   };
   courseVersion: { id: string; courseId: string; versionNumber: number; status: string; title: string } | null;

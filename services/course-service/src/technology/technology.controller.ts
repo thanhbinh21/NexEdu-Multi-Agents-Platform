@@ -6,7 +6,7 @@ import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles, GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';
 
 const httpUrl = z.string().url().refine((value) => {
@@ -418,19 +418,20 @@ export class TechnologyController {
     opportunityId: string,
   ): Promise<{ status: number; message: string } | null> {
     if (role === 'CREATOR' || role === 'INSTRUCTOR') {
-      const eligibility = await fetchCreatorEligibility(actorId, traceId);
-      if (!eligibility?.eligible) {
-        return { status: 403, message: 'Creator can duoc duyet ho so truoc khi publish' };
+      const mutationEligibility = await checkCreatorMutationEligibility(actorId, role, traceId);
+      if (!mutationEligibility.allowed) {
+        return { status: mutationEligibility.statusCode, message: mutationEligibility.message };
       }
     }
-    if (unitIds.length === 0) {
-      return { status: 422, message: 'Learning opportunity phai lien ket it nhat mot learning unit da publish' };
-    }
-    const publishedUnits = await this.prisma.learningUnit.count({
-      where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
-    });
-    if (publishedUnits !== unitIds.length) {
-      return { status: 422, message: 'Learning unit mapping chua tro den noi dung da publish' };
+    // External discovery is independent of Foundation. Legacy explicit references
+    // remain validated links; they never promote this item into Goal knowledge.
+    if (unitIds.length > 0) {
+      const publishedUnits = await this.prisma.learningUnit.count({
+        where: { id: { in: unitIds }, packVersion: { status: 'PUBLISHED' } },
+      });
+      if (publishedUnits !== unitIds.length) {
+        return { status: 422, message: 'Learning unit reference chua tro den noi dung da publish' };
+      }
     }
     const duplicateSource = await this.prisma.technologyOpportunity.findFirst({
       where: { sourceUrl, status: 'PUBLISHED', NOT: { id: opportunityId } },

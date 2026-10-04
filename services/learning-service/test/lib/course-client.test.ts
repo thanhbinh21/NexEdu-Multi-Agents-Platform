@@ -3,7 +3,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 function response(status: number, data?: unknown) {
-  return new Response(JSON.stringify({ data }), {
+  return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {
     status,
     headers: { 'content-type': 'application/json' },
   });
@@ -52,6 +52,16 @@ describe('Course client availability semantics', () => {
     expect(error.getStatus()).toBe(503);
   });
 
+  it('requires the current Course error envelope to confirm a strict-mode 404', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: { id: 'course-1', title: 'Course', totalLessons: 2 },
+    }), { status: 404 })));
+
+    const error = await getCourseById('course-1', { throwOnUnavailable: true }).catch((reason) => reason);
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    expect(error.getStatus()).toBe(503);
+  });
+
   it('rejects malformed or mismatched Course payloads in strict mode', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(200, {}))
@@ -66,19 +76,36 @@ describe('Course client availability semantics', () => {
         '{"data":{"id":"course-5","title":"Course","totalLessons":1e400}}',
         { status: 200, headers: { 'content-type': 'application/json' } },
       ))
-      .mockResolvedValueOnce(response(200, { id: 'course-6', title: 'Course', totalLessons: 2 }));
+      .mockResolvedValueOnce(response(200, { id: 'course-6', title: 'Course', totalLessons: 2 }))
+      .mockResolvedValueOnce(response(200, { id: 'course-7', title: 'Course', totalLessons: 2, instructorId: 'creator-1' }));
     vi.stubGlobal('fetch', fetchMock);
 
-    for (const courseId of ['course-1', 'course-2', 'course-3', 'course-4', 'course-5']) {
+    for (const courseId of ['course-1', 'course-2', 'course-3', 'course-4', 'course-5', 'course-6']) {
       const error = await getCourseById(courseId, { throwOnUnavailable: true }).catch((reason) => reason);
       expect(error).toBeInstanceOf(ServiceUnavailableException);
       expect(error.getStatus()).toBe(503);
     }
-    await expect(getCourseById('course-6', { throwOnUnavailable: true })).resolves.toMatchObject({
-      id: 'course-6',
+    await expect(getCourseById('course-7', { throwOnUnavailable: true })).resolves.toMatchObject({
+      id: 'course-7',
       title: 'Course',
       totalLessons: 2,
+      instructorId: 'creator-1',
     });
+  });
+
+  it('rejects Course data under an unsuccessful or mismatched ApiResponse envelope in strict mode', async () => {
+    const validData = { id: 'course-1', title: 'Course', totalLessons: 2, instructorId: 'creator-1' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: 200, data: validData }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 503, data: validData }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: validData }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (const courseId of ['course-1', 'course-1', 'course-1']) {
+      const error = await getCourseById(courseId, { throwOnUnavailable: true }).catch((reason) => reason);
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(error.getStatus()).toBe(503);
+    }
   });
 
   it('keeps a missing pinned version distinct from a version-service outage', async () => {

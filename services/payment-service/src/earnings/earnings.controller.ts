@@ -4,6 +4,8 @@ import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { z } from 'zod';
 import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { summarizeCreatorEarnings } from './earnings-summary.js';
 
 interface CreatorEarningStatement {
@@ -41,7 +43,7 @@ function maskBankAccount(value: string): string {
 }
 
 @Controller('api/instructor')
-@UseGuards(AuthGuard, InstructorGuard)
+@UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
 export class EarningsController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -171,6 +173,13 @@ export class EarningsController {
     if (!parsed.success) {
       return apiError(res, 400, parsed.error.issues[0]?.message || 'Invalid payload', traceId);
     }
+
+    const eligibility = await checkCreatorMutationEligibility(
+      instructorId,
+      res.locals.userRole as string | undefined,
+      traceId,
+    );
+    if (!eligibility.allowed) return apiError(res, eligibility.statusCode, eligibility.message, traceId);
 
     const normalizedAccount = parsed.data.bankAccount.replace(/\s+/g, '');
     const masked = maskBankAccount(normalizedAccount);

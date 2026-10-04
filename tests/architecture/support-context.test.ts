@@ -32,4 +32,32 @@ describe('owner-resolvable support context', () => {
     expect(text).toContain('Content available: false');
     expect(text).not.toMatch(/response:|expectedAnswer:|Matching Goal/);
   });
+  it('round-trips a typed correction report for one exact contribution revision and Unit', () => {
+    const parsed = parseSupportLearningContext(new URLSearchParams('learningContext=contribution-unit&unitId=unit-17&packVersionId=version-6&classification=CONTENT_CORRECTION'));
+    expect(parsed).toEqual({
+      status: 'request',
+      request: { kind: 'contribution-unit', unitId: 'unit-17', packVersionId: 'version-6', classification: 'CONTENT_CORRECTION' },
+    });
+    if (parsed.status !== 'request') throw new Error('Contribution report should be owner-verifiable');
+    const route = supportLearningContextSourceRoute({
+      kind: 'contribution-unit', unitId: 'unit-17', packVersionId: 'version-6', packKey: 'CREATOR_WEB_HTTP',
+      packTitle: 'Web HTTP', packVersion: 6, unitKey: 'HTTP_RETRIES', unitTitle: 'Retry rules', status: 'PUBLISHED',
+      classification: 'CONTENT_CORRECTION',
+    });
+    expect(route).toBe('/support?lc=contribution&u=unit-17&v=version-6&c=CONTENT_CORRECTION');
+    expect(parseSupportLearningContext(new URL(route, 'https://nexedu.invalid').searchParams)).toEqual({
+      status: 'request',
+      request: { kind: 'contribution-unit', unitId: 'unit-17', packVersionId: 'version-6', classification: 'CONTENT_CORRECTION' },
+    });
+  });
+  it('rejects contribution reports with mixed or invalid typed identifiers and classifications', () => {
+    for (const query of [
+      'learningContext=contribution-unit&unitId=unit-17&packVersionId=version-6&classification=UNKNOWN',
+      'learningContext=contribution-unit&unitId=unit-17&packVersionId=version-6&unitKey=other',
+      'lc=contribution&u=unit-17&v=version-6&c=CONTENT_CORRECTION&unitId=foreign-unit',
+      'lc=contribution&u=unit-17&v=version-6&c=CONTENT_CORRECTION&c=RIGHTS_DISPUTE',
+    ]) {
+      expect(parseSupportLearningContext(new URLSearchParams(query)).status).toBe('invalid');
+    }
+  });
 });

@@ -7,6 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import type {
+  ContributionAuthorKind,
+  ContributionFoundationRelationKind,
+  ContributionRightsBasis,
+  CreatorContributionDraftMetadata,
+  CreatorContributionMetadata,
+} from '@lms/types';
 import type { CourseDto } from '@/app/actions/instructor/types';
 import type {
   CreatorAssessmentReferenceDto,
@@ -22,7 +29,7 @@ export type SourceReferenceForm = {
   version: string;
   reviewedAt: string;
   locator?: string;
-  useBasis?: 'REFERENCE_LINK_ONLY' | 'LICENSED_REUSE' | 'WRITTEN_PERMISSION' | 'ORIGINAL_PLATFORM_CONTENT' | 'UNKNOWN';
+  useBasis?: 'REFERENCE_LINK_ONLY' | 'LICENSED_REUSE' | 'WRITTEN_PERMISSION' | 'ORIGINAL_CREATOR_CONTENT' | 'ORIGINAL_PLATFORM_CONTENT' | 'UNKNOWN';
   attribution?: string;
 };
 
@@ -96,6 +103,7 @@ export type GoalPackEditorState = {
   prerequisites: string[];
   sourceReferences: SourceReferenceForm[];
   units: UnitForm[];
+  contributionMetadata?: CreatorContributionDraftMetadata | null;
 };
 
 type Props = {
@@ -106,7 +114,26 @@ type Props = {
   practicalReferences: CreatorPracticalReferenceDto[];
   retrievalDefinitions: CreatorRetrievalDefinitionDto[];
   editable: boolean;
+  showContributionControls?: boolean;
+  contributionAuthorKind?: ContributionAuthorKind;
+  contributionMetadataPersisted?: boolean;
 };
+
+const CONTRIBUTION_RIGHTS_BASIS_OPTIONS: Array<{ value: ContributionRightsBasis; label: string }> = [
+  { value: 'ORIGINAL_CREATOR_CONTENT', label: 'Nội dung nguyên gốc do Creator tạo' },
+  { value: 'ORIGINAL_PLATFORM_CONTENT', label: 'Nội dung nguyên gốc thuộc nền tảng' },
+  { value: 'LICENSED_REUSE', label: 'Được cấp phép tái sử dụng' },
+  { value: 'WRITTEN_PERMISSION', label: 'Có chấp thuận bằng văn bản' },
+  { value: 'UNKNOWN', label: 'Chưa xác minh' },
+];
+
+const CONTRIBUTION_RELATION_OPTIONS: Array<{ value: ContributionFoundationRelationKind; label: string }> = [
+  { value: 'ALTERNATIVE_EXPLANATION', label: 'Cách giải thích thay thế' },
+  { value: 'ADDITIONAL_PRACTICE', label: 'Bài luyện tập bổ sung' },
+  { value: 'DEEPER_SCOPE', label: 'Phạm vi chuyên sâu hơn' },
+  { value: 'OUTSIDE_SUPPORTED_SCOPE', label: 'Ngoài phạm vi Foundation được hỗ trợ' },
+  { value: 'CORRECTION_PROPOSAL', label: 'Đề xuất sửa nội dung' },
+];
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -136,7 +163,7 @@ function sourceReference(value?: unknown): SourceReferenceForm {
     version: typeof record.version === 'string' ? record.version : '',
     reviewedAt: typeof record.reviewedAt === 'string' ? record.reviewedAt : '',
     locator: typeof record.locator === 'string' ? record.locator : '',
-    useBasis: ['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN'].includes(String(record.useBasis)) ? record.useBasis as SourceReferenceForm['useBasis'] : undefined,
+    useBasis: ['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_CREATOR_CONTENT', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN'].includes(String(record.useBasis)) ? record.useBasis as SourceReferenceForm['useBasis'] : undefined,
     attribution: typeof record.attribution === 'string' ? record.attribution : '',
   };
 }
@@ -231,7 +258,58 @@ function requirementForm(value?: unknown, index = 0): RequirementForm {
   };
 }
 
-export function draftToEditorState(draft?: CreatorGoalPackDraftDto | null): GoalPackEditorState {
+function stripContributionAuthorSnapshot(value?: CreatorContributionMetadata | null): CreatorContributionDraftMetadata | null {
+  if (!value) return null;
+  return contributionMetadataDraftInput(value, value.author.kind);
+}
+
+function contributionMetadataDraftInput(value: CreatorContributionDraftMetadata, authorKind: ContributionAuthorKind): CreatorContributionDraftMetadata {
+  return {
+    schemaVersion: value.schemaVersion,
+    author: { kind: authorKind },
+    scopeSummary: value.scopeSummary,
+    rights: {
+      basis: value.rights.basis,
+      evidenceReference: value.rights.evidenceReference,
+      hostingGranted: value.rights.hostingGranted,
+      retainPublishedVersions: value.rights.retainPublishedVersions,
+      maintenanceAllowed: value.rights.maintenanceAllowed,
+      terms: value.rights.terms,
+    },
+    relations: value.relations.map((relation) => ({
+      kind: relation.kind,
+      ...(relation.foundationPackVersionId !== undefined ? { foundationPackVersionId: relation.foundationPackVersionId } : {}),
+      ...(relation.foundationUnitId !== undefined ? { foundationUnitId: relation.foundationUnitId } : {}),
+      rationale: relation.rationale,
+    })),
+  };
+}
+
+function emptyContributionMetadata(kind: ContributionAuthorKind): CreatorContributionDraftMetadata {
+  return {
+    schemaVersion: 1,
+    author: { kind },
+    scopeSummary: '',
+    rights: {
+      basis: 'UNKNOWN',
+      evidenceReference: '',
+      hostingGranted: false,
+      retainPublishedVersions: false,
+      maintenanceAllowed: false,
+      terms: '',
+    },
+    relations: [],
+  };
+}
+
+function editorContributionMetadata(draft?: CreatorGoalPackDraftDto | null, newDraftAuthorKind?: ContributionAuthorKind) {
+  if (draft) {
+    return draft.contributionMetadata === undefined ? undefined : stripContributionAuthorSnapshot(draft.contributionMetadata);
+  }
+  return newDraftAuthorKind ? emptyContributionMetadata(newDraftAuthorKind) : undefined;
+}
+
+export function draftToEditorState(draft?: CreatorGoalPackDraftDto | null, newDraftAuthorKind?: ContributionAuthorKind): GoalPackEditorState {
   return {
     key: draft?.key ?? '',
     title: draft?.title ?? '',
@@ -242,6 +320,7 @@ export function draftToEditorState(draft?: CreatorGoalPackDraftDto | null): Goal
     prerequisites: strings(draft?.prerequisites),
     sourceReferences: Array.isArray(draft?.sourceReferences) ? draft.sourceReferences.map((item) => sourceReference(item)) : [],
     units: Array.isArray(draft?.units) ? draft.units.map((item, index) => unitForm(item, index)) : [],
+    contributionMetadata: editorContributionMetadata(draft, newDraftAuthorKind),
   };
 }
 
@@ -305,12 +384,17 @@ function unitInput(value: UnitForm) {
   };
 }
 
-export function editorStateToInput(value: GoalPackEditorState): CreatorGoalPackDraftInput {
+export function editorStateToInput(value: GoalPackEditorState, options: { includeContributionMetadata?: boolean; contributionAuthorKind?: ContributionAuthorKind } = {}): CreatorGoalPackDraftInput {
   return {
     key: value.key.trim().toUpperCase(),
     title: value.title.trim(),
     description: value.description.trim() || null,
     goalId: value.goalId,
+    ...(options.includeContributionMetadata && value.contributionMetadata !== undefined ? {
+      contributionMetadata: value.contributionMetadata
+        ? contributionMetadataDraftInput(value.contributionMetadata, options.contributionAuthorKind ?? value.contributionMetadata.author.kind)
+        : null,
+    } : {}),
     targetClaims: cleanArray(value.targetClaims),
     requirements: value.requirements.map((requirement) => ({
       claimKey: requirement.claimKey.trim().toLowerCase(),
@@ -399,10 +483,83 @@ function SourceReferenceFields({ value, onChange, onRemove, disabled }: { value:
       </div>
       <Input disabled={disabled} value={value.locator ?? ''} onChange={(event) => onChange({ ...value, locator: event.target.value })} placeholder="Mục hoặc đoạn đối chiếu" aria-label="Vị trí đối chiếu trong nguồn" />
       <div className="grid gap-2 md:grid-cols-[0.75fr_1fr]">
-        <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở sử dụng</span><select disabled={disabled} value={value.useBasis ?? ''} onChange={(event) => onChange({ ...value, useBasis: (event.target.value || undefined) as SourceReferenceForm['useBasis'] })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn cơ sở sử dụng</option><option value="REFERENCE_LINK_ONLY">Chỉ dẫn liên kết</option><option value="LICENSED_REUSE">Được cấp phép tái sử dụng</option><option value="WRITTEN_PERMISSION">Có chấp thuận bằng văn bản</option><option value="ORIGINAL_PLATFORM_CONTENT">Nội dung NexEdu tự biên soạn</option><option value="UNKNOWN">Chưa xác minh</option></select></label>
+        <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở sử dụng</span><select disabled={disabled} value={value.useBasis ?? ''} onChange={(event) => onChange({ ...value, useBasis: (event.target.value || undefined) as SourceReferenceForm['useBasis'] })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn cơ sở sử dụng</option><option value="REFERENCE_LINK_ONLY">Chỉ dẫn liên kết</option><option value="LICENSED_REUSE">Được cấp phép tái sử dụng</option><option value="WRITTEN_PERMISSION">Có chấp thuận bằng văn bản</option><option value="ORIGINAL_CREATOR_CONTENT">Nội dung nguyên gốc do Creator tạo</option><option value="ORIGINAL_PLATFORM_CONTENT">Nội dung NexEdu tự biên soạn</option><option value="UNKNOWN">Chưa xác minh</option></select></label>
         <label className="space-y-1 text-xs"><span className="font-semibold">Ghi nhận nguồn/quyền dùng</span><Input disabled={disabled} value={value.attribution ?? ''} onChange={(event) => onChange({ ...value, attribution: event.target.value })} placeholder="Ví dụ: NexEdu tự biên soạn; nguồn ngoài chỉ được liên kết." aria-label="Ghi nhận nguồn và cơ sở sử dụng" /></label>
       </div>
     </div>
+  );
+}
+
+function ContributionMetadataFields({ value, onChange, disabled, authorKind, canRemove }: {
+  value: CreatorContributionDraftMetadata | null;
+  onChange: (value: CreatorContributionDraftMetadata | null) => void;
+  disabled: boolean;
+  authorKind: ContributionAuthorKind;
+  canRemove: boolean;
+}) {
+  const updateMetadata = (patch: Partial<CreatorContributionDraftMetadata>) => {
+    if (!value) return;
+    onChange({ ...value, ...patch, author: { kind: authorKind } });
+  };
+  const updateRights = (patch: Partial<CreatorContributionDraftMetadata['rights']>) => {
+    if (!value) return;
+    updateMetadata({ rights: { ...value.rights, ...patch } });
+  };
+  const authorDescription = authorKind === 'PLATFORM'
+    ? 'NexEdu là tác giả nền tảng; hệ thống dùng danh tính nền tảng hiện có.'
+    : 'Tác giả là tài khoản Creator đang đăng nhập. NexEdu gắn ID và tên hiển thị khi lưu.';
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border/60 bg-white/40 p-4" aria-labelledby="contribution-metadata-title">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="contribution-metadata-title" className="text-sm font-bold">Tác giả, phạm vi và quyền sử dụng</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Metadata thuộc snapshot của version. Bản nháp có thể để trống hoặc ghi nhận quyền chưa xác minh; điều này không xác nhận duyệt nội dung.</p>
+        </div>
+        {value && canRemove ? (
+          <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChange(null)}>Gỡ metadata</Button>
+        ) : !value ? (
+          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange(emptyContributionMetadata(authorKind))}>Thêm metadata</Button>
+        ) : null}
+      </div>
+      {!value ? <p className="text-xs text-muted-foreground">Version này chưa có metadata đóng góp. Khi thêm, tên và ID tác giả được lấy từ danh tính hiện có, không nhập thủ công.</p> : (
+        <div className="space-y-4 border-t border-border/50 pt-4">
+          <div className="rounded-lg bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="font-semibold text-foreground">Tác giả:</span> {authorKind === 'PLATFORM' ? 'NexEdu' : 'Creator'} · {authorDescription}</div>
+          <div className="space-y-1.5">
+            <Label htmlFor="contribution-scope-summary" className="text-xs">Phạm vi đóng góp</Label>
+            <Textarea id="contribution-scope-summary" disabled={disabled} value={value.scopeSummary} onChange={(event) => updateMetadata({ scopeSummary: event.target.value })} placeholder="Nêu phần nội dung do tác giả đóng góp và giới hạn của nó." />
+          </div>
+          <fieldset className="space-y-3 rounded-lg border border-border/60 bg-background/45 p-3">
+            <legend className="px-1 text-xs font-bold">Cơ sở quyền sử dụng</legend>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở</span><select disabled={disabled} value={value.rights.basis} onChange={(event) => updateRights({ basis: event.target.value as ContributionRightsBasis })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">{CONTRIBUTION_RIGHTS_BASIS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              <div className="space-y-1"><Label htmlFor="contribution-rights-reference" className="text-xs">Tham chiếu bằng chứng quyền (không chứa bí mật)</Label><Input id="contribution-rights-reference" disabled={disabled} value={value.rights.evidenceReference} onChange={(event) => updateRights({ evidenceReference: event.target.value })} placeholder="URL công khai hoặc mã hồ sơ" /></div>
+            </div>
+            <div className="grid gap-2 md:grid-cols-3">
+              <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.hostingGranted} onChange={(event) => updateRights({ hostingGranted: event.target.checked })} /><span>Cho phép NexEdu lưu trữ và đăng nội dung này.</span></label>
+              <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.retainPublishedVersions} onChange={(event) => updateRights({ retainPublishedVersions: event.target.checked })} /><span>Cho phép lưu các version đã xuất bản.</span></label>
+              <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.maintenanceAllowed} onChange={(event) => updateRights({ maintenanceAllowed: event.target.checked })} /><span>Cho phép bảo trì hoặc sửa lỗi nội dung.</span></label>
+            </div>
+            <div className="space-y-1.5"><Label htmlFor="contribution-rights-terms" className="text-xs">Điều khoản hoặc giới hạn quyền dùng</Label><Textarea id="contribution-rights-terms" disabled={disabled} value={value.rights.terms} onChange={(event) => updateRights({ terms: event.target.value })} placeholder="Ghi phạm vi cấp quyền, điều kiện lưu trữ hoặc giới hạn sửa đổi." /></div>
+          </fieldset>
+          <fieldset className="space-y-3 rounded-lg border border-border/60 bg-background/45 p-3">
+            <legend className="px-1 text-xs font-bold">Quan hệ với Foundation</legend>
+            <p className="text-[11px] text-muted-foreground">Ghim đúng version Foundation và Unit khi quan hệ cần đối chiếu. Ngoài phạm vi được hỗ trợ có thể không ghim version. Quan hệ không tự cấp coverage, mastery hay evidence tương đương.</p>
+            {value.relations.map((relation, index) => (
+              <div key={`contribution-relation-${index}`} className="space-y-2 rounded-lg border border-border/50 bg-background/60 p-3">
+                <div className="grid gap-2 md:grid-cols-[1fr_auto]">
+                  <label className="space-y-1 text-xs"><span className="font-semibold">Loại quan hệ</span><select disabled={disabled} value={relation.kind} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, kind: event.target.value as ContributionFoundationRelationKind } : item) })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">{CONTRIBUTION_RELATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+                  <Button type="button" variant="ghost" size="icon" disabled={disabled} onClick={() => updateMetadata({ relations: value.relations.filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Xóa quan hệ Foundation ${index + 1}`}><Trash2 className="size-4" /></Button>
+                </div>
+                <div className="grid gap-2 md:grid-cols-2"><div className="space-y-1"><Label htmlFor={`contribution-foundation-version-${index}`} className="text-xs">Foundation version ID (tuỳ chọn khi ngoài phạm vi)</Label><Input id={`contribution-foundation-version-${index}`} disabled={disabled} value={relation.foundationPackVersionId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationPackVersionId: event.target.value || undefined } : item) })} placeholder="ID của version Foundation cụ thể" /></div><div className="space-y-1"><Label htmlFor={`contribution-foundation-unit-${index}`} className="text-xs">Foundation Unit ID (tuỳ chọn)</Label><Input id={`contribution-foundation-unit-${index}`} disabled={disabled} value={relation.foundationUnitId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationUnitId: event.target.value || undefined } : item) })} placeholder="ID của Unit thuộc version đã ghim" /></div></div>
+                <div className="space-y-1"><Label htmlFor={`contribution-relation-rationale-${index}`} className="text-xs">Lý do của quan hệ</Label><Textarea id={`contribution-relation-rationale-${index}`} disabled={disabled} value={relation.rationale} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, rationale: event.target.value } : item) })} placeholder="Giải thích phần liên quan và giới hạn của đối chiếu." /></div>
+              </div>
+            ))}
+            <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => updateMetadata({ relations: [...value.relations, { kind: 'ALTERNATIVE_EXPLANATION', rationale: '' }] })}><Plus className="mr-1.5 size-3.5" />Thêm quan hệ</Button>
+          </fieldset>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -427,7 +584,7 @@ function rubricKeys(value: unknown): string[] {
   }) : [];
 }
 
-export function GoalPackStructuredEditor({ value, onChange, courses, assessmentReferences, practicalReferences, retrievalDefinitions, editable }: Props) {
+export function GoalPackStructuredEditor({ value, onChange, courses, assessmentReferences, practicalReferences, retrievalDefinitions, editable, showContributionControls = false, contributionAuthorKind = 'CREATOR', contributionMetadataPersisted = false }: Props) {
   const update = (patch: Partial<GoalPackEditorState>) => onChange({ ...value, ...patch });
   const publishedCourses = courses.filter((course) => course.activeVersionId);
 
@@ -443,6 +600,8 @@ export function GoalPackStructuredEditor({ value, onChange, courses, assessmentR
         </div>
         <Button type="button" variant="outline" size="sm" disabled={!editable} onClick={() => update({ units: [...value.units, emptyUnit(value.units.length)] })}><Plus className="mr-1.5 size-3.5" /> Thêm unit</Button>
       </div>
+
+      {showContributionControls && <ContributionMetadataFields value={value.contributionMetadata ?? null} onChange={(contributionMetadata) => update({ contributionMetadata })} disabled={!editable} authorKind={contributionAuthorKind} canRemove={!contributionMetadataPersisted} />}
 
       <Card className="rounded-xl border-white/60 bg-white/40">
         <CardHeader className="pb-3"><CardTitle className="text-sm">Nguồn tham khảo chung (tuỳ chọn)</CardTitle></CardHeader>
@@ -496,8 +655,10 @@ export function GoalPackStructuredEditor({ value, onChange, courses, assessmentR
               <div className="space-y-1.5"><Label className="text-xs">Nên học trước (tuỳ chọn)</Label>{prerequisiteOptions.length === 0 ? <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">Thêm Unit khác để tạo thứ tự học.</p> : <div className="grid gap-1 md:grid-cols-2">{prerequisiteOptions.map((candidate) => <label key={candidate.key} className="flex items-center gap-2 rounded-md border border-border/50 px-2 py-1.5 text-xs"><input type="checkbox" disabled={!editable} checked={unit.prerequisiteKeys.includes(candidate.key)} onChange={(event) => updateUnit(index, { prerequisiteKeys: event.target.checked ? [...unit.prerequisiteKeys, candidate.key] : unit.prerequisiteKeys.filter((key) => key !== candidate.key) })} /><span className="truncate">{candidate.title || 'Unit chưa đặt tên'}</span></label>)}</div>}</div>
             </div>
             <details className="rounded-lg border border-border/60 bg-background/35 p-3">
-              <summary className="cursor-pointer text-xs font-semibold">Thêm bằng chứng học tập (tuỳ chọn)</summary>
-              <p className="mt-2 text-[11px] text-muted-foreground">Chỉ khai báo outcome và assessment khi bạn muốn đo learner chứng minh điều gì. Đọc Unit không tự tạo mastery.</p>
+              <summary className="cursor-pointer text-xs font-semibold">{showContributionControls ? 'Assessment producer (không dùng cho contribution mới)' : 'Thêm bằng chứng học tập (tuỳ chọn)'}</summary>
+              <p className="mt-2 text-[11px] text-muted-foreground">{showContributionControls
+                ? 'Contribution Creator mới phải để trống claims và rubric trong Unit. Các field này chỉ còn để xem/chỉnh draft lịch sử; điền chúng sẽ chặn publish contribution. Đọc Unit không tự tạo mastery hoặc evidence.'
+                : 'Chỉ khai báo outcome và assessment khi bạn muốn đo learner chứng minh điều gì. Đọc Unit không tự tạo mastery.'}</p>
               <div className="mt-3 space-y-3">
               <div className="flex items-center justify-between gap-3"><p className="text-xs font-bold">Assessment blueprint</p><Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => updateUnit(index, { rubric: [...unit.rubric, { criterion: '', evidence: '' }] })}><Plus className="mr-1 size-3" /> Rubric</Button></div>
               <ListField label="Claims" value={unit.assessmentClaims} onChange={(assessmentClaims) => updateUnit(index, { assessmentClaims })} disabled={!editable} placeholder="Mỗi dòng map với target claim" />

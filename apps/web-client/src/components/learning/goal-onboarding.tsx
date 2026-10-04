@@ -47,8 +47,8 @@ export const LEARNING_GOALS: Array<{
   },
   {
     id: 'TECHNOLOGY_UPDATE',
-    title: 'Cập nhật công nghệ',
-    description: 'Tìm hiểu công nghệ hoặc workflow có resource và prerequisite phù hợp.',
+    title: 'Tìm hiểu chủ đề công nghệ',
+    description: 'Học từ Foundation supported và đóng góp đã review phù hợp. Tech News là nguồn khám phá riêng, không tự vào Goal.',
     icon: Compass,
   },
 ];

@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/index.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { lockGoalPackByVersionId } from '../goal-pack/goal-pack-lock.js';
 import {
   DRAFT_ASSISTANCE_PROMPT_VERSION,
   DRAFT_ASSISTANCE_SCHEMA_VERSION,
@@ -254,9 +255,10 @@ export class DraftAssistanceService {
     const validated = normalizeAndValidateProposal({ fields, citations: proposal.citations });
     const now = new Date();
     const applied = await this.prisma.$transaction(async (tx) => {
+      await lockGoalPackByVersionId(tx, proposal.packVersionId);
       const claimed = await tx.goalLearningPackVersion.updateMany({
         where: { id: proposal.packVersionId, status: 'DRAFT', updatedAt: proposal.baseDraftUpdatedAt },
-        data: { description: proposal.packVersion.description },
+        data: { description: proposal.packVersion.description, internalReview: {} },
       });
       if (claimed.count !== 1) throw new DraftAssistanceError(409, 'STALE_PROPOSAL', 'Draft đã thay đổi; proposal cần được review lại');
       await tx.learningUnit.update({
