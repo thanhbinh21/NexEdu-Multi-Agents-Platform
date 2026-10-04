@@ -406,10 +406,11 @@ export default function AdminLearningFoundationPage() {
                         size="sm"
                         variant="outline"
                         className="rounded-xl h-7 text-xs font-semibold gap-1 bg-white/70 shadow-xs"
-                        onClick={() => void publishGoalPackVersionAction(version.id).then(async (result) => {
+                        onClick={() => void publishGoalPackVersionAction(version.id, version.updatedAt).then(async (result) => {
                           setMessage(result.success ? `Đã xuất bản ${pack.key} v${version.version}.` : result.message);
                           if (result.success) await refreshPacks();
                         })}
+                        disabled={!version.updatedAt}
                       >
                         <Send className="size-3" /> Xuất bản
                       </Button>

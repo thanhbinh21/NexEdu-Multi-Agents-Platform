@@ -25,12 +25,16 @@ const prismaMock = vi.hoisted(() => ({
 const auditMock = vi.hoisted(() => ({
   writeAuditLog: vi.fn(),
 }));
+const eligibilityMock = vi.hoisted(() => ({
+  checkCreatorMutationEligibility: vi.fn(),
+}));
 
 vi.mock('../../src/lib/audit.js', () => auditMock);
 vi.mock('../../src/lib/auth-client.js', () => ({
   createInternalNotification: vi.fn().mockResolvedValue(undefined),
   fetchAdminUsers: vi.fn().mockResolvedValue([]),
   fetchUsersByIds: vi.fn().mockResolvedValue({}),
+  checkCreatorMutationEligibility: eligibilityMock.checkCreatorMutationEligibility,
 }));
 
 function decimal(value: number) {
@@ -56,6 +60,7 @@ describe('payout controller', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.PAYOUT_CREATION_ENABLED = 'true';
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     prismaMock.$transaction.mockImplementation(async (callback: any) =>
       callback({
         instructorEarning: prismaMock.instructorEarning,
@@ -74,6 +79,28 @@ describe('payout controller', () => {
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(prismaMock.instructorPayoutProfile.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.payout.create).not.toHaveBeenCalled();
+    expect(eligibilityMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['CREATOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['CREATOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['INSTRUCTOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['INSTRUCTOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['ADMIN', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+  ] as const)('does not read or reserve payout funds for an ineligible %s identity', async (role, decision, statusCode) => {
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue(decision);
+    const res = mockResponse('creator-1', role);
+
+    await controller.createPayout({ body: { amount: 50_000 }, headers: { 'x-trace-id': 'trace-payout-guard' } } as any, res);
+
+    expect(eligibilityMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', role, 'trace-payout-guard');
+    expect(res.status).toHaveBeenCalledWith(statusCode);
+    expect(prismaMock.instructorPayoutProfile.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.payout.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.instructorEarning.aggregate).not.toHaveBeenCalled();
+    expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.payout.create).not.toHaveBeenCalled();
   });
 
@@ -181,6 +208,7 @@ describe('payout controller', () => {
 
     expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.payout.update).not.toHaveBeenCalled();
+    expect(eligibilityMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
   });
 

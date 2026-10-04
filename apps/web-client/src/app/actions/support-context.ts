@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { ApiResponse } from '@/lib/api-client';
 import { callApi } from '@/lib/api-client';
+import type { ContributionSupportContext } from '@lms/types';
 import type { GoalLearningUnitResponseDto, GoalPlanDto } from '@/app/actions/learning';
 import type { SupportTicketCategory, SupportTicketPriority, SupportTicketDto } from '@/app/actions/support';
 import {
@@ -37,6 +38,10 @@ interface SupportTicketDraft {
 
 function isContextId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(value);
+}
+
+function isContributionClassification(value: unknown): value is ContributionSupportContext['classification'] {
+  return value === 'CONTENT_CORRECTION' || value === 'RIGHTS_DISPUTE' || value === 'RELATION_DISPUTE' || value === 'CREATOR_EXIT';
 }
 
 function failed(code: number, message: string): Extract<SupportContextResolution, { success: false }> {
@@ -148,6 +153,56 @@ async function verifyFoundationUnit(
   };
 }
 
+async function verifyContributionUnit(
+  unitId: string,
+  packVersionId: string,
+  classification: ContributionSupportContext['classification'],
+  expectedUserId: string,
+): Promise<SupportContextResolution> {
+  const unitResult = await callApi<GoalLearningUnitResponseDto>(
+    `/course/api/learning-units/${encodeURIComponent(unitId)}`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
+  );
+  if (!unitResult.success || !unitResult.data) return apiFailure(unitResult, 'Chưa xác minh được đóng góp từ Course owner. Giữ nội dung ticket và thử lại.');
+
+  const unit = unitResult.data;
+  const packVersionMatches = unit.packVersionId === packVersionId
+    && (!('id' in unit.pack) || !unit.pack.id || unit.pack.id === packVersionId);
+  if (unit.id !== unitId || !packVersionMatches) {
+    return failed(409, 'Unit và phiên bản đóng góp không khớp với Course owner. Giữ nội dung ticket và tải lại trang hỗ trợ.');
+  }
+  const metadata = unit.pack.contributionMetadata;
+  const author = metadata?.author;
+  if (unit.pack.isFoundation !== false || !metadata || metadata.schemaVersion !== 1 || !author
+    || !isContextId(author.id) || typeof author.displayName !== 'string' || !author.displayName.trim()) {
+    return failed(409, 'Unit này không có metadata Creator đã được ghi nhận; không thể gắn báo cáo với contribution.');
+  }
+  const notice = unit.kind === 'CONTINUITY_NOTICE';
+  if (!notice && (unit.courseId !== null || unit.courseVersionId !== null || unit.lessonVersionId !== null)) {
+    return failed(409, 'Unit thuộc Course không thể được gửi như một báo cáo đóng góp Course-free.');
+  }
+
+  return {
+    success: true,
+    data: {
+      kind: 'contribution-unit',
+      unitId: unit.id,
+      unitKey: unit.key,
+      unitTitle: unit.title,
+      packKey: unit.pack.key,
+      packTitle: unit.pack.title,
+      packVersion: unit.pack.version,
+      packVersionId,
+      classification,
+      contentAvailable: notice ? unit.continuityNotice.contentAvailable : unit.continuityNotice?.contentAvailable !== false,
+      metadata,
+    },
+  };
+}
+
 async function resolveContextForUser(request: SupportLearningContextRequest, expectedUserId: string): Promise<SupportContextResolution> {
   if (!isContextId(expectedUserId)) return failed(409, 'Tài khoản đăng nhập chưa được xác nhận. Tải lại trang hỗ trợ rồi thử lại.');
 
@@ -173,6 +228,9 @@ async function resolveContextForUser(request: SupportLearningContextRequest, exp
         if (!goal.success) return goal;
         return verifyFoundationUnit(request.unitId, expectedUserId, request, goal.data);
       }
+    case 'contribution-unit':
+      if (!isContextId(request.unitId) || !isContextId(request.packVersionId) || !isContributionClassification(request.classification)) return failed(400, 'Ngữ cảnh đóng góp cần Unit, version và phân loại hợp lệ.');
+      return verifyContributionUnit(request.unitId, request.packVersionId, request.classification, expectedUserId);
   }
 }
 
@@ -207,6 +265,13 @@ export async function createSupportTicketWithContextAction(input: {
       ...input.ticket,
       description,
       sourceRoute,
+      ...(context.data.kind === 'contribution-unit' ? {
+        contributionContext: {
+          unitId: context.data.unitId,
+          packVersionId: context.data.packVersionId,
+          classification: context.data.classification,
+        },
+      } : {}),
     }),
   }, true, undefined, input.expectedUserId);
   if (result.success) revalidatePath('/dashboard/support');

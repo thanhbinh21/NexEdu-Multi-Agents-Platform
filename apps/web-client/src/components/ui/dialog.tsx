@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
 import { X, AlertTriangle, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -10,10 +11,13 @@ import { Input } from '@/components/ui/input';
 export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  'aria-labelledby'?: string;
+  'aria-describedby'?: string;
+  focusTrapOptions?: FocusTrapProps['focusTrapOptions'];
   children: React.ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy, focusTrapOptions, children }: DialogProps) {
   React.useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -29,17 +33,22 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
 
   return (
     <DialogPortal>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4"
-        role="dialog"
-        aria-modal="true"
-      >
+      <FocusTrap focusTrapOptions={focusTrapOptions ?? { escapeDeactivates: false, returnFocusOnDeactivate: true }}>
         <div
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity"
-          onClick={() => onOpenChange(false)}
-        />
-        <div className="relative z-10 w-full max-w-lg">{children}</div>
-      </div>
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={labelledBy}
+          aria-describedby={describedBy}
+          tabIndex={-1}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity"
+            onClick={() => onOpenChange(false)}
+          />
+          <div className="relative z-10 w-full max-w-lg">{children}</div>
+        </div>
+      </FocusTrap>
     </DialogPortal>
   );
 }
@@ -140,7 +149,12 @@ export function ConfirmDialog({
   const busy = loading || pending;
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !busy && !open && onClose()}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => !busy && !open && onClose()}
+      aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-description"
+    >
       <DialogContent onClose={!busy ? onClose : undefined} className="max-w-md">
         <div className="flex items-start gap-4 pb-4">
           {variant === 'danger' && (
@@ -149,8 +163,8 @@ export function ConfirmDialog({
             </div>
           )}
           <div className="space-y-1">
-            <DialogTitle>{title}</DialogTitle>
-            <p className="text-sm font-medium leading-relaxed text-muted-foreground">{message}</p>
+            <DialogTitle id="confirm-dialog-title">{title}</DialogTitle>
+            <p id="confirm-dialog-description" className="text-sm font-medium leading-relaxed text-muted-foreground">{message}</p>
           </div>
         </div>
 

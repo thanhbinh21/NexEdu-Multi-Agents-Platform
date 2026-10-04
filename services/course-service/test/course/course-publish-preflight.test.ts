@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
+vi.mock('../../src/lib/auth-client.js', () => ({
+  checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
+  fetchCreatorEligibility: vi.fn(async () => ({ eligible: true })),
+}));
 const { CourseController } = await import('../../src/course/course.controller.js');
+import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
 
 function response() {
   const res: any = { statusCode: 0, body: null };
@@ -78,5 +83,19 @@ describe('Course publish preflight endpoint', () => {
     expect(res.body.data).toMatchObject({ ready: true, blockers: [] });
     expect(versionService.preflight).toHaveBeenCalledOnce();
     expect(versionService.publish).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 without running preflight when Creator eligibility is unavailable', async () => {
+    vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
+      allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked',
+    });
+    const res = response();
+
+    await controller.preflightCoursePublish({
+      ...request(), user: { userId: 'owner-1', userRole: 'INSTRUCTOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(503);
+    expect(versionService.preflight).not.toHaveBeenCalled();
   });
 });

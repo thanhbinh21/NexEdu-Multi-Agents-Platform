@@ -23,6 +23,14 @@ function candidate(input: Partial<GoalResourceCandidate> & Pick<GoalResourceCand
 }
 
 describe('rankGoalResourceCandidates', () => {
+  it('keeps external News and discussions outside grounded Goal resources despite matching mappings', () => {
+    const resources = rankGoalResourceCandidates([
+      candidate({ id: 'news', title: 'Request race release', kind: 'TECHNOLOGY', unitKeys: ['REQUEST_RACE'], conceptKeys: ['REQUEST_RACE'] }),
+      candidate({ id: 'news-discussion', title: 'News discussion', kind: 'DISCUSSION', unitKeys: ['REQUEST_RACE'], conceptKeys: ['REQUEST_RACE'] }),
+      candidate({ id: 'knowledge', title: 'Foundation Unit', unitKeys: ['REQUEST_RACE'] }),
+    ], { focusUnitKey: 'REQUEST_RACE', unresolvedClaimKeys: ['claim.request-race'], weeklyBudgetMinutes: 60 });
+    expect(resources.map((resource) => resource.id)).toEqual(['knowledge']);
+  });
   it('lets evidence remove resources for claims already demonstrated', () => {
     const recommendations = rankGoalResourceCandidates(
       [candidate({ id: 'request-race', title: 'Request race' })],

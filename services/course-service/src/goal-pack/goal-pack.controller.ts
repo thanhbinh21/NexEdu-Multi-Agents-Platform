@@ -1,33 +1,24 @@
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { getFoundationCoverage, gradeFoundationPracticeAnswer, type ApiResponse, type FoundationPracticeItem } from '@lms/types';
+import { getFoundationCoverage, gradeFoundationPracticeAnswer, type ApiResponse, type CreatorContributionDraftMetadata, type CreatorContributionMetadata, type FoundationPracticeItem } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import type { Request, Response } from '../common/http.js';
 import { AuthGuard, canonicalRole, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { fetchGoalPackProducerPreflight, type GoalPackProducerPreflightInput } from '../lib/learning-client.js';
+import { bindCreatorContributionMetadata, creatorContributionDraftMetadataSchema, parseCreatorContributionMetadata, type ContributionAuthorSnapshot } from './contribution-metadata.js';
+import { contributionContentIssue, contributionRelationIssue, contributionReviewIssue } from './contribution-publication.js';
+import { creatorContributionContentHash } from './contribution-review.js';
+import { lockGoalPackByKey, lockGoalPackByVersionId, lockGoalPacksByVersionIds } from './goal-pack-lock.js';
+import { validatedPublicContributionEditorialReview } from './contribution-review.js';
+import { isDevelopmentOnlyGoalPack, isDevelopmentOnlyGoalPackKey } from './goal-pack-visibility.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
-
-// Keep deterministic development journey fixtures available by direct key for existing plans,
-// but do not advertise them as public coverage or offer them for new goal selections.
-const DEVELOPMENT_ONLY_GOAL_PACK_KEYS = new Set([
-  'nexedu-canonical-pack-foundation',
-  'nexedu-canonical-pack-interview',
-  'nexedu-canonical-pack-technology-update',
-  // Retained Plan 2 Creator acceptance data, not source-controlled product corpus.
-  'P2_CREATOR_PUBLIC_HTTP_RETRY',
-  // M3 S4 lifecycle acceptance fixture; keep out of public discovery and goal selection.
-  'M3_LIFECYCLE_ACCEPTANCE',
-]);
-
-function isDevelopmentOnlyGoalPack(version: { pack?: { key?: string } }): boolean {
-  return typeof version.pack?.key === 'string' && DEVELOPMENT_ONLY_GOAL_PACK_KEYS.has(version.pack.key);
-}
 
 const sourceReferenceSchema = z.object({
   title: z.string().trim().min(2).max(240),
@@ -35,7 +26,7 @@ const sourceReferenceSchema = z.object({
   version: z.string().trim().min(1).max(120),
   reviewedAt: z.string().datetime(),
   locator: z.string().trim().min(3).max(800).optional(),
-  useBasis: z.enum(['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN']).optional(),
+  useBasis: z.enum(['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_CREATOR_CONTENT', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN']).optional(),
   attribution: z.string().trim().max(1000).optional(),
 });
 
@@ -127,9 +118,10 @@ const createPackSchema = z.object({
   prerequisites: z.array(z.string().trim().min(2).max(4000)).max(50).default([]),
   sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
   units: z.array(unitSchema).min(1).max(100),
+  contributionMetadata: creatorContributionDraftMetadataSchema.nullable().optional(),
 });
 
-const draftPackSchema = z.object({
+const draftPackBaseSchema = z.object({
   key: z.string().trim().regex(/^[A-Z0-9_:-]{3,100}$/),
   title: z.string().trim().min(3).max(200),
   description: z.string().trim().max(4000).nullable().optional(),
@@ -143,7 +135,11 @@ const draftPackSchema = z.object({
   units: z.array(unitSchema).max(100).default([]),
 });
 
-const adminFoundationDraftSchema = draftPackSchema.extend({
+const draftPackSchema = draftPackBaseSchema.extend({
+  contributionMetadata: creatorContributionDraftMetadataSchema.nullable().optional(),
+});
+
+const adminFoundationDraftSchema = draftPackBaseSchema.extend({
   changeSummary: z.string().trim().min(5).max(2000),
 });
 
@@ -160,11 +156,21 @@ const reviewFoundationDraftSchema = z.object({
   note: z.string().trim().min(10).max(2000),
 });
 
+const reviewContributionDraftSchema = z.object({
+  expectedUpdatedAt: z.string().datetime(),
+  note: z.string().trim().min(10).max(2000),
+  relationDecisions: z.array(z.object({
+    relationIndex: z.number().int().min(0),
+    status: z.enum(['ACCEPTED', 'PENDING', 'DISPUTED', 'REJECTED']),
+    note: z.string().trim().min(1).max(2000),
+  }).strict()).max(100),
+}).strict();
+
 const lifecycleCommandSchema = z.object({
   expectedUpdatedAt: z.string().datetime(),
   reason: z.string().trim().min(10).max(2000),
   commandId: z.string().trim().min(8).max(128),
-});
+}).strict();
 
 const publishCommandSchema = z.object({ expectedUpdatedAt: z.string().datetime().optional() }).optional();
 const foundationPracticeAnswerSchema = z.object({
@@ -174,6 +180,12 @@ const foundationPracticeAnswerSchema = z.object({
 });
 
 type DraftPackInput = z.infer<typeof draftPackSchema>;
+
+const PLATFORM_CONTRIBUTION_AUTHOR: ContributionAuthorSnapshot = {
+  kind: 'PLATFORM',
+  id: 'nexedu-foundation-platform',
+  displayName: 'NexEdu',
+};
 
 type CourseVersionReferenceClient = Pick<Prisma.TransactionClient, 'courseVersion'>;
 type UnitCourseReference = { key: string; order: number; courseId?: string | null; courseVersionId?: string | null; lessonVersionId?: string | null };
@@ -233,9 +245,10 @@ function draftVersionSummary(version: {
   ownerId: string;
   publishedAt: Date | null;
   updatedAt: Date;
+  contributionMetadata?: unknown;
   units?: Array<unknown>;
   _count?: { units: number };
-}) {
+}, includeContributionMetadata = false) {
   return {
     id: version.id,
     packId: version.packId,
@@ -247,6 +260,7 @@ function draftVersionSummary(version: {
     ownerId: version.ownerId,
     publishedAt: version.publishedAt,
     updatedAt: version.updatedAt,
+    ...(includeContributionMetadata ? { contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata) } : {}),
     unitCount: version._count?.units ?? version.units?.length ?? 0,
   };
 }
@@ -280,6 +294,14 @@ function fail(res: Response, trace: string, code: number, message: string): Resp
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function hasOwnContributionMetadata(value: unknown): boolean {
+  return Boolean(value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'contributionMetadata'));
+}
+
+function contributionMetadataJson(value: CreatorContributionMetadata): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
 function records(value: unknown): Array<Record<string, unknown>> {
@@ -350,12 +372,12 @@ function foundationContentHash(version: {
   return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex');
 }
 
-async function foundationContinuityNotice(
+async function packContinuityNotice(
   prisma: PrismaService | Prisma.TransactionClient,
-  input: { packVersion: { id: string; packId: string; version: number; status: string; isFoundation?: boolean; pack?: { isFoundation?: boolean }; replacementVersionId?: string | null; changeSummary?: string | null; withdrawalReason?: string | null }; key: string },
+  input: { packVersion: { id: string; packId: string; version: number; status: string; replacementVersionId?: string | null; changeSummary?: string | null; withdrawalReason?: string | null }; key: string },
 ) {
   const version = input.packVersion;
-  if (!(version.isFoundation ?? version.pack?.isFoundation) || version.status === 'PUBLISHED') return null;
+  if (version.status === 'PUBLISHED') return null;
   const recordedReplacement = version.replacementVersionId
     ? await prisma.goalLearningPackVersion.findFirst({
       where: { id: version.replacementVersionId, packId: version.packId },
@@ -381,6 +403,30 @@ async function foundationContinuityNotice(
       contentAvailable: Boolean(replacementAvailable),
       packVersionId: replacementVersion.id,
     } : null,
+  };
+}
+
+function publicGoalPackUnitSummary(unit: {
+  id: string;
+  key: string;
+  title: string;
+  order: number;
+  conceptKey: string;
+  summary: string;
+  estimatedMinutes: number;
+  courseId: string | null;
+  prerequisiteKeys: unknown;
+}) {
+  return {
+    id: unit.id,
+    key: unit.key,
+    title: unit.title,
+    order: unit.order,
+    conceptKey: unit.conceptKey,
+    summary: unit.summary,
+    estimatedMinutes: unit.estimatedMinutes,
+    courseId: unit.courseId,
+    prerequisiteKeys: strings(unit.prerequisiteKeys),
   };
 }
 
@@ -760,8 +806,50 @@ async function getEnrollmentAccess(userId: string, courseId: string, courseVersi
 export class GoalPackController {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async resolveContributionAuthorSnapshot(
+    kind: ContributionAuthorSnapshot['kind'],
+    userId: string,
+    userRole: string,
+    trace: string,
+  ): Promise<ContributionAuthorSnapshot> {
+    if (userRole === 'ADMIN' && kind === 'PLATFORM') return PLATFORM_CONTRIBUTION_AUTHOR;
+    if (userRole !== 'CREATOR' && userRole !== 'INSTRUCTOR') throw new Error('CONTRIBUTION_AUTHOR_KIND_FORBIDDEN');
+    if (kind !== 'CREATOR') throw new Error('CONTRIBUTION_AUTHOR_KIND_FORBIDDEN');
+
+    const profile = await this.prisma.instructorProfile.findUnique({
+      where: { instructorId: userId },
+      select: { displayName: true },
+    });
+    const profileName = typeof profile?.displayName === 'string' ? profile.displayName.trim() : '';
+    if (profileName) return { kind: 'CREATOR', id: userId, displayName: profileName };
+
+    const users = await fetchInternalUsersBatch([userId], trace);
+    const user = users[userId];
+    const displayName = typeof user?.name === 'string' && user.name.trim()
+      ? user.name.trim()
+      : typeof user?.username === 'string' && user.username.trim()
+        ? user.username.trim()
+        : '';
+    if (!displayName) throw new Error('CONTRIBUTION_AUTHOR_UNAVAILABLE');
+    return { kind: 'CREATOR', id: userId, displayName };
+  }
+
+  private async prepareContributionMetadata(
+    draft: CreatorContributionDraftMetadata | null | undefined,
+    userId: string,
+    userRole: string,
+    trace: string,
+    existingValue?: unknown,
+  ): Promise<CreatorContributionMetadata | null | undefined> {
+    const existing = parseCreatorContributionMetadata(existingValue);
+    if (existingValue !== null && existingValue !== undefined && !existing) throw new Error('CONTRIBUTION_METADATA_INVALID');
+    if (!draft) return existing ?? draft;
+    const author = existing?.author ?? await this.resolveContributionAuthorSnapshot(draft.author.kind, userId, userRole, trace);
+    return bindCreatorContributionMetadata(draft, author, existingValue);
+  }
+
   @Post('api/goal-packs')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async createPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -778,15 +866,58 @@ export class GoalPackController {
     if (new Set(input.units.map((unit) => unit.key)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
     if (new Set(input.units.map((unit) => unit.order)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
     try {
+      let preparedContributionMetadata: CreatorContributionMetadata | null | undefined;
+      let packSnapshot: { ownerId: string; isFoundation: boolean; versions: Array<{ status: string; contributionMetadata: unknown }> } | null = null;
+      if (input.contributionMetadata) {
+        packSnapshot = await this.prisma.goalLearningPack.findUnique({
+          where: { key: input.key },
+          select: {
+            ownerId: true,
+            isFoundation: true,
+            versions: { orderBy: { version: 'desc' }, take: 1, select: { status: true, contributionMetadata: true } },
+          },
+        });
+        if (packSnapshot?.isFoundation) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
+        if (packSnapshot && packSnapshot.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
+        preparedContributionMetadata = await this.prepareContributionMetadata(
+          input.contributionMetadata,
+          ownerId,
+          role(req),
+          trace,
+          packSnapshot?.versions[0]?.contributionMetadata,
+        );
+        if (preparedContributionMetadata?.author.kind === 'PLATFORM' && packSnapshot && packSnapshot.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
+          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
+        }
+      }
       const result = await this.prisma.$transaction(async (tx) => {
-        const existing = await tx.goalLearningPack.findUnique({ where: { key: input.key }, select: { id: true, ownerId: true } });
+        await lockGoalPackByKey(tx, input.key);
+        const existing = await tx.goalLearningPack.findUnique({ where: { key: input.key }, select: { id: true, ownerId: true, isFoundation: true } });
         if (existing && existing.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
-        const pack = existing
-          ? await tx.goalLearningPack.update({ where: { id: existing.id }, data: { title: input.title, description: input.description } })
-          : await tx.goalLearningPack.create({ data: { key: input.key, title: input.title, description: input.description, ownerId } });
-        const latest = await tx.goalLearningPackVersion.findFirst({ where: { packId: pack.id }, orderBy: { version: 'desc' }, select: { version: true } });
+        if (input.contributionMetadata && existing?.isFoundation) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
+        const latest = existing
+          ? await tx.goalLearningPackVersion.findFirst({ where: { packId: existing.id }, orderBy: { version: 'desc' }, select: { version: true, contributionMetadata: true } })
+          : null;
         const version = input.version ?? (latest?.version ?? 0) + 1;
         if (latest && version <= latest.version) throw new Error('PACK_VERSION_NOT_INCREMENTAL');
+        const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
+          ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, latest.contributionMetadata)
+          : input.contributionMetadata
+            ? preparedContributionMetadata ?? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace)
+            : null;
+        if (contributionMetadata?.author.kind === 'PLATFORM' && existing && existing.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
+          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
+        }
+        const pack = existing
+          ? await tx.goalLearningPack.update({ where: { id: existing.id }, data: { title: input.title, description: input.description } })
+          : await tx.goalLearningPack.create({
+            data: {
+              key: input.key,
+              title: input.title,
+              description: input.description,
+              ownerId: contributionMetadata?.author.kind === 'PLATFORM' ? PLATFORM_CONTRIBUTION_AUTHOR.id : ownerId,
+            },
+          });
         await validateUnitCourseReferences(tx, input.units);
         const packVersion = await tx.goalLearningPackVersion.create({
           data: {
@@ -799,7 +930,8 @@ export class GoalPackController {
             requirements: input.requirements,
             prerequisites: input.prerequisites,
             sourceReferences: input.sourceReferences,
-            ownerId,
+            ...(contributionMetadata ? { contributionMetadata: contributionMetadataJson(contributionMetadata) } : {}),
+            ownerId: pack.ownerId,
             units: {
               create: input.units.map((unit) => ({
                 key: unit.key,
@@ -828,10 +960,20 @@ export class GoalPackController {
         });
         return { pack, packVersion };
       });
-      return created(res, trace, { id: result.pack.id, versionId: result.packVersion.id, version: result.packVersion.version }, 'Goal pack draft created');
+      return created(res, trace, {
+        id: result.pack.id,
+        versionId: result.packVersion.id,
+        version: result.packVersion.version,
+        contributionMetadata: parseCreatorContributionMetadata(result.packVersion.contributionMetadata),
+      }, 'Goal pack draft created');
     } catch (error) {
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
       if (error instanceof Error && error.message === 'PACK_VERSION_NOT_INCREMENTAL') return fail(res, trace, 409, 'Pack version phải tăng dần');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_IMMUTABLE') return fail(res, trace, 409, 'Contribution author snapshot is immutable for this pack revision');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_OWNER_MISMATCH') return fail(res, trace, 409, 'Platform contributions require the NexEdu platform pack owner');
+      if (error instanceof Error && (error.message === 'CONTRIBUTION_AUTHOR_UNAVAILABLE' || error.message === 'CONTRIBUTION_METADATA_INVALID')) return fail(res, trace, 503, 'Contribution author metadata is unavailable; draft was not saved');
       if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
       if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
       return handlePrismaError(error, res, trace, 'createGoalPack');
@@ -839,7 +981,7 @@ export class GoalPackController {
   }
 
   @Get('api/creator/goal-packs')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async listCreatorDraftPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -858,7 +1000,7 @@ export class GoalPackController {
         title: pack.title,
         description: pack.description,
         ownerId: pack.ownerId,
-        versions: pack.versions.map(draftVersionSummary),
+        versions: pack.versions.map((version) => draftVersionSummary(version, true)),
       })));
     } catch (error) {
       return handlePrismaError(error, res, trace, 'listCreatorDraftGoalPacks');
@@ -866,7 +1008,7 @@ export class GoalPackController {
   }
 
   @Get('api/creator/goal-pack-versions/:versionId')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async getCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -880,7 +1022,7 @@ export class GoalPackController {
       if (!version) return fail(res, trace, 404, 'Goal pack draft not found');
       if (role(req) !== 'ADMIN' && version.pack.ownerId !== ownerId) return fail(res, trace, 403, 'Creator chỉ được xem pack của mình');
       return ok(res, trace, {
-        ...draftVersionSummary(version),
+        ...draftVersionSummary(version, true),
         key: version.pack.key,
         targetClaims: strings(version.targetClaims),
         requirements: version.requirements,
@@ -894,7 +1036,7 @@ export class GoalPackController {
   }
 
   @Post('api/creator/goal-packs')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async createCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -907,7 +1049,32 @@ export class GoalPackController {
     const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace, { allowDraftPreparation: true });
     if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
     try {
+      if (input.foundationOwned && input.contributionMetadata) {
+        return fail(res, trace, 400, 'Foundation drafts use the dedicated Foundation authoring route');
+      }
+      let preparedContributionMetadata: CreatorContributionMetadata | null | undefined;
+      if (input.contributionMetadata) {
+        const snapshot = await this.prisma.goalLearningPack.findUnique({
+          where: { key: input.key },
+          include: { versions: { orderBy: { version: 'desc' }, take: 1, select: { status: true, contributionMetadata: true } } },
+        });
+        const latestSnapshot = snapshot?.versions[0];
+        if (latestSnapshot?.status !== 'DRAFT') {
+          if (snapshot && snapshot.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
+          preparedContributionMetadata = await this.prepareContributionMetadata(
+            input.contributionMetadata,
+            ownerId,
+            role(req),
+            trace,
+            latestSnapshot?.contributionMetadata,
+          );
+          if (preparedContributionMetadata?.author.kind === 'PLATFORM' && snapshot && snapshot.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
+            throw new Error('CONTRIBUTION_OWNER_MISMATCH');
+          }
+        }
+      }
       const result = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByKey(tx, input.key);
         const existing = await tx.goalLearningPack.findUnique({
           where: { key: input.key },
           include: { versions: { orderBy: { version: 'desc' }, take: 1, include: { _count: { select: { units: true } } } } },
@@ -918,9 +1085,30 @@ export class GoalPackController {
         const latest = existing?.versions[0];
         if (latest?.status === 'DRAFT') return { created: false, version: latest };
 
+        if ((existing?.isFoundation || input.foundationOwned) && input.contributionMetadata) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
+        const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
+          ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, latest.contributionMetadata)
+          : input.contributionMetadata
+            ? preparedContributionMetadata ?? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace)
+            : null;
+        if (contributionMetadata?.author.kind === 'PLATFORM' && existing && existing.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
+          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
+        }
+
         const pack = existing || await tx.goalLearningPack.create({
-          data: { key: input.key, title: input.title, description: input.description ?? null, ownerId: input.foundationOwned ? 'nexedu-foundation-platform' : ownerId, isFoundation: input.foundationOwned ?? false },
+          data: {
+            key: input.key,
+            title: input.title,
+            description: input.description ?? null,
+            ownerId: input.foundationOwned || contributionMetadata?.author.kind === 'PLATFORM'
+              ? PLATFORM_CONTRIBUTION_AUTHOR.id
+              : ownerId,
+            isFoundation: input.foundationOwned ?? false,
+          },
         });
+        if (contributionMetadata?.author.kind === 'PLATFORM' && pack.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
+          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
+        }
         await validateUnitCourseReferences(tx, input.units);
         const version = await tx.goalLearningPackVersion.create({
           data: {
@@ -933,6 +1121,7 @@ export class GoalPackController {
             requirements: input.requirements,
             prerequisites: input.prerequisites,
             sourceReferences: input.sourceReferences,
+            ...(contributionMetadata ? { contributionMetadata: contributionMetadataJson(contributionMetadata) } : {}),
             changeSummary: input.changeSummary ?? null,
             lifecycleEvents: [{ action: 'CREATED', actorId: ownerId, actorRole: role(req), reason: input.changeSummary ?? 'Draft created', occurredAt: new Date().toISOString() }],
             ownerId: pack.ownerId,
@@ -945,11 +1134,16 @@ export class GoalPackController {
       });
       const status = result.created ? 201 : 200;
       const message = result.created ? 'Goal pack draft created' : 'Goal pack draft already exists';
-      return status === 201 ? created(res, trace, draftVersionSummary(result.version), message) : ok(res, trace, draftVersionSummary(result.version), message);
+      return status === 201 ? created(res, trace, draftVersionSummary(result.version, true), message) : ok(res, trace, draftVersionSummary(result.version, true), message);
     } catch (error) {
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
       if (error instanceof Error && error.message === 'FOUNDATION_ADMIN_ONLY') return fail(res, trace, 403, 'NexEdu Foundation chỉ được quản trị bởi Admin');
       if (error instanceof Error && error.message === 'FOUNDATION_PACK_CONFLICT') return fail(res, trace, 409, 'Pack đang thuộc owner khác; tạo Foundation key riêng để bảo toàn quyền và lịch sử');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_IMMUTABLE') return fail(res, trace, 409, 'Contribution author snapshot is immutable for this pack revision');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_OWNER_MISMATCH') return fail(res, trace, 409, 'Platform contributions require the NexEdu platform pack owner');
+      if (error instanceof Error && (error.message === 'CONTRIBUTION_AUTHOR_UNAVAILABLE' || error.message === 'CONTRIBUTION_METADATA_INVALID')) return fail(res, trace, 503, 'Contribution author metadata is unavailable; draft was not saved');
       if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
       if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
       if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
@@ -959,7 +1153,7 @@ export class GoalPackController {
   }
 
   @Put('api/creator/goal-pack-versions/:versionId')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async updateCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -972,6 +1166,7 @@ export class GoalPackController {
     if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
     try {
       const version = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByVersionId(tx, req.params.versionId);
         const current = await tx.goalLearningPackVersion.findUnique({
           where: { id: req.params.versionId },
           include: { pack: true },
@@ -979,9 +1174,13 @@ export class GoalPackController {
         if (!current) throw new Error('DRAFT_NOT_FOUND');
         if (role(req) !== 'ADMIN' && current.pack.ownerId !== ownerId) throw new Error('PACK_OWNER_MISMATCH');
         if (current.pack.isFoundation && role(req) !== 'ADMIN') throw new Error('FOUNDATION_ADMIN_ONLY');
+        if (current.pack.isFoundation && input.contributionMetadata) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
         if (current.status !== 'DRAFT') throw new Error('DRAFT_NOT_EDITABLE');
         if (current.pack.key !== input.key) throw new Error('PACK_KEY_IMMUTABLE');
         await validateUnitCourseReferences(tx, input.units);
+        const contributionMetadata = input.contributionMetadata
+          ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, current.contributionMetadata)
+          : undefined;
 
         const updated = await tx.goalLearningPackVersion.updateMany({
           where: { id: current.id, status: 'DRAFT', updatedAt: new Date(input.expectedUpdatedAt) },
@@ -993,6 +1192,7 @@ export class GoalPackController {
             requirements: input.requirements,
             prerequisites: input.prerequisites,
             sourceReferences: input.sourceReferences,
+            ...(contributionMetadata ? { contributionMetadata: contributionMetadataJson(contributionMetadata) } : {}),
             changeSummary: input.changeSummary ?? current.changeSummary,
             internalReview: {},
             lifecycleEvents: appendLifecycleEvent(current.lifecycleEvents, { action: 'DRAFT_UPDATED', actorId: ownerId, actorRole: role(req), reason: input.changeSummary ?? current.changeSummary ?? 'Draft content updated', occurredAt: new Date().toISOString() }) as Prisma.InputJsonValue,
@@ -1004,13 +1204,17 @@ export class GoalPackController {
         await tx.goalLearningPack.update({ where: { id: current.pack.id }, data: { title: input.title, description: input.description ?? null } });
         return tx.goalLearningPackVersion.findUniqueOrThrow({ where: { id: current.id }, include: { _count: { select: { units: true } } } });
       });
-      return ok(res, trace, draftVersionSummary(version), 'Goal pack draft saved');
+      return ok(res, trace, draftVersionSummary(version, true), 'Goal pack draft saved');
     } catch (error) {
       if (error instanceof Error && error.message === 'DRAFT_NOT_FOUND') return fail(res, trace, 404, 'Goal pack draft not found');
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
       if (error instanceof Error && error.message === 'FOUNDATION_ADMIN_ONLY') return fail(res, trace, 403, 'NexEdu Foundation chỉ được quản trị bởi Admin');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
       if (error instanceof Error && error.message === 'DRAFT_NOT_EDITABLE') return fail(res, trace, 409, 'Published goal pack version is immutable');
       if (error instanceof Error && error.message === 'PACK_KEY_IMMUTABLE') return fail(res, trace, 409, 'Pack key không thể thay đổi sau khi tạo draft');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_IMMUTABLE') return fail(res, trace, 409, 'Contribution author snapshot is immutable for this pack revision');
+      if (error instanceof Error && (error.message === 'CONTRIBUTION_AUTHOR_UNAVAILABLE' || error.message === 'CONTRIBUTION_METADATA_INVALID')) return fail(res, trace, 503, 'Contribution author metadata is unavailable; draft was not saved');
       if (error instanceof Error && error.message === 'DRAFT_CONFLICT') return fail(res, trace, 409, 'Draft đã được cập nhật ở tab khác; hãy tải lại trước khi lưu');
       if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
       if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
@@ -1021,7 +1225,7 @@ export class GoalPackController {
   }
 
   @Get('api/creator/goal-pack-versions/:versionId/preflight')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async preflightCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1076,7 +1280,7 @@ export class GoalPackController {
   }
 
   @Get('api/admin/goal-packs')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async listAdminPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1102,7 +1306,7 @@ export class GoalPackController {
   }
 
   @Get('api/admin/foundation-pack-versions/:versionId')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async getAdminFoundationDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1133,10 +1337,11 @@ export class GoalPackController {
   }
 
   @Post('api/admin/foundation-packs')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async createAdminFoundationDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
+    if (hasOwnContributionMetadata(req.body)) return fail(res, trace, 400, 'Foundation drafts do not accept contribution metadata');
     const parsed = adminFoundationDraftSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Foundation draft không hợp lệ');
     const input = parsed.data;
@@ -1147,6 +1352,7 @@ export class GoalPackController {
     }
     try {
       const version = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByKey(tx, input.key);
         let pack = await tx.goalLearningPack.findUnique({ where: { key: input.key }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
         if (pack && !pack.isFoundation) throw new Error('FOUNDATION_KEY_CONFLICT');
         if (!pack) {
@@ -1189,16 +1395,18 @@ export class GoalPackController {
   }
 
   @Put('api/admin/foundation-pack-versions/:versionId')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async updateAdminFoundationDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
+    if (hasOwnContributionMetadata(req.body)) return fail(res, trace, 400, 'Foundation drafts do not accept contribution metadata');
     const parsed = updateAdminFoundationDraftSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Foundation draft không hợp lệ');
     const input = parsed.data;
     const adminId = actorId(req);
     try {
       const version = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByVersionId(tx, req.params.versionId);
         const current = await tx.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true } });
         if (!current || !current.pack.isFoundation) throw new Error('FOUNDATION_DRAFT_NOT_FOUND');
         if (current.status !== 'DRAFT') throw new Error('DRAFT_NOT_EDITABLE');
@@ -1240,7 +1448,7 @@ export class GoalPackController {
   }
 
   @Post('api/admin/foundation-pack-versions/:versionId/review')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async reviewAdminFoundationDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1248,80 +1456,223 @@ export class GoalPackController {
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Review note không hợp lệ');
     const adminId = actorId(req);
     try {
-      const version = await this.prisma.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true, units: { orderBy: { order: 'asc' } } } });
-      if (!version || !version.pack.isFoundation) return fail(res, trace, 404, 'Foundation draft not found');
-      if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Chỉ draft mới được review');
-      const hash = foundationContentHash(version);
-      const review = { authority: 'NEXEDU_INTERNAL', reviewedBy: adminId, reviewedAt: new Date().toISOString(), contentHash: hash, note: parsed.data.note };
-      const updated = await this.prisma.goalLearningPackVersion.updateMany({
-        where: { id: version.id, status: 'DRAFT', updatedAt: new Date(parsed.data.expectedUpdatedAt) },
-        data: {
-          internalReview: review as Prisma.InputJsonValue,
-          lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, { action: 'INTERNAL_REVIEWED', actorId: adminId, actorRole: 'ADMIN', reason: parsed.data.note, contentHash: hash, occurredAt: review.reviewedAt }) as Prisma.InputJsonValue,
-        },
+      const saved = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByVersionId(tx, req.params.versionId);
+        const version = await tx.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true, units: { orderBy: { order: 'asc' } } } });
+        if (!version || !version.pack.isFoundation) return null;
+        if (version.status !== 'DRAFT') throw new Error('FOUNDATION_REVIEW_NOT_DRAFT');
+        if (version.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) throw new Error('FOUNDATION_REVIEW_CONFLICT');
+        const hash = foundationContentHash(version);
+        const review = { authority: 'NEXEDU_INTERNAL', reviewedBy: adminId, reviewedAt: new Date().toISOString(), contentHash: hash, note: parsed.data.note };
+        const updated = await tx.goalLearningPackVersion.updateMany({
+          where: { id: version.id, status: 'DRAFT', updatedAt: new Date(parsed.data.expectedUpdatedAt) },
+          data: {
+            internalReview: review as Prisma.InputJsonValue,
+            lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, { action: 'INTERNAL_REVIEWED', actorId: adminId, actorRole: 'ADMIN', reason: parsed.data.note, contentHash: hash, occurredAt: review.reviewedAt }) as Prisma.InputJsonValue,
+          },
+        });
+        if (updated.count !== 1) throw new Error('FOUNDATION_REVIEW_CONFLICT');
+        return tx.goalLearningPackVersion.findUniqueOrThrow({ where: { id: version.id } });
       });
-      if (updated.count !== 1) return fail(res, trace, 409, 'Draft đã đổi trong lúc review; tải lại và review revision hiện tại');
-      const saved = await this.prisma.goalLearningPackVersion.findUniqueOrThrow({ where: { id: version.id } });
+      if (!saved) return fail(res, trace, 404, 'Foundation draft not found');
       return ok(res, trace, { id: saved.id, updatedAt: saved.updatedAt, internalReview: saved.internalReview }, 'NexEdu internal review saved for this exact content revision');
     } catch (error) {
+      if (error instanceof Error && error.message === 'FOUNDATION_REVIEW_NOT_DRAFT') return fail(res, trace, 409, 'Chỉ draft mới được review');
+      if (error instanceof Error && error.message === 'FOUNDATION_REVIEW_CONFLICT') return fail(res, trace, 409, 'Draft đã đổi trong lúc review; tải lại và review revision hiện tại');
       return handlePrismaError(error, res, trace, 'reviewAdminFoundationDraft');
     }
   }
 
+  @Post('api/admin/contribution-pack-versions/:versionId/review')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async reviewContributionDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const trace = traceId(req);
+    const parsed = reviewContributionDraftSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Contribution review command is invalid');
+    const adminId = actorId(req);
+    if (!adminId) return fail(res, trace, 401, 'Authentication required');
+    try {
+      const snapshot = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.versionId },
+        select: { updatedAt: true, contributionMetadata: true },
+      });
+      if (!snapshot) return fail(res, trace, 404, 'Contribution draft not found');
+      if (snapshot.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) return fail(res, trace, 409, 'Contribution draft changed; reload the exact revision before review');
+      const snapshotMetadata = parseCreatorContributionMetadata(snapshot.contributionMetadata);
+      if (snapshotMetadata?.author.id === adminId) return fail(res, trace, 403, 'An Admin cannot editorially review their own contribution');
+      const relationVersionIds = snapshotMetadata?.relations.flatMap((relation) => relation.foundationPackVersionId ? [relation.foundationPackVersionId] : []) ?? [];
+      const lockedVersionIds = [req.params.versionId, ...relationVersionIds];
+      const result = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPacksByVersionIds(tx, lockedVersionIds);
+        const version = await tx.goalLearningPackVersion.findUnique({
+          where: { id: req.params.versionId },
+          include: { pack: true, units: { orderBy: { order: 'asc' } } },
+        });
+        if (!version || version.pack.isFoundation) return null;
+        if (version.status !== 'DRAFT') throw new Error('CONTRIBUTION_REVIEW_NOT_DRAFT');
+        if (version.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) throw new Error('CONTRIBUTION_REVIEW_CONFLICT');
+        const metadata = parseCreatorContributionMetadata(version.contributionMetadata);
+        if (!metadata) throw new Error('CONTRIBUTION_REVIEW_INVALID_CONTENT:Contribution publication requires valid authorship and rights metadata');
+        if (metadata.author.id === adminId) throw new Error('CONTRIBUTION_REVIEW_SELF_REVIEW');
+        const currentRelationVersionIds = metadata.relations.flatMap((relation) => relation.foundationPackVersionId ? [relation.foundationPackVersionId] : []);
+        if ([...new Set(currentRelationVersionIds)].sort().join('\0') !== [...new Set(relationVersionIds)].sort().join('\0')) {
+          throw new Error('CONTRIBUTION_REVIEW_CONFLICT');
+        }
+        const contentIssue = contributionContentIssue(version);
+        if (contentIssue) throw new Error(`CONTRIBUTION_REVIEW_INVALID_CONTENT:${contentIssue}`);
+        const relationIssue = await contributionRelationIssue(tx, metadata);
+        if (relationIssue) throw new Error(`CONTRIBUTION_REVIEW_INVALID_RELATION:${relationIssue}`);
+        const reviewedAt = new Date().toISOString();
+        const review = {
+          authority: 'NEXEDU_EDITORIAL' as const,
+          reviewerId: adminId,
+          reviewedAt,
+          contentHash: creatorContributionContentHash(version),
+          note: parsed.data.note,
+          relationDecisions: parsed.data.relationDecisions,
+        };
+        const reviewIssue = contributionReviewIssue(version, review);
+        if (reviewIssue) throw new Error(`CONTRIBUTION_REVIEW_INVALID_REVIEW:${reviewIssue}`);
+        const updated = await tx.goalLearningPackVersion.updateMany({
+          where: { id: version.id, status: 'DRAFT', updatedAt: new Date(parsed.data.expectedUpdatedAt) },
+          data: {
+            internalReview: review as Prisma.InputJsonValue,
+            lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, {
+              action: 'EDITORIAL_REVIEWED', actorId: adminId, actorRole: 'ADMIN', reason: parsed.data.note,
+              contentHash: review.contentHash, occurredAt: reviewedAt,
+            }) as Prisma.InputJsonValue,
+          },
+        });
+        if (updated.count !== 1) throw new Error('CONTRIBUTION_REVIEW_CONFLICT');
+        return tx.goalLearningPackVersion.findUniqueOrThrow({ where: { id: version.id } });
+      });
+      if (!result) return fail(res, trace, 404, 'Contribution draft not found');
+      return ok(res, trace, { id: result.id, updatedAt: result.updatedAt, internalReview: result.internalReview }, 'Editorial review saved for this exact contribution revision');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'CONTRIBUTION_REVIEW_NOT_DRAFT') return fail(res, trace, 409, 'Only a contribution draft can be reviewed');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_REVIEW_SELF_REVIEW') return fail(res, trace, 403, 'An Admin cannot editorially review their own contribution');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_REVIEW_CONFLICT') return fail(res, trace, 409, 'Contribution draft changed during review; reload the exact revision');
+      if (error instanceof Error && error.message.startsWith('CONTRIBUTION_REVIEW_INVALID_CONTENT:')) return fail(res, trace, 400, error.message.slice('CONTRIBUTION_REVIEW_INVALID_CONTENT:'.length));
+      if (error instanceof Error && error.message.startsWith('CONTRIBUTION_REVIEW_INVALID_RELATION:')) return fail(res, trace, 400, error.message.slice('CONTRIBUTION_REVIEW_INVALID_RELATION:'.length));
+      if (error instanceof Error && error.message.startsWith('CONTRIBUTION_REVIEW_INVALID_REVIEW:')) return fail(res, trace, 400, error.message.slice('CONTRIBUTION_REVIEW_INVALID_REVIEW:'.length));
+      return handlePrismaError(error, res, trace, 'reviewContributionDraft');
+    }
+  }
+
   @Post('api/admin/foundation-pack-versions/:versionId/withdraw')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async withdrawAdminFoundationVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.withdrawPackVersion(req, res, true);
+  }
+
+  @Post('api/creator/goal-pack-versions/:versionId/withdraw')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async withdrawCreatorPackVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.withdrawPackVersion(req, res, false);
+  }
+
+  private async withdrawPackVersion(req: Request, res: Response, foundationOnly: boolean): Promise<Response> {
     const trace = traceId(req);
     const parsed = lifecycleCommandSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Withdrawal reason không hợp lệ');
     const adminId = actorId(req);
+    if (canonicalRole(role(req)) === 'creator') {
+      const eligibility = await checkCreatorMutationEligibility(adminId, role(req), trace);
+      if (!eligibility.allowed) return fail(res, trace, eligibility.statusCode, eligibility.message);
+    }
     try {
-      const version = await this.prisma.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true } });
-      if (!version || !version.pack.isFoundation) return fail(res, trace, 404, 'Foundation version not found');
-      const priorCommand = records(version.lifecycleEvents).find((event) => event.commandId === parsed.data.commandId);
-      if (priorCommand) {
-        if (priorCommand.action === 'WITHDRAWN' && priorCommand.reason === parsed.data.reason) return ok(res, trace, { id: version.id, status: 'WITHDRAWN', replacementVersionId: version.replacementVersionId, withdrawalReason: version.withdrawalReason }, 'Withdrawal already recorded');
-        return fail(res, trace, 409, 'Command ID đã được dùng cho một thay đổi khác');
-      }
-      if (!['PUBLISHED', 'RETIRED'].includes(version.status)) return fail(res, trace, 409, 'Chỉ published hoặc retired Foundation version mới rút được');
-      const replacement = await this.prisma.goalLearningPackVersion.findFirst({ where: { packId: version.packId, status: 'PUBLISHED', id: { not: version.id } }, orderBy: { version: 'desc' }, select: { id: true } });
-      const event = { action: 'WITHDRAWN', commandId: parsed.data.commandId, actorId: adminId, actorRole: 'ADMIN', reason: parsed.data.reason, replacementVersionId: replacement?.id ?? null, occurredAt: new Date().toISOString() };
-      const updated = await this.prisma.goalLearningPackVersion.updateMany({
-        where: { id: version.id, status: version.status, updatedAt: new Date(parsed.data.expectedUpdatedAt) },
-        data: { status: 'WITHDRAWN', withdrawalReason: parsed.data.reason, replacementVersionId: replacement?.id ?? version.replacementVersionId, lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, event) as Prisma.InputJsonValue },
+      const result = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByVersionId(tx, req.params.versionId);
+        const version = await tx.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true } });
+        if (!version || version.pack.isFoundation !== foundationOnly) return { kind: 'NOT_FOUND' as const };
+        if (role(req) !== 'ADMIN' && version.pack.ownerId !== adminId) return { kind: 'FORBIDDEN' as const };
+        const priorCommand = records(version.lifecycleEvents).find((event) => event.commandId === parsed.data.commandId);
+        if (priorCommand) {
+          if (priorCommand.action === 'WITHDRAWN' && priorCommand.reason === parsed.data.reason
+            && priorCommand.actorId === adminId && priorCommand.actorRole === role(req)
+            && priorCommand.expectedUpdatedAt === parsed.data.expectedUpdatedAt) {
+            return {
+              kind: 'REPLAY' as const,
+              data: { id: version.id, status: 'WITHDRAWN' as const, replacementVersionId: version.replacementVersionId, withdrawalReason: version.withdrawalReason },
+            };
+          }
+          return { kind: 'COMMAND_CONFLICT' as const };
+        }
+        if (!['PUBLISHED', 'RETIRED'].includes(version.status)) return { kind: 'STATE_CONFLICT' as const };
+        const replacement = version.replacementVersionId
+          ? await tx.goalLearningPackVersion.findFirst({ where: { id: version.replacementVersionId, packId: version.packId }, select: { id: true } })
+          : null;
+        const event = { action: 'WITHDRAWN', commandId: parsed.data.commandId, actorId: adminId, actorRole: role(req), expectedUpdatedAt: parsed.data.expectedUpdatedAt, reason: parsed.data.reason, replacementVersionId: replacement?.id ?? null, occurredAt: new Date().toISOString() };
+        const updated = await tx.goalLearningPackVersion.updateMany({
+          where: { id: version.id, status: version.status, updatedAt: new Date(parsed.data.expectedUpdatedAt) },
+          data: { status: 'WITHDRAWN', withdrawalReason: parsed.data.reason, replacementVersionId: replacement?.id ?? null, lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, event) as Prisma.InputJsonValue },
+        });
+        if (updated.count !== 1) return { kind: 'VERSION_CONFLICT' as const };
+        return {
+          kind: 'WITHDRAWN' as const,
+          data: { id: version.id, status: 'WITHDRAWN' as const, replacementVersionId: replacement?.id ?? null, withdrawalReason: parsed.data.reason },
+        };
       });
-      if (updated.count !== 1) return fail(res, trace, 409, 'Version đã đổi trong tab khác; tải lại trước khi rút');
-      return ok(res, trace, { id: version.id, status: 'WITHDRAWN', replacementVersionId: replacement?.id ?? version.replacementVersionId, withdrawalReason: parsed.data.reason }, 'Foundation version withdrawn');
+      if (result.kind === 'NOT_FOUND') return fail(res, trace, 404, 'Pack version not found');
+      if (result.kind === 'FORBIDDEN') return fail(res, trace, 403, 'Only the contribution owner or Admin can withdraw this version');
+      if (result.kind === 'COMMAND_CONFLICT') return fail(res, trace, 409, 'Command ID already used for another change');
+      if (result.kind === 'STATE_CONFLICT') return fail(res, trace, 409, 'Only a published or retired version can be withdrawn');
+      if (result.kind === 'VERSION_CONFLICT') return fail(res, trace, 409, 'Version changed in another tab; reload before withdrawal');
+      if (result.kind === 'REPLAY') return ok(res, trace, result.data, 'Withdrawal already recorded');
+      return ok(res, trace, result.data, 'Pack version withdrawn');
     } catch (error) {
       return handlePrismaError(error, res, trace, 'withdrawAdminFoundationVersion');
     }
   }
 
   @Post('api/admin/foundation-pack-versions/:versionId/restore')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async restoreAdminFoundationVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.restorePackVersion(req, res, true);
+  }
+
+  @Post('api/creator/goal-pack-versions/:versionId/restore')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('CREATOR', 'ADMIN')
+  async restoreCreatorPackVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.restorePackVersion(req, res, false);
+  }
+
+  private async restorePackVersion(req: Request, res: Response, foundationOnly: boolean): Promise<Response> {
     const trace = traceId(req);
     const parsed = lifecycleCommandSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Restore reason không hợp lệ');
     const adminId = actorId(req);
+    if (canonicalRole(role(req)) === 'creator') {
+      const eligibility = await checkCreatorMutationEligibility(adminId, role(req), trace);
+      if (!eligibility.allowed) return fail(res, trace, eligibility.statusCode, eligibility.message);
+    }
     try {
       const draft = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPackByVersionId(tx, req.params.versionId);
         const source = await tx.goalLearningPackVersion.findUnique({ where: { id: req.params.versionId }, include: { pack: true, units: { orderBy: { order: 'asc' } } } });
-        if (!source || !source.pack.isFoundation) throw new Error('FOUNDATION_VERSION_NOT_FOUND');
+        if (!source || source.pack.isFoundation !== foundationOnly) throw new Error('FOUNDATION_VERSION_NOT_FOUND');
+        if (role(req) !== 'ADMIN' && source.pack.ownerId !== adminId) throw new Error('CONTRIBUTION_LIFECYCLE_FORBIDDEN');
         const priorCommand = records(source.lifecycleEvents).find((event) => event.commandId === parsed.data.commandId);
         if (priorCommand) {
-          if (priorCommand.action !== 'RESTORE_DRAFT_CREATED' || priorCommand.reason !== parsed.data.reason || typeof priorCommand.createdVersionId !== 'string') throw new Error('FOUNDATION_VERSION_COMMAND_CONFLICT');
-          const priorDraft = await tx.goalLearningPackVersion.findUnique({ where: { id: priorCommand.createdVersionId } });
+          if (priorCommand.action !== 'RESTORE_DRAFT_CREATED' || priorCommand.reason !== parsed.data.reason
+            || priorCommand.actorId !== adminId || priorCommand.actorRole !== role(req)
+            || priorCommand.expectedUpdatedAt !== parsed.data.expectedUpdatedAt
+            || typeof priorCommand.createdVersionId !== 'string') throw new Error('FOUNDATION_VERSION_COMMAND_CONFLICT');
+          const priorDraft = await tx.goalLearningPackVersion.findFirst({ where: { id: priorCommand.createdVersionId, packId: source.packId } });
           if (!priorDraft) throw new Error('FOUNDATION_VERSION_COMMAND_CONFLICT');
           return priorDraft;
         }
         if (!['WITHDRAWN', 'RETIRED'].includes(source.status)) throw new Error('FOUNDATION_VERSION_NOT_RESTORABLE');
         if (source.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) throw new Error('FOUNDATION_VERSION_CONFLICT');
+        if (!foundationOnly && !parseCreatorContributionMetadata(source.contributionMetadata)) throw new Error('CONTRIBUTION_RESTORE_METADATA_INVALID');
         const latest = await tx.goalLearningPackVersion.findFirst({ where: { packId: source.packId }, orderBy: { version: 'desc' }, select: { version: true } });
         const draftId = crypto.randomUUID();
-        const event = { action: 'RESTORE_DRAFT_CREATED', commandId: parsed.data.commandId, createdVersionId: draftId, actorId: adminId, actorRole: 'ADMIN', reason: parsed.data.reason, sourceVersionId: source.id, occurredAt: new Date().toISOString() };
+        const event = { action: 'RESTORE_DRAFT_CREATED', commandId: parsed.data.commandId, createdVersionId: draftId, actorId: adminId, actorRole: role(req), expectedUpdatedAt: parsed.data.expectedUpdatedAt, reason: parsed.data.reason, sourceVersionId: source.id, occurredAt: new Date().toISOString() };
         const claimed = await tx.goalLearningPackVersion.updateMany({
           where: { id: source.id, status: source.status, updatedAt: new Date(parsed.data.expectedUpdatedAt) },
           data: { lifecycleEvents: appendLifecycleEvent(source.lifecycleEvents, event) as Prisma.InputJsonValue },
@@ -1342,14 +1693,17 @@ export class GoalPackController {
             changeSummary: `Restored from v${source.version}: ${parsed.data.reason}`,
             internalReview: {},
             lifecycleEvents: [event],
-            ownerId: 'nexedu-foundation-platform',
+            ownerId: source.ownerId,
+            ...(!foundationOnly ? { contributionMetadata: persistedJsonInput(source.contributionMetadata) } : {}),
             units: { create: source.units.map(persistedFoundationUnitDraftData) },
           },
         });
       });
       return created(res, trace, { id: draft.id, packId: draft.packId, version: draft.version, updatedAt: draft.updatedAt, status: draft.status }, 'Restore copied to a new draft; review and publish it to serve');
     } catch (error) {
-      if (error instanceof Error && error.message === 'FOUNDATION_VERSION_NOT_FOUND') return fail(res, trace, 404, 'Foundation version not found');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_LIFECYCLE_FORBIDDEN') return fail(res, trace, 403, 'Only the contribution owner or Admin can restore this version');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_RESTORE_METADATA_INVALID') return fail(res, trace, 409, 'Legacy contribution needs verified authorship and rights before a maintenance draft can be restored');
+      if (error instanceof Error && error.message === 'FOUNDATION_VERSION_NOT_FOUND') return fail(res, trace, 404, 'Pack version not found');
       if (error instanceof Error && error.message === 'FOUNDATION_VERSION_NOT_RESTORABLE') return fail(res, trace, 409, 'Only withdrawn or retired versions can be restored');
       if (error instanceof Error && error.message === 'FOUNDATION_VERSION_COMMAND_CONFLICT') return fail(res, trace, 409, 'Command ID đã được dùng cho một thay đổi khác');
       if (error instanceof Error && error.message === 'FOUNDATION_VERSION_CONFLICT') return fail(res, trace, 409, 'Version changed in another tab; reload before restoring');
@@ -1358,7 +1712,7 @@ export class GoalPackController {
   }
 
   @Get('api/admin/foundation-packs/:key/export')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async exportAdminFoundationPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1409,7 +1763,7 @@ export class GoalPackController {
   }
 
   @Post('api/goal-pack-versions/:versionId/publish')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async publishPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
@@ -1433,6 +1787,20 @@ export class GoalPackController {
       if (!version) return fail(res, trace, 404, 'Goal pack version not found');
       if (version.status !== 'DRAFT') return fail(res, trace, 409, 'Only draft goal pack versions can be published');
       if (role(req) !== 'ADMIN' && version.pack.ownerId !== actorId(req)) return fail(res, trace, 403, 'Creator chỉ được publish pack của mình');
+      if (canonicalRole(role(req)) === 'creator') {
+        const eligibility = await checkCreatorMutationEligibility(actorId(req), role(req), trace);
+        if (!eligibility.allowed) return fail(res, trace, eligibility.statusCode, eligibility.message);
+      }
+      const expectedUpdatedAt = parsedCommand.data?.expectedUpdatedAt;
+      if (!expectedUpdatedAt || version.updatedAt.getTime() !== new Date(expectedUpdatedAt).getTime()) {
+        return fail(res, trace, 409, 'Draft đã đổi hoặc thiếu revision; tải lại trước khi publish');
+      }
+      if (!version.pack.isFoundation) {
+        const contentIssue = contributionContentIssue(version);
+        if (contentIssue) return fail(res, trace, 400, contentIssue);
+        const reviewIssue = contributionReviewIssue(version, version.internalReview);
+        if (reviewIssue) return fail(res, trace, 409, reviewIssue);
+      }
       if (version.pack.isFoundation) {
         if (role(req) !== 'ADMIN') return fail(res, trace, 403, 'NexEdu Foundation chỉ được publish bởi Admin');
         if (!parsedCommand.data?.expectedUpdatedAt || version.updatedAt.getTime() !== new Date(parsedCommand.data.expectedUpdatedAt).getTime()) return fail(res, trace, 409, 'Foundation draft đã đổi; tải lại và review revision hiện tại');
@@ -1445,10 +1813,6 @@ export class GoalPackController {
         if (references.some((reference) => !reference.useBasis || reference.useBasis === 'UNKNOWN' || typeof reference.attribution !== 'string' || !reference.attribution.trim())) {
           return fail(res, trace, 400, 'Foundation source cần use basis và attribution rõ trước khi publish');
         }
-      }
-      if (canonicalRole(role(req)) === 'creator') {
-        const eligibility = await fetchCreatorEligibility(actorId(req), trace);
-        if (!eligibility?.eligible) return fail(res, trace, 403, 'Creator cần được duyệt hồ sơ trước khi publish nội dung');
       }
       if (version.units.length === 0) return fail(res, trace, 400, 'Goal pack phải có ít nhất một learning unit');
       const unitKeys = new Set(version.units.map((unit) => unit.key));
@@ -1482,16 +1846,39 @@ export class GoalPackController {
           })));
         }
       }
+      const snapshotHash = version.pack.isFoundation ? foundationContentHash(version) : creatorContributionContentHash(version);
+      const relationVersionIds = parseCreatorContributionMetadata(version.contributionMetadata)?.relations.flatMap((relation) => relation.foundationPackVersionId ? [relation.foundationPackVersionId] : []) ?? [];
       const published = await this.prisma.$transaction(async (tx) => {
+        await lockGoalPacksByVersionIds(tx, [version.id, ...relationVersionIds]);
+        const current = await tx.goalLearningPackVersion.findUnique({
+          where: { id: version.id },
+          include: { pack: true, units: { orderBy: { order: 'asc' } } },
+        });
+        if (!current || current.status !== 'DRAFT' || current.updatedAt.getTime() !== new Date(expectedUpdatedAt).getTime()
+          || current.packId !== version.packId || current.pack.isFoundation !== version.pack.isFoundation
+          || current.pack.ownerId !== version.pack.ownerId) throw new Error('PUBLISH_CONFLICT');
+        const currentHash = current.pack.isFoundation ? foundationContentHash(current) : creatorContributionContentHash(current);
+        if (currentHash !== snapshotHash) throw new Error('PUBLISH_CONFLICT');
+        if (current.pack.isFoundation) {
+          const review = current.internalReview as Record<string, unknown> | null;
+          if (review?.authority !== 'NEXEDU_INTERNAL' || review.contentHash !== currentHash) throw new Error('PUBLISH_REVIEW_CONFLICT');
+        } else {
+          const contentIssue = contributionContentIssue(current);
+          if (contentIssue) throw new Error(`PUBLISH_CONTENT:${contentIssue}`);
+          const reviewIssue = contributionReviewIssue(current, current.internalReview);
+          if (reviewIssue) throw new Error('PUBLISH_REVIEW_CONFLICT');
+          const relationIssue = await contributionRelationIssue(tx, parseCreatorContributionMetadata(current.contributionMetadata)!);
+          if (relationIssue) throw new Error(`PUBLISH_CONTENT:${relationIssue}`);
+        }
         const publishedAt = new Date();
         await tx.goalLearningPack.update({ where: { id: version.packId }, data: { updatedAt: publishedAt } });
         const priorPublished = await tx.goalLearningPackVersion.findMany({ where: { packId: version.packId, status: 'PUBLISHED', id: { not: version.id } } });
         const currentClaimed = await tx.goalLearningPackVersion.updateMany({
-          where: { id: version.id, status: 'DRAFT', ...(version.pack.isFoundation ? { updatedAt: new Date(parsedCommand.data!.expectedUpdatedAt!) } : {}) },
+          where: { id: version.id, status: 'DRAFT', updatedAt: new Date(expectedUpdatedAt) },
           data: {
             status: 'PUBLISHED',
             publishedAt,
-            ...(version.pack.isFoundation ? { lifecycleEvents: appendLifecycleEvent(version.lifecycleEvents, { action: 'PUBLISHED', actorId: actorId(req), actorRole: 'ADMIN', reason: version.changeSummary ?? 'Foundation version published', occurredAt: publishedAt.toISOString() }) as Prisma.InputJsonValue } : {}),
+            lifecycleEvents: appendLifecycleEvent(current.lifecycleEvents, { action: 'PUBLISHED', actorId: actorId(req), actorRole: role(req), reason: current.changeSummary ?? 'Exact reviewed version published', contentHash: currentHash, occurredAt: publishedAt.toISOString() }) as Prisma.InputJsonValue,
           },
         });
         const claimed = currentClaimed;
@@ -1501,11 +1888,9 @@ export class GoalPackController {
             where: { id: previous.id },
             data: {
               status: 'RETIRED',
-              ...(version.pack.isFoundation ? {
                 replacementVersionId: version.id,
                 withdrawalReason: null,
                 lifecycleEvents: appendLifecycleEvent(previous.lifecycleEvents, { action: 'REPLACED', actorId: actorId(req), actorRole: role(req), reason: version.changeSummary ?? 'New version published', replacementVersionId: version.id, occurredAt: publishedAt.toISOString() }) as Prisma.InputJsonValue,
-              } : {}),
             },
           });
         }
@@ -1514,6 +1899,8 @@ export class GoalPackController {
       return ok(res, trace, { id: published.id, version: published.version, status: published.status, publishedAt: published.publishedAt }, 'Goal pack version published');
     } catch (error) {
       if (error instanceof Error && error.message === 'PUBLISH_CONFLICT') return fail(res, trace, 409, 'Goal pack publish đã được xử lý bởi request khác');
+      if (error instanceof Error && error.message === 'PUBLISH_REVIEW_CONFLICT') return fail(res, trace, 409, 'Exact revision editorial review is missing or stale');
+      if (error instanceof Error && error.message.startsWith('PUBLISH_CONTENT:')) return fail(res, trace, 400, error.message.slice('PUBLISH_CONTENT:'.length));
       return handlePrismaError(error, res, trace, 'publishGoalPack');
     }
   }
@@ -1527,11 +1914,11 @@ export class GoalPackController {
         where: { status: 'PUBLISHED', ...(goalId ? { goalId } : {}) },
         orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
         take: 50,
-        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true, prerequisiteKeys: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
       });
       return ok(res, trace, versions.filter((version) => !isDevelopmentOnlyGoalPack(version)).map((version) => {
         const targetClaims = strings(version.targetClaims);
-        return { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units: version.units };
+        return { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) };
       }));
     } catch (error) {
       return handlePrismaError(error, res, trace, 'listPublicGoalPacks');
@@ -1543,40 +1930,45 @@ export class GoalPackController {
     const trace = traceId(req);
     const versionQuery = req.query?.versionId;
     if (versionQuery !== undefined && (typeof versionQuery !== 'string' || !z.string().regex(/^[A-Za-z0-9:_-]{1,160}$/).safeParse(versionQuery).success)) return fail(res, trace, 400, 'Invalid exact pack version');
-    if (DEVELOPMENT_ONLY_GOAL_PACK_KEYS.has(req.params.key)) return fail(res, trace, 404, 'Published goal pack not found');
+    if (isDevelopmentOnlyGoalPackKey(req.params.key)) return fail(res, trace, 404, 'Published goal pack not found');
     const versionId = typeof versionQuery === 'string' ? versionQuery : undefined;
     try {
       const version = await this.prisma.goalLearningPackVersion.findFirst({
-        where: { status: 'PUBLISHED', ...(versionId ? { id: versionId } : {}), pack: { key: req.params.key } },
+        where: {
+          status: versionId ? { in: ['PUBLISHED', 'RETIRED'] } : 'PUBLISHED',
+          ...(versionId ? { id: versionId } : {}),
+          pack: { key: req.params.key },
+        },
         orderBy: { version: 'desc' },
-        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true, prerequisiteKeys: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
       });
       if (!version) {
-        const withdrawn = await this.prisma.goalLearningPackVersion.findFirst({
-          where: { status: 'WITHDRAWN', ...(versionId ? { id: versionId } : {}), pack: { key: req.params.key, isFoundation: true } },
+        const withdrawn = versionId ? await this.prisma.goalLearningPackVersion.findFirst({
+          where: { status: 'WITHDRAWN', id: versionId, pack: { key: req.params.key } },
           orderBy: { version: 'desc' },
           include: { pack: true },
-        });
+        }) : null;
         if (withdrawn) return ok(res, trace, {
           status: 'WITHDRAWN',
           versionId: withdrawn.id,
           key: withdrawn.pack.key,
           title: withdrawn.title,
-          description: withdrawn.description,
+          description: null,
           goalId: withdrawn.goalId,
           version: withdrawn.version,
           publishedAt: withdrawn.publishedAt,
-          targetClaims: strings(withdrawn.targetClaims),
-          outcomes: publicOutcomeLabels(withdrawn.requirements, strings(withdrawn.targetClaims)),
+          targetClaims: [],
+          outcomes: [],
           notice: withdrawn.withdrawalReason ?? 'Nội dung này đã được NexEdu rút khỏi phục vụ.',
           replacementVersionId: withdrawn.replacementVersionId,
-          prerequisites: strings(withdrawn.prerequisites),
+          contributionMetadata: parseCreatorContributionMetadata(withdrawn.contributionMetadata),
+          prerequisites: [],
           units: [],
         });
         return fail(res, trace, 404, 'Published goal pack not found');
       }
       const targetClaims = strings(version.targetClaims);
-      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units: version.units });
+      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublicGoalPack');
     }
@@ -1588,21 +1980,25 @@ export class GoalPackController {
     try {
       const unit = await this.prisma.learningUnit.findFirst({
         where: { id: req.params.unitId, packVersion: { status: { in: ['PUBLISHED', 'RETIRED', 'WITHDRAWN'] } } },
-        include: { packVersion: { include: { pack: true } } },
+        include: { packVersion: { include: { pack: true, units: { orderBy: { order: 'asc' } } } } },
       });
       if (!unit) return fail(res, trace, 404, 'Public learning unit not found');
       if (isDevelopmentOnlyGoalPack({ pack: unit.packVersion.pack })) return fail(res, trace, 404, 'Public learning unit not found');
-      if (unit.courseId) return fail(res, trace, 403, 'Bạn cần đăng nhập và ghi danh course để mở learning unit này');
-      const continuityNotice = await foundationContinuityNotice(this.prisma, { packVersion: unit.packVersion, key: unit.key });
-      if (continuityNotice && unit.packVersion.status === 'WITHDRAWN') return ok(res, trace, {
+      const continuityNotice = await packContinuityNotice(this.prisma, { packVersion: unit.packVersion, key: unit.key });
+      if (unit.packVersion.status === 'WITHDRAWN') return ok(res, trace, {
         kind: 'CONTINUITY_NOTICE',
         id: unit.id,
         packVersionId: unit.packVersionId,
         key: unit.key,
         title: unit.title,
-        pack: { key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version },
-        continuityNotice,
-      }, 'NexEdu has withdrawn this Foundation version');
+        pack: {
+          key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version,
+          isFoundation: unit.packVersion.pack.isFoundation,
+          contributionMetadata: parseCreatorContributionMetadata(unit.packVersion.contributionMetadata),
+        },
+        continuityNotice: continuityNotice!,
+      }, 'NexEdu has withdrawn this learning pack version');
+      if (unit.courseId) return fail(res, trace, 403, 'Bạn cần đăng nhập và ghi danh course để mở learning unit này');
       return ok(res, trace, {
         kind: 'LEARNING_UNIT',
         id: unit.id, key: unit.key, title: unit.title, order: unit.order, conceptKey: unit.conceptKey, summary: unit.summary,
@@ -1613,7 +2009,7 @@ export class GoalPackController {
         outcomes: publicUnitOutcomeLabels(unit.packVersion.requirements, unit.key, strings(unit.packVersion.targetClaims)),
         sourceReferences: unit.sourceReferences,
         freshnessAt: unit.freshnessAt, estimatedMinutes: unit.estimatedMinutes, courseId: null, courseVersionId: null, lessonVersionId: null, packVersionId: unit.packVersionId,
-        pack: { id: unit.packVersion.id, key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version, goalId: unit.packVersion.goalId, targetClaims: strings(unit.packVersion.targetClaims) },
+        pack: { id: unit.packVersion.id, isFoundation: unit.packVersion.pack.isFoundation, coverage: getFoundationCoverage(unit.packVersion.pack.key, unit.packVersion.version, unit.packVersion.pack.isFoundation), key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version, goalId: unit.packVersion.goalId, targetClaims: strings(unit.packVersion.targetClaims), contributionMetadata: parseCreatorContributionMetadata(unit.packVersion.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(unit.packVersion) },
         continuityNotice,
         courseVersion: null,
       });
@@ -1644,7 +2040,7 @@ export class GoalPackController {
   }
 
   @Get('api/goal-packs')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listPublishedPacks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
@@ -1654,7 +2050,7 @@ export class GoalPackController {
         where: { status: 'PUBLISHED', ...(goalId ? { goalId } : {}) },
         orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
         take: limit,
-        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
       });
       return ok(res, trace, versions.filter((version) => !isDevelopmentOnlyGoalPack(version)).map((version) => ({
         versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation),
@@ -1667,7 +2063,18 @@ export class GoalPackController {
         targetClaims: strings(version.targetClaims),
         requirements: version.requirements,
         prerequisites: strings(version.prerequisites),
-        units: version.units,
+        contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata),
+        contributionReview: validatedPublicContributionEditorialReview(version),
+        units: version.units.map((unit) => ({
+          id: unit.id,
+          key: unit.key,
+          title: unit.title,
+          order: unit.order,
+          conceptKey: unit.conceptKey,
+          summary: unit.summary,
+          estimatedMinutes: unit.estimatedMinutes,
+          courseId: unit.courseId,
+        })),
       })));
     } catch (error) {
       return handlePrismaError(error, res, trace, 'listPublishedGoalPacks');
@@ -1675,7 +2082,7 @@ export class GoalPackController {
   }
 
   @Get('api/goal-packs/:key')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getPublishedPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const versionQuery = req.query?.versionId;
@@ -1685,7 +2092,7 @@ export class GoalPackController {
       const version = await this.prisma.goalLearningPackVersion.findFirst({
         where: { status: versionId ? { in: ['PUBLISHED', 'RETIRED'] } : 'PUBLISHED', ...(versionId ? { id: versionId } : {}), pack: { key: req.params.key } },
         orderBy: { version: 'desc' },
-        include: { pack: true, units: { orderBy: { order: 'asc' }, select: { id: true, key: true, title: true, order: true, conceptKey: true, summary: true, estimatedMinutes: true, courseId: true, courseVersionId: true, prerequisiteKeys: true } } },
+        include: { pack: true, units: { orderBy: { order: 'asc' } } },
       });
       if (!version) {
         const withdrawn = versionId ? await this.prisma.goalLearningPackVersion.findFirst({
@@ -1695,6 +2102,7 @@ export class GoalPackController {
           versionId: withdrawn.id, key: withdrawn.pack.key, title: withdrawn.title, description: null,
           goalId: withdrawn.goalId, version: withdrawn.version, status: 'WITHDRAWN', publishedAt: withdrawn.publishedAt,
           targetClaims: [], outcomes: [], prerequisites: [], units: [],
+          contributionMetadata: parseCreatorContributionMetadata(withdrawn.contributionMetadata),
           notice: withdrawn.withdrawalReason ?? 'Nội dung đã được NexEdu rút khỏi phục vụ.',
           replacementVersionId: withdrawn.replacementVersionId,
         });
@@ -1702,20 +2110,36 @@ export class GoalPackController {
       }
       const userId = actorId(req);
       const units = await Promise.all(version.units.map(async (unit) => {
-        if (!unit.courseId) return { ...unit, access: 'AVAILABLE' as const };
-        if (!unit.courseVersionId) return { ...unit, access: 'UNAVAILABLE' as const };
-        const access = await getEnrollmentAccess(userId, unit.courseId, unit.courseVersionId, trace);
-        return { ...unit, access: access === 'ALLOWED' ? 'AVAILABLE' as const : access === 'DENIED' ? 'ENROLLMENT_REQUIRED' as const : 'UNAVAILABLE' as const };
+        let access: 'AVAILABLE' | 'ENROLLMENT_REQUIRED' | 'UNAVAILABLE';
+        if (!unit.courseId) access = 'AVAILABLE';
+        else if (!unit.courseVersionId) access = 'UNAVAILABLE';
+        else {
+          const enrollmentAccess = await getEnrollmentAccess(userId, unit.courseId, unit.courseVersionId, trace);
+          access = enrollmentAccess === 'ALLOWED' ? 'AVAILABLE' : enrollmentAccess === 'DENIED' ? 'ENROLLMENT_REQUIRED' : 'UNAVAILABLE';
+        }
+        return {
+          id: unit.id,
+          key: unit.key,
+          title: unit.title,
+          order: unit.order,
+          conceptKey: unit.conceptKey,
+          summary: unit.summary,
+          estimatedMinutes: unit.estimatedMinutes,
+          courseId: unit.courseId,
+          courseVersionId: unit.courseVersionId,
+          prerequisiteKeys: strings(unit.prerequisiteKeys),
+          access,
+        };
       }));
       const targetClaims = strings(version.targetClaims);
-      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), units });
+      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublishedGoalPack');
     }
   }
 
   @Get('api/learning-units/:unitId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getLearningUnit(@Req() req: Request, @Res() res: Response): Promise<Response> {
       const trace = traceId(req);
     try {
@@ -1724,19 +2148,23 @@ export class GoalPackController {
         // stay hidden from discovery; entitlement is still checked below so
         // they are not made public by this compatibility path.
         where: { id: req.params.unitId, packVersion: { status: { in: ['PUBLISHED', 'RETIRED', 'WITHDRAWN'] } } },
-        include: { packVersion: { include: { pack: true } }, courseVersion: { select: { id: true, courseId: true, versionNumber: true, status: true, title: true } } },
+        include: { packVersion: { include: { pack: true, units: { orderBy: { order: 'asc' } } } }, courseVersion: { select: { id: true, courseId: true, versionNumber: true, status: true, title: true } } },
       });
       if (!unit) return fail(res, trace, 404, 'Available learning unit not found');
-      const continuityNotice = await foundationContinuityNotice(this.prisma, { packVersion: unit.packVersion, key: unit.key });
-      if (continuityNotice && unit.packVersion.status === 'WITHDRAWN') return ok(res, trace, {
+      const continuityNotice = await packContinuityNotice(this.prisma, { packVersion: unit.packVersion, key: unit.key });
+      if (unit.packVersion.status === 'WITHDRAWN') return ok(res, trace, {
         kind: 'CONTINUITY_NOTICE',
         id: unit.id,
         packVersionId: unit.packVersionId,
         key: unit.key,
         title: unit.title,
-        pack: { key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version },
-        continuityNotice,
-      }, 'NexEdu has withdrawn this Foundation version');
+        pack: {
+          key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version,
+          isFoundation: unit.packVersion.pack.isFoundation,
+          contributionMetadata: parseCreatorContributionMetadata(unit.packVersion.contributionMetadata),
+        },
+        continuityNotice: continuityNotice!,
+      }, 'NexEdu has withdrawn this learning pack version');
       const userId = actorId(req);
       if (unit.courseId) {
         if (!unit.courseVersionId) return fail(res, trace, 409, 'Learning unit thiếu pinned course version');
@@ -1771,12 +2199,16 @@ export class GoalPackController {
         packVersionId: unit.packVersionId,
         pack: {
           id: unit.packVersion.id,
+          isFoundation: unit.packVersion.pack.isFoundation,
           key: unit.packVersion.pack.key,
+          coverage: getFoundationCoverage(unit.packVersion.pack.key, unit.packVersion.version, unit.packVersion.pack.isFoundation),
           title: unit.packVersion.title,
           version: unit.packVersion.version,
           goalId: unit.packVersion.goalId,
           targetClaims: strings(unit.packVersion.targetClaims),
           requirements: unit.packVersion.requirements,
+          contributionMetadata: parseCreatorContributionMetadata(unit.packVersion.contributionMetadata),
+          contributionReview: validatedPublicContributionEditorialReview(unit.packVersion),
         },
         continuityNotice,
         courseVersion: unit.courseVersion,

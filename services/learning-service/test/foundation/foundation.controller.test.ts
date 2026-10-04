@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+const authClientMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 vi.mock('../../src/lib/course-client.js', () => ({
   getGoalLearningPackVersionSnapshot: vi.fn(),
   getGoalPackVersionLifecycle: vi.fn(),
   getLearningPathVersionSnapshot: vi.fn(),
   getCurrentSkillFrameworkSnapshot: vi.fn(),
 }));
+vi.mock('../../src/lib/auth-client.js', () => authClientMock);
 import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
 import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../../src/lib/course-client.js';
 
@@ -69,7 +71,7 @@ describe('FoundationController', () => {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn(),
       },
-      practicalTask: { findUnique: vi.fn(), findMany: vi.fn() },
+      practicalTask: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: 'task-1', status: 'DRAFT' }) },
       foundationPracticeAttempt: {
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
@@ -106,6 +108,7 @@ describe('FoundationController', () => {
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(prisma)),
     };
     goalJourney = { getCurrent: vi.fn() };
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     controller = new FoundationController(prisma, undefined, goalJourney);
   });
 
@@ -496,10 +499,12 @@ describe('FoundationController', () => {
   });
 
   it.each([
-    { label: 'an unsuccessful owner envelope', body: { success: false, data: { id: 'student-1', status: 'ACTIVE' } } },
-    { label: 'a mismatched owner identity', body: { success: true, data: { id: 'other-student', status: 'ACTIVE' } } },
-    { label: 'an unknown owner status', body: { success: true, data: { id: 'student-1', status: 'DELETED' } } },
-    { label: 'a malformed owner status', body: { success: true, data: { id: 'student-1', status: ['ACTIVE'] } } },
+    { label: 'an unsuccessful owner envelope', body: { success: false, code: 200, data: { id: 'student-1', status: 'ACTIVE' } } },
+    { label: 'a missing owner envelope code', body: { success: true, data: { id: 'student-1', status: 'ACTIVE' } } },
+    { label: 'a mismatched owner envelope code', body: { success: true, code: 403, data: { id: 'student-1', status: 'ACTIVE' } } },
+    { label: 'a mismatched owner identity', body: { success: true, code: 200, data: { id: 'other-student', status: 'ACTIVE' } } },
+    { label: 'an unknown owner status', body: { success: true, code: 200, data: { id: 'student-1', status: 'DELETED' } } },
+    { label: 'a malformed owner status', body: { success: true, code: 200, data: { id: 'student-1', status: ['ACTIVE'] } } },
   ])('fails closed when Auth returns $label', async ({ body }) => {
     const { firstValueFrom, of } = await import('rxjs');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -537,7 +542,7 @@ describe('FoundationController', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
-      json: vi.fn().mockResolvedValue({ success: true, data: { id: 'student-1', status } }),
+      json: vi.fn().mockResolvedValue({ success: true, code: 200, data: { id: 'student-1', status } }),
     } as never);
     const res = response();
     const nextHandle = vi.fn(() => of('continued'));
@@ -705,6 +710,88 @@ describe('FoundationController', () => {
       data: expect.objectContaining({ status: 'APPROVED', score: 83 }),
     }));
     expect(second.body).toMatchObject({ success: true });
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'INSTRUCTOR', 'trace-foundation');
+  });
+
+  it.each(['CREATOR', 'INSTRUCTOR'])('blocks %s practical task creation after credential revoke before writing', async (creatorRole) => {
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
+      allowed: false,
+      statusCode: 403,
+      message: 'Creator account or credential is not eligible for mutation',
+    });
+    const res = response();
+
+    await controller.createTask(request({
+      title: 'Retry behavior task',
+      brief: 'Explain a bounded retry policy with a concrete failure example.',
+      skillKeys: ['backend.retry'],
+      rubric: [{ key: 'reasoning', label: 'Reasoning', weight: 1, description: 'Explains the retry boundary' }],
+    }, creatorRole, 'creator-1'), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(prisma.practicalTask.create).not.toHaveBeenCalled();
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', creatorRole, 'trace-foundation');
+  });
+
+  it.each(['CREATOR', 'INSTRUCTOR'])('fails closed on eligibility outage for %s practical task creation', async (creatorRole) => {
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
+      allowed: false,
+      statusCode: 503,
+      message: 'Creator eligibility service is unavailable; mutation remains blocked',
+    });
+    const res = response();
+
+    await controller.createTask(request({
+      title: 'Retry behavior task',
+      brief: 'Explain a bounded retry policy with a concrete failure example.',
+      skillKeys: ['backend.retry'],
+      rubric: [{ key: 'reasoning', label: 'Reasoning', weight: 1, description: 'Explains the retry boundary' }],
+    }, creatorRole, 'creator-1'), res);
+
+    expect(res.statusCode).toBe(503);
+    expect(prisma.practicalTask.create).not.toHaveBeenCalled();
+  });
+
+  it('creates a practical task when the Creator credential is active', async () => {
+    const res = response();
+    await controller.createTask(request({
+      title: 'Retry behavior task',
+      brief: 'Explain a bounded retry policy with a concrete failure example.',
+      skillKeys: ['backend.retry'],
+      rubric: [{ key: 'reasoning', label: 'Reasoning', weight: 1, description: 'Explains the retry boundary' }],
+    }, 'CREATOR', 'creator-1'), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.practicalTask.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ title: 'Retry behavior task', createdBy: 'creator-1' }),
+    }));
+  });
+
+  it.each([
+    ['CREATOR', 403],
+    ['INSTRUCTOR', 403],
+    ['CREATOR', 503],
+    ['INSTRUCTOR', 503],
+  ] as const)('blocks %s practical review before write when eligibility returns %i', async (creatorRole, statusCode) => {
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
+      allowed: false,
+      statusCode,
+      message: statusCode === 403
+        ? 'Creator account or credential is not eligible for mutation'
+        : 'Creator eligibility service is unavailable; mutation remains blocked',
+    });
+    prisma.practicalSubmission.findUnique.mockResolvedValue({
+      id: 'sub-1', taskId: 'task-1', userId: 'student-1', status: 'SUBMITTED',
+      task: { createdBy: 'creator-1', skillKeys: ['backend.retry'], rubric: [] }, reviews: [],
+    });
+    const res = response();
+
+    await controller.reviewSubmission(request({ score: 85, rubricResult: {} }, creatorRole, 'creator-1'), res);
+
+    expect(res.statusCode).toBe(statusCode);
+    expect(prisma.practicalReview.create).not.toHaveBeenCalled();
+    expect(prisma.practicalSubmission.update).not.toHaveBeenCalled();
+    expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
   });
 
   it('appends a reviewer correction and supersedes the previous decision', async () => {

@@ -2,6 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { LearningController } from '../../src/learning/learning.controller.js';
 
+const authClientMock = vi.hoisted(() => ({
+  checkCreatorMutationEligibility: vi.fn(),
+  getUsersBatch: vi.fn().mockResolvedValue({}),
+}));
 const courseClientMock = vi.hoisted(() => ({
   getCourseById: vi.fn(),
   getLessonById: vi.fn(),
@@ -18,6 +22,7 @@ const outboxMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/lib/course-client.js', () => courseClientMock);
+vi.mock('../../src/lib/auth-client.js', () => authClientMock);
 vi.mock('../../src/lib/payment-client.js', () => paymentClientMock);
 vi.mock('../../src/lib/outbox.js', () => outboxMock);
 
@@ -28,6 +33,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     mockPrisma = {
       lessonProgress: {
         count: vi.fn(),
@@ -58,6 +64,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         create: vi.fn(),
         findFirst: vi.fn(),
         findUnique: vi.fn(),
+        findMany: vi.fn(),
         update: vi.fn(),
       },
       answer: { create: vi.fn() },
@@ -797,8 +804,250 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 201 });
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('instructor-1', 'INSTRUCTOR', 'trace-answer');
     expect(outboxMock.enqueueQaAnswerCreatedOutbox).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
       answer_id: 'answer-1', question_id: 'question-1', recipient_user_id: 'learner-1', lesson_id: 'lesson-1',
     }), 'trace-answer');
+  });
+
+  it.each([
+    ['CREATOR', 403],
+    ['INSTRUCTOR', 403],
+    ['CREATOR', 503],
+    ['INSTRUCTOR', 503],
+  ] as const)('blocks an official own-course %s answer when Creator eligibility returns %i', async (creatorRole, statusCode) => {
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValueOnce({
+      allowed: false,
+      statusCode,
+      message: statusCode === 403
+        ? 'Creator account or credential is not eligible for mutation'
+        : 'Creator eligibility service is unavailable; mutation remains blocked',
+    });
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-revoked-answer' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
+      user: { userId: 'creator-1', userRole: creatorRole }, body: { content: 'Câu trả lời' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: statusCode, data: null, trace_id: 'trace-revoked-answer' });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueQaAnswerCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('keeps an enrolled Creator answering an unrelated course as a learner', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'creator-enrollment', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'another-creator' });
+    mockPrisma.answer.create.mockResolvedValue({ id: 'answer-learner', createdAt: new Date('2026-10-03T10:00:00.000Z') });
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-creator-as-learner' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, body: { content: 'Learner discussion reply' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201 });
+    expect(mockPrisma.answer.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ userId: 'creator-1', enrollmentId: 'creator-enrollment', isInstructor: false }),
+    }));
+    expect(authClientMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueQaAnswerCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 when Course is unavailable while resolving a Creator answer owner', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'creator-enrollment', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseById.mockRejectedValue(new ServiceUnavailableException('Course dependency unavailable'));
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-course-unavailable' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, body: { content: 'Answer while Course owner is unknown' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-course-unavailable' });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueQaAnswerCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 without writing when Course confirms the Creator answer owner is missing', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'creator-enrollment', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseById.mockResolvedValue(null);
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-course-missing' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, body: { content: 'Answer when course is missing' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 404, data: null, trace_id: 'trace-course-missing' });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueQaAnswerCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 without classifying or writing a Creator answer when Course omits its owner ID', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'creator-enrollment', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', title: 'Course', totalLessons: 3, instructorId: '   ',
+    });
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-course-owner-malformed' }, params: { courseId: 'course-1', questionId: 'question-1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers',
+      user: { userId: 'creator-1', userRole: 'CREATOR' }, body: { content: 'Answer with unknown owner' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-course-owner-malformed' });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
+    expect(authClientMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueQaAnswerCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on an unavailable Course owner before enriching a private Creator thread', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', userId: 'learner-1', isHidden: false,
+    });
+    courseClientMock.getCourseById.mockRejectedValue(new ServiceUnavailableException('Course dependency unavailable'));
+
+    const response = await controller.getQuestion({
+      headers: { 'x-trace-id': 'trace-thread-owner-outage' }, params: { questionId: 'question-1' }, query: {},
+      method: 'GET', url: '/api/qa/question-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-thread-owner-outage' });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(authClientMock.getUsersBatch).not.toHaveBeenCalled();
+    expect(mockPrisma.question.findFirst).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.question.findFirst.mock.calls[0][0]).not.toHaveProperty('include');
+  });
+
+  it('preserves private thread access for its author without an owner authorization lookup', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', userId: 'creator-1', isHidden: false, answers: [],
+    });
+    courseClientMock.getCourseById.mockResolvedValue(null);
+
+    const response = await controller.getQuestion({
+      headers: { 'x-trace-id': 'trace-thread-author' }, params: { questionId: 'question-1' }, query: {},
+      method: 'GET', url: '/api/qa/question-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+  });
+
+  it('preserves admin private thread access without an owner authorization lookup', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', userId: 'learner-1', isHidden: false, answers: [],
+    });
+    courseClientMock.getCourseById.mockResolvedValue(null);
+
+    const response = await controller.getQuestion({
+      headers: { 'x-trace-id': 'trace-thread-admin' }, params: { questionId: 'question-1' }, query: {},
+      method: 'GET', url: '/api/qa/question-1', user: { userId: 'admin-1', userRole: 'ADMIN' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+  });
+
+  it('denies a non-owner Creator thread read after a confirmed Course lookup without loading answers', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-1', courseId: 'course-1', userId: 'learner-1', isHidden: false,
+    });
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'another-creator' });
+
+    const response = await controller.getQuestion({
+      headers: { 'x-trace-id': 'trace-thread-foreign-owner' }, params: { questionId: 'question-1' }, query: {},
+      method: 'GET', url: '/api/qa/question-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-thread-foreign-owner' });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(mockPrisma.question.findFirst).toHaveBeenCalledTimes(1);
+    expect(authClientMock.getUsersBatch).not.toHaveBeenCalled();
+  });
+
+  it('uses strict Course owner lookup for non-enrolled Creator Q&A list access', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    mockPrisma.question.findMany.mockResolvedValue([]);
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
+
+    const response = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-owner-list' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(mockPrisma.question.findMany).toHaveBeenCalled();
+  });
+
+  it('returns 503 before loading private Q&A rows when Course owner lookup is unavailable', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    courseClientMock.getCourseById.mockRejectedValue(new ServiceUnavailableException('Course dependency unavailable'));
+
+    const response = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-list-owner-outage' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-qa-list-owner-outage' });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(mockPrisma.question.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps enrolled learner and Admin Q&A list access independent from the Course owner lookup', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', revokedAt: null });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+
+    const learnerResponse = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-list-enrolled' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+    expect(learnerResponse).toMatchObject({ success: true, code: 200 });
+
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    const adminResponse = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-list-admin' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'admin-1', userRole: 'ADMIN' },
+    });
+    expect(adminResponse).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+  });
+
+  it('keeps an enrolled Creator Q&A list read on the learner path without a Course owner lookup', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', revokedAt: null });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+
+    const response = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-list-creator-enrolled' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(mockPrisma.question.findMany).toHaveBeenCalled();
   });
 });

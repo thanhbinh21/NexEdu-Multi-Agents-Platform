@@ -8,6 +8,20 @@ NexEdu là nền tảng LMS microservices. Trước khi sửa, đọc source li�
 
 Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ qua bước không tạo giá trị cho task. Plan ngắn, giữ trong phiên; chỉ viết spec chi tiết khi work item cần contract rõ. Không mặc định tạo recap, evidence, architecture hoặc disposable-environment document. Chỉ dùng skill/tool phù hợp; không bắt buộc chuỗi skill.
 
+## Global Working Rule — Technical acceptance và human/product validation
+
+Áp dụng cho mọi Agent/subagent, M4 và các M-stage sau. Phân biệt development/technical acceptance với human/product validation:
+
+- Khi task thuộc development, implementation, regression, E2E, runtime acceptance hoặc architecture verification, không hỏi Product Owner cung cấp người thật đóng vai learner, reviewer, Creator, support operator hoặc participant.
+- Agent được tự tạo/reuse development accounts, fixtures và bounded scenarios để kiểm tra flow kỹ thuật trong phạm vi task được authorize; giữ các giới hạn riêng của task về data, historical evidence, môi trường và credentials.
+- Các flow project → review → revision → Q&A, editorial workflow, support capacity và Creator contribution có thể được kiểm tra về contract, state transition, permission, recovery, UI và API bằng development scenario. Scenario phải được ghi rõ là technical/development evidence.
+- Development fixture hoặc Agent-generated review không phải human validation, usefulness, learning effectiveness, reviewer capacity thực tế hoặc willingness-to-pay evidence. Không claim human PASS từ test, fixture, seed, Agent review hoặc synthetic scenario.
+- Nếu spec/register yêu cầu bằng chứng người thật nhưng PO chưa explicitly authorize human study/rehearsal, ghi phần đó là `HUMAN VALIDATION PENDING` và tiếp tục hoàn thành technical scope có thể làm được.
+- Thiếu người thật không phải technical failure hoặc blocker cho implementation, trừ khi capability kỹ thuật thật sự phụ thuộc input bên ngoài không thể mô phỏng hợp lệ. Kiểm tra config/input hiện có theo development rules trước khi kết luận bị chặn.
+- Chỉ hỏi PO về người thật khi PO đã explicitly authorize human validation, real operational rehearsal hoặc real provider-money operation, hoặc khi quyết định đó không thể suy ra từ product spec. Spec nhắc tới human evidence tự nó không authorize tuyển người hoặc yêu cầu PO tham gia.
+- Code review độc lập bằng subagent vẫn được khuyến khích. Quy tắc này giới hạn yêu cầu người thật tham gia như learner/reviewer/operator/participant, không giới hạn technical review.
+- Với M4 hiện tại, actual human review/workload/SLA/usefulness/WTP là `HUMAN VALIDATION PENDING`; tiếp tục technical implementation/acceptance mà không hỏi lại PO phải đóng vai reviewer/learner. Giữ nguyên product direction, historical evidence và stage authorization; technical PASS không tự authorize closure, real operations hoặc stage mới.
+
 ## Authority theo task
 
 Đọc tài liệu theo phạm vi, không nạp toàn bộ ADR vào default context. `docs/roadmap/MASTER-PRODUCT-ROADMAP.md` là product direction/status duy nhất; dùng authority map và M-register được link tại đó. Baseline lịch sử không thay closure/register mới hơn; roadmap không tự authorize stage mới. Source/config và runtime mới quyết định behavior hiện tại; nếu lệch ADR, nêu conflict trước khi đổi contract.

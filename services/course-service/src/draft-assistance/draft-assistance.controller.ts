@@ -4,6 +4,8 @@ import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
 import { DraftAssistanceError, DraftAssistanceService } from './draft-assistance.service.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 function traceId(req: Request): string {
   const value = req.headers['x-trace-id'];
@@ -35,6 +37,7 @@ function fail(res: Response, trace: string, error: unknown): Response {
 }
 
 @Controller()
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class DraftAssistanceController {
   constructor(private readonly service: DraftAssistanceService) {}
 
@@ -50,6 +53,7 @@ export class DraftAssistanceController {
   @Roles('CREATOR', 'ADMIN')
   async createProposal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     try {
+      await this.requireDraftPermission(req);
       const data = await this.service.createProposal({ ...(req.body as Record<string, unknown> || {}), packVersionId: req.params.versionId, unitId: req.params.unitId }, actor(req));
       return ok(res, traceId(req), data, 'Draft assistance proposal created');
     } catch (error) {
@@ -74,6 +78,7 @@ export class DraftAssistanceController {
   @Roles('CREATOR', 'ADMIN')
   async applyProposal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     try {
+      await this.requireDraftPermission(req);
       const data = await this.service.applyProposal(req.params.proposalId, req.body || {}, actor(req));
       return ok(res, traceId(req), data, 'Draft assistance proposal applied to draft');
     } catch (error) {
@@ -86,10 +91,17 @@ export class DraftAssistanceController {
   @Roles('CREATOR', 'ADMIN')
   async rejectProposal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     try {
+      await this.requireDraftPermission(req);
       const data = await this.service.rejectProposal(req.params.proposalId, actor(req));
       return ok(res, traceId(req), data, 'Draft assistance proposal rejected');
     } catch (error) {
       return fail(res, traceId(req), error);
     }
+  }
+
+  private async requireDraftPermission(req: Request): Promise<void> {
+    const user = actor(req);
+    const decision = await checkCreatorMutationEligibility(user.userId, user.role, traceId(req), { allowDraftPreparation: true });
+    if (!decision.allowed) throw new DraftAssistanceError(decision.statusCode, 'DRAFT_PERMISSION_UNAVAILABLE', decision.message);
   }
 }

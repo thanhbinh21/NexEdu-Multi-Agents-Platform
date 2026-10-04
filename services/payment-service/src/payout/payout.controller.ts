@@ -5,10 +5,11 @@ import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { fetchAdminUsers, fetchUsersByIds } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchAdminUsers, fetchUsersByIds } from '../lib/auth-client.js';
 import { enqueuePaymentNotificationIntent } from '../lib/notification-outbox.js';
 import { writeAuditLog } from '../lib/audit.js';
 import { AdminGuard, AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const listPayoutsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -83,7 +84,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payouts/my')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async listMyPayouts(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -109,7 +110,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payout-capability')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async getPayoutCapability(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const response: ApiResponse<{ enabled: boolean }> = {
@@ -123,7 +124,7 @@ export class PayoutController {
   }
 
   @Post('api/instructor/payouts')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async createPayout(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -137,6 +138,22 @@ export class PayoutController {
         trace_id: traceId,
       };
       return res.status(503).json(response);
+    }
+
+    const eligibility = await checkCreatorMutationEligibility(
+      instructorId,
+      res.locals.userRole as string | undefined,
+      traceId,
+    );
+    if (!eligibility.allowed) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: eligibility.statusCode,
+        message: eligibility.message,
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(eligibility.statusCode).json(response);
     }
 
     const parsed = createPayoutSchema.safeParse(req.body);
@@ -287,7 +304,7 @@ export class PayoutController {
   }
 
   @Get('api/admin/payouts')
-  @UseGuards(AdminGuard)
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async listPayouts(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const parsed = listPayoutsQuerySchema.safeParse(req.query);
@@ -355,7 +372,7 @@ export class PayoutController {
   }
 
   @Patch('api/admin/payouts/:id')
-  @UseGuards(AdminGuard)
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async updatePayout(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const parsed = updatePayoutSchema.safeParse(req.body);
@@ -478,7 +495,7 @@ export class PayoutController {
   }
 
   @Post('api/admin/payouts/:id/settle')
-  @UseGuards(AdminGuard)
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async settlePayout(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const parsed = settlePayoutSchema.safeParse(req.body);

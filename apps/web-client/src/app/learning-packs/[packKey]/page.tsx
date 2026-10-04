@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, Lock, Loader2, Target } from 'lucide-react';
 import { getGoalLearningPackAction, getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
+import { ContributionProvenance } from '@/components/learning/contribution-provenance';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 function coverageLabel(pack: GoalLearningPackDto): string {
@@ -72,7 +73,7 @@ export default function LearningPackPage() {
       <div className="mx-auto max-w-4xl space-y-6">
         <Link href={catalogHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {origin ? 'Quay lại nhu cầu trước' : 'Gói kiến thức'}</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> Phần học theo mục tiêu · bản {pack.version}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> {pack.contributionMetadata ? 'Đóng góp bổ sung' : 'Phần học theo mục tiêu'} · bản {pack.version}</div>
           <p className="mt-3 inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{coverageLabel(pack)}</p>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
           {pack.status === 'WITHDRAWN' && <div role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
@@ -96,6 +97,7 @@ export default function LearningPackPage() {
             <div className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Nên biết trước</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">{pack.prerequisites.length ? pack.prerequisites.map((item) => <li key={item}>{item}</li>) : <li>Không yêu cầu thêm.</li>}</ul></div>
           </div>
         </header>
+        {pack.status !== 'WITHDRAWN' && pack.contributionMetadata && <ContributionProvenance metadata={pack.contributionMetadata} review={pack.contributionReview} version={pack.version} versionId={pack.versionId} returnTo={packHref} />}
         <section aria-labelledby="learning-units-title" className="space-y-3">
           <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Các phần kiến thức</h2></div>
           {pack.units.map((unit) => {

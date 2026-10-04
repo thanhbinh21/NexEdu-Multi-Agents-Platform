@@ -244,12 +244,12 @@ export default function BecomeInstructorForm() {
         <CardHeader>
           <CardTitle>Đăng nhập để gửi hồ sơ Creator</CardTitle>
           <CardDescription>
-            Hồ sơ cần tài khoản Creator. Nếu bạn đã có Learner account, hãy giữ tài khoản đó; luồng gửi hồ sơ trên cùng tài khoản chưa sẵn sàng.
+            Dùng tài khoản đang học để gửi hồ sơ Creator. Lịch sử và quyền học được giữ trên cùng tài khoản khi hồ sơ chờ duyệt, bị từ chối hoặc được duyệt.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
           <Button asChild><Link href="/login?returnTo=%2Fcreator%2Fapply">Đăng nhập</Link></Button>
-          <Button asChild variant="outline"><Link href="/register/creator">Tạo tài khoản Creator</Link></Button>
+          <Button asChild variant="outline"><Link href="/register">Tạo tài khoản</Link></Button>
         </CardContent>
       </Card>
     );

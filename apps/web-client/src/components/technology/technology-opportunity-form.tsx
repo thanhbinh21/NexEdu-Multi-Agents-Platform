@@ -29,7 +29,6 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
   const [localDraftList, setLocalDraftList] = useState<TechnologyOpportunityDto[] | null>(null);
   const [form, setForm] = useState<FormState>(defaults);
   const [options, setOptions] = useState<TechnologyAuthoringOption[]>([]);
-  const [authoringOptionsLoaded, setAuthoringOptionsLoaded] = useState(false);
   const [status, setStatus] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -37,31 +36,18 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
     listTechnologyAuthoringOptionsAction()
       .then((result) => {
         if (result.success && result.data) setOptions(result.data);
-        else setStatus(result.message || 'Chưa tải được các goal pack đã publish.');
+        else setStatus(result.message || 'Chưa tải được tham chiếu kiến thức tùy chọn. Bạn vẫn có thể publish Tech News không gắn Unit.');
       })
-      .catch(() => setStatus('Không thể tải các goal pack đã publish. Hãy thử tải lại trang.'))
-      .finally(() => setAuthoringOptionsLoaded(true));
+      .catch(() => setStatus('Không thể tải tham chiếu kiến thức tùy chọn. Bạn vẫn có thể publish Tech News không gắn Unit.'));
   }, []);
 
   const draftList = localDraftList ?? drafts;
   const selectedDraft = useMemo(() => draftList.find((draft) => draft.id === selectedId), [draftList, selectedId]);
-  const selectedOption = options.find((option) => option.versionId === form.packVersionId);
+  const selectedOption = options.find((option) => form.packVersionId
+    ? option.versionId === form.packVersionId
+    : Boolean(form.unitId) && option.units.some((unit) => unit.id === form.unitId));
   const selectedUnit = selectedOption?.units.find((unit) => unit.id === form.unitId);
   const set = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
-
-  useEffect(() => {
-    if (!selectedDraft || !authoringOptionsLoaded || selectedDraft.learningUnitIds.length === 0) return;
-    const option = options.find((item) => item.units.some((unit) => selectedDraft.learningUnitIds.includes(unit.id)));
-    if (!option) {
-      setStatus('Opportunity này tham chiếu Unit không còn trong Pack đang publish. Chọn lại Pack và Unit hiện hành trước khi lưu.');
-      return;
-    }
-    setForm((current) => ({
-      ...current,
-      packVersionId: option.versionId,
-      unitId: selectedDraft.learningUnitIds[0],
-    }));
-  }, [authoringOptionsLoaded, options, selectedDraft]);
 
   const chooseDraft = (id: string) => {
     setSelectedId(id);
@@ -88,6 +74,10 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
   };
 
   const submit = async (publish: boolean) => {
+    if (form.unitId && !selectedUnit) {
+      setStatus('Chưa xác minh được Unit tham khảo. Chọn lại tham chiếu hoặc bấm “Bỏ tham chiếu kiến thức” trước khi lưu; bản nháp vẫn được giữ.');
+      return;
+    }
     setSaving(true);
     setStatus('');
     try {
@@ -99,7 +89,7 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
         sourceUrl: form.sourceUrl,
         publishedAt: selectedDraft?.publishedAt || new Date().toISOString(),
         technologyKeys: split(form.technologyKeys),
-        goalKeys: selectedOption ? [selectedOption.goalKey] : [],
+        goalKeys: selectedUnit && selectedOption ? [selectedOption.goalKey] : [],
         conceptKeys: selectedUnit ? [selectedUnit.conceptKey] : [],
         learningUnitIds: selectedUnit ? [selectedUnit.id] : [],
         impactSummary: form.impactSummary,
@@ -129,7 +119,7 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
         return;
       }
       const published = await publishTechnologyOpportunityAction(result.data.id);
-      setStatus(published.success ? 'Đã publish learning opportunity.' : published.message || 'Đã lưu bản nháp; chưa publish được.');
+      setStatus(published.success ? 'Đã publish nguồn tham khảo Tech News.' : published.message || 'Đã lưu bản nháp; chưa publish được.');
       if (published.success) {
         setLocalDraftList((current) => (current ?? drafts).filter((draft) => draft.id !== result.data!.id));
         setForm(defaults);
@@ -144,7 +134,7 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
 
   return (
     <div className="space-y-5 rounded-3xl border border-border/70 bg-card/80 p-6 shadow-sm">
-      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{audience === 'admin' ? 'Biên tập discovery' : 'Creator discovery'}</p><h2 className="mt-2 text-xl font-bold">Biến một thay đổi thành cơ hội học</h2><p className="mt-1 text-sm text-muted-foreground">Cần nguồn thật, tác động rõ và mapping tới một goal pack đã publish.</p></div>
+      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{audience === 'admin' ? 'Biên tập discovery' : 'Creator discovery'}</p><h2 className="mt-2 text-xl font-bold">Chia sẻ nguồn công nghệ đáng khám phá</h2><p className="mt-1 text-sm text-muted-foreground">Cần nguồn thật và tác động rõ. Tham chiếu kiến thức là tùy chọn; Tech News không phải Foundation, không tự vào Goal hoặc thay đổi evidence.</p></div>
       {draftList.length > 0 ? <label className="space-y-2"><span className="block text-sm font-semibold">Bản nháp của bạn</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedId} onChange={(event) => chooseDraft(event.target.value)}><option value="new">Tạo opportunity mới</option>{draftList.map((draft) => <option key={draft.id} value={draft.id}>{draft.title} · {draft.status}</option>)}</select></label> : null}
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Slug" value={form.slug} onChange={(value) => set('slug', value)} placeholder="retry-idempotency-update" />
@@ -152,12 +142,13 @@ export function TechnologyOpportunityForm({ audience, drafts = [] }: { audience:
         <Field label="Tên nguồn" value={form.sourceName} onChange={(value) => set('sourceName', value)} />
         <Field label="URL nguồn" value={form.sourceUrl} onChange={(value) => set('sourceUrl', value)} placeholder="https://..." />
         <Field label="Technology keys (phân tách bằng dấu phẩy)" value={form.technologyKeys} onChange={(value) => set('technologyKeys', value)} className="md:col-span-2" />
-        <label className="space-y-2"><span className="block text-sm font-semibold">Goal pack đã publish</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.packVersionId} onChange={(event) => { set('packVersionId', event.target.value); set('unitId', ''); setStatus(''); }}><option value="">Chọn goal pack</option>{options.map((option) => <option key={option.versionId} value={option.versionId}>{option.packTitle} · v{option.version}</option>)}</select></label>
-        <label className="space-y-2"><span className="block text-sm font-semibold">Learning unit</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.unitId} onChange={(event) => set('unitId', event.target.value)} disabled={!selectedOption}><option value="">Chọn unit liên quan</option>{selectedOption?.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.title} · {unit.conceptKey}</option>)}</select></label>
+        <label className="space-y-2"><span className="block text-sm font-semibold">Pack tham khảo (tùy chọn)</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={selectedOption?.versionId || form.packVersionId} onChange={(event) => { set('packVersionId', event.target.value); set('unitId', ''); setStatus(''); }}><option value="">Không gắn Pack</option>{options.map((option) => <option key={option.versionId} value={option.versionId}>{option.packTitle} · v{option.version}</option>)}</select></label>
+        <label className="space-y-2"><span className="block text-sm font-semibold">Unit tham khảo (tùy chọn)</span><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.unitId} onChange={(event) => set('unitId', event.target.value)} disabled={!selectedOption}><option value="">Không gắn Unit</option>{selectedOption?.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.title} · {unit.conceptKey}</option>)}</select></label>
+        {form.unitId || form.packVersionId ? <Button type="button" variant="ghost" className="justify-self-start" onClick={() => { setForm((current) => ({ ...current, packVersionId: '', unitId: '' })); setStatus('Đã bỏ tham chiếu kiến thức; nguồn Tech News vẫn độc lập.'); }}>Bỏ tham chiếu kiến thức</Button> : null}
         <TextField label="Tóm tắt" value={form.summary} onChange={(value) => set('summary', value)} />
         <TextField label="Tác động" value={form.impactSummary} onChange={(value) => set('impactSummary', value)} />
         <TextField label="Đối tượng bị ảnh hưởng" value={form.affectedAudience} onChange={(value) => set('affectedAudience', value)} />
-        <TextField label="Nên hiểu gì tiếp theo" value={form.learningNeed} onChange={(value) => set('learningNeed', value)} />
+        <TextField label="Chủ đề để tự khám phá thêm" value={form.learningNeed} onChange={(value) => set('learningNeed', value)} />
         <Field label="Action URL" value={form.actionUrl} onChange={(value) => set('actionUrl', value)} placeholder="https://..." />
         <Field label="Nhãn biên tập" value={form.editorialLabel} onChange={(value) => set('editorialLabel', value)} />
       </div>

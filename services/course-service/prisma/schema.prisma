@@ -872,6 +872,7 @@ model GoalLearningPackVersion {
   requirements     Json     @default("[]")
   prerequisites    Json     @default("[]")
   sourceReferences Json     @default("[]") @map("source_references")
+  contributionMetadata Json? @map("contribution_metadata")
   changeSummary    String?  @map("change_summary") @db.Text
   internalReview   Json     @default("{}") @map("internal_review")
   lifecycleEvents Json     @default("[]") @map("lifecycle_events")

@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+const eligibilityMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
+vi.mock('../../src/lib/auth-client.js', () => eligibilityMock);
 import { EarningsController } from '../../src/earnings/earnings.controller.js';
 
 function decimal(value: number) {
   return { toNumber: () => value };
 }
 
-function response(userId = 'creator-1') {
-  const res = { locals: { userId }, status: vi.fn(), json: vi.fn() };
+function response(userId = 'creator-1', userRole = 'CREATOR') {
+  const res = { locals: { userId, userRole }, status: vi.fn(), json: vi.fn() };
   res.status.mockReturnValue(res);
   res.json.mockImplementation((body) => body);
   return res;
@@ -137,5 +139,47 @@ describe('Creator earnings statement', () => {
         payoutAllocationAmount: 80,
       })],
     }));
+  });
+});
+
+describe('Creator payout profile eligibility', () => {
+  it.each([
+    ['CREATOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['CREATOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['INSTRUCTOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['INSTRUCTOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['ADMIN', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+  ] as const)('blocks payout profile writes for %s when eligibility is denied or unavailable', async (role, decision, statusCode) => {
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue(decision);
+    const profileUpsert = vi.fn().mockResolvedValue({ bankName: 'Bank', bankAccountMasked: '****1234', accountHolder: 'Creator' });
+    const controller = new EarningsController({ instructorPayoutProfile: { upsert: profileUpsert } } as any);
+    const res = response('creator-1', role);
+
+    await controller.upsertInstructorPayoutProfile({
+      headers: { 'x-trace-id': 'trace-profile-guard' },
+      body: { bankAccount: '12345678', bankName: 'Bank', accountHolder: 'Creator' },
+    } as any, res as any);
+
+    expect(eligibilityMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', role, 'trace-profile-guard');
+    expect(res.status).toHaveBeenCalledWith(statusCode);
+    expect(profileUpsert).not.toHaveBeenCalled();
+  });
+
+  it('saves payout profile for a currently eligible Creator', async () => {
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
+    const profileUpsert = vi.fn().mockResolvedValue({ bankName: 'Bank', bankAccountMasked: '****5678', accountHolder: 'Creator' });
+    const controller = new EarningsController({ instructorPayoutProfile: { upsert: profileUpsert } } as any);
+    const res = response('creator-1', 'CREATOR');
+
+    await controller.upsertInstructorPayoutProfile({
+      headers: { 'x-trace-id': 'trace-profile-eligible' },
+      body: { bankAccount: '12345678', bankName: 'Bank', accountHolder: 'Creator' },
+    } as any, res as any);
+
+    expect(profileUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { instructorId: 'creator-1' },
+      create: expect.objectContaining({ instructorId: 'creator-1', bankAccount: '12345678' }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 });

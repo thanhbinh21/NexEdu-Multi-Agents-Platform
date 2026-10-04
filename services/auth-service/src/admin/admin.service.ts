@@ -9,6 +9,7 @@ import { deleteSession } from '../lib/redis';
 import { writeAuditLog } from '../lib/audit';
 import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
+import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -42,6 +43,7 @@ const updateTicketSchema = z.object({
   priority: z.enum(['LOW', 'NORMAL', 'HIGH']).optional(),
   reason: z.string().trim().min(5).max(1000).optional(),
   expectedCaseVersion: z.coerce.number().int().positive().optional(),
+  refreshContributionContext: z.literal(true).optional(),
 });
 
 const replySchema = z.object({
@@ -648,13 +650,13 @@ export class AdminService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const ticket = await this.prisma.supportTicket.findUnique({ where: { id } });
+    const ticket = await this.prisma.supportTicket.findUnique({ where: { id }, include: { caseEvents: { orderBy: { createdAt: 'asc' } } } });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     const status = parsed.data.status;
     if (parsed.data.expectedCaseVersion !== undefined && parsed.data.expectedCaseVersion !== ticket.caseVersion) {
       throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
-    if (!status && !parsed.data.priority) {
+    if (!status && !parsed.data.priority && !parsed.data.refreshContributionContext) {
       throw new HttpException({ success: false, code: 400, message: 'A case status or priority change is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     if (ticket.status === 'CLOSED' && status && status !== 'OPEN' && status !== 'CLOSED') {
@@ -664,8 +666,19 @@ export class AdminService {
       throw new HttpException({ success: false, code: 400, message: 'A reopen reason is required', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
     const nextStatus = status ?? ticket.status;
+    const contributionContext = storedContributionContext(ticket.caseEvents, traceId);
+    if (contributionContext && parsed.data.expectedCaseVersion === undefined) throw new HttpException({success:false,code:400,message:'Contribution case changes require the exact case version',data:null,trace_id:traceId},400);
+    if (parsed.data.refreshContributionContext && (!contributionContext || status || parsed.data.priority)) throw new HttpException({success:false,code:400,message:'Contribution context refresh is a separate reasoned case command',data:null,trace_id:traceId},400);
+    let contributionVerification: Awaited<ReturnType<typeof verifyContributionSupportContext>> | null = null;
+    if (contributionContext && (parsed.data.refreshContributionContext || ['RESOLVED', 'CLOSED'].includes(nextStatus))) {
+      if (parsed.data.expectedCaseVersion === undefined || !parsed.data.reason) throw new HttpException({success:false,code:400,message:'Contribution disposition requires the exact case version and a review reason',data:null,trace_id:traceId},400);
+      contributionVerification = await verifyContributionSupportContext(contributionContext, ticket.userId, traceId);
+      if (!parsed.data.refreshContributionContext && contributionContext.classification === 'RIGHTS_DISPUTE'
+        && contributionVerification.evidence.author?.id === adminId) throw new HttpException({success:false,code:403,message:'An author cannot adjudicate their own rights complaint',data:null,trace_id:traceId},403);
+      if (!parsed.data.refreshContributionContext && contributionVerification.evidenceHash !== ticket.contextEvidenceHash) throw new HttpException({success:false,code:409,message:'Contribution facts changed; refresh and review the exact case context before disposition',data:null,trace_id:traceId},409);
+    }
     const closedAt = nextStatus === 'CLOSED' ? (ticket.closedAt || new Date()) : null;
-    const eventType = ticket.status === 'CLOSED' && nextStatus === 'OPEN'
+    const eventType = parsed.data.refreshContributionContext ? 'CONTRIBUTION_CONTEXT_REVERIFIED' : ticket.status === 'CLOSED' && nextStatus === 'OPEN'
       ? 'CASE_REOPENED'
       : status && status !== ticket.status
         ? 'STATUS_CHANGED'
@@ -681,6 +694,7 @@ export class AdminService {
           priority: parsed.data.priority ?? ticket.priority,
           closedAt,
           caseVersion: { increment: 1 },
+          ...(parsed.data.refreshContributionContext && contributionVerification ? { contextEvidenceHash: contributionVerification.evidenceHash, contextVerifiedAt: new Date() } : {}),
         },
       });
       if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload evidence before retrying', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
@@ -692,9 +706,22 @@ export class AdminService {
           actorRole: 'ADMIN',
           reason: parsed.data.reason || `Case ${eventType.toLowerCase()}`,
           evidenceHash: hashEvidence({ ticketId: id, previousVersion: ticket.caseVersion, nextStatus, nextPriority: parsed.data.priority ?? ticket.priority }),
-          metadata: { previousStatus: ticket.status, nextStatus, previousPriority: ticket.priority, nextPriority: parsed.data.priority ?? ticket.priority, traceId },
+          metadata: JSON.parse(JSON.stringify({ previousStatus: ticket.status, nextStatus, previousPriority: ticket.priority, nextPriority: parsed.data.priority ?? ticket.priority, traceId,
+            ...(contributionVerification ? { contributionContext: contributionVerification.context, contributionEvidence: contributionVerification.evidence, contributionEvidenceHash: contributionVerification.evidenceHash } : {}) })),
         },
       });
+      if (contributionVerification && !parsed.data.refreshContributionContext && status && status !== ticket.status) {
+        await enqueueAuthNotificationIntent(tx, {
+          recipientUserId: ticket.userId, type: 'SUPPORT_CASE_UPDATED',
+          title: 'Yêu cầu về đóng góp đã có quyết định',
+          body: parsed.data.reason!,
+          eventId: `support-disposition:${id}:${ticket.caseVersion + 1}`,
+          metadata: { ticketId: id, route: `/support/${id}`, caseVersion: ticket.caseVersion + 1,
+            packVersionId: contributionVerification.context.packVersionId, unitId: contributionVerification.context.unitId,
+            contentHash: contributionVerification.evidence.contentHash, status: nextStatus },
+          sourceResourceType: 'SUPPORT_TICKET', sourceResourceId: id, traceId,
+        });
+      }
       return tx.supportTicket.findUniqueOrThrow({ where: { id }, select: SUPPORT_TICKET_SELECT });
     });
     await writeAuditLog({
@@ -722,12 +749,16 @@ export class AdminService {
       throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
     const [reply, updated] = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.supportTicket.updateMany({
+        where: { id, caseVersion: ticket.caseVersion, status: ticket.status },
+        data: { ...(ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}), caseVersion: { increment: 1 } },
+      });
+      if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload before replying', data: null, trace_id: traceId }, 409);
       const createdReply = await tx.supportTicketReply.create({
         data: { ticketId: id, authorId: adminId, authorRole: 'ADMIN', message: parsed.data.message },
       });
-      const updatedTicket = await tx.supportTicket.update({
+      const updatedTicket = await tx.supportTicket.findUniqueOrThrow({
         where: { id },
-        data: ticket.status === 'OPEN' ? { status: 'IN_PROGRESS', caseVersion: { increment: 1 } } : {},
         select: SUPPORT_TICKET_SELECT,
       });
       await tx.supportCaseEvent.create({

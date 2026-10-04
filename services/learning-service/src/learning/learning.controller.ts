@@ -3,7 +3,7 @@ import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseVersionById } from '../lib/course-client.js';
-import { getUsersBatch } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, getUsersBatch } from '../lib/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 import { CompletionService } from './completion.service.js';
@@ -1922,21 +1922,39 @@ export class LearningController {
     try {
       const question = await this.prisma.question.findFirst({
         where: { id: questionId, visibility: 'COURSE', deletedAt: null },
-        include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
+        select: { id: true, courseId: true, userId: true, isHidden: true },
       });
       if (!question || question.isHidden) {
         return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
       }
 
-      const course = question.courseId ? await getCourseById(question.courseId) : null;
-      const canAccess = userRole === 'ADMIN'
-        || question.userId === userId
-        || ((userRole === 'INSTRUCTOR' || userRole === 'CREATOR') && course?.instructorId === userId);
+      const isAuthor = question.userId === userId;
+      const isAdmin = userRole === 'ADMIN';
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let isCourseOwner = false;
+      if (!isAuthor && !isAdmin && hasCreatorRole && question.courseId) {
+        let course;
+        try {
+          course = await getCourseById(question.courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this thread', data: null, trace_id: traceId });
+        }
+        isCourseOwner = course?.instructorId === userId;
+      }
+      const canAccess = isAdmin || isAuthor || isCourseOwner;
       if (!canAccess) {
         return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
       }
 
-      const [item] = await this.enrichQaQuestionRows([question]);
+      const questionWithAnswers = await this.prisma.question.findFirst({
+        where: { id: questionId, visibility: 'COURSE', deletedAt: null },
+        include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
+      });
+      if (!questionWithAnswers || questionWithAnswers.isHidden) {
+        return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
+      }
+
+      const [item] = await this.enrichQaQuestionRows([questionWithAnswers]);
       return res.status(200).json({ success: true, code: 200, message: 'Q&A question fetched', data: item, trace_id: traceId });
     } catch (err) {
       logger.error({ err, questionId, userId, traceId }, 'getQuestion failed');
@@ -1959,8 +1977,20 @@ export class LearningController {
       });
 
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
-      const canAccess = Boolean(enrollment && !enrollment.revokedAt) || userRole === 'ADMIN' || course?.instructorId === userId;
+      const isEnrolled = Boolean(enrollment && !enrollment.revokedAt);
+      const isAdmin = userRole === 'ADMIN';
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let isCourseOwner = false;
+      if (!isEnrolled && !isAdmin && hasCreatorRole) {
+        let course;
+        try {
+          course = await getCourseById(courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this Q&A list', data: null, trace_id: traceId });
+        }
+        isCourseOwner = course?.instructorId === userId;
+      }
+      const canAccess = isEnrolled || isAdmin || isCourseOwner;
 
       if (!canAccess) {
         return res.status(403).json({
@@ -2128,11 +2158,38 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let course = null;
+      if (hasCreatorRole) {
+        try {
+          course = await getCourseById(courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!course) {
+          return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
+        }
+        if (typeof course.instructorId !== 'string' || course.instructorId.trim().length === 0) {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+      }
       const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
 
       if ((!enrollment || enrollment.revokedAt) && !isInstructor) {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên hoặc giảng viên mới được trả lời', data: null, trace_id: traceId });
+      }
+
+      if (isInstructor && userRole !== 'ADMIN') {
+        const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
+        if (!eligibility.allowed) {
+          return res.status(eligibility.statusCode).json({
+            success: false,
+            code: eligibility.statusCode,
+            message: eligibility.message,
+            data: null,
+            trace_id: traceId,
+          });
+        }
       }
 
       const answer = await this.prisma.$transaction(async (tx) => {

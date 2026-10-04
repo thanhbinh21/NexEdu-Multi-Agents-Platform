@@ -15,6 +15,7 @@ import { AuthGuard, InstructorGuard, hashEvidence, internalHeaders } from '@lms/
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../lib/course-client.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import {
   classifyRetrievalPurpose,
   deterministicRetrievalGrader,
@@ -182,7 +183,7 @@ export class FoundationFeatureInterceptor implements NestInterceptor {
         if (owner.status === 404) return response.status(403).json({ success: false, code: 403, message: 'Account unavailable; private history retained', data: null, trace_id: traceId(request) });
         if (!owner.ok) throw new Error('Auth dependency unavailable');
         const body: unknown = await owner.json();
-        const data = isRecord(body) && body.success === true && isRecord(body.data) ? body.data : null;
+        const data = isRecord(body) && body.success === true && body.code === owner.status && isRecord(body.data) ? body.data : null;
         const status = data?.status;
         if (!data || data.id !== actor || typeof status !== 'string' || !['ACTIVE', 'SUSPENDED', 'BANNED'].includes(status)) {
           throw new Error('Auth owner identity or status is unavailable');
@@ -897,6 +898,8 @@ export class FoundationController {
     const trace = traceId(req);
     const parsed = taskSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Practical task không hợp lệ');
+    const eligibility = await checkCreatorMutationEligibility(userId(req), role(req), trace);
+    if (!eligibility.allowed) return fail(res, trace, eligibility.statusCode, eligibility.message);
     try {
       const task = await this.prisma.practicalTask.create({ data: { ...parsed.data, skillKeys: parsed.data.skillKeys, rubric: parsed.data.rubric, evidenceMapping: parsed.data.evidenceMapping, createdBy: userId(req) } });
       return created(res, trace, task, 'Practical task đã được tạo');
@@ -988,6 +991,8 @@ export class FoundationController {
       if (!submission) return fail(res, trace, 404, 'Không tìm thấy submission');
       if (role(req) === 'ADMIN') return fail(res, trace, 403, 'Admin only coordinates practical disputes');
       if (role(req) !== 'ADMIN' && submission.task.createdBy !== userId(req)) return fail(res, trace, 403, 'Không có quyền review submission');
+      const eligibility = await checkCreatorMutationEligibility(userId(req), role(req), trace);
+      if (!eligibility.allowed) return fail(res, trace, eligibility.statusCode, eligibility.message);
       const reviewed = await this.prisma.$transaction(async (tx) => {
         const priorReviews = await tx.practicalReview.findMany({
           where: { submissionId: submission.id, reviewerId: userId(req) },

@@ -7,8 +7,6 @@ import { getPublicCourseDetailAction } from '@/app/actions/instructor/courses';
 import type { GoalPlanDto, GoalLearningPackDto, GoalJourneyDto, LearningPathDto, KnowledgeStateDto } from '@/app/actions/learning';
 import type { CourseCurriculumDto } from '@/app/actions/instructor/types';
 import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
-import { listTechnologyOpportunitiesAction } from '@/app/actions/technology';
-import { listCommunityThreadsAction } from '@/app/actions/community';
 import { Button } from '@/components/ui/button';
 import { buildLearningUnitHref, getGoalJourneyContextKey } from '@/lib/goal-journey';
 import { withNestedReturnIntent } from '@/lib/return-intent';
@@ -34,8 +32,6 @@ type LoadState = {
   status: 'idle' | 'loading' | 'ready';
   resources: ResourceView[];
   failedSources: number;
-  communityChecked: boolean;
-  communityHasMatches: boolean;
   unavailableCount: number;
 };
 
@@ -211,7 +207,7 @@ export function GoalResourceDiscovery({
   learningPaths: LearningPathDto[];
 }) {
   const [retryKey, setRetryKey] = useState(0);
-  const [load, setLoad] = useState<LoadState>({ requestKey: '', status: 'idle', resources: [], failedSources: 0, communityChecked: false, communityHasMatches: false, unavailableCount: 0 });
+  const [load, setLoad] = useState<LoadState>({ requestKey: '', status: 'idle', resources: [], failedSources: 0, unavailableCount: 0 });
   const contextKey = getGoalJourneyContextKey(journey);
   const requestKey = `${contextKey}:${retryKey}`;
 
@@ -222,28 +218,19 @@ export function GoalResourceDiscovery({
       const neededUnits = pathUnits.filter((unit) => unit.status !== 'SKIP');
       const unresolvedClaimKeys = [...new Set(neededUnits.flatMap((unit) => unit.coveredClaimKeys))];
       if (journey.status !== 'READY' || unresolvedClaimKeys.length === 0) {
-        if (active) setLoad({ requestKey, status: 'ready', resources: [], failedSources: 0, communityChecked: false, communityHasMatches: false, unavailableCount: 0 });
+        if (active) setLoad({ requestKey, status: 'ready', resources: [], failedSources: 0, unavailableCount: 0 });
         return;
       }
 
       const focusUnit = pathUnits.find((unit) => unit.key === journey.placement?.focus.matchedUnitKey);
       const neededConceptKeys = [...new Set(neededUnits.map((unit) => unit.conceptKey).filter((key): key is string => Boolean(key)))];
-      const topicKeys = [...new Set([...neededConceptKeys, ...(journey.placement?.focus.requestedKey ? [journey.placement.focus.requestedKey] : [])])]
-        .filter((key) => key.length > 0 && key.length <= 80);
-      const communityPromises = topicKeys.map((topic) => listCommunityThreadsAction({ topic, sort: 'active', limit: 10 }));
-      const [packsResult, technologyResult, ...communityResults] = await Promise.allSettled([
+      const [packsResult] = await Promise.allSettled([
         getPublicGoalLearningPacksAction(),
-        listTechnologyOpportunitiesAction({ goalKey: journey.goalId, tab: 'trending', limit: 50 }),
-        ...communityPromises,
       ]);
 
       let failedSources = 0;
       const publicPacks = resultData(packsResult);
-      const technologyData = resultData(technologyResult);
       if (!publicPacks) failedSources += 1;
-      if (!technologyData) failedSources += 1;
-      const communityResponses = communityResults.map((result) => resultData(result));
-      failedSources += communityResponses.filter((result) => !result).length;
 
       const claimLabels = new Map((journey.claims ?? knowledgeState?.projections ?? []).map((claim) => [claim.claimKey, claim.description]));
       const pinnedPack = (publicPacks ?? []).find((pack) => pack.versionId === journey.packVersionId);
@@ -351,56 +338,6 @@ export function GoalResourceDiscovery({
         }
       }
 
-      const technologyItems = technologyData?.items ?? [];
-      for (const item of technologyItems) {
-        // Only reviewed editorial resources with an exact Unit or concept mapping
-        // enter learner discovery. Goal category and keywords alone are too broad.
-        if (item.contentType !== 'EDITORIAL') continue;
-        const mappedUnits = neededUnits.filter((unit) =>
-          item.learningUnitIds.includes(unit.id)
-          || Boolean(unit.conceptKey && item.conceptKeys.includes(unit.conceptKey)));
-        if (mappedUnits.length === 0) continue;
-        const claimKeys = [...new Set(mappedUnits.flatMap((unit) => unit.coveredClaimKeys.filter((key) => unresolved.has(key))))];
-        const mappedTitles = mappedUnits.map((unit) => unit.title).slice(0, 2).join(', ');
-        candidates.push(asCandidate({
-          id: `technology:${item.id}`,
-          kind: 'TECHNOLOGY',
-          title: item.displayTitle || item.title,
-          href: withNestedReturnIntent(`/technology/${encodeURIComponent(item.slug)}`, journeyReturnTo),
-          reason: `Bản cập nhật được biên tập và nối trực tiếp với ${mappedTitles}${mappedUnits.length > 2 ? ' và phần liên quan khác' : ''}. ${item.learningNeed || item.impactSummary || ''} Đây là nguồn hiện tại, không có snapshot phiên bản.`.trim(),
-          versionLabel: 'Nguồn hiện tại · không có phiên bản snapshot',
-          role: 'EXPLORATION',
-          claimKeys,
-          unitKeys: mappedUnits.map((unit) => unit.key),
-          conceptKeys: mappedUnits.flatMap((unit) => unit.conceptKey ? [unit.conceptKey] : []),
-        }));
-      }
-
-      const communityThreads = communityResponses.flatMap((response) => response?.items ?? []);
-      const uniqueThreads = [...new Map(communityThreads.map((thread) => [thread.id, thread])).values()];
-      for (const thread of uniqueThreads) {
-        if (!thread.topicKey || !topicKeys.includes(thread.topicKey)) continue;
-        const linkedEditorial = thread.contextType === 'NEWS'
-          ? technologyItems.find((item) => item.id === thread.contextId
-            && item.contentType === 'EDITORIAL'
-            && item.conceptKeys.includes(thread.topicKey!))
-          : undefined;
-        if (!linkedEditorial) continue;
-        const mappedUnits = neededUnits.filter((unit) => unit.conceptKey === thread.topicKey);
-        const claimKeys = [...new Set(mappedUnits.flatMap((unit) => unit.coveredClaimKeys.filter((key) => unresolved.has(key))))];
-        candidates.push(asCandidate({
-          id: `discussion:${thread.id}`,
-          kind: 'DISCUSSION',
-          title: thread.title,
-          href: withNestedReturnIntent(`/community/threads/${encodeURIComponent(thread.id)}`, journeyReturnTo),
-          reason: `Thảo luận gắn với bản cập nhật đã biên tập và có topic key khớp chính xác với ${mappedUnits[0]?.title ?? thread.topicKey}. Đọc thảo luận không tự cập nhật bằng chứng học tập. Đây là nguồn hiện tại, không có snapshot phiên bản.`,
-          versionLabel: 'Nguồn hiện tại · không có phiên bản snapshot',
-          role: 'EXPLORATION',
-          claimKeys,
-          unitKeys: mappedUnits.map((unit) => unit.key),
-          conceptKeys: [thread.topicKey],
-        }));
-      }
 
       const requirementSkills = parseRequirementSkills(goalPlan?.requirementSnapshot)
         .filter((requirement) => unresolved.has(requirement.claimKey));
@@ -497,12 +434,10 @@ export function GoalResourceDiscovery({
         status: 'ready',
         resources,
         failedSources,
-        communityChecked: topicKeys.length > 0 && communityResponses.every(Boolean),
-        communityHasMatches: uniqueThreads.some((thread) => topicKeys.includes(thread.topicKey ?? '')),
         unavailableCount,
       });
     })().catch(() => {
-      if (active) setLoad({ requestKey, status: 'ready', resources: [], failedSources: 1, communityChecked: false, communityHasMatches: false, unavailableCount: 0 });
+      if (active) setLoad({ requestKey, status: 'ready', resources: [], failedSources: 1, unavailableCount: 0 });
     });
     return () => { active = false; };
   }, [contextKey, goalPlan?.id, goalPlan?.requirementSnapshot, goalPlan?.weeklyBudgetMinutes, journey, knowledgeState, learningPaths, requestKey]);
@@ -512,8 +447,6 @@ export function GoalResourceDiscovery({
     status: 'loading' as const,
     resources: [],
     failedSources: 0,
-    communityChecked: false,
-    communityHasMatches: false,
     unavailableCount: 0,
   };
   if (visibleLoad.status === 'idle') return null;
@@ -592,6 +525,6 @@ export function GoalResourceDiscovery({
 
     {visibleLoad.failedSources > 0 && visibleLoad.resources.length > 0 && <p className="mt-3 text-xs text-amber-800" role="status">Một số nguồn tài nguyên chưa tải được; các gợi ý đang hiển thị dựa trên mapping đã xác minh.</p>}
     {load.unavailableCount > 0 && <p className="mt-2 text-xs text-amber-800" role="status">{load.unavailableCount} tài nguyên được mapping hiện không khả dụng hoặc đang chờ rà soát; đã bỏ khỏi gợi ý và không tự chọn nội dung thay thế.</p>}
-    {load.communityChecked && !load.communityHasMatches && <p className="mt-2 text-xs text-slate-600">Chưa có thảo luận công khai gắn đúng concept hiện tại. Đọc thảo luận cũng không tự tạo bằng chứng mastery.</p>}
+    <p className="mt-3 text-xs text-muted-foreground">Khám phá thêm miễn phí, ngoài Goal: <Link className="underline underline-offset-4" href="/technology">Tech News</Link> hoặc <Link className="underline underline-offset-4" href="/community">thảo luận</Link>. Các nguồn này không thay đổi bước học hay bằng chứng của bạn.</p>
   </section>;
 }

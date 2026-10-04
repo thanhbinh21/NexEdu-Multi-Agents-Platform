@@ -36,6 +36,8 @@ function isStrictCourseBasicInfo(value: unknown, courseId: string): value is Cou
     && value.id === courseId
     && typeof value.title === 'string'
     && value.title.trim().length > 0
+    && typeof value.instructorId === 'string'
+    && value.instructorId.trim().length > 0
     && typeof value.totalLessons === 'number'
     && Number.isFinite(value.totalLessons)
     && value.totalLessons >= 0;
@@ -230,14 +232,30 @@ export async function getCourseById(courseId: string, options: CourseLookupOptio
         signal: controller.signal,
         headers: internalHeaders('learning-service'),
       });
-      if (res.status === 404) return null;
-      if (!res.ok) throw new ServiceUnavailableException('Course dependency unavailable');
-      const json = (await res.json()) as any;
-      if (!json?.data) throw new ServiceUnavailableException('Course response unavailable');
-      if (options.throwOnUnavailable && !isStrictCourseBasicInfo(json.data, courseId)) {
+      if (res.status === 404) {
+        if (!options.throwOnUnavailable) return null;
+        const missingResponse: unknown = await res.json();
+        if (isRecord(missingResponse)
+          && missingResponse.success === false
+          && missingResponse.code === 404
+          && missingResponse.data === null) {
+          return null;
+        }
         throw new ServiceUnavailableException('Course response unavailable');
       }
-      return json.data;
+      if (!res.ok) throw new ServiceUnavailableException('Course dependency unavailable');
+      const json: unknown = await res.json();
+      if (options.throwOnUnavailable) {
+        if (!isRecord(json)
+          || json.success !== true
+          || json.code !== res.status
+          || !isStrictCourseBasicInfo(json.data, courseId)) {
+          throw new ServiceUnavailableException('Course response unavailable');
+        }
+        return json.data;
+      }
+      if (!isRecord(json) || !json.data) throw new ServiceUnavailableException('Course response unavailable');
+      return json.data as CourseBasicInfo;
     } finally {
       clearTimeout(timer);
     }

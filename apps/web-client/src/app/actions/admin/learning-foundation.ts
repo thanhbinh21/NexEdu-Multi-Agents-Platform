@@ -9,7 +9,7 @@ export interface AdminGoalPackVersionDto {
   goalId: string;
   status: string;
   publishedAt: string | null;
-  updatedAt?: string;
+  updatedAt: string;
   unitCount: number;
   internalReview?: { authority?: string; reviewedBy?: string; reviewedAt?: string; contentHash?: string; note?: string } | Record<string, unknown>;
   changeSummary?: string | null;
@@ -78,10 +78,20 @@ export async function getAdminGoalPacksAction() {
   return callApi<AdminGoalPackDto[]>('/course/api/admin/goal-packs', { method: 'GET' }, true);
 }
 
-export async function publishGoalPackVersionAction(versionId: string) {
+export async function publishGoalPackVersionAction(versionId: string, expectedUpdatedAt: string) {
+  if (!expectedUpdatedAt?.trim()) {
+    return {
+      success: false,
+      code: 400,
+      message: 'Tải lại bản nháp để publish đúng revision đang hiển thị.',
+      data: null,
+      trace_id: '',
+    };
+  }
+
   return callApi<{ id: string; version: number; status: string; publishedAt: string | null }>(
     `/course/api/goal-pack-versions/${encodeURIComponent(versionId)}/publish`,
-    { method: 'POST' },
+    { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) },
     true,
   );
 }

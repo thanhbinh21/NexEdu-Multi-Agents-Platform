@@ -16,9 +16,6 @@ import {
 } from 'lucide-react';
 import type { Metadata } from 'next';
 import { getTechnologyOpportunityAction } from '@/app/actions/technology';
-import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
-import { MappedLearningBridge } from '@/components/learning/mapped-learning-bridge';
-import { flattenPublicLearningUnits } from '@/lib/learning-resource-bridge';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
@@ -56,7 +53,7 @@ function getItemBadge(itemType?: string, contentType?: string) {
     default:
       return contentType === 'INGESTED'
         ? { label: 'Tech News', icon: Newspaper }
-        : { label: 'Learning Opportunity', icon: Lightbulb };
+        : { label: 'Tham khảo công nghệ', icon: Lightbulb };
   }
 }
 
@@ -72,8 +69,6 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
   }
 
   const item = result.data;
-  const packsResult = item.contentType === 'EDITORIAL' ? await getPublicGoalLearningPacksAction() : null;
-  const publicUnits = flattenPublicLearningUnits(packsResult?.success ? packsResult.data : null);
   const badge = getItemBadge(item.itemType, item.contentType);
   const BadgeIcon = badge.icon;
   const publishedDate = new Date(item.publishedAt).toLocaleDateString('vi-VN', {
@@ -177,9 +172,9 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
 
         {item.contentType === 'EDITORIAL' && (item.affectedAudience || item.learningNeed) ? (
           <section className="space-y-3 rounded-2xl border border-border/70 bg-background/60 p-5" aria-labelledby="editorial-learning-context-title">
-            <h2 id="editorial-learning-context-title" className="text-base font-bold tracking-tight text-foreground">Cập nhật này liên quan đến việc học thế nào?</h2>
+            <h2 id="editorial-learning-context-title" className="text-base font-bold tracking-tight text-foreground">Gợi ý để tự khám phá thêm</h2>
             {item.affectedAudience ? <p className="text-sm leading-6 text-muted-foreground"><strong className="text-foreground">Phù hợp với:</strong> {item.affectedAudience}</p> : null}
-            {item.learningNeed ? <p className="text-sm leading-6 text-muted-foreground"><strong className="text-foreground">Nhu cầu học tập:</strong> {item.learningNeed}</p> : null}
+            {item.learningNeed ? <p className="text-sm leading-6 text-muted-foreground"><strong className="text-foreground">Chủ đề tham khảo:</strong> {item.learningNeed}</p> : null}
           </section>
         ) : null}
 
@@ -272,15 +267,14 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
           </div>
         ) : null}
 
-        {item.contentType === 'EDITORIAL' && (item.learningUnitIds.length > 0 || item.conceptKeys.length > 0) ? (
-          <MappedLearningBridge
-            units={publicUnits}
-            targetUnitIds={item.learningUnitIds}
-            targetConceptKeys={item.conceptKeys}
-            returnTo={`/technology/${encodeURIComponent(item.slug)}`}
-            resourceLabel="bản cập nhật công nghệ này"
-          />
-        ) : null}
+        <section className="space-y-3 rounded-2xl border border-border/70 p-5">
+          <h2 className="text-base font-bold">Tham khảo miễn phí, ngoài Goal</h2>
+          <p className="text-sm leading-6 text-muted-foreground">
+            Tech News là nguồn khám phá tùy chọn, không phải Knowledge Foundation và không thay đổi knowledge state, mastery hay tiến trình Goal.
+            Bạn có thể chủ động tìm kiến thức liên quan; bài này không tự được thêm vào Goal và không yêu cầu mua Course.
+          </p>
+          <Button asChild variant="outline" size="sm"><Link href="/learning-packs">Tự tìm kiến thức liên quan</Link></Button>
+        </section>
 
         {/* Section: Tags */}
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-6">
