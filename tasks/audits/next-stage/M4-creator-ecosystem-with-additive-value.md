@@ -1,6 +1,6 @@
 # M4 — Creator ecosystem có giá trị bổ sung: audit + implementation register
 
-> **Current direction — 2026-10-04: Creator Ecosystem Closure / CLOSURE RECONCILIATION / NOT CLOSED.** Dừng mở rộng M4. [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9; **§18 dưới đây là current closure scope/disposition authority**, thắng yêu cầu chạy hết S0–S10/S12 hoặc paid-service gates cũ. §§1–17 giữ audit, decisions, exact approvals và evidence đúng ngày; partial/planned không thành PASS. Lượt này chỉ sửa tài liệu, không chạy code/test/runtime, không đóng M4 hoặc mở stage mới.
+> **Current direction — 2026-10-04: M4 CLOSED trong selected DEVELOPMENT public-contribution scope.** PO explicitly approve integrated result và toàn bộ giới hạn/disposition §§18–19; closure authorization được ghi tại **§19.5**. [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9; §18 giữ scope/disposition authority, §19 giữ technical acceptance và closure. Historical evidence/approvals/hashes giữ nguyên; human validation PENDING, paid service/capacity DEFER, real operation NOT AUTHORIZED/NOT_EVALUATED và development safe-off không đổi. Next stage duy nhất là M5 implementation preflight theo register hiện có, cần authorization riêng; không mở M6/M7 hoặc commit.
 
 Ngày audit: **2026-10-03**. Baseline source: HEAD `026e78daad0cd0fcec1e309c1d261cd1bcaef011`, working tree sạch trước audit. Evidence runtime mới: khoảng **08:04–08:14 UTC**, normal development Web → Kong → sáu owner services → Neon, Docker/Kafka hiện có.
 
@@ -875,7 +875,9 @@ Closure tối thiểu giữ public-only Creator contribution đã publish; same-
 
 Mapping này disposition planned scope, **không nghiệm thu implementation hiện tại**. S4/S5 và các technical gaps trong final active scope vẫn phải có review/check/runtime acceptance ở lượt được authorize tiếp; lượt cập nhật roadmap không thực hiện các bước đó. Các trạng thái/evidence cũ tại §13 và checkmarks §11 giữ nguyên provenance; không còn là mandate chạy mọi slice.
 
-### 18.3 Current closure gate — NOT SATISFIED
+### 18.3 Historical closure gate — NOT SATISFIED tại documentation checkpoint
+
+Gate và proposed wording dưới đây giữ provenance của checkpoint trước technical acceptance. Current outcome: integrated technical acceptance tại §19, explicit PO closure approval tại §19.5; M4 CLOSED trong scope được duyệt. Handoff M5 audit bên dưới đã được thay bởi audit authorization §18.4 và current next step §19.5.
 
 1. Final active/deferred scope được reconcile theo bảng trên; từng G/S/EG có evidence hoặc residual owner/reason/restriction/trigger/exit evidence, không unresolved critical gap trong flow active.
 2. Public-only contribution cùng permission/rights/hash/review/lifecycle/report/discovery/return/exit và preserved learner history/access đạt integrated technical acceptance đúng final scope. EG2 đã có bounded evidence; remaining pending không tự PASS.
@@ -886,3 +888,74 @@ Mapping này disposition planned scope, **không nghiệm thu implementation hi�
 Proposed closure wording khi gate đạt: “M4 CLOSED trong final public contribution scope đã accepted, giữ same-ID/free-core/rights/review/version/history/lifecycle/recovery boundaries; paid-service expansion DEFER/SAFE-OFF theo disposition, actual human validation HUMAN VALIDATION PENDING, real-money/settlement/refund/payout NOT AUTHORIZED/NOT_EVALUATED.” Đây là proposed wording, **M4 hiện NOT CLOSED**.
 
 **Next stage duy nhất eligible:** sau reconciliation kỹ thuật và M4 CLOSED, **M5 audit — AI Capability Platform**, cần authorization riêng. M5 chưa làm Agent; M6 audit/hardening toàn M1–M5; M7 mới nghiên cứu Agent; M8 selected Specialized Agents; M9 chỉ sau Specialized Agent evidence. Không resume Plan 3 hoặc mở stage chỉ vì roadmap đã cập nhật; toàn progression tại Master Roadmap, không roadmap song song.
+
+### 18.4 Subsequent audit authorization — 2026-10-04
+
+PO tiếp theo explicitly yêu cầu audit toàn NexEdu và lập **M5 — AI Capability Platform Audit & Implementation Plan**, chưa implementation, chưa mở M6/M7. [M5 register](M5-ai-capability-platform.md) ghi audit/plan tại baseline M4 **NOT CLOSED**. Authorization audit riêng này thay điều kiện chờ closure **chỉ cho audit/plan** trong handoff §18.3, không rewrite historical evidence, nghiệm thu technical gaps, thay closure scope hoặc authorize M4 CLOSED. M5 implementation vẫn cần M4 scoped closure + preflight và authorization riêng; không có provider call/test/code change trong lượt này. Current progression/status ở Master Roadmap.
+
+## 19. Integrated M4 closure reconciliation — 2026-10-04
+
+**Current result: M4 CLOSED trong selected DEVELOPMENT public-contribution scope.** PO duyệt integrated result và toàn bộ giới hạn/disposition §§18–19, explicitly authorize closure tại §19.5. Không authorize full S9/S10, real-money hoặc M5 implementation/preflight. Main giữ integration và technical acceptance; không commit. Các checkpoint documentation-only, pending UI và interpretation human staffing ở trên là historical; không sửa approved content/hashes.
+
+### 19.1 SOURCE và technical scope
+
+- Course public/auth Pack DTO trả additive `isFoundation`; metadata-null legacy Pack không tự trở thành Foundation. Discovery chỉ ground Course-free claimless contribution khi owner-validated editorial proof và ACCEPTED relation khớp exact current supported Foundation version + Unit, lifecycle/current need hợp lệ. Contribution luôn optional ADDITIONAL, không claim keys, Goal pin, mastery hoặc evidence equivalence. Tech News chỉ optional external reference, không learning authority.
+- Course Admin create revision/create draft/update/restore phải dùng persisted Creator `maintenanceAllowed=true`; payload không thể tự cấp consent hoặc đổi rights. Creator owner vẫn được sửa quyền của draft mình. Exact author snapshot, review hash/CAS, parent lock, immutable publication và body-free withdrawal tiếp tục do Course owner quyết định.
+- Creator recovery giữ command ID/payload qua transport/5xx/contradictory 2xx; source đọc lại phải khớp exact owner/id/version/status. WITHDRAWN read hoặc timestamp mới không chứng minh command của caller đã commit; replay/CAS ở owner mới quyết định. Contribution Unit không gọi Foundation practice hoặc hiện endless next-step loader/login-save CTA.
+- Payment development priced checkout default OFF (`PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` không bật): create/continue 503 trước write, learner pending QR/code redacted, `checkoutEnabled=false` giúp UI hiện trạng thái tắt và bỏ CTA chuyển khoản/QR. Development refund confirm default OFF (`PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED` không bật), trước transaction; payout creation/settlement OFF theo existing capability flags. Reads, historical obligations, free learning và recovery records giữ nguyên.
+- Refund technical repair: Order/Earning lock + fresh preconditions, same-reference replay, changed-reference conflict, append OrderEvent/RefundEvent/outbox atomic. Operator reference ghi `OPERATOR_REFERENCE`, `providerVerified:false`, không gọi provider-verified settlement. Đây là mocked technical acceptance; không thực hiện refund/settlement thực tế.
+
+**Payment scope limit:** safe-off evidence chỉ áp dụng normal **NODE_ENV=development** pilot đã kiểm. Production/test khác development vẫn giữ historical policy, kể cả operator-reference confirmation có thể đổi entitlement khi được bật; provider truth/production readiness là **NOT_EVALUATED / OUT_OF_SCOPE** của closure này, không globally SAFE-OFF hoặc financial PASS. Known residual: Payment `CourseLite` chưa consume/enforce Course `saleStatus=STOPPED`; development-wide checkout guard chặn path này, không chứng minh production serving control. Payment owner phải reconcile saleStatus contract/serving, verified settlement/manual recovery authority, provider evidence, locks và deployment configuration trước bất kỳ production/real-money authorization riêng. Không deploy hoặc tác động production/shared data trong lượt này; không xóa nghĩa vụ đã phát sinh để defer.
+
+### 19.2 Final G/S/EG disposition
+
+| Register scope | Disposition trong closure tối thiểu | Evidence / restriction / residual owner và trigger |
+|---|---|---|
+| G01–G04; S0–S3; EG1/EG2 | **ACCEPTED bounded technical scope**, exact editorial approvals §§14–15 giữ nguyên | Same-ID normal Learner application→Admin approve không cần Course proposal; populated Goal/practice pin/history giữ nguyên. Public contribution owner0Course cùng rights/review/public provenance; không external adoption/qualification PASS. |
+| G05/G08; S4/S5; EG4/EG7 | **ACCEPTED bounded technical scope** | Concurrent correction/publish200+409, retired old content/review unchanged, withdrawn body-free notice, unavailable replacement href=null; restore201+201 một draft không review; lost browser response→reload→same-command replay; report owner context + input retention khi transport failure. Existing support disposition E2E + Auth negative contracts. |
+| G06; S6; EG4 | **ACCEPTED bounded exit/recovery**; full exit-service expansion **DEFER** | Credential REVOKED chặn new writes nhưng giữ learning/history/owned read; account suspension chặn old JWT, restore giữ exact populated datasets; public independent read không mất. Owner Auth/Course/Support; mở rộng staffing/paid continuity chỉ khi có active promise/obligation và authorization riêng, phải có fallback/permission/history evidence. |
+| G03/G07; S7; EG3 | **ACCEPTED selected discovery boundary**; broader discovery **DEFER** | Exact accepted v6 O4 contribution hiển thị, return qua catalog về same need; stale/disputed/withdrawn/unsupported/missing proof negatives trong shared tests. Không complete full planned S7/recommender. Owner Course/Learning/Web; mở rộng chỉ khi mapping/authority/use-case được authorize riêng. |
+| G11; S8; EG6 | **ACCEPTED dev guards + atomic/provenance contracts; SAFE-OFF affected development money commands** | No real checkout/transfer/refund confirmation, payout OFF; no QR/transfer invitation on pending UI. History/recovery preserved. Production/provider-operation readiness NOT_EVALUATED như §19.1; Payment owner, separate commercial/provider authorization + receipts/recovery acceptance mới mở lại. Không claim whole S8 DONE. |
+| G09/G10; S9/S10; EG5 | **DEFER paid service/capacity/admission expansion**; existing additive technical flow **ACCEPTED** | DB không có CourseVersion direct-support promise active; không thêm offer/admission/SLA/capacity engine. Development project→NEEDS_REVISION→attempt2→APPROVED→exact Q&A/answer PASS, superseded attempt, Admin grade403, reviewer agreementReady=false, zero mastery evidence. Owner Course/Learning/Support; separate paid-scope authorization + technical state/capacity/recovery acceptance mới mở lại, không mặc nhiên chuyển sang M5. |
+| G11; S11 | **DEFER / development SAFE-OFF / real operation NOT AUTHORIZED / NOT_EVALUATED** | No provider checkout/receipt/settlement/refund/payout run. Historical fixtures/operator references không cash evidence. Payment/Commercial owner; authorization/config/auditable receipts và lawful recovery riêng. |
+| G12; S12; EG7/EG8 | **ACCEPTED scoped integrated technical review; PO closure gate SATISFIED** | Chỉ required active scope, không tất cả deferred slices. Main final working-tree checks và independent read-only review giữ evidence; PO explicitly approve integrated result, scope và toàn bộ limits/dispositions, authorize M4 CLOSED tại §19.5 theo §18.3(5). |
+| G13/A16; human axes D07–D11/A10–A15/EG5–EG7 | **HUMAN VALIDATION PENDING** | Actual qualification/review/workload/capacity/SLA/usefulness/WTP/learning effectiveness không technical blocker. Product/Research owner; human study/rehearsal phải được authorize riêng, synthetic reviews không human PASS. |
+
+### 19.3 Technical evidence và claim limits
+
+Main tự chạy trên normal Web→Kong→owner services→Neon development path, `E2E_SKIP_SEED=true`; không bootstrap/reset/migration/reseed hoặc infrastructure riêng. New durable regression: [creator-closure-continuity.spec.ts](../../../tests/e2e/creator-closure-continuity.spec.ts). Scenario-only users/Packs/project/Q&A/orders được dọn; stable Learner/Creator và credential khôi phục ACTIVE. Approved Creator revision `8fc042bb-0c08-4e53-ab04-c377de38a141`, author `909d365d-ada1-4c5a-842c-11d9b00b5bc8`, Unit `44ab1e2f-0978-435b-965d-6f53698cbf58`, owner-validated hash **a33d14efb06d7382515be6616cae2185d63dcec646d61bf414141d7e983081a7** vẫn nguyên. Retained technical Support rehearsal case và reusable private draft tiếp tục được reuse, không coi là human evidence.
+
+| Main verification | Fresh result / scope |
+|---|---|
+| Shared `goal-resource-discovery.test.ts` | 21 PASS; types build PASS |
+| Course contribution review/publication/publish/lifecycle/continuity/metadata/draft/support-evidence/eligibility | 9 focused files, 104 PASS; Course tsc PASS |
+| Auth contribution-context/support/application | 3 files, 38 PASS; Auth tsc PASS |
+| Learning foundation + Q&A continuity | 2 files, 75 PASS; Learning tsc PASS |
+| Root lifecycle recovery/actions/publish-command/return-intent/resource-bridge | 5 files, 17 PASS |
+| Payment order/refund contracts | 2 files, 30 PASS; Payment tsc PASS |
+| Integrated M4 browser/API/DB regression | 4 spec files, 11 PASS / 2.8 min; latest Payment UI/refund503/payout-settle503 + approved-hash/cleanup checks 2 PASS / 23.1 s sau final changes |
+| Web tsc + changed Payment UI lint | tsc PASS; Payment UI lint zero errors, one existing img warning |
+| Scoped broader Web lint | **NOT FULL PASS**: preexisting Unit page line69 `react-hooks/set-state-in-effect`, dependency/unused warnings; không changed-line error, no runtime blocker observed |
+
+Earlier runs included selector/return-chain/snapshot timing corrections and transient Course502 during hot reload; final assertions retained and stable runs above passed. Main does not substitute subagent test reports for acceptance. Broader Payment suite agent audit: SePay 4 failures in untouched mocks omit `paymentReconciliationItem.upsert`; **not full-suite PASS**. Main source comparison confirms helper/mock preexist; Payment owner owns fixture maintenance before broader provider work, not runtime/provider acceptance here.
+
+Permission acceptance combines SOURCE guard ownership matrix, focused negative contracts and runtime selected states: guest public reads; same-ID active Learner/Creator learning; foreign ownership denied; revoked Creator credential denies writes but retains lawful reads; suspended account old JWT denied and recovery preserves data; untrusted internal identity denied; reviewer must be eligible Course owner, Admin cannot grade; Admin maintenance requires author consent. Không claim every Cartesian role/account/credential/resource combination đã browser-test, hoặc reviewer qualification/capacity thật.
+
+### 19.4 Independent review và final acceptance
+
+All compliant subagent allocations explicitly requested **gpt-6-luna / max**; exact serving model không introspect được từ agent session. Initial inherited Sol agents interrupted và không tính là compliant delegation. Luna workstreams contribution/discovery, identity/recovery, paid-value/Payment, publish/rights/lifecycle (reuse bounded identity agent) đã handoff; main source-reviewed/integrated overlap. Fresh separate Luna reviewer read-only, không mark slice DONE/CLOSED hoặc commit.
+
+Independent review tìm đúng Payment UI invitation và unverified reference-confirm route; main disposition bằng explicit dev capability/UI guard và default-off dev confirm, giữ production residual rõ ở §19.1. Final read-only reviewer kết luận **không technical blocker trong selected DEVELOPMENT scope**, yêu cầu ghi rõ saleStatus production residual và không claim runtime payout settlement từ create-only evidence. Main ghi residual; bổ sung negative settlement API check theo existing safe-off, không settlement operation. **M5 implementation chưa mở; M5 audit/plan authorization riêng §18.4 giữ nguyên, không thực hiện trong lượt M4 này.**
+
+Historical technical acceptance checkpoint trước PO approval: **READY FOR PO CLOSURE trong selected DEVELOPMENT public contribution scope; không còn active technical blocker ở scope này. M4 NOT CLOSED** cho đến explicit PO approval theo §18.3(5). SOURCE, TECHNICAL ACCEPTANCE và HUMAN VALIDATION giữ tách biệt; không production/provider/human-service readiness claim. Final `git diff --check` PASS; task browser artifacts/failed traces được dọn, historical data/docs giữ nguyên.
+
+### 19.5 Explicit PO closure approval — 2026-10-04
+
+PO duyệt integrated result và toàn bộ giới hạn/disposition tại M4 §§18–19, với authorization: **“M4 CLOSED trong selected DEVELOPMENT public-contribution scope đã accepted.”** Gate §18.3(5) đã satisfied. **M4 CLOSED** ở đúng scope này; không nghiệm thu toàn bộ planned ecosystem, production/provider readiness hoặc human service.
+
+- Qualification/review/workload/SLA/usefulness/WTP/learning effectiveness giữ **HUMAN VALIDATION PENDING**.
+- Paid service/capacity expansion giữ **DEFER**.
+- Real checkout/transfer/settlement/refund/payout giữ **NOT AUTHORIZED / NOT_EVALUATED**; development safe-off và production residual §19.1 giữ nguyên.
+- Fixture, operator reference và technical scenario không trở thành production/provider/human evidence. Historical evidence, approvals và hashes không đổi; không thêm runtime/human/provider PASS ở lượt cập nhật closure này.
+
+**Next stage duy nhất: M5 implementation preflight theo [M5 register hiện có](M5-ai-capability-platform.md), cần authorization riêng.** M5 audit/plan đã hoàn tất theo §18.4; closure này không authorize hoặc thực hiện preflight/implementation/provider experiment. M6/M7 không mở hoặc implement; Plan 3 không resume. Không commit. Register và Master Roadmap đồng bộ M4 CLOSED; kiểm tra diff consistency và `git diff --check` cho thay đổi tài liệu.

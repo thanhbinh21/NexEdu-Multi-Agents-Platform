@@ -16,7 +16,7 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
 
 ## Product authority
 
-[Master Product Roadmap](docs/roadmap/MASTER-PRODUCT-ROADMAP.md) là roadmap/product direction duy nhất và chứa authority map. M1–M3 **CLOSED**; M4–M7 chưa mở. O1–O4 v6 là foundation supported-live có giới hạn; technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement.
+[Master Product Roadmap](docs/roadmap/MASTER-PRODUCT-ROADMAP.md) là roadmap/product direction duy nhất và chứa authority map. M1–M3 **CLOSED**; M4 **CLOSURE RECONCILIATION / NOT CLOSED**; [M5 audit + implementation plan](tasks/audits/next-stage/M5-ai-capability-platform.md) **AUDIT COMPLETE / IMPLEMENTATION NOT READY, NOT AUTHORIZED**; M6–M9 chưa mở. PO authorize audit M5 riêng trước M4 closure; implementation vẫn cần M4 CLOSED, preflight và authorization riêng. Progression: M4 closure, M5 bounded AI, M6 optimization/hardening, M7 Agent decision, M8 selected Specialized Agents, M9 conditional coordination/evaluation. O1–O4 v6 là foundation supported-live có giới hạn; technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement.
 
 ## Local development
 

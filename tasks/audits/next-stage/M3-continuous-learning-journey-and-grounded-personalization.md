@@ -1,6 +1,8 @@
 # M3 — Journey học liên tục và cá nhân hóa có căn cứ
 
-> **Authority sau cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
+> **Current reference reconciliation — 2026-10-04:** M3 CLOSED theo exact PO approval cuối §17; D01–D06, evidence, identity/pin/access/history và limitations giữ nguyên. [Master Roadmap §4](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9: M4 closure reconciliation/NOT CLOSED; M5–M9 chưa mở. Tech News/discovery correction mới hơn tại M4 giữ authority mà không rewrite acceptance M3. M5 AI/Agent và M7 evaluation references cũ đọc theo mapping M5 AI, M6 hardening, M7 Agent decision, M8 selected Agents, M9 conditional coordination/evaluation. Statements “M4 chưa mở” trong closure/handoff là historical status đúng ngày; roadmap giữ authorization hiện hành.
+
+> **Historical authority note — cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
 
 Ngày audit: **2026-10-01**. Trạng thái hiện tại: **CLOSED — Product Owner phê duyệt integrated M3 theo D01–D06, toàn bộ Exit Gate §14 và các giới hạn trong final §17 ngày 2026-10-02; S1–S9 DONE**. Current authority là Product Owner closure record cuối §17; technical evidence và các handoff trước đó giữ provenance.
 

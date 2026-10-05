@@ -7,6 +7,8 @@ const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
 
 export default defineConfig({
   testDir: '.',
+  // Frozen one-time M5 v4 evidence runner; its ledger/fixture must not be replayed.
+  testIgnore: ['**/m5-ai-development.spec.ts'],
   globalSetup: './global-setup.ts',
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

@@ -367,10 +367,183 @@ describe('Creator goal pack draft lifecycle', () => {
     }));
   });
 
+  it('does not let Admin grant maintenance consent when creating a new Creator-owned draft', async () => {
+    const persistedMetadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+    };
+    const latest = { id: 'version-1', version: 1, status: 'PUBLISHED', contributionMetadata: persistedMetadata };
+    const pack = { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false, versions: [latest] };
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(pack), create: vi.fn(), update: vi.fn() },
+      goalLearningPackVersion: { create: vi.fn() },
+    };
+    const prisma: any = {
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(pack) },
+      $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-maintenance' },
+      body: { ...emptyDraft, key: 'CREATOR_PACK', contributionMetadata: {
+        ...creatorContributionDraft,
+        rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true },
+      } },
+    }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(tx.goalLearningPackVersion.create).not.toHaveBeenCalled();
+    expect(tx.goalLearningPack.update).not.toHaveBeenCalled();
+  });
+
+  it('allows an Admin to prepare a Creator revision when saved maintenance consent is true and rights stay unchanged', async () => {
+    const persistedMetadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+      rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true },
+    };
+    const latest = { id: 'version-1', version: 1, status: 'PUBLISHED', contributionMetadata: persistedMetadata };
+    const pack = { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false, versions: [latest] };
+    const newVersion = { id: 'version-2', packId: 'pack-1', version: 2, status: 'DRAFT', ownerId: 'creator-a', updatedAt: new Date(), _count: { units: 0 }, contributionMetadata: persistedMetadata };
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(pack), update: vi.fn() },
+      goalLearningPackVersion: { create: vi.fn().mockResolvedValue(newVersion) },
+    };
+    const prisma: any = {
+      goalLearningPack: { findUnique: vi.fn().mockResolvedValue(pack) },
+      $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)),
+    };
+    const res = response();
+
+    await new GoalPackController(prisma).createCreatorDraft(request({
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-consent' },
+      body: { ...emptyDraft, key: 'CREATOR_PACK', contributionMetadata: { ...creatorContributionDraft, rights: persistedMetadata.rights } },
+    }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(tx.goalLearningPackVersion.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ contributionMetadata: persistedMetadata, version: 2 }),
+    }));
+  });
+
+  it('requires saved maintenance consent before an Admin edits a Creator-owned draft', async () => {
+    const persistedMetadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+    };
+    const updatedAt = new Date('2026-10-03T10:00:00.000Z');
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPackVersion: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'version-1', packId: 'pack-1', status: 'DRAFT', updatedAt, contributionMetadata: persistedMetadata,
+          pack: { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false },
+        }),
+        updateMany: vi.fn(), findUniqueOrThrow: vi.fn(),
+      },
+      learningUnit: { deleteMany: vi.fn(), createMany: vi.fn() },
+      goalLearningPack: { update: vi.fn() },
+    };
+    const prisma: any = { $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)) };
+    const res = response();
+
+    await new GoalPackController(prisma).updateCreatorDraft(request({
+      method: 'PUT', params: { versionId: 'version-1' },
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-maintenance' },
+      body: {
+        ...emptyDraft, key: 'CREATOR_PACK',
+        contributionMetadata: { ...creatorContributionDraft, rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true } },
+        expectedUpdatedAt: updatedAt.toISOString(),
+      },
+    }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(tx.goalLearningPackVersion.updateMany).not.toHaveBeenCalled();
+    expect(tx.learningUnit.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('does not let Admin change Creator rights even when maintenance is allowed', async () => {
+    const persistedMetadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+      rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true },
+    };
+    const updatedAt = new Date('2026-10-03T10:00:00.000Z');
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPackVersion: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'version-1', packId: 'pack-1', status: 'DRAFT', updatedAt, contributionMetadata: persistedMetadata,
+          pack: { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false },
+        }),
+        updateMany: vi.fn(), findUniqueOrThrow: vi.fn(),
+      },
+      learningUnit: { deleteMany: vi.fn(), createMany: vi.fn() },
+      goalLearningPack: { update: vi.fn() },
+    };
+    const prisma: any = { $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)) };
+    const res = response();
+
+    await new GoalPackController(prisma).updateCreatorDraft(request({
+      method: 'PUT', params: { versionId: 'version-1' },
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-rights' },
+      body: {
+        ...emptyDraft, key: 'CREATOR_PACK',
+        contributionMetadata: { ...creatorContributionDraft, rights: { ...persistedMetadata.rights, terms: 'Changed by Admin.' } },
+        expectedUpdatedAt: updatedAt.toISOString(),
+      },
+    }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(tx.goalLearningPackVersion.updateMany).not.toHaveBeenCalled();
+    expect(tx.learningUnit.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('allows a Creator owner to update rights for a future revision', async () => {
+    const persistedMetadata = {
+      ...creatorContributionDraft,
+      author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+    };
+    const updatedAt = new Date('2026-10-03T10:00:00.000Z');
+    const tx: any = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      goalLearningPackVersion: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'version-1', packId: 'pack-1', status: 'DRAFT', updatedAt, contributionMetadata: persistedMetadata,
+          pack: { id: 'pack-1', key: 'CREATOR_PACK', ownerId: 'creator-a', isFoundation: false },
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'version-1', version: 1, status: 'DRAFT', ownerId: 'creator-a', updatedAt, _count: { units: 0 } }),
+      },
+      learningUnit: { deleteMany: vi.fn() },
+      goalLearningPack: { update: vi.fn() },
+    };
+    const prisma: any = { $transaction: vi.fn(async (callback: (db: any) => Promise<unknown>) => callback(tx)) };
+    const res = response();
+
+    await new GoalPackController(prisma).updateCreatorDraft(request({
+      method: 'PUT', params: { versionId: 'version-1' },
+      body: {
+        ...emptyDraft, key: 'CREATOR_PACK',
+        contributionMetadata: { ...creatorContributionDraft, rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true } },
+        expectedUpdatedAt: updatedAt.toISOString(),
+      },
+    }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(tx.goalLearningPackVersion.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ contributionMetadata: expect.objectContaining({ rights: expect.objectContaining({ maintenanceAllowed: true }) }) }),
+    }));
+  });
+
   it('preserves the original authorship snapshot while an existing draft is edited by Admin', async () => {
     const original = {
       ...creatorContributionDraft,
       author: { kind: 'CREATOR', id: 'creator-a', displayName: 'Mai Nguyen' },
+      rights: { ...creatorContributionDraft.rights, maintenanceAllowed: true },
     };
     const prisma: any = {
       $queryRaw: vi.fn().mockResolvedValue([]),
@@ -394,7 +567,7 @@ describe('Creator goal pack draft lifecycle', () => {
       params: { versionId: 'version-1' },
       headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-edit' },
       user: { userId: 'admin-1', userRole: 'ADMIN' },
-      body: { ...emptyDraft, key: 'CREATOR_PACK', contributionMetadata: { ...creatorContributionDraft, scopeSummary: 'Updated by editorial administrator.' }, expectedUpdatedAt: new Date().toISOString() },
+      body: { ...emptyDraft, key: 'CREATOR_PACK', contributionMetadata: { ...creatorContributionDraft, rights: original.rights, scopeSummary: 'Updated by editorial administrator.' }, expectedUpdatedAt: new Date().toISOString() },
     }), res);
 
     expect(res.statusCode).toBe(200);

@@ -1,3 +1,4 @@
+import {PublicDiscoveryModule} from './discovery/public-discovery.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { LoggingMiddleware } from '@lms/nestjs-common';
 import { AdminModule } from './admin/admin.module.js';
@@ -34,6 +35,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     GoalPackModule,
     TechnologyModule,
     DraftAssistanceModule,
+    PublicDiscoveryModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [HealthController],

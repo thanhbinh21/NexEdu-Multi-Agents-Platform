@@ -55,6 +55,7 @@ export interface OrderDto {
   paymentMethod: 'sepay' | 'vnpay';
   paymentCode: string;
   paymentQrUrl?: string | null;
+  checkoutEnabled?: boolean;
   expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -141,3 +142,5 @@ export * from './engineering-evaluation.js';
 export * from './practice-coach.js';
 export * from './creator-contribution.js';
 
+
+export * from './public-discovery.js';

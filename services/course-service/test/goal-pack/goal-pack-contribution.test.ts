@@ -209,6 +209,33 @@ describe('Goal pack contribution metadata entry points', () => {
     expect(versionCreate).not.toHaveBeenCalled();
   });
 
+  it('does not let Admin grant maintenance consent in a new Creator-owned revision', async () => {
+    const persistedMetadata = {
+      ...creatorMetadata,
+      author: { kind: 'CREATOR' as const, id: 'creator-1', displayName: 'Creator One' },
+    };
+    const existing = {
+      id: 'pack-1', ownerId: 'creator-1', isFoundation: false,
+      versions: [{ status: 'PUBLISHED', contributionMetadata: persistedMetadata }],
+    };
+    const { prisma, tx, versionCreate } = mockPrisma({ existing });
+    tx.goalLearningPackVersion.findFirst.mockResolvedValue({ version: 1, contributionMetadata: persistedMetadata });
+    const res = response();
+
+    await new GoalPackController(prisma).createPack({
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-admin-maintenance' },
+      params: {}, query: {}, method: 'POST', url: '/api/goal-packs',
+      body: directDraftBody({
+        ...creatorMetadata,
+        rights: { ...creatorMetadata.rights, maintenanceAllowed: true },
+      }),
+    } as any, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(tx.goalLearningPack.update).not.toHaveBeenCalled();
+    expect(versionCreate).not.toHaveBeenCalled();
+  });
+
   it('rejects contribution metadata on the dedicated Admin Foundation create endpoint', async () => {
     const prisma: any = { $transaction: vi.fn() };
     const res = response();
@@ -266,6 +293,7 @@ describe('Goal pack contribution metadata entry points', () => {
     await controller.getPublishedPack({ headers: { 'x-trace-id': 'trace-public-detail' }, params: { key: 'CREATOR_HTTP_PACK' }, query: {}, method: 'GET', url: '/api/goal-packs/CREATOR_HTTP_PACK' } as any, detailResponse);
 
     expect(listResponse.body.data[0].contributionMetadata).toEqual(persistedMetadata);
+    expect(listResponse.body.data[0].isFoundation).toBe(false);
     expect(detailResponse.body.data.contributionMetadata).toEqual(persistedMetadata);
   });
 
@@ -340,6 +368,7 @@ describe('Goal pack contribution metadata entry points', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data[0].contributionMetadata).toBeNull();
+    expect(res.body.data[0].isFoundation).toBe(false);
   });
 
   it('includes Creator contribution portfolio for a zero-Course profile and filters quarantined Packs', async () => {

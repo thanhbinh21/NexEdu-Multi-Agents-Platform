@@ -26,6 +26,16 @@ describe('Creator Pack lifecycle recovery source', () => {
     })).toBe(true);
   });
 
+  it('lets the owner command resolve a changed withdrawal revision instead of silently dropping its command ID', () => {
+    expect(isCreatorPackLifecycleRecoverySource(baseIntent, {
+      id: 'version-1',
+      version: 4,
+      ownerId: 'creator-1',
+      status: 'PUBLISHED',
+      updatedAt: '2026-10-03T10:01:00.000Z',
+    })).toBe(true);
+  });
+
   it('allows a restore replay against the same withdrawn source after its lifecycle timestamp changed', () => {
     expect(isCreatorPackLifecycleRecoverySource({ ...baseIntent, action: 'RESTORE' }, {
       id: 'version-1',
@@ -54,6 +64,7 @@ describe('Creator Pack lifecycle recovery source', () => {
 
 describe('Creator Pack lifecycle mutation outcomes', () => {
   it('keeps transport/server and bodyless 2xx responses uncertain', () => {
+    expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: false, code: 0, data: null })).toBe(true);
     expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: false, code: 503, data: null })).toBe(true);
     expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: false, code: 200, data: null })).toBe(true);
     expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: true, code: 201, data: null })).toBe(true);
@@ -61,6 +72,7 @@ describe('Creator Pack lifecycle mutation outcomes', () => {
 
   it('treats a definite owner rejection as resolved and a validated response as confirmed', () => {
     expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: false, code: 409, data: null })).toBe(false);
+    expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: false, code: 403, data: null })).toBe(false);
     expect(isCreatorPackLifecycleMutationOutcomeUncertain({ success: true, code: 201, data: { id: 'version-1' } })).toBe(false);
   });
 });

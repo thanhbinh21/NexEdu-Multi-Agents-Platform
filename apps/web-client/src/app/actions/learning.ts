@@ -440,6 +440,7 @@ export interface GoalLearningUnitSummaryDto {
 }
 
 export interface GoalLearningPackDto {
+  isFoundation?: boolean;
   contributionReview?: PublicContributionEditorialReview | null;
   coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
   contributionMetadata?: CreatorContributionMetadata | null;
@@ -529,6 +530,45 @@ export interface GoalLearningUnitDto {
 }
 
 export type GoalLearningUnitResponseDto = GoalLearningUnitDto | GoalLearningUnitNoticeDto;
+
+export type UnitAssistanceIntent = 'SUMMARY' | 'EXPLAIN' | 'QA_MEANING' | 'QA_HOW' | 'QA_WHY' | 'QA_COMPARE';
+export type UnitAssistanceCitationDto = {
+  sourceId: string;
+  uri: string;
+  version: string;
+  locator?: string;
+  excerptHash: string;
+  quote: string;
+};
+export type UnitAssistanceClaimDto = {
+  text: string;
+  supports: UnitAssistanceCitationDto[];
+};
+export type UnitAssistanceGroundingDiagnosticDto = {
+  stage: 'OUTPUT_VALIDATION' | 'CITATION_VALIDATION' | 'LEXICAL_SUPPORT' | 'SEMANTIC_SUPPORT';
+  reason:
+    | 'INVALID_JSON' | 'UNSAFE_OUTPUT' | 'INVALID_SCHEMA' | 'DUPLICATE_CLAIM'
+    | 'EMPTY_CLAIMS' | 'SOURCE_NOT_FOUND' | 'VERSION_MISMATCH' | 'SOURCE_VERSION_MISMATCH'
+    | 'LOCATOR_MISMATCH' | 'QUOTE_NOT_IN_SOURCE' | 'QUOTE_SPAN_NOT_FOUND'
+    | 'QUOTE_SPAN_SOURCE_MISMATCH' | 'DUPLICATE_CITATION'
+    | 'NO_GROUNDED_TERMS' | 'LOW_CONTENT_TERM_OVERLAP' | 'UNSUPPORTED_QUANTITY'
+    | 'UNSUPPORTED_SCOPE' | 'UNSUPPORTED_NAME' | 'NEGATION_MISMATCH'
+    | 'CLAIMS_INVALID' | 'VERIFIER_OUTPUT_INVALID' | 'VERDICT_IDS_INVALID'
+    | 'VERIFIER_UNSUPPORTED' | 'VERIFIER_UNCERTAIN';
+};
+export interface UnitAssistanceResultDto {
+  intent: UnitAssistanceIntent;
+  question: string;
+  answer: string;
+  claims: UnitAssistanceClaimDto[];
+  status: 'PROPOSED' | 'DISABLED' | 'FALLBACK';
+  fallback: { kind: 'READ_UNIT'; unitId: string };
+  label?: string;
+  provider?: string;
+  model?: string;
+  reason?: string;
+  diagnostic?: UnitAssistanceGroundingDiagnosticDto;
+}
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
@@ -785,6 +825,16 @@ export async function getLearningUnitAction(unitId: string, expectedUserId?: str
 
 export async function getPublicLearningUnitAction(unitId: string) {
   return callApi<GoalLearningUnitResponseDto>(`/course/api/public/learning-units/${encodeURIComponent(unitId)}`, { method: 'GET' });
+}
+
+export async function requestLearningUnitAssistanceAction(unitId: string, intent: UnitAssistanceIntent, expectedUserId?: string) {
+  return callApi<UnitAssistanceResultDto>(
+    `/course/api/learning-units/${encodeURIComponent(unitId)}/assistance`,
+    { method: 'POST', body: JSON.stringify({ intent }) },
+    true,
+    undefined,
+    expectedUserId,
+  );
 }
 
 export async function gradeFoundationPracticeAction(unitId: string, itemKey: string, answer: string) {

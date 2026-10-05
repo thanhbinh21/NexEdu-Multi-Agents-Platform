@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { AdminReviewedFieldBaselineReview } from '@/components/admin/admin-reviewed-field-baseline-review';
 
 export default function AdminLearningFoundationPage() {
   const [framework, setFramework] = useState<AdminSkillFrameworkDto | null>(null);
@@ -402,18 +403,21 @@ export default function AdminLearningFoundationPage() {
                       <StatusBadge status={version.status} size="sm" />
                     </div>
                     {version.status === 'DRAFT' && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="rounded-xl h-7 text-xs font-semibold gap-1 bg-white/70 shadow-xs"
-                        onClick={() => void publishGoalPackVersionAction(version.id, version.updatedAt).then(async (result) => {
-                          setMessage(result.success ? `Đã xuất bản ${pack.key} v${version.version}.` : result.message);
-                          if (result.success) await refreshPacks();
-                        })}
-                        disabled={!version.updatedAt}
-                      >
-                        <Send className="size-3" /> Xuất bản
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AdminReviewedFieldBaselineReview versionId={version.id} onReviewed={() => void refreshPacks()} />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="rounded-xl h-7 text-xs font-semibold gap-1 bg-white/70 shadow-xs"
+                          onClick={() => void publishGoalPackVersionAction(version.id, version.updatedAt).then(async (result) => {
+                            setMessage(result.success ? `Đã xuất bản ${pack.key} v${version.version}.` : result.message);
+                            if (result.success) await refreshPacks();
+                          })}
+                          disabled={!version.updatedAt}
+                        >
+                          <Send className="size-3" /> Xuất bản
+                        </Button>
+                      </div>
                     )}
                   </div>
                 ))}

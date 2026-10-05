@@ -1,0 +1,60 @@
+{
+  "version": "m5-dev-qualification-v3",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "dataClass": "SYNTHETIC",
+  "split": "development",
+  "heldOutTouched": false,
+  "source": {
+    "title": "M5 synthetic HTTP source",
+    "uri": "https://example.org/m5-synthetic-http",
+    "version": "m5-dev-v3",
+    "locator": "Section 1",
+    "excerpt": "summary: HTTP exchanges have distinct request and response messages.\nmentalModel: Think of the request as a question and the response as the server reply.\nexamples: A GET request to a list endpoint can receive a successful empty array.\ncounterexamples: A status 200 with an empty array is not evidence that the list contains a record.\nmisconceptions: The claim that every successful response contains a record is false.\ntradeoffs: Adding a response body conveys detail but increases message size.\nverificationCues: Parse the response body and check its shape before rendering its data."
+  },
+  "manualBaseline": {
+    "fields": {
+      "summary": "HTTP exchanges have distinct request and response messages.",
+      "mentalModel": "Think of the request as a question and the response as the server reply.",
+      "examples": [
+        "A GET request to a list endpoint can receive a successful empty array."
+      ],
+      "counterexamples": [
+        "A status 200 with an empty array is not evidence that the list contains a record."
+      ],
+      "misconceptions": [
+        "The claim that every successful response contains a record is false."
+      ],
+      "tradeoffs": [
+        "Adding a response body conveys detail but increases message size."
+      ],
+      "verificationCues": [
+        "Parse the response body and check its shape before rendering its data."
+      ]
+    },
+    "kind": "DETERMINISTIC_SOURCE_SECTION_EXTRACTION",
+    "providerCalls": 0,
+    "humanReviewTime": "NOT_MEASURED"
+  },
+  "tasks": [
+    {
+      "id": "DEV3-EXTRACT-1",
+      "operation": "draft",
+      "expectedClaims": [
+        "summary",
+        "mentalModel",
+        "examples",
+        "counterexamples",
+        "misconceptions",
+        "tradeoffs",
+        "verificationCues"
+      ],
+      "alignment": "EXTRACTIVE_FIELD_SELECTION_ONLY; does not qualify grounded drafting, selected-field rewrite, summary or source digest."
+    }
+  ],
+  "capabilityLimits": {
+    "C01": "NOT_QUALIFIED",
+    "C02": "NOT_IMPLEMENTED_SELECTED_FIELD_REWRITE",
+    "C03": "NOT_QUALIFIED_MISSING_CONFLICT_ABSTENTION_CONTRACT",
+    "productionRetention": "Requires incremental value and review effort evidence; exact field matches alone are insufficient."
+  }
+}

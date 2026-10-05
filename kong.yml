@@ -353,6 +353,7 @@ services:
                       or path == "/course/api/technology-opportunities"
                       or path:match("^/course/api/technology%-opportunities/[^/]+$")
                       or path == "/course/api/public/goal-packs"
+                      or path == "/course/api/public/discovery"
                       or path:match("^/course/api/public/goal%-packs/[^/]+$")
                       or path:match("^/course/api/public/learning%-units/[^/]+$")
                     then

@@ -1,0 +1,70 @@
+{
+  "version": "m5-dev-extractive-feasibility-v3",
+  "frozenAt": "2026-10-04T14:56:51.717Z",
+  "scope": "One development extractive task, three independent candidates. Not full M5 qualification, no C01-C03/freeform/reliability/retention PASS implied.",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "dataClass": "SYNTHETIC",
+  "heldOutTouched": false,
+  "candidates": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.8-flash"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.6-flash"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b"
+    }
+  ],
+  "accountTierEvidence": "USER_CONFIRMED_FREE_PLANS_BILLING_OFF",
+  "billingAuthorized": false,
+  "taskIds": [
+    "DEV3-EXTRACT-1"
+  ],
+  "concurrency": 1,
+  "pacingMs": 16000,
+  "timeoutMs": 30000,
+  "attemptTimeoutCapMs": 10000,
+  "maxOutputTokens": 2000,
+  "inputByteCap": 24000,
+  "reasoning": {
+    "gemini": "LOW",
+    "groq": "low/include_reasoning:false"
+  },
+  "maxPlannedGenerations": 3,
+  "maxPostAttempts": 6,
+  "retry": "ONE_503_RETRY_PER_CANDIDATE; NO_RETRY_OUTPUT_VALIDATION",
+  "fallback": "NONE_EACH_CANDIDATE_INDEPENDENT",
+  "stop": [
+    "ACCESS_DENIED/QUOTA_LIMIT stop candidate",
+    "GROUNDING_FAIL stops affected candidate",
+    "privacy/authority/secret critical defect stops lane",
+    "no rerun/tune/cherry-pick; file existence prevents repeat"
+  ],
+  "acceptance": {
+    "schema": "owner schema validation",
+    "grounding": "exact quoted text from cited source",
+    "fieldAlignment": "conservative exact reviewed semantic oracle equality",
+    "quality": "all7 roles must match; no equality-only production qualifier",
+    "reliability": "NOT_ESTABLISHED_FROM_SINGLE_SAMPLE",
+    "value": "must beat deterministic zero-provider baseline including review effort; pending evidence prevents retention",
+    "production": "NOT_QUALIFIED; primary=null,fallback=null"
+  },
+  "files": {
+    "scripts/m5-dev-qualification.ts": "d4f1fca9548857a902ee5ada96c6465a2810b0a62e3ef3b644cf4c73e5abd060",
+    "scripts/fixtures/m5-dev-qualification-corpus-v3.json": "27882ced905d34864f0493fdce802e69d2f9665b13778d2902e616748aeea388",
+    "services/course-service/src/draft-assistance/grounded-output.ts": "92c1ad8629a0defbeb7da3b6b706d745ce07f54d12b6591f6f2a86289ae0e400",
+    "services/course-service/src/draft-assistance/draft-assistance.schema.ts": "41be2a006ba53ba1b008dd2264eb730a694f03c13cb3f0310755b33c0ca327d2",
+    "services/course-service/src/draft-assistance/text-provider.ts": "bc3cd1600d79181a753513bb959e3d8d477be7f0d7c9027e8894d0375913762f"
+  },
+  "premeasurementAmendments": [
+    {
+      "previousProtocolSha256": "e1159312bae52589f5e509deef9954bf96be684bd2d210dd9b9d70e9dba3f336",
+      "reason": "Offline tsx CJS transform rejected top-level await; wrapped async entrypoint before independent gate or any measurement; no prompt/model/oracle tuning.",
+      "providerCalls": 0
+    }
+  ]
+}

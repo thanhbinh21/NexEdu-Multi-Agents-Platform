@@ -10,7 +10,7 @@ import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { buildLearningUnitHref, getGoalJourneyContextKey } from '@/lib/goal-journey';
 import { withNestedReturnIntent } from '@/lib/return-intent';
-import { groupRankedGoalResources, rankGoalResourceCandidates, type GoalResourceCandidate, type GoalResourceKind, type RankedGoalResource } from '@lms/types';
+import { getReviewedContributionGoalNeeds, groupRankedGoalResources, rankGoalResourceCandidates, type ContributionGoalContext, type ContributionGoalSnapshot, type GoalResourceCandidate, type GoalResourceKind, type RankedGoalResource } from '@lms/types';
 
 type RequirementSnapshotItem = { claimKey: string; skillKeys: string[] };
 type CourseSeed = {
@@ -75,6 +75,7 @@ function asCandidate(input: {
   href: string;
   reason: string;
   needKey?: string;
+  foundationRelationUnitKeys?: string[];
   versionKey?: string;
   versionLabel?: string;
   accessReason?: string;
@@ -151,11 +152,11 @@ function pinnedPackVersionLabel(journey: GoalJourneyDto, pack: GoalLearningPackD
   return journey.packVersionId ? `Phiên bản gói đã ghim · ${journey.packVersionId.slice(0, 8)}` : 'Phiên bản gói đang ghim';
 }
 
-function resourceRoleLabel(role: GoalResourceCandidate['role']): string {
+function resourceRoleLabel(role: GoalResourceCandidate['role'], kind: GoalResourceKind): string {
   switch (role) {
     case 'SAME_SCOPE': return 'Cùng phạm vi đã chọn';
     case 'VERSION_CHANGE': return 'Phiên bản khác · cần xác nhận';
-    case 'ADDITIONAL': return 'Course bổ sung';
+    case 'ADDITIONAL': return kind === 'COURSE' ? 'Course bổ sung' : 'Tài nguyên bổ sung';
     case 'EXPLORATION': return 'Nguồn tham khảo';
     default: return 'Tài nguyên liên quan';
   }
@@ -234,6 +235,31 @@ export function GoalResourceDiscovery({
 
       const claimLabels = new Map((journey.claims ?? knowledgeState?.projections ?? []).map((claim) => [claim.claimKey, claim.description]));
       const pinnedPack = (publicPacks ?? []).find((pack) => pack.versionId === journey.packVersionId);
+      const selectedFoundation = journey.status === 'READY' && journey.coverage?.support === 'SUPPORTED_LIVE'
+        && pinnedPack?.coverage?.support === 'SUPPORTED_LIVE'
+        ? {
+          versionId: pinnedPack.versionId,
+          key: pinnedPack.key,
+          version: pinnedPack.version,
+          // The public list endpoint returns only PUBLISHED revisions.
+          status: pinnedPack.status ?? 'PUBLISHED' as const,
+          support: pinnedPack.coverage.support,
+          units: pinnedPack.units,
+        }
+        : null;
+      const contributionGoalContext: ContributionGoalContext = {
+        selectedFoundation,
+        neededUnits: neededUnits.map((unit) => ({
+          id: unit.id,
+          key: unit.key,
+          title: unit.title,
+          conceptKey: unit.conceptKey,
+          estimatedMinutes: unit.estimatedMinutes ?? 0,
+          coveredClaimKeys: unit.coveredClaimKeys,
+          lifecycleAllowed: unit.lifecycleAllowed,
+          freshness: unit.freshness,
+        })),
+      };
       const journeyReturnTo = '/dashboard?resume=goal';
       const unresolved = new Set(unresolvedClaimKeys);
       const prerequisiteUnitKeys = new Set(neededUnits.flatMap((unit) => unit.prerequisiteKeys ?? []));
@@ -275,8 +301,52 @@ export function GoalResourceDiscovery({
 
       const publicPackCandidates = (publicPacks ?? []).filter((pack) => pack.versionId !== journey.packVersionId);
       for (const pack of publicPackCandidates) {
-        const matchedClaims = pack.targetClaims.filter((claimKey) => unresolved.has(claimKey));
         const units = pack.units ?? [];
+        const isFoundation = (pack as typeof pack & { isFoundation?: boolean }).isFoundation === true;
+        if (!isFoundation) {
+          if (!pack.contributionMetadata) continue;
+          const snapshot: ContributionGoalSnapshot = {
+            versionId: pack.versionId,
+            key: pack.key,
+            title: pack.title,
+            version: pack.version,
+            // The public list endpoint returns only PUBLISHED revisions.
+            status: pack.status ?? 'PUBLISHED',
+            targetClaims: pack.targetClaims ?? [],
+            requirements: pack.requirements,
+            units,
+            metadata: pack.contributionMetadata,
+            review: pack.contributionReview ?? null,
+          };
+          const contributionNeeds = getReviewedContributionGoalNeeds(snapshot, contributionGoalContext);
+          if (contributionNeeds.length > 0) {
+            const targetUnitKeys = [...new Set(contributionNeeds.map((need) => need.key))];
+            const relationSummary = contributionNeeds
+              .map((need) => `“${need.title}”: ${need.relation.rationale}`)
+              .join(' · ');
+            candidates.push(asCandidate({
+              id: `pack:${pack.versionId}`,
+              kind: 'GOAL_PACK',
+              title: pack.title,
+              href: withNestedReturnIntent(`/learning-packs/${encodeURIComponent(pack.key)}?versionId=${encodeURIComponent(pack.versionId)}`, journeyReturnTo),
+              reason: `Tài nguyên bổ sung có quan hệ Foundation được biên tập chấp nhận (${relationSummary}). Tác giả: ${pack.contributionMetadata.author.displayName}. Phạm vi: ${pack.contributionMetadata.scopeSummary}. Mở tài nguyên không đổi Goal hoặc tạo mastery/bằng chứng.`,
+              needKey: `units:${targetUnitKeys.sort().join(',')}`,
+              foundationRelationUnitKeys: targetUnitKeys,
+              versionKey: pack.versionId,
+              versionLabel: `${pack.key} · v${pack.version} · đóng góp công khai`,
+              accessReason: 'Nội dung đóng góp công khai, không gắn Course hoặc điều kiện mua.',
+              role: 'ADDITIONAL',
+              claimKeys: [],
+              unitKeys: [],
+              conceptKeys: [],
+              estimatedMinutes: units.reduce((total, unit) => total + (unit.estimatedMinutes || 0), 0) || null,
+            }));
+          }
+          // Contribution keys and claims never fall through to generic raw-key matching.
+          continue;
+        }
+
+        const matchedClaims = pack.targetClaims.filter((claimKey) => unresolved.has(claimKey));
         const mappedConceptUnits = units.filter((unit) => unit.conceptKey && neededConceptKeys.includes(unit.conceptKey));
         const prerequisiteUnits = units.filter((unit) => prerequisiteUnitKeys.has(unit.key));
         const conceptClaimKeys = mappedConceptUnits.flatMap((unit) => neededUnits
@@ -413,6 +483,9 @@ export function GoalResourceDiscovery({
         focusUnitKey,
         focusConceptKey,
         unresolvedClaimKeys,
+        unresolvedUnitKeys: contributionGoalContext.neededUnits
+          .filter((unit) => unit.lifecycleAllowed && unit.freshness === 'CURRENT')
+          .map((unit) => unit.key),
         prerequisiteUnitKeys: prerequisiteKeys,
         weeklyBudgetMinutes: journey.placement?.schedule.weeklyBudgetMinutes ?? goalPlan?.weeklyBudgetMinutes ?? 120,
       });
@@ -495,7 +568,7 @@ export function GoalResourceDiscovery({
               {resource.estimatedMinutes && <span className="shrink-0 text-right text-[11px] font-medium text-slate-600">~{resource.estimatedMinutes} phút</span>}
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{resourceRoleLabel(resource.role)}</span>
+              <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{resourceRoleLabel(resource.role, resource.kind)}</span>
               <span className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-800">{resourceAccessLabel(resource.access)}</span>
               {resource.kind === 'COURSE' && typeof resource.coursePrice === 'number' && <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900">{resource.coursePrice === 0 ? 'Course miễn phí' : `Course ${new Intl.NumberFormat('vi-VN').format(resource.coursePrice)} ₫`}</span>}
             </div>

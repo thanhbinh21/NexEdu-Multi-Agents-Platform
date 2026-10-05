@@ -1,6 +1,8 @@
 # M1 — Product Commitment & Platform Responsibility
 
-> **Authority sau cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
+> **Current reference reconciliation — 2026-10-04:** M1 CLOSED và D01–D11/closure/evidence giữ nguyên. [Master Roadmap §4](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9: M4 closure reconciliation/NOT CLOSED; M5–M9 chưa mở. M5 AI/Agent optional và M7 evaluation trong record dưới là stage mapping lịch sử: nay M5 audit AI, M7 Agent decision, M8 selected Agents, M9 conditional coordination/evaluation; M6 vẫn cohesion nhưng thêm hardening toàn M1–M5. Research/claim responsibility đi xuyên stage, không chờ M9 nếu Agent bị reject/defer. Không đổi product invariants, residual obligations hoặc closure M1; chỉ đạo mới không mở stage.
+
+> **Historical authority note — cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
 
 Ngày audit: **2026-09-29**. Baseline: `b57bccc` + working tree chưa commit.
 

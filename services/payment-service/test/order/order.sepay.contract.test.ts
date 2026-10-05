@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderController } from '../../src/order/order.controller.js';
 
 const courseClientMock = vi.hoisted(() => ({ fetchCourseById: vi.fn() }));
@@ -33,13 +33,17 @@ function response(userId = 'gateway-user-1') {
 describe('OrderController SePay checkout contract', () => {
   let prismaMock: {
     $transaction: ReturnType<typeof vi.fn>;
-    order: { findUnique: ReturnType<typeof vi.fn> };
+    order: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> };
   };
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindUniqueMock: ReturnType<typeof vi.fn>;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalDevelopmentCheckout = process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.NODE_ENV = 'development';
+    delete process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
     const pendingOrder = {
       id: 'order-1',
       userId: 'gateway-user-1',
@@ -70,7 +74,11 @@ describe('OrderController SePay checkout contract', () => {
     };
     prismaMock = {
       $transaction: vi.fn(async (callback) => callback(tx)),
-      order: { findUnique: vi.fn().mockResolvedValue(pendingOrder) },
+      order: {
+        findUnique: vi.fn().mockResolvedValue(pendingOrder),
+        findMany: vi.fn().mockResolvedValue([pendingOrder]),
+        count: vi.fn().mockResolvedValue(1),
+      },
     };
     learningClientMock.checkEnrollmentStatus.mockResolvedValue('NOT_ENROLLED');
     courseClientMock.fetchCourseById.mockResolvedValue({
@@ -93,7 +101,192 @@ describe('OrderController SePay checkout contract', () => {
     });
   });
 
+  afterEach(() => {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalDevelopmentCheckout === undefined) delete process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
+    else process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = originalDevelopmentCheckout;
+  });
+
+  it('blocks new priced checkout in development by default before creating an order or QR', async () => {
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-dev-checkout-off' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 503,
+      message: 'Priced checkout is disabled in development',
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('blocks reissuing priced payment instructions in development before expiring or creating orders', async () => {
+    const expiredOrder = {
+      id: 'order-1',
+      userId: 'gateway-user-1',
+      courseId: 'course-1',
+      courseVersionId: '33333333-3333-4333-8333-333333333333',
+      amount: { toNumber: () => 250_000 },
+      currency: 'VND',
+      status: 'PENDING',
+      paymentMethod: 'SEPAY',
+      paymentCode: 'NEXEDU-ORDER-1',
+      paymentQrUrl: 'https://vietqr.app/img?amount=250000',
+      paidAt: null,
+      expiresAt: new Date(Date.now() - 60_000),
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+    prismaMock.order.findUnique.mockResolvedValue(expiredOrder);
+    transactionOrderFindUniqueMock.mockResolvedValue(expiredOrder);
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.continuePayment({ body: {}, headers: { 'x-trace-id': 'trace-dev-continue-off' } } as never, res as never, 'order-1');
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 503,
+      message: 'Priced checkout is disabled in development',
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).not.toHaveBeenCalled();
+  });
+
+  it('allows development priced checkout only after explicit opt-in', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-dev-checkout-on' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(transactionOrderCreateMock).toHaveBeenCalledOnce();
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
+  });
+
+  it('keeps completed access available in development while priced checkout is disabled', async () => {
+    learningClientMock.checkEnrollmentStatus.mockResolvedValue('ACTIVE');
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.continuePayment({ body: {}, headers: { 'x-trace-id': 'trace-dev-existing-access' } } as never, res as never, 'order-1');
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      data: expect.objectContaining({ action: 'LEARN', paymentInfo: null }),
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps priced checkout behavior unchanged outside development', async () => {
+    process.env.NODE_ENV = 'production';
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.createOrder({ body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-prod-checkout' } } as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(transactionOrderCreateMock).toHaveBeenCalledOnce();
+    expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
+  });
+
+  it('hides saved pending transfer instructions from learner order history while checkout is disabled', async () => {
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.getMyOrders({ headers: { 'x-trace-id': 'trace-dev-order-history' } } as never, res as never);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({
+        id: 'order-1',
+        status: 'PENDING',
+        paymentCode: 'ORDER-1',
+        paymentQrUrl: null,
+        checkoutEnabled: false,
+      })],
+    }));
+    expect(prismaMock.order.findMany).toHaveBeenCalledOnce();
+  });
+
+  it('hides saved pending transfer instructions from direct learner order reads while checkout is disabled', async () => {
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.getOrder({ headers: { 'x-trace-id': 'trace-dev-order-read' } } as never, res as never, 'order-1');
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        id: 'order-1',
+        status: 'PENDING',
+        paymentCode: 'ORDER-1',
+        paymentQrUrl: null,
+        checkoutEnabled: false,
+      }),
+    }));
+  });
+
+  it('preserves saved payment instructions in admin order history while learner checkout is disabled', async () => {
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.getAdminOrders({ query: {}, headers: { 'x-trace-id': 'trace-dev-admin-order-history' } } as never, res as never);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        orders: [expect.objectContaining({
+          id: 'order-1',
+          status: 'PENDING',
+          paymentCode: 'NEXEDU-ORDER-1',
+          paymentQrUrl: 'https://vietqr.app/img?amount=250000',
+        })],
+      }),
+    }));
+  });
+
+  it('keeps non-pending payment history intact in learner order reads while checkout is disabled', async () => {
+    prismaMock.order.findUnique.mockResolvedValue({
+      id: 'order-1',
+      userId: 'gateway-user-1',
+      courseId: 'course-1',
+      courseVersionId: '33333333-3333-4333-8333-333333333333',
+      courseTitle: 'Server-authoritative course',
+      amount: { toNumber: () => 250_000 },
+      currency: 'VND',
+      status: 'COMPLETED',
+      paymentMethod: 'SEPAY',
+      paymentCode: 'NEXEDU-ORDER-1',
+      paymentQrUrl: 'https://vietqr.app/img?amount=250000',
+      paidAt: new Date('2026-01-01T00:00:00.000Z'),
+      expiresAt: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.getOrder({ headers: { 'x-trace-id': 'trace-dev-completed-order-read' } } as never, res as never, 'order-1');
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        id: 'order-1',
+        status: 'COMPLETED',
+        paymentCode: 'NEXEDU-ORDER-1',
+        paymentQrUrl: 'https://vietqr.app/img?amount=250000',
+      }),
+    }));
+  });
+
   it('derives SePay payment information solely from the authoritative course price and gateway identity', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
     const controller = new OrderController(prismaMock as never);
     const res = response();
 
@@ -163,6 +356,7 @@ describe('OrderController SePay checkout contract', () => {
   });
 
   it('creates payment instructions when owner confirms NOT_ENROLLED', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
     const controller = new OrderController(prismaMock as never);
     const res = response();
 

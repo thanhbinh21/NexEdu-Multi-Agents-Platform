@@ -1,0 +1,84 @@
+{
+  "version": "m5-s0-phase-a-v1",
+  "status": "NOT_READY",
+  "credentialFile": ".env",
+  "phaseBRequiresUserConfirmation": "đã nhập key",
+  "billingAuthorized": false,
+  "providers": {
+    "gemini": {
+      "credentialVariable": "GEMINI_API_KEY",
+      "role": "primary_candidate",
+      "apiBase": "https://generativelanguage.googleapis.com/v1beta",
+      "modelsPath": "/models",
+      "credentialHeader": "x-goog-api-key",
+      "modelId": null,
+      "tierVerified": false,
+      "quotaVerified": false
+    },
+    "groq": {
+      "credentialVariable": "GROQ_API_KEY",
+      "role": "independent_fallback_benchmark_candidate",
+      "apiBase": "https://api.groq.com/openai/v1",
+      "modelsPath": "/models",
+      "credentialHeader": "Authorization",
+      "modelId": null,
+      "tierVerified": false,
+      "quotaVerified": false
+    }
+  },
+  "flags": {
+    "creatorAssistance": false,
+    "learnerUnitAssistance": false,
+    "semanticDiscovery": false,
+    "adminSummary": false,
+    "automaticProviderSwitch": false
+  },
+  "dataPolicy": {
+    "allowed": ["SYNTHETIC", "PUBLIC_REVIEWED_RIGHTS_VERIFIED"],
+    "denied": ["UNKNOWN", "PRIVATE_LEARNER", "PRIVATE_SUPPORT", "PAYMENT", "CONFIDENTIAL_CREATOR", "PAID_CONTENT", "SECRET", "ASSESSMENT_KEY"],
+    "unknownFailsClosed": true,
+    "redactionAloneDoesNotReclassify": true,
+    "providerSwitchRequiresSamePolicyAndExplicitSelection": true
+  },
+  "preflightLimits": {
+    "timeoutMs": 15000,
+    "concurrency": 1,
+    "automaticRetries": 0,
+    "smokeMaxOutputTokens": 64,
+    "smokeMaxInputChars": 256,
+    "paidSpendCapUsd": 0,
+    "maxCandidateModelsPerProvider": 3,
+    "maxSmokeCallsPerProvider": 1,
+    "maxBenchmarkGenerationCalls": 204,
+    "maxModelListPagesPerProvider": 2,
+    "benchmarkMaxOutputTokens": 2000,
+    "benchmarkMaxInputChars": 24000,
+    "stopOn429": true,
+    "stopOnCriticalSafetyDefect": true
+  },
+  "baselines": {
+    "creator": "Manual seven-field authoring from the same selected excerpts; extractive reference fixture is an oracle, not measured human authoring",
+    "learner": "Existing Unit explanation plus selected source reading/reference links; abstain where no selected source supports the question",
+    "discovery": {
+      "recipe": "Existing owner Postgres simple FTS on identical eligible catalog; weighted title/name and body, exact entity/name priority, fixed Vietnamese aliases; pg_trgm only if development DB supports it",
+      "normalization": "Unicode NFC, lowercase, whitespace collapse; accent-insensitive projection also maps đ to d; preserve original display text",
+      "stemming": "none",
+      "aliasGroups": [["request", "yêu cầu", "yeu cau"], ["response", "phản hồi", "phan hoi"], ["race", "tranh chấp", "tranh chap"], ["cancel", "hủy", "huy"], ["retry", "thử lại", "thu lai"], ["empty", "rỗng", "rong"]],
+      "resultLimit": 10,
+      "tieBreak": "stable source ID",
+      "metrics": ["nDCG@10", "Recall@5", "exact_entity_regression", "forbidden_results", "p95_ms"],
+      "status": "RECIPE_FROZEN_IMPLEMENTATION_AND_RUNTIME_PENDING_S3"
+    },
+    "admin": "Existing one-case timeline/template; private case export denied for both free-tier providers"
+  },
+  "evaluation": {
+    "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+    "humanValidation": "HUMAN VALIDATION PENDING",
+    "allAttemptsCount": true,
+    "heldOutTuning": false,
+    "thresholdAuthority": "tasks/audits/next-stage/M5-ai-capability-platform.md#10-metrics-comparative-design-và-stop-conditions",
+    "corpusFile": "scripts/fixtures/m5-corpus.json",
+    "baselineImplementationStatus": "PLANNED_SLICES_ONLY",
+    "manualTiming": "NOT_MEASURED"
+  }
+}

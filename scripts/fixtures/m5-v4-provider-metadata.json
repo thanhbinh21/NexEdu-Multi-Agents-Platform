@@ -1,0 +1,26 @@
+{
+  "observedAt": "2026-10-04T16:12:23.681Z",
+  "credentialRotation": "PO_CONFIRMED_REVOKED_ROTATED_NEW_ENV",
+  "billingAuthorized": false,
+  "providers": [
+    {
+      "provider": "gemini",
+      "status": 200,
+      "modelCount": 61,
+      "complete": true,
+      "available": [
+        "models/gemini-3.8-flash",
+        "models/gemini-3.6-flash"
+      ]
+    },
+    {
+      "provider": "groq",
+      "status": 200,
+      "modelCount": 11,
+      "complete": true,
+      "available": [
+        "openai/gpt-oss-120b"
+      ]
+    }
+  ]
+}

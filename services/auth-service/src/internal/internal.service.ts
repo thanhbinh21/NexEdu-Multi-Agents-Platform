@@ -1,8 +1,11 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
+import { Prisma } from '../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
+
+const PUBLIC_CREATOR_LIMIT = 500;
 
 @Injectable()
 export class InternalService {
@@ -62,6 +65,41 @@ export class InternalService {
         applicationStatus: application?.status || 'not_submitted',
         applicationId: application?.id || null,
         applicationType: application?.requestType || 'APPLICATION',
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
+  async getPublicCreators(traceId: string) {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; candidateCount: bigint }>>(Prisma.sql`
+      SELECT u.id, COUNT(*) OVER() AS "candidateCount"
+      FROM "users" AS u
+      INNER JOIN "creator_credentials" AS credential
+        ON credential."user_id" = u.id
+        AND credential.status = 'ACTIVE'
+      WHERE u.role IN ('CREATOR', 'INSTRUCTOR')
+        AND u.status = 'ACTIVE'
+        AND EXISTS (
+          SELECT 1
+          FROM "instructor_requests" AS application
+          WHERE application."user_id" = u.id
+            AND application.status = 'approved'
+            AND application.request_type = 'APPLICATION'
+        )
+      ORDER BY u.id ASC
+      LIMIT ${PUBLIC_CREATOR_LIMIT}
+    `);
+    const candidateCount = rows.length === 0 ? 0 : Number(rows[0]!.candidateCount);
+    const creators = rows.map(({ id }) => ({ id }));
+
+    return {
+      success: true,
+      code: 200,
+      message: 'Public Creator projection fetched',
+      data: {
+        creators,
+        candidateCount,
+        truncated: candidateCount > PUBLIC_CREATOR_LIMIT,
       },
       trace_id: traceId,
     } as ApiResponse<any>;

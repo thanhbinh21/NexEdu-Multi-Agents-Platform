@@ -17,6 +17,7 @@ export function ContinuePaymentButton({ order, label }: ContinuePaymentButtonPro
       amount={order.amount}
       currency={order.currency}
       orderStatus={order.status}
+      checkoutEnabled={order.checkoutEnabled}
       expiresAt={order.expiresAt}
       triggerLabel={label}
     />

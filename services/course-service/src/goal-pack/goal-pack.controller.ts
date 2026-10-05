@@ -1,3 +1,4 @@
+import { publicSourceReferences } from '../draft-assistance/public-source-references.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
@@ -12,6 +13,7 @@ import { checkCreatorMutationEligibility, fetchInternalUsersBatch } from '../lib
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { fetchGoalPackProducerPreflight, type GoalPackProducerPreflightInput } from '../lib/learning-client.js';
 import { bindCreatorContributionMetadata, creatorContributionDraftMetadataSchema, parseCreatorContributionMetadata, type ContributionAuthorSnapshot } from './contribution-metadata.js';
+import { assertAdminCreatorMaintenanceAllowed } from './contribution-maintenance.js';
 import { contributionContentIssue, contributionRelationIssue, contributionReviewIssue } from './contribution-publication.js';
 import { creatorContributionContentHash } from './contribution-review.js';
 import { lockGoalPackByKey, lockGoalPackByVersionId, lockGoalPacksByVersionIds } from './goal-pack-lock.js';
@@ -898,6 +900,7 @@ export class GoalPackController {
         const latest = existing
           ? await tx.goalLearningPackVersion.findFirst({ where: { packId: existing.id }, orderBy: { version: 'desc' }, select: { version: true, contributionMetadata: true } })
           : null;
+        if (existing) assertAdminCreatorMaintenanceAllowed(role(req), ownerId, existing.ownerId, existing.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, latest?.contributionMetadata, input.contributionMetadata);
         const version = input.version ?? (latest?.version ?? 0) + 1;
         if (latest && version <= latest.version) throw new Error('PACK_VERSION_NOT_INCREMENTAL');
         const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
@@ -968,6 +971,8 @@ export class GoalPackController {
       }, 'Goal pack draft created');
     } catch (error) {
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_RIGHTS_IMMUTABLE') return fail(res, trace, 403, 'Only the Creator may change contribution rights');
       if (error instanceof Error && error.message === 'PACK_VERSION_NOT_INCREMENTAL') return fail(res, trace, 409, 'Pack version phải tăng dần');
       if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
       if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
@@ -1085,6 +1090,8 @@ export class GoalPackController {
         const latest = existing?.versions[0];
         if (latest?.status === 'DRAFT') return { created: false, version: latest };
 
+        if (existing) assertAdminCreatorMaintenanceAllowed(role(req), ownerId, existing.ownerId, existing.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, latest?.contributionMetadata, input.contributionMetadata);
+
         if ((existing?.isFoundation || input.foundationOwned) && input.contributionMetadata) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
         const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
           ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, latest.contributionMetadata)
@@ -1137,6 +1144,8 @@ export class GoalPackController {
       return status === 201 ? created(res, trace, draftVersionSummary(result.version, true), message) : ok(res, trace, draftVersionSummary(result.version, true), message);
     } catch (error) {
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_RIGHTS_IMMUTABLE') return fail(res, trace, 403, 'Only the Creator may change contribution rights');
       if (error instanceof Error && error.message === 'FOUNDATION_ADMIN_ONLY') return fail(res, trace, 403, 'NexEdu Foundation chỉ được quản trị bởi Admin');
       if (error instanceof Error && error.message === 'FOUNDATION_PACK_CONFLICT') return fail(res, trace, 409, 'Pack đang thuộc owner khác; tạo Foundation key riêng để bảo toàn quyền và lịch sử');
       if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
@@ -1177,6 +1186,7 @@ export class GoalPackController {
         if (current.pack.isFoundation && input.contributionMetadata) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
         if (current.status !== 'DRAFT') throw new Error('DRAFT_NOT_EDITABLE');
         if (current.pack.key !== input.key) throw new Error('PACK_KEY_IMMUTABLE');
+        assertAdminCreatorMaintenanceAllowed(role(req), ownerId, current.pack.ownerId, current.pack.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, current.contributionMetadata, input.contributionMetadata);
         await validateUnitCourseReferences(tx, input.units);
         const contributionMetadata = input.contributionMetadata
           ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, current.contributionMetadata)
@@ -1207,6 +1217,8 @@ export class GoalPackController {
       return ok(res, trace, draftVersionSummary(version, true), 'Goal pack draft saved');
     } catch (error) {
       if (error instanceof Error && error.message === 'DRAFT_NOT_FOUND') return fail(res, trace, 404, 'Goal pack draft not found');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_RIGHTS_IMMUTABLE') return fail(res, trace, 403, 'Only the Creator may change contribution rights');
       if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
       if (error instanceof Error && error.message === 'FOUNDATION_ADMIN_ONLY') return fail(res, trace, 403, 'NexEdu Foundation chỉ được quản trị bởi Admin');
       if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
@@ -1669,6 +1681,7 @@ export class GoalPackController {
         }
         if (!['WITHDRAWN', 'RETIRED'].includes(source.status)) throw new Error('FOUNDATION_VERSION_NOT_RESTORABLE');
         if (source.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) throw new Error('FOUNDATION_VERSION_CONFLICT');
+        assertAdminCreatorMaintenanceAllowed(role(req), adminId, source.pack.ownerId, source.pack.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, source.contributionMetadata, undefined);
         if (!foundationOnly && !parseCreatorContributionMetadata(source.contributionMetadata)) throw new Error('CONTRIBUTION_RESTORE_METADATA_INVALID');
         const latest = await tx.goalLearningPackVersion.findFirst({ where: { packId: source.packId }, orderBy: { version: 'desc' }, select: { version: true } });
         const draftId = crypto.randomUUID();
@@ -1702,6 +1715,7 @@ export class GoalPackController {
       return created(res, trace, { id: draft.id, packId: draft.packId, version: draft.version, updatedAt: draft.updatedAt, status: draft.status }, 'Restore copied to a new draft; review and publish it to serve');
     } catch (error) {
       if (error instanceof Error && error.message === 'CONTRIBUTION_LIFECYCLE_FORBIDDEN') return fail(res, trace, 403, 'Only the contribution owner or Admin can restore this version');
+      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
       if (error instanceof Error && error.message === 'CONTRIBUTION_RESTORE_METADATA_INVALID') return fail(res, trace, 409, 'Legacy contribution needs verified authorship and rights before a maintenance draft can be restored');
       if (error instanceof Error && error.message === 'FOUNDATION_VERSION_NOT_FOUND') return fail(res, trace, 404, 'Pack version not found');
       if (error instanceof Error && error.message === 'FOUNDATION_VERSION_NOT_RESTORABLE') return fail(res, trace, 409, 'Only withdrawn or retired versions can be restored');
@@ -1918,7 +1932,7 @@ export class GoalPackController {
       });
       return ok(res, trace, versions.filter((version) => !isDevelopmentOnlyGoalPack(version)).map((version) => {
         const targetClaims = strings(version.targetClaims);
-        return { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) };
+        return { versionId: version.id, isFoundation: version.pack.isFoundation, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) };
       }));
     } catch (error) {
       return handlePrismaError(error, res, trace, 'listPublicGoalPacks');
@@ -1968,7 +1982,7 @@ export class GoalPackController {
         return fail(res, trace, 404, 'Published goal pack not found');
       }
       const targetClaims = strings(version.targetClaims);
-      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) });
+      return ok(res, trace, { versionId: version.id, isFoundation: version.pack.isFoundation, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units: version.units.map(publicGoalPackUnitSummary) });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublicGoalPack');
     }
@@ -2007,7 +2021,7 @@ export class GoalPackController {
         workedExample: unit.workedExample,
         practiceItems: publicPracticeItems(unit.practiceItems),
         outcomes: publicUnitOutcomeLabels(unit.packVersion.requirements, unit.key, strings(unit.packVersion.targetClaims)),
-        sourceReferences: unit.sourceReferences,
+        sourceReferences: publicSourceReferences(unit.sourceReferences),
         freshnessAt: unit.freshnessAt, estimatedMinutes: unit.estimatedMinutes, courseId: null, courseVersionId: null, lessonVersionId: null, packVersionId: unit.packVersionId,
         pack: { id: unit.packVersion.id, isFoundation: unit.packVersion.pack.isFoundation, coverage: getFoundationCoverage(unit.packVersion.pack.key, unit.packVersion.version, unit.packVersion.pack.isFoundation), key: unit.packVersion.pack.key, title: unit.packVersion.title, version: unit.packVersion.version, goalId: unit.packVersion.goalId, targetClaims: strings(unit.packVersion.targetClaims), contributionMetadata: parseCreatorContributionMetadata(unit.packVersion.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(unit.packVersion) },
         continuityNotice,
@@ -2053,7 +2067,7 @@ export class GoalPackController {
         include: { pack: true, units: { orderBy: { order: 'asc' } } },
       });
       return ok(res, trace, versions.filter((version) => !isDevelopmentOnlyGoalPack(version)).map((version) => ({
-        versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation),
+        versionId: version.id, isFoundation: version.pack.isFoundation, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation),
         key: version.pack.key,
         title: version.title,
         description: version.description,
@@ -2132,7 +2146,7 @@ export class GoalPackController {
         };
       }));
       const targetClaims = strings(version.targetClaims);
-      return ok(res, trace, { versionId: version.id, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units });
+      return ok(res, trace, { versionId: version.id, isFoundation: version.pack.isFoundation, coverage: getFoundationCoverage(version.pack.key, version.version, version.pack.isFoundation), key: version.pack.key, title: version.title, description: version.description, goalId: version.goalId, version: version.version, status: version.status, publishedAt: version.publishedAt, targetClaims, outcomes: publicOutcomeLabels(version.requirements, targetClaims), prerequisites: strings(version.prerequisites), contributionMetadata: parseCreatorContributionMetadata(version.contributionMetadata), contributionReview: validatedPublicContributionEditorialReview(version), units });
     } catch (error) {
       return handlePrismaError(error, res, trace, 'getPublishedGoalPack');
     }
@@ -2190,7 +2204,7 @@ export class GoalPackController {
         assessmentBlueprint: unit.assessmentBlueprint,
         workedExample: unit.workedExample,
         practiceItems: publicPracticeItems(unit.practiceItems),
-        sourceReferences: unit.sourceReferences,
+        sourceReferences: publicSourceReferences(unit.sourceReferences),
         freshnessAt: unit.freshnessAt,
         estimatedMinutes: unit.estimatedMinutes,
         courseId: unit.courseId,

@@ -18,6 +18,7 @@ import {
 import { listKnowledgeChecksAction, type KnowledgeCheckSummary } from '@/app/actions/assessment';
 import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
+import { UnitAssistancePanel } from '@/components/learning/unit-assistance-panel';
 import { Button } from '@/components/ui/button';
 import { ContributionProvenance } from '@/components/learning/contribution-provenance';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
@@ -201,6 +202,7 @@ function LearningUnitContent() {
   if (unit.kind === 'CONTINUITY_NOTICE') return <WithdrawnUnitNotice notice={unit} returnHref={returnHref} />;
 
   const isSupportedFoundation = unit.pack.isFoundation === true && unit.pack.coverage?.support === 'SUPPORTED_LIVE';
+  const canUseUnitAssistance = isAuthenticated && ['LEARNER', 'STUDENT'].includes(user?.role ?? '');
   const verificationClaims = unit.outcomes?.length ? unit.outcomes : [unit.summary];
   const presentLearnerText = (value: string) => {
     if (value.startsWith('Inspect a concrete ')) return `Xem một tình huống thực tế về ${unit.title.toLowerCase()}.`;
@@ -249,6 +251,7 @@ function LearningUnitContent() {
           <p className="mt-4 text-xs font-medium text-slate-500">Nguồn: {unit.pack.title} · phiên bản v{unit.pack.version}{unit.courseVersion ? ` · nội dung ${unit.courseVersion.versionNumber}` : ''}</p>
         </header>
         {unit.pack.contributionMetadata && <ContributionProvenance metadata={unit.pack.contributionMetadata} review={unit.pack.contributionReview} version={unit.pack.version} versionId={unit.packVersionId} returnTo={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(unit.id)}`, returnHref)} />}
+        {canUseUnitAssistance && <UnitAssistancePanel key={unit.id} unitId={unit.id} expectedUserId={user?.id} />}
         {unit.continuityNotice && <section role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           <p className="font-semibold">Phiên bản nội dung này đã được thay thế.</p>
           <p className="mt-1 leading-6">{unit.continuityNotice.reason} {unit.continuityNotice.contentAvailable ? 'Bạn vẫn có thể đọc nội dung đã ghim trong lịch sử.' : 'Nội dung đã được rút khỏi phục vụ.'}</p>
@@ -313,7 +316,13 @@ function LearningUnitContent() {
           </div>
           {knowledgeChecks.length > 0 ? knowledgeChecks.map((check) => <AssessmentPanel key={check.id} assessmentVersionId={check.id} onCompleted={() => undefined} />) : <p className="text-sm text-slate-500">Chưa có knowledge check được publish cho unit này.</p>}
         </section>}
-        {!unit.courseId && <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="unit-next-step-title">
+        {!unit.courseId && !isSupportedFoundation && <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="unit-exploration-title">
+          <h2 id="unit-exploration-title" className="text-base font-bold text-slate-900">Tiếp tục khám phá</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-700">{isContribution
+            ? 'Đóng góp này bổ sung cách giải thích hoặc ví dụ; nó không tạo bước Goal tiếp theo, lượt tự kiểm tra được chấm/lưu hay learning evidence. Quay lại gói để chọn Unit khác.'
+            : 'Nội dung này có thể được khám phá độc lập nhưng chưa tạo bước Goal tiếp theo được hỗ trợ. Quay lại gói để chọn Unit khác.'}</p>
+        </section>}
+        {isSupportedFoundation && !unit.courseId && <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="unit-next-step-title">
           <h2 id="unit-next-step-title" className="text-base font-bold text-slate-900">Thử kiểm chứng rồi chọn bước tiếp theo</h2>
           <p className="mt-2 text-sm leading-6 text-slate-700">{journey ? getJourneyStatusCopy(journey) : journeyError || 'Đang tải bước tiếp theo…'}</p>
           {journey?.nextAction.action === 'LEARN_UNIT' && journey.nextAction.targetId && <Button asChild className="mt-4"><Link href={buildLearningUnitHref(journey.nextAction.targetId, returnHref, journey.goalPlanId)}>{journey.nextAction.targetId === unit.id ? 'Đọc lại và tự kiểm tra phần này' : 'Mở phần học tiếp theo'}</Link></Button>}
