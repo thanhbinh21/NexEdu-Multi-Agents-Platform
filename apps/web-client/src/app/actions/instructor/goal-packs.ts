@@ -2,6 +2,7 @@
 
 import type { CreatorContributionDraftMetadata, CreatorContributionMetadata } from '@lms/types';
 import { callApi } from '@/lib/api-client';
+import type { DraftAssistanceAbstentionDto } from '@/lib/draft-assistance-presentation';
 
 export type CreatorGoalId = 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
 
@@ -94,6 +95,10 @@ export interface DraftAssistanceFieldsDto {
   verificationCues: string[];
 }
 
+export type DraftAssistanceFieldName = keyof DraftAssistanceFieldsDto;
+export type DraftAssistanceEditIntent = 'CLARIFY' | 'SHORTEN' | 'BEGINNER_FRIENDLY';
+export type DraftAssistanceOperation = 'draft' | 'rewrite' | 'summary' | 'source_digest';
+
 export interface DraftAssistanceConfigDto {
   enabled: boolean;
   provider: string;
@@ -112,6 +117,18 @@ export interface DraftAssistanceSourceBundleInput {
   excerpt: string;
 }
 
+export interface DraftAssistanceSourceMetadataDto {
+  sourceId: string;
+  title: string;
+  uri: string;
+  version: string;
+  locator?: string;
+}
+
+export interface DraftAssistanceErrorDataDto {
+  abstention?: DraftAssistanceAbstentionDto;
+}
+
 export interface DraftAssistanceProposalDto {
   id: string;
   requestId: string;
@@ -120,15 +137,26 @@ export interface DraftAssistanceProposalDto {
   ownerId: string;
   baseDraftUpdatedAt: string;
   sourceBundleHash: string;
-  sourceBundle: unknown[];
+  sourceBundle: DraftAssistanceSourceMetadataDto[];
   fields: DraftAssistanceFieldsDto;
-  citations: Array<{ sourceId: string; locator?: string }>;
+  citations: Array<{
+    sourceId: string;
+    version?: string;
+    locator?: string;
+    field?: DraftAssistanceFieldName;
+    claimId?: string;
+    claim?: string;
+    quote?: string;
+  }>;
   status: 'PROPOSED' | 'APPLIED' | 'REJECTED';
   provider: string;
   model: string;
   promptVersion: string;
   schemaVersion: string;
-  usage: Record<string, number | string>;
+  usage: {
+    [key: string]: unknown;
+    s2?: { uncoveredSourceIds?: string[] };
+  };
   appliedAt: string | null;
   appliedUpdatedAt: string | null;
   createdAt: string;
@@ -233,12 +261,24 @@ export async function getDraftAssistanceConfigAction() {
 export async function createDraftAssistanceProposalAction(versionId: string, unitId: string, input: {
   expectedUpdatedAt: string;
   requestId?: string;
+  operation?: 'draft' | 'summary' | 'source_digest';
+  claim: string;
+  learnerLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  unitOutline: string;
+  sourceBundle: DraftAssistanceSourceBundleInput[];
+} | {
+  expectedUpdatedAt: string;
+  requestId?: string;
+  operation: 'rewrite';
+  selectedField: DraftAssistanceFieldName;
+  editIntent: DraftAssistanceEditIntent;
+  allowSelectedFieldProcessing: true;
   claim: string;
   learnerLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   unitOutline: string;
   sourceBundle: DraftAssistanceSourceBundleInput[];
 }) {
-  return callApi<DraftAssistanceProposalDto>(
+  return callApi<DraftAssistanceProposalDto | DraftAssistanceErrorDataDto>(
     `/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/units/${encodeURIComponent(unitId)}/draft-assistance`,
     { method: 'POST', body: JSON.stringify(input) },
     true,
@@ -266,7 +306,7 @@ export async function publishCreatorGoalPackAction(versionId: string, expectedUp
     return {
       success: false,
       code: 400,
-      message: 'Tải lại bản nháp để publish đúng version đang hiển thị.',
+      message: 'Táº£i láº¡i báº£n nhÃ¡p Ä‘á»ƒ publish Ä‘Ãºng version Ä‘ang hiá»ƒn thá»‹.',
       data: null,
       trace_id: '',
     };
@@ -313,4 +353,14 @@ export async function getCreatorPracticalReferencesAction(goalId?: string) {
 
 export async function getCreatorRetrievalDefinitionsAction() {
   return callApi<CreatorRetrievalDefinitionDto[]>('/learning/api/creator/retrieval-definitions', { method: 'GET' }, true);
+}
+
+export interface ReviewedAiSource extends DraftAssistanceSourceBundleInput {
+  referenceId:string; excerptHash:string; dataClass:string; providers:string[]; allowed:boolean; reviewedFields:DraftAssistanceFieldName[];
+}
+export async function getAiSourceReviewsAction(versionId:string,unitId:string){
+  return callApi<{updatedAt:string;sources:ReviewedAiSource[]}>(`/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/units/${encodeURIComponent(unitId)}/ai-source-reviews`,{method:'GET'},true);
+}
+export async function grantAiSourceAction(versionId:string,unitId:string,input:{expectedUpdatedAt:string;referenceId:string;expectedExcerptHash:string;allow:boolean}){
+  return callApi<{updatedAt:string;referenceId:string;allowed:boolean}>(`/course/api/creator/goal-pack-versions/${encodeURIComponent(versionId)}/units/${encodeURIComponent(unitId)}/ai-source-grant`,{method:'POST',body:JSON.stringify(input)},true);
 }

@@ -1,0 +1,16 @@
+{
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "observedAt": "2026-10-04T18:19:26.687Z",
+  "providerPosts": 0,
+  "manualFactualReviewBeforeApply": true,
+  "proposalId": "ad7f3c00-ca10-4e56-9c31-30f36e07b221",
+  "staleStatus": 409,
+  "unauthorizedStatus": 403,
+  "applyStatus": 200,
+  "proposalStatus": "APPLIED",
+  "replayStatus": 200,
+  "storedSummaryMatches": true,
+  "versionStatus": "DRAFT",
+  "publishCalled": false,
+  "uiApplyVerified": false
+}

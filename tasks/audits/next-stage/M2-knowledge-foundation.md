@@ -1,6 +1,8 @@
 # M2 — Knowledge Foundation đủ dùng và duy trì được
 
-> **Authority sau cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
+> **Current reference reconciliation — 2026-10-04:** M2 CLOSED, O1–O4 v6 supported-live, exact promotion/versions/history và limitations giữ nguyên. [Master Roadmap §4](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9: M4 closure reconciliation/NOT CLOSED; M5–M9 chưa mở. M5 AI/Agent và M7 evaluation references cũ remap thành M5 bounded AI, M6 hardening, M7 Agent decision, M8 selected Agents, M9 conditional coordination/evaluation. Các câu stage chưa authorize dưới đây giữ trạng thái đúng ngày, không override authorization mới hơn ở roadmap; không thay gate/closure M2 hoặc mở scope/study mới.
+
+> **Historical authority note — cleanup 2026-10-02:** record này giữ audit/implementation/evidence đúng ngày và closure của stage; baseline/checkpoint cũ không phải current product state. Current progression: [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map), M1–M3 CLOSED, M4/M5 chưa mở. References tới tài liệu superseded đã chuyển sang phần tối thiểu còn giữ; historical acceptance/residual nằm tại M1 §16.
 
 ## CLOSED — 2026-10-01 (Product Owner promotion approved)
 

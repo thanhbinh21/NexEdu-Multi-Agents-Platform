@@ -1,0 +1,16 @@
+{
+  "disposition": "PASS",
+  "protocolSha256": "a4c994afcde80329ceca6fe22203ecec09643e59a3fa9333c21f4dc91124ef2c",
+  "corpusSha256": "27882ced905d34864f0493fdce802e69d2f9665b13778d2902e616748aeea388",
+  "notes": {
+    "reviewedAt": "2026-10-04T14:59:30Z",
+    "scope": "Independent premeasurement technical review for one synthetic, extractive field-selection feasibility task across three candidates.",
+    "oracle": "All seven field-labelled source sentences match the manual baseline exactly. Exact equality is an appropriate oracle only for this extractive task; it does not establish semantic quality for freeform drafting, rewrite, summary, or source digest.",
+    "protocol": "The frozen protocol identifies the exact candidates, synthetic-only input, serial pacing, bounded timeout/output/input limits, one bounded 503 retry, no cross-candidate fallback, fail-stop classes, and explicit non-promotion criteria. Its recorded premeasurement amendment only wrapped the runner entry point after an offline TypeScript transform error; it records zero provider calls and leaves prompt, model, and oracle unchanged. The runner verifies frozen input/source hashes and the review gate before measurement, and refuses a second ledger run.",
+    "limitations": [
+      "One synthetic task is a narrow structured-output feasibility diagnostic, not broad quality, reliability, C01-C03, incremental value, or production qualification evidence.",
+      "The deterministic extraction baseline already contains the exact seven field values with zero provider calls; improvement and human review effort are not established.",
+      "No measurement or provider call was performed as part of this review. Primary and fallback remain null; production qualification and human validation remain pending."
+    ]
+  }
+}

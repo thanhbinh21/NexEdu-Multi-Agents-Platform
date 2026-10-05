@@ -22,6 +22,20 @@ const createOrderSchema = z.object({
 
 const continuePaymentSchema = z.object({});
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
+const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Priced checkout is disabled in development';
+const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Refund confirmation is disabled in development';
+
+function isPricedCheckoutEnabled(): boolean {
+  return process.env.NODE_ENV !== 'development' || process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED === 'true';
+}
+
+function isDevelopmentRefundConfirmationEnabled(): boolean {
+  return process.env.NODE_ENV !== 'development' || process.env.PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED === 'true';
+}
+
+async function lockInstructorEarningForRefund(tx: Prisma.TransactionClient, orderId: string): Promise<void> {
+  await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "instructor_earnings" WHERE order_id = ${orderId} FOR UPDATE`;
+}
 const commercialPolicySchema = z.object({
   version: z.string().trim().min(1).max(80),
   revenueSharePct: z.coerce.number().min(0).max(1),
@@ -72,9 +86,10 @@ type PaymentOrderRecord = {
   updatedAt: Date;
 };
 
-function toDto(order: PaymentOrderRecord): OrderDto {
+function toDto(order: PaymentOrderRecord, exposePendingTransferInstructions = true): OrderDto {
   const amount =
     typeof order.amount === 'number' ? order.amount : order.amount.toNumber();
+  const redactPendingInstructions = !exposePendingTransferInstructions && order.status === 'PENDING';
   return {
     id: order.id,
     userId: order.userId,
@@ -85,8 +100,9 @@ function toDto(order: PaymentOrderRecord): OrderDto {
     currency: order.currency,
     status: order.status as OrderDto['status'],
     paymentMethod: order.paymentMethod.toLowerCase() as OrderDto['paymentMethod'],
-    paymentCode: order.paymentCode,
-    paymentQrUrl: order.paymentQrUrl,
+    paymentCode: redactPendingInstructions ? order.id.slice(0, 8).toUpperCase() : order.paymentCode,
+    paymentQrUrl: redactPendingInstructions ? null : order.paymentQrUrl,
+    checkoutEnabled: exposePendingTransferInstructions,
     expiresAt: order.expiresAt ? order.expiresAt.toISOString() : null,
     createdAt: order.createdAt.toISOString(),
     updatedAt: order.updatedAt.toISOString(),
@@ -338,7 +354,6 @@ export class OrderController {
           traceId,
         );
       }
-
       const now = new Date();
       const order = await this.prisma.$transaction(async (tx) => {
         await lockUserCourse(tx, userId, courseId);
@@ -356,6 +371,7 @@ export class OrderController {
         if (alreadyPaid) {
           return { kind: 'ALREADY_PAID' as const, order: alreadyPaid };
         }
+        if (!isPricedCheckoutEnabled()) return { kind: 'CHECKOUT_DISABLED' as const };
 
         await expireStalePendingOrders(tx, userId, courseId, traceId, now);
 
@@ -400,6 +416,7 @@ export class OrderController {
       if (order.kind === 'ALREADY_PAID') {
         return apiError(res, 409, 'You have already purchased this course', traceId);
       }
+      if (order.kind === 'CHECKOUT_DISABLED') return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
 
       logger.info({ orderId: order.order.id, courseId, userId, traceId, created: order.created }, 'Order ready');
 
@@ -460,6 +477,7 @@ export class OrderController {
         if (!course) return { kind: 'COURSE_NOT_FOUND' as const };
         if (course.status !== 'PUBLISHED') return { kind: 'COURSE_NOT_PUBLISHED' as const };
         if (course.price <= 0) return { kind: 'COURSE_FREE' as const };
+        if (!isPricedCheckoutEnabled()) return { kind: 'CHECKOUT_DISABLED' as const };
 
         if (isPaymentInfoStillUsable(currentTarget, now)) {
           return { kind: 'PAY' as const, order: currentTarget };
@@ -512,6 +530,7 @@ export class OrderController {
       if (outcome.kind === 'COURSE_NOT_FOUND') return apiError(res, 404, 'Course not found', traceId);
       if (outcome.kind === 'COURSE_NOT_PUBLISHED') return apiError(res, 400, 'Course is not published', traceId);
       if (outcome.kind === 'COURSE_FREE') return apiError(res, 400, 'Course is free', traceId);
+      if (outcome.kind === 'CHECKOUT_DISABLED') return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
 
       const data =
         outcome.kind === 'LEARN' ? toLearnResult(outcome.order) : toContinuePaymentResult(outcome.order);
@@ -546,7 +565,7 @@ export class OrderController {
         success: true,
         code: 200,
         message: 'OK',
-        data: orders.map(toDto),
+        data: orders.map((order) => toDto(order, isPricedCheckoutEnabled())),
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -575,7 +594,7 @@ export class OrderController {
         success: true,
         code: 200,
         message: 'OK',
-        data: toDto(order),
+        data: toDto(order, isPricedCheckoutEnabled()),
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -1181,27 +1200,94 @@ export class OrderController {
   @UseGuards(AdminGuard)
   async confirmRefund(@Param('refundId') refundId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (!isDevelopmentRefundConfirmationEnabled()) {
+      return apiError(res, 503, DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE, traceId);
+    }
     const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';
     const reference = typeof req.body?.settlementReference === 'string' ? req.body.settlementReference.trim() : '';
     if (!reference) return apiError(res, 400, 'A provider settlement reference is required', traceId);
 
     try {
       const result = await this.prisma.$transaction(async (tx) => {
-        const refund = await tx.refund.findUnique({ where: { id: refundId }, include: { order: true } });
+        const refundPointer = await tx.refund.findUnique({ where: { id: refundId }, select: { orderId: true } });
+        if (!refundPointer) return { kind: 'NOT_FOUND' as const };
+        await lockOrderForEventAppend(tx, refundPointer.orderId);
+
+        const refund = await tx.refund.findUnique({ where: { id: refundId } });
         if (!refund) return { kind: 'NOT_FOUND' as const };
-        if (refund.status === 'CONFIRMED') return { kind: 'DONE' as const, refund };
+        if (refund.status === 'CONFIRMED') {
+          return refund.providerReference === reference
+            ? { kind: 'DONE' as const, refund }
+            : { kind: 'REFERENCE_CONFLICT' as const };
+        }
         if (refund.status !== 'EXECUTION_PENDING') return { kind: 'INVALID' as const, status: refund.status };
+        const currentOrder = await tx.order.findUnique({ where: { id: refund.orderId } });
+        if (!currentOrder || currentOrder.status !== 'COMPLETED' || !currentOrder.courseVersionId) {
+          return { kind: 'PRECONDITION_FAILED' as const };
+        }
+        await lockInstructorEarningForRefund(tx, currentOrder.id);
+        const earning = await tx.instructorEarning.findUnique({
+          where: { orderId: currentOrder.id },
+          select: {
+            status: true,
+            payoutAllocation: { select: { payout: { select: { status: true } } } },
+          },
+        });
+        const payoutStatus = earning?.payoutAllocation?.payout.status;
+        if (payoutStatus === 'PENDING' || payoutStatus === 'APPROVED') return { kind: 'PAYOUT_PENDING' as const };
+        if (earning?.status === 'REFUNDED') return { kind: 'PRECONDITION_FAILED' as const };
+        if (payoutStatus === 'PAID' || earning?.status === 'WITHDRAWN') {
+          return { kind: 'PAYOUT_SETTLED' as const };
+        }
+
         const now = new Date();
-        const order = await tx.order.update({ where: { id: refund.orderId }, data: { status: 'REFUNDED' } });
-        await tx.instructorEarning.updateMany({ where: { orderId: refund.orderId, status: { in: ['PENDING', 'AVAILABLE'] } }, data: { status: 'REFUNDED' } });
+        const earningTransition = earning
+          ? await tx.instructorEarning.updateMany({
+              where: { orderId: refund.orderId, status: earning.status },
+              data: { status: 'REFUNDED' },
+            })
+          : null;
+        if (earningTransition && earningTransition.count !== 1) return { kind: 'PRECONDITION_FAILED' as const };
+        const orderTransition = await tx.order.updateMany({
+          where: { id: currentOrder.id, status: 'COMPLETED' },
+          data: { status: 'REFUNDED' },
+        });
+        if (orderTransition.count !== 1) throw new Error('Refund order state changed while locked');
+        const order = { ...currentOrder, status: 'REFUNDED' };
+        await appendOrderEvents(tx, order.id, [
+          {
+            eventType: ORDER_EVENT_TYPES.ORDER_REFUNDED,
+            payload: {
+              orderId: order.id,
+              refundId: refund.id,
+              settlementReference: reference,
+              refundReason: refund.reason,
+              refundedAt: now.toISOString(),
+            },
+            metadata: { traceId, actorId: adminId, evidenceOrigin: 'OPERATOR_REFERENCE', providerVerified: false },
+            occurredAt: now,
+          },
+        ]);
         const confirmed = await tx.refund.update({ where: { id: refund.id }, data: { status: 'CONFIRMED', providerReference: reference, confirmedAt: now } });
-        await tx.refundEvent.create({ data: { refundId, status: 'CONFIRMED', actorId: adminId, actorRole: 'ADMIN', reason: 'Provider settlement evidence verified', settlementReference: reference, evidenceHash: hashEvidence({ refundId, orderId: order.id, reference }), metadata: { traceId } } });
+        await tx.refundEvent.create({ data: { refundId, status: 'CONFIRMED', actorId: adminId, actorRole: 'ADMIN', reason: 'Operator supplied settlement reference; provider settlement was not independently verified', settlementReference: reference, evidenceHash: hashEvidence({ refundId, orderId: order.id, reference }), metadata: { traceId, evidenceOrigin: 'OPERATOR_REFERENCE', providerVerified: false } } });
         await enqueuePaymentRefundedOutbox(tx, { order_id: order.id, user_id: order.userId, course_id: order.courseId, course_version_id: order.courseVersionId!, refund_reason: refund.reason, external_refund_reference: reference, refunded_at: now.toISOString() }, traceId);
         return { kind: 'CONFIRMED' as const, refund: confirmed };
       });
       if (result.kind === 'NOT_FOUND') return apiError(res, 404, 'Refund not found', traceId);
       if (result.kind === 'INVALID') return apiError(res, 409, `Refund is ${result.status}, not EXECUTION_PENDING`, traceId);
-      return res.status(200).json({ success: true, code: 200, message: result.kind === 'DONE' ? 'Refund already confirmed' : 'Refund settlement confirmed', data: result.refund, trace_id: traceId });
+      if (result.kind === 'REFERENCE_CONFLICT') return apiError(res, 409, 'Refund is already confirmed with a different settlement reference', traceId);
+      if (result.kind === 'PRECONDITION_FAILED') return apiError(res, 409, 'Order is not in a refundable completed state', traceId);
+      if (result.kind === 'PAYOUT_PENDING') return apiError(res, 409, 'Resolve the pending payout before confirming this refund', traceId);
+      if (result.kind === 'PAYOUT_SETTLED') return apiError(res, 409, 'Refund after payout settlement requires a separate provider recovery case', traceId);
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: result.kind === 'DONE'
+          ? 'Operator refund reference already recorded; provider settlement remains unverified'
+          : 'Operator refund reference recorded; provider settlement remains unverified',
+        data: result.refund,
+        trace_id: traceId,
+      });
     } catch (err) {
       logger.error({ err, refundId, traceId }, 'confirmRefund failed');
       return apiError(res, 409, 'Refund settlement reference is already used or confirmation failed', traceId);
@@ -1217,15 +1303,25 @@ export class OrderController {
     if (reason.length < 5) return apiError(res, 400, 'A refund failure reason is required', traceId);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        const refundPointer = await tx.refund.findUnique({ where: { id: refundId }, select: { orderId: true } });
+        if (!refundPointer) return { kind: 'NOT_FOUND' as const };
+        await lockOrderForEventAppend(tx, refundPointer.orderId);
+
         const refund = await tx.refund.findUnique({ where: { id: refundId } });
-        if (!refund) return null;
-        if (refund.status === 'CONFIRMED') throw new Error('Confirmed refund cannot be failed');
+        if (!refund) return { kind: 'NOT_FOUND' as const };
+        if (refund.status !== 'EXECUTION_PENDING') return { kind: 'INVALID' as const, status: refund.status };
+        const currentOrder = await tx.order.findUnique({ where: { id: refund.orderId } });
+        if (!currentOrder || currentOrder.status !== 'COMPLETED' || !currentOrder.courseVersionId) {
+          return { kind: 'PRECONDITION_FAILED' as const };
+        }
         const failed = await tx.refund.update({ where: { id: refundId }, data: { status: 'FAILED', failureReason: reason, failedAt: new Date() } });
         await tx.refundEvent.create({ data: { refundId, status: 'FAILED', actorId: adminId, actorRole: 'ADMIN', reason, metadata: { traceId } } });
-        return failed;
+        return { kind: 'FAILED' as const, refund: failed };
       });
-      if (!result) return apiError(res, 404, 'Refund not found', traceId);
-      return res.status(200).json({ success: true, code: 200, message: 'Refund marked failed and can be retried', data: result, trace_id: traceId });
+      if (result.kind === 'NOT_FOUND') return apiError(res, 404, 'Refund not found', traceId);
+      if (result.kind === 'INVALID') return apiError(res, 409, `Refund is ${result.status}, not EXECUTION_PENDING`, traceId);
+      if (result.kind === 'PRECONDITION_FAILED') return apiError(res, 409, 'Order is not in a refundable completed state', traceId);
+      return res.status(200).json({ success: true, code: 200, message: 'Refund marked failed and can be retried', data: result.refund, trace_id: traceId });
     } catch (err) {
       logger.error({ err, refundId, traceId }, 'failRefund failed');
       return apiError(res, 409, 'Refund cannot be marked failed', traceId);

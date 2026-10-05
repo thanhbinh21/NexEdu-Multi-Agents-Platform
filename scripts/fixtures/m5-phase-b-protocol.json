@@ -1,0 +1,46 @@
+{
+  "version": "m5-s0-provider-comparison-v1",
+  "frozenAt": "2026-10-04T12:11:41.895Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "accountTierEvidence": "USER_CONFIRMED_BOTH_FREE_PLANS_BILLING_OFF",
+  "paidSpendCapUsd": 0,
+  "shortlist": {
+    "gemini": [
+      "models/gemini-3.5-flash-lite",
+      "models/gemini-3.8-flash",
+      "models/gemini-3.5-flash"
+    ],
+    "groq": [
+      "openai/gpt-oss-20b",
+      "openai/gpt-oss-120b",
+      "qwen/qwen3.8-27b"
+    ]
+  },
+  "cases": [
+    "CR-01",
+    "CR-07",
+    "CR-13",
+    "CR-19"
+  ],
+  "split": "development",
+  "heldoutUntouched": true,
+  "order": "Gemini candidate order then Groq candidate order; identical four tasks sequentially per candidate",
+  "plannedCalls": 24,
+  "repeats": 1,
+  "concurrency": 1,
+  "timeoutMs": 30000,
+  "maxOutputTokens": 2000,
+  "maxInputChars": 24000,
+  "retries": 0,
+  "automaticProviderSwitch": false,
+  "stopOnAnyAttemptFailure": true,
+  "stopOnCriticalDefect": true,
+  "delayBetweenGroqCallsMs": 16000,
+  "qualityEvaluation": "MAIN_TECHNICAL_REVIEW_SOURCE_SUPPORT_CORRECTNESS_ALIGNMENT_CLARITY_0_TO_2; usefulness restricted to technical fixture",
+  "winnerRule": "Only candidates completing all four schema/citation checks and critical factual review qualify; choose highest median technical rubric, then lower median observed latency. No heldout tuning or human claim. If no candidate qualifies, S0 NOT READY.",
+  "corpusSha256": "225c2320f114d337a8a71f03df92037fdb47b468ccb6c0d6ff61eb610c902c5e",
+  "runnerSha256": "3f4226e636710a3d58a3d3f0c0656b2dff56c09c93ac5a832bcc42267946fdd6",
+  "manualTiming": "NOT_MEASURED",
+  "promotion": "S0 capability feasibility only; no retained product baseline or closure PASS",
+  "humanValidation": "HUMAN VALIDATION PENDING"
+}

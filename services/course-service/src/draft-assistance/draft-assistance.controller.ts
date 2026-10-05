@@ -21,7 +21,7 @@ function actor(req: Request) {
   return {
     userId: req.user?.userId || header(req, 'x-user-id'),
     role: String(req.user?.userRole || header(req, 'x-user-role')).toUpperCase(),
-    requestId: header(req, 'x-request-id') || crypto.randomUUID(),
+    requestId: header(req, 'x-request-id'),
   };
 }
 
@@ -32,7 +32,7 @@ function ok<T>(res: Response, trace: string, data: T, message = 'OK'): Response 
 
 function fail(res: Response, trace: string, error: unknown): Response {
   const typed = error instanceof DraftAssistanceError ? error : new DraftAssistanceError(500, 'DRAFT_ASSISTANCE_FAILED', 'Draft assistance request failed');
-  const body: ApiResponse<null> = { success: false, code: typed.status, message: typed.message, data: null, trace_id: trace };
+  const body: ApiResponse<Record<string, unknown> | null> = { success: false, code: typed.status, message: typed.message, data: typed.details || null, trace_id: trace };
   return res.status(typed.status).json(body);
 }
 
@@ -97,6 +97,30 @@ export class DraftAssistanceController {
     } catch (error) {
       return fail(res, traceId(req), error);
     }
+  }
+
+  @Get('api/creator/goal-pack-versions/:versionId/units/:unitId/ai-source-reviews')
+  @UseGuards(RoleGuard)
+  @Roles('CREATOR','ADMIN')
+  async getSourceReviews(@Req() req:Request,@Res() res:Response):Promise<Response>{
+    try{return ok(res,traceId(req),await this.service.getSourceReviews(req.params.versionId,req.params.unitId,actor(req)));}
+    catch(error){return fail(res,traceId(req),error);}
+  }
+
+  @Post('api/admin/goal-pack-versions/:versionId/units/:unitId/ai-source-review')
+  @UseGuards(RoleGuard)
+  @Roles('ADMIN')
+  async reviewSource(@Req() req:Request,@Res() res:Response):Promise<Response>{
+    try{return ok(res,traceId(req),await this.service.reviewSource(req.body,actor(req),req.params.versionId,req.params.unitId));}
+    catch(error){return fail(res,traceId(req),error);}
+  }
+
+  @Post('api/creator/goal-pack-versions/:versionId/units/:unitId/ai-source-grant')
+  @UseGuards(RoleGuard)
+  @Roles('CREATOR','ADMIN')
+  async grantSource(@Req() req:Request,@Res() res:Response):Promise<Response>{
+    try{await this.requireDraftPermission(req);return ok(res,traceId(req),await this.service.grantSource(req.body,actor(req),req.params.versionId,req.params.unitId));}
+    catch(error){return fail(res,traceId(req),error);}
   }
 
   private async requireDraftPermission(req: Request): Promise<void> {

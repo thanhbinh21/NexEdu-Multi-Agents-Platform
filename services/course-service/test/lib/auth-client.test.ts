@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchCreatorEligibility, fetchPublicCreators } from '../../src/lib/auth-client.js';
 
 function authResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
@@ -156,5 +156,68 @@ describe('Creator eligibility response contract', () => {
 
     await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-revoked-draft', { allowDraftPreparation: true }))
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+  });
+});
+
+describe('public Creator projection response contract', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('preserves an available empty projection as distinct from an unavailable Auth response', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      creators: [], candidateCount: 0, truncated: false,
+    } }));
+
+    await expect(fetchPublicCreators('trace-empty')).resolves.toEqual({
+      available: true, creatorIds: [], candidateCount: 0, truncated: false,
+    });
+  });
+
+  it('accepts a complete capped projection and validates its exact count metadata', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      creators: [{ id: 'creator-1' }], candidateCount: 1, truncated: false,
+    } }));
+
+    await expect(fetchPublicCreators('trace-creators')).resolves.toEqual({
+      available: true, creatorIds: ['creator-1'], candidateCount: 1, truncated: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://localhost:3001/internal/public-creators');
+    expect(fetchMock.mock.calls[0]?.[1].headers).toMatchObject({ 'x-trace-id': 'trace-creators' });
+  });
+
+  it.each([
+    ['malformed Creator row', { creators: [{ id: '' }], candidateCount: 1, truncated: false }],
+    ['inconsistent count', { creators: [{ id: 'creator-1' }], candidateCount: 2, truncated: false }],
+    ['inconsistent truncation', { creators: [], candidateCount: 501, truncated: false }],
+    ['duplicate IDs', { creators: [{ id: 'creator-1' }, { id: 'creator-1' }], candidateCount: 2, truncated: false }],
+  ])('fails closed for %s', async (_label, data) => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data }));
+
+    await expect(fetchPublicCreators('trace-malformed')).resolves.toMatchObject({ available: false });
+  });
+
+  it('fails closed when the Auth projection includes fields outside its public ID contract', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      creators: [{ id: 'creator-1', email: 'private@example.test' }], candidateCount: 1, truncated: false,
+    } }));
+
+    await expect(fetchPublicCreators()).resolves.toEqual({
+      available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE',
+    });
+  });
+
+  it('keeps Auth outage distinct from a valid empty result', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({}, 503));
+
+    await expect(fetchPublicCreators('trace-outage')).resolves.toEqual({
+      available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE',
+    });
   });
 });

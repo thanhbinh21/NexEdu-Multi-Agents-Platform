@@ -2,6 +2,7 @@ import { fetchWithTimeout } from './http.js';
 import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+const PUBLIC_CREATOR_LIMIT = 500;
 
 export interface InternalInstructorUser {
   id: string;
@@ -25,6 +26,72 @@ export interface InternalInstructorUser {
 export interface InternalUserSummary {
   name: string;
   username: string | null;
+}
+
+export type PublicCreatorProjection =
+  | { available: true; creatorIds: string[]; candidateCount: number; truncated: boolean }
+  | { available: false; reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
+
+function isPublicCreatorProjection(value: unknown): value is {
+  creators: Array<{ id: string }>;
+  candidateCount: number;
+  truncated: boolean;
+} {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const data = value as Record<string, unknown>;
+  if (Object.keys(data).length !== 3
+    || !Object.prototype.hasOwnProperty.call(data, 'creators')
+    || !Object.prototype.hasOwnProperty.call(data, 'candidateCount')
+    || !Object.prototype.hasOwnProperty.call(data, 'truncated')
+    || !Array.isArray(data.creators)
+    || !Number.isSafeInteger(data.candidateCount)
+    || (data.candidateCount as number) < 0
+    || typeof data.truncated !== 'boolean') return false;
+
+  const creators = data.creators as unknown[];
+  const candidateCount = data.candidateCount as number;
+  if (creators.length !== Math.min(candidateCount, PUBLIC_CREATOR_LIMIT)
+    || data.truncated !== (candidateCount > PUBLIC_CREATOR_LIMIT)) return false;
+
+  const ids = new Set<string>();
+  for (const creator of creators) {
+    if (creator === null || typeof creator !== 'object' || Array.isArray(creator)) return false;
+    const row = creator as Record<string, unknown>;
+    if (Object.keys(row).length !== 1 || !Object.prototype.hasOwnProperty.call(row, 'id')) return false;
+    const id = row.id;
+    if (typeof id !== 'string' || id.trim().length === 0 || id !== id.trim() || ids.has(id)) return false;
+    ids.add(id);
+  }
+  return true;
+}
+
+export async function fetchPublicCreators(traceId?: string): Promise<PublicCreatorProjection> {
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/public-creators`, {
+      method: 'GET',
+      headers: {
+        ...internalHeaders('course-service', traceId),
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!response.ok) {
+      return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
+    }
+
+    const json = await response.json() as { success?: unknown; code?: unknown; data?: unknown };
+    if (json.success !== true || json.code !== response.status || !isPublicCreatorProjection(json.data)) {
+      return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
+    }
+
+    return {
+      available: true,
+      creatorIds: (json.data.creators as Array<{ id: string }>).map(({ id }) => id),
+      candidateCount: json.data.candidateCount,
+      truncated: json.data.truncated,
+    };
+  } catch {
+    return { available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE' };
+  }
 }
 
 export async function fetchInternalInstructors(traceId?: string): Promise<InternalInstructorUser[]> {

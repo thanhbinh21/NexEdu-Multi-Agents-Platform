@@ -42,6 +42,10 @@ import {
 import { draftToEditorState, editorStateToInput, GoalPackStructuredEditor, type GoalPackEditorState } from '@/components/instructor/goal-pack-structured-editor';
 import { DraftAssistancePanel } from '@/components/instructor/draft-assistance-panel';
 import { useAppSelector } from '@/lib/redux/hooks';
+import {
+  isCreatorPackLifecycleMutationOutcomeUncertain,
+  isCreatorPackLifecycleRecoverySource,
+} from '@/lib/creator-pack-lifecycle-recovery';
 
 const GOAL_OPTIONS: Array<{ value: CreatorGoalId; label: string }> = [
   { value: 'FOUNDATION', label: 'Xây nền tảng' },
@@ -146,6 +150,7 @@ export default function CreatorLearningPacksPage() {
   const actorIdentity = user ? `${user.id}:${user.role}` : null;
   const [packs, setPacks] = useState<CreatorGoalPackDto[]>([]);
   const [draft, setDraft] = useState<CreatorGoalPackDraftDto | null>(null);
+  const persistedEditor = useMemo(() => draftToEditorState(draft), [draft]);
   const [editor, setEditor] = useState<GoalPackEditorState>(() => draftToEditorState(undefined, 'CREATOR'));
   const [contributionMetadataPersisted, setContributionMetadataPersisted] = useState(false);
   const [courses, setCourses] = useState<CourseDto[]>([]);
@@ -194,9 +199,12 @@ export default function CreatorLearningPacksPage() {
     draftLoadGeneration.current += 1;
   };
 
-  const isVersionRouteCurrent = (expectedVersionId: string | null, expectedGeneration: number, expectedActorIdentity: string | null) =>
+  const isVersionActorCurrent = (expectedVersionId: string | null, expectedActorIdentity: string | null) =>
     currentVersionIdRef.current === expectedVersionId
-    && currentActorIdentityRef.current === expectedActorIdentity
+    && currentActorIdentityRef.current === expectedActorIdentity;
+
+  const isVersionRouteCurrent = (expectedVersionId: string | null, expectedGeneration: number, expectedActorIdentity: string | null) =>
+    isVersionActorCurrent(expectedVersionId, expectedActorIdentity)
     && draftLoadGeneration.current === expectedGeneration;
 
   const updateEditor = (updater: (current: GoalPackEditorState) => GoalPackEditorState) => {
@@ -230,7 +238,6 @@ export default function CreatorLearningPacksPage() {
     let active = true;
     const loadInitialData = async () => {
       const expectedVersionId = versionId;
-      const requestGeneration = draftLoadGeneration.current;
       const requestActorIdentity = actorIdentity;
       const expectedUserId = user?.id;
       const [packResult, courseResult, practicalResult, retrievalResult, assistanceConfigResult] = await Promise.all([
@@ -240,7 +247,7 @@ export default function CreatorLearningPacksPage() {
         getCreatorRetrievalDefinitionsAction(),
         getDraftAssistanceConfigAction(),
       ]);
-      if (!active || !isVersionRouteCurrent(expectedVersionId, requestGeneration, requestActorIdentity)) return;
+      if (!active || !isVersionActorCurrent(expectedVersionId, requestActorIdentity)) return;
       if (packResult.success && packResult.data) setPacks(packResult.data);
       else setErrorMessage(packResult.message || 'Không tải được danh sách goal pack.');
       setLoadingList(false);
@@ -296,28 +303,11 @@ export default function CreatorLearningPacksPage() {
         }
 
         const lifecycleIntentForSource: CreatorLifecycleIntent = { ...savedIntent, stage: 'RELOADING' };
-        if (result.data.ownerId !== savedIntent.userId || result.data.version !== savedIntent.sourceVersion) {
-          clearLifecycleIntentStorage(savedIntent);
-          setLifecycleIntent({ ...lifecycleIntentForSource, stage: 'STALE', message: 'Không thể xác minh đúng Creator source version. Không gửi lại command này.' });
+        if (!isCreatorPackLifecycleRecoverySource(savedIntent, result.data)) {
+          setLifecycleIntent({ ...lifecycleIntentForSource, stage: 'UNCERTAIN', message: 'Source đọc lại không khớp owner/version/trạng thái của command đang chờ. Đã giữ nguyên command; chưa gửi lại.' });
           return;
         }
-        if (savedIntent.action === 'WITHDRAW' && result.data.status === 'WITHDRAWN') {
-          clearLifecycleIntentStorage(savedIntent);
-          setLifecycleIntent(null);
-          setSuccessMessage('Version source đã ở trạng thái rút. Command không được gửi lại.');
-          return;
-        }
-        const expectedRevisionMatches = savedIntent.action === 'RESTORE'
-          || Date.parse(result.data.updatedAt) === Date.parse(savedIntent.expectedUpdatedAt);
-        const restorableOrWithdrawable = savedIntent.action === 'WITHDRAW'
-          ? ['PUBLISHED', 'RETIRED'].includes(result.data.status)
-          : ['WITHDRAWN', 'RETIRED'].includes(result.data.status);
-        if (!expectedRevisionMatches || !restorableOrWithdrawable) {
-          clearLifecycleIntentStorage(savedIntent);
-          setLifecycleIntent({ ...lifecycleIntentForSource, stage: 'STALE', message: 'Source version đã sang trạng thái khác. Không gửi lại command; hãy kiểm tra version mới nhất.' });
-          return;
-        }
-        setLifecycleIntent({ ...lifecycleIntentForSource, stage: 'RETRY_READY', message: 'Source version đã được tải lại và vẫn khớp revision ban đầu. Bạn có thể gửi lại cùng command ID.' });
+        setLifecycleIntent({ ...lifecycleIntentForSource, stage: 'RETRY_READY', message: 'Đã xác minh đúng source owner/version. Retry sẽ gửi nguyên command ID và payload để Course xác nhận replay hoặc từ chối nếu revision đã đổi.' });
       } catch {
         if (!isCurrentRequest() || editorEditRevision.current !== editRevisionAtStart) return;
         setErrorMessage('Không thể tải bản nháp. Hãy thử tải lại.');
@@ -584,28 +574,8 @@ export default function CreatorLearningPacksPage() {
         setLifecycleIntent({ ...intent, stage: 'UNCERTAIN', message: result.message || 'Không tải được source. Hãy tải lại source trước khi retry.' });
         return;
       }
-      if (result.data.id !== intent.versionId || result.data.version !== intent.sourceVersion || result.data.ownerId !== intent.userId) {
-        clearLifecycleIntentStorage(intent);
-        setLifecycleIntent({ ...intent, stage: 'STALE', message: 'Không thể xác minh đúng Creator source version. Không gửi lại command này.' });
-        return;
-      }
-      if (intent.action === 'WITHDRAW' && result.data.status === 'WITHDRAWN') {
-        clearLifecycleIntentStorage(intent);
-        setDraft(result.data);
-        setEditor(draftToEditorState(result.data));
-        setExpectedUpdatedAt(result.data.updatedAt);
-        setLifecycleIntent(null);
-        setSuccessMessage('Version source đã ở trạng thái rút. Command không được gửi lại.');
-        return;
-      }
-      const expectedRevisionMatches = intent.action === 'RESTORE'
-        || Date.parse(result.data.updatedAt) === Date.parse(intent.expectedUpdatedAt);
-      const statusStillSupportsCommand = intent.action === 'WITHDRAW'
-        ? ['PUBLISHED', 'RETIRED'].includes(result.data.status)
-        : ['WITHDRAWN', 'RETIRED'].includes(result.data.status);
-      if (!expectedRevisionMatches || !statusStillSupportsCommand) {
-        clearLifecycleIntentStorage(intent);
-        setLifecycleIntent({ ...intent, stage: 'STALE', message: 'Source version đã sang trạng thái khác. Không gửi lại command; hãy kiểm tra version mới nhất.' });
+      if (!isCreatorPackLifecycleRecoverySource(intent, result.data)) {
+        setLifecycleIntent({ ...intent, stage: 'UNCERTAIN', message: 'Source đọc lại không khớp owner/version/trạng thái của command đang chờ. Đã giữ nguyên command; chưa gửi lại.' });
         return;
       }
       setDraft(result.data);
@@ -614,7 +584,7 @@ export default function CreatorLearningPacksPage() {
       setExpectedUpdatedAt(result.data.updatedAt);
       setDraftLoadErrorVersionId(null);
       setPreflight(null);
-      setLifecycleIntent({ ...intent, stage: 'RETRY_READY', message: 'Đã tải lại đúng source version. Retry sẽ dùng nguyên command ID, lý do và revision ban đầu.' });
+      setLifecycleIntent({ ...intent, stage: 'RETRY_READY', message: 'Đã xác minh đúng source owner/version. Retry sẽ gửi nguyên command ID và payload để Course xác nhận replay hoặc từ chối nếu revision đã đổi.' });
     } catch {
       if (!canCommit()) return;
       setLifecycleIntent({ ...intent, stage: 'UNCERTAIN', message: 'Không tải được source. Hãy thử tải lại source trước khi retry.' });
@@ -675,7 +645,7 @@ export default function CreatorLearningPacksPage() {
         : await restoreCreatorGoalPackVersionAction(requestedVersionId, command, intent.userId);
       if (!canCommit()) return;
       if (!result.success || !result.data) {
-        if (result.code >= 500) {
+        if (isCreatorPackLifecycleMutationOutcomeUncertain(result)) {
           setUncertain(result.message || 'Kết quả chưa rõ. Tải lại source version trước khi gửi lại cùng command.');
           return;
         }
@@ -899,7 +869,7 @@ export default function CreatorLearningPacksPage() {
                   </div>
                 </details>
                 <GoalPackStructuredEditor value={editor} onChange={updateStructuredEditor} courses={courses} assessmentReferences={assessmentReferences} practicalReferences={practicalReferences} retrievalDefinitions={retrievalDefinitions} editable={editable} showContributionControls contributionAuthorKind="CREATOR" contributionMetadataPersisted={contributionMetadataPersisted} />
-                {draft && draftAssistanceConfig && <DraftAssistancePanel versionId={versionId} draftUpdatedAt={expectedUpdatedAt || draft.updatedAt} editor={editor} config={draftAssistanceConfig} editable={editable} onApplied={handleDraftAssistanceApplied} />}
+                {draft && draftAssistanceConfig && <DraftAssistancePanel key={versionId} versionId={versionId} draftUpdatedAt={expectedUpdatedAt || draft.updatedAt} editor={editor} baselineEditor={persistedEditor} config={draftAssistanceConfig} editable={editable} onApplied={handleDraftAssistanceApplied} />}
                 {preflight && (
                   <div className={`rounded-xl border p-4 text-xs font-medium ${preflight.status === 'READY' ? 'border-emerald-300/70 bg-emerald-50/70 text-emerald-900' : 'border-amber-300/70 bg-amber-50/70 text-amber-900'}`}>
                     <p className="font-bold text-sm">Preflight: {preflight.status === 'READY' ? editor.contributionMetadata ? 'Producer kỹ thuật đã sẵn sàng' : 'Sẵn sàng xuất bản' : 'Còn điều kiện chưa đạt'}</p>

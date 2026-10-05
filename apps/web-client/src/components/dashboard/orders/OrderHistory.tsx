@@ -26,6 +26,7 @@ export async function OrderHistory() {
   const result = await getMyOrdersAction();
   const sessionExpired = !result.success && result.code === 401;
   const orders = result.data ?? [];
+  const checkoutDisabled = orders.some((order) => order.checkoutEnabled === false);
   const completedCount = orders.filter((order) => order.status === 'COMPLETED').length;
   const pendingCount = orders.filter((order) => order.status === 'PENDING').length;
   const retryableCount = orders.filter((order) => order.status === 'EXPIRED' || order.status === 'FAILED').length;
@@ -38,7 +39,7 @@ export async function OrderHistory() {
       <PageHeader
         eyebrow="Thanh toán"
         title="Lịch sử đơn hàng"
-        description="Theo dõi trạng thái thanh toán và lịch sử giao dịch. Khi tiếp tục thanh toán, hệ thống kiểm tra đơn rồi hiển thị thông tin QR còn hiệu lực."
+        description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Thanh toán đang tắt trong môi trường development; không chuyển khoản.' : 'Theo dõi trạng thái thanh toán và lịch sử giao dịch. Khi tiếp tục thanh toán, hệ thống kiểm tra đơn rồi hiển thị thông tin QR còn hiệu lực.'}
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
@@ -124,7 +125,9 @@ export async function OrderHistory() {
                 <CardTitle className="truncate text-base font-bold text-foreground">Đơn #{order.paymentCode}</CardTitle>
                 <p className="mt-1 text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
               </div>
-              <StatusBadge status={order.status} size="sm" />
+              {order.checkoutEnabled === false && order.status === 'PENDING'
+                ? <span className="text-xs font-semibold text-muted-foreground">Đơn đang chờ · thanh toán đang tắt</span>
+                : <StatusBadge status={order.status} size="sm" />}
             </CardHeader>
             <CardContent className="grid gap-4 pt-4 text-sm md:grid-cols-[1fr_auto] md:items-end">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -138,6 +141,7 @@ export async function OrderHistory() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 md:justify-end">
+                {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Thanh toán đang tắt trong môi trường development. Lịch sử và quyền học vẫn được giữ.</p>}
                 <ContinuePaymentButton
                   order={order}
                   label={order.status === 'PENDING'

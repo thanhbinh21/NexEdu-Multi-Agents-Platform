@@ -27,6 +27,7 @@ import { withReturnIntent } from '@/lib/return-intent';
 const navItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Khóa học', href: '/courses' },
+  { label: 'Tìm nội dung', href: '/search' },
   { label: 'Tech News', href: '/technology' },
   { label: 'Creators', href: '/instructors' },
   { label: 'Community', href: '/community' },

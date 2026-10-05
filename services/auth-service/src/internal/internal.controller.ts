@@ -19,6 +19,12 @@ export class InternalController {
     return this.internalService.getCreatorEligibility(id, traceId);
   }
 
+  @Get('public-creators')
+  @InternalScopes('auth:creator:read')
+  async getPublicCreators(@TraceId() traceId: string) {
+    return this.internalService.getPublicCreators(traceId);
+  }
+
   @Get('creators/:id/credential-history')
   @InternalScopes('auth:creator:read')
   async getCreatorCredentialHistory(@Param('id') id: string, @TraceId() traceId: string) {

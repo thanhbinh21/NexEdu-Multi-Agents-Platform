@@ -205,6 +205,32 @@ describe('Creator contribution lifecycle commands', () => {
     }));
   });
 
+  it('requires saved maintenance consent before an Admin restores a Creator version', async () => {
+    const version = contributionVersion({
+      status: 'WITHDRAWN',
+      contributionMetadata: { ...contributionMetadata, rights: { ...contributionMetadata.rights, maintenanceAllowed: false } },
+    });
+    const s = setup(version, { latestVersion: 4 });
+    const res = response();
+
+    await (s.controller as any).restoreCreatorPackVersion(request(version, 'restore', { actorId: 'admin-1', actorRole: 'ADMIN' }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(s.tx.goalLearningPackVersion.updateMany).not.toHaveBeenCalled();
+    expect(s.tx.goalLearningPackVersion.create).not.toHaveBeenCalled();
+  });
+
+  it('allows an Admin to restore an exact Creator revision with saved maintenance consent', async () => {
+    const version = contributionVersion({ status: 'WITHDRAWN' });
+    const s = setup(version, { latestVersion: 4 });
+    const res = response();
+
+    await (s.controller as any).restoreCreatorPackVersion(request(version, 'restore', { actorId: 'admin-1', actorRole: 'ADMIN' }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(s.tx.goalLearningPackVersion.create.mock.calls[0][0].data.contributionMetadata).toEqual(contributionMetadata);
+  });
+
   it('replays restore to the original same-Pack draft without creating another revision', async () => {
     const originalRequest = request(contributionVersion({ status: 'WITHDRAWN' }), 'restore');
     const priorDraft = { id: 'restored-v2', packId: 'pack-1', version: 2, status: 'DRAFT', ownerId: 'creator-1' };

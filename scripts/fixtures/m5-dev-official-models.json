@@ -1,0 +1,29 @@
+{
+  "observedAt": "2026-10-04T13:54:37.779Z",
+  "docs": [
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash?hl=en",
+      "httpStatus": 200,
+      "excerpts": [
+        "Stable: gemini-3.8-flash calendar_month Latest update September 2026 id_card Model card Model card Send feedback Except as otherwise noted, the content of this page is licensed under the Creative Commons Attribution 4.0 License , and code samples are licensed under the Apache 2.0 License . For details, see the Google Developers Site Policies . Java is a registered trademark of Oracle and/or its affiliates. Last updated 2026-09-02 UTC. Need to tell us more? [[[\"Easy to understand\",\"easyToUnderstand\",\"thumb-up\"],[\"Solved my problem\",\"solvedMyProblem\",\"thumb-up\"],[\"Other\",\"otherUp\",\"thumb-up\"]],[[\"Missing the information I need\",\"missingTheInformationINeed\",\"thumb-down\"],[\"Too complicated / too",
+        "Thinking Supported (low, medium, high) Note: minimal is not supported and returns an error. URL context Supported speed Consumption options Batch API Supported Flex inference Supported Priority inference Supported 123 Versions Read the model version patterns for more details. Stable: gemini-3.8-flash calendar_month Latest update September 2026 id_card Model card Model card Send feedback Except as otherwise noted, the content of this page is licensed under the Creative Commons Attribution 4.0 License , and code samples are licensed under the Apache 2.0 License . For details, see the Google Developers Site Policies . Java is a registered trademark of Oracle and/or its affiliates. Last updated ",
+        "Gemini 3.8 Flash &nbsp;|&nbsp; Gemini API &nbsp;|&nbsp; Google AI for Developers Skip to main content / English Deutsch Español – América Latina Français Indonesia Italiano Polski Português – Brasil Shqip Tiếng Việt Türkçe Русский עברית العربيّة فارسی हिंदी বাংলা ภาษาไทย 中文 – 简体 中文 – 繁體 日本語 한국어 Get API key Cookbook Community Sign in Docs API reference Gemini API Docs API reference Get API key Cookbook Community Get started Overview Get started API keys Pricing Coding agent setup Models All models Latest Gemini models Nano Banana Veo Gemini Omni Flash Lyria 3.5 &amp; Lyria Clip Overview Lyria RealTime Lyria prompt guide Text-to-speech Overview Voice design Voice replication Transcribe Live "
+      ]
+    },
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/pricing?hl=en",
+      "httpStatus": 200,
+      "excerpts": [
+        "Gemini 3.8 Flash is now available. Try it out . Home Gemini API Docs Gemini Developer API pricing Start building free of charge with generous limits, then scale up with prepaid then pay-as-you-go pricing for your production ready applications. Free For developers and small projects getting started with the Gemini API. check_circle Limited access to certain models check_circle Free input & output tokens check_circle Google AI Studio access check_circle Content used to improve our products * Get started for Free Paid For production applications that require higher volumes and advanced features. check_circle Higher rate limits for production deployments check_circle Access to Context caching ch",
+        "Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $0.75 through December 31, 2026. $1.50 starting January 1, 2027. Output price (including thinking tokens) Free of charge $3.75 through December 31, 2026. $7.50 starting January 1, 2027. Context caching price Free of charge $0.075 through December 31, 2026. $0.15 starting January 1, 2027. $0.50 / 1,000,000 tokens per hour (storage price) through December 31, 2026. $1.00 / 1,000,000 tokens per hour (storage price) starting January 1, 2027. Grounding with Google Search * Not available 5,000 free search requests per month (shared across all Gemini 3.x models), then $14 per 1,000 requests. Grounding with Google Maps Not availabl"
+      ]
+    },
+    {
+      "url": "https://console.groq.com/docs/structured-outputs",
+      "httpStatus": 200,
+      "excerpts": [
+        "Models with Strict Mode ( strict: true ) The following models support strict: true , which uses constrained decoding to guarantee schema-compliant output: Model ID Model openai/gpt-oss-20b GPT-OSS 20B openai/gpt-oss-120b GPT-OSS 120B qwen/qwen3.8-27b Qwen 3.8 27B Models with Best-effort Mode ( strict: false ) The following models support Structured Outputs with strict: false (default), which attempts schema compliance but may occasionally error: Model ID Model openai/gpt-oss-20b GPT-OSS 20B openai/gpt-oss-120b GPT-OSS 120B openai/gpt-oss-safeguard-20b Safety GPT OSS 20B qwen/qwen3.8-27b Qwen 3.8 27B For all other models, you can use JSON Object Mode to get a valid JSON object, though it may "
+      ]
+    }
+  ]
+}

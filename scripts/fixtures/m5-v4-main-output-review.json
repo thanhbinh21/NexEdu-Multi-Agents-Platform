@@ -1,0 +1,166 @@
+{
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "observedAt": "2026-10-04T18:10:23.278Z",
+  "originalRun": [
+    {
+      "taskId": "M5V4-S2-DRAFT-SEVEN-FIELDS",
+      "disposition": "REQUEST_CONTRACT_FAIL_ZERO_PROVIDER_POST",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S2-REWRITE-SUMMARY-CLARIFY",
+      "disposition": "REQUEST_CONTRACT_FAIL_ZERO_PROVIDER_POST",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S2-SOURCE-SUMMARY",
+      "disposition": "REQUEST_CONTRACT_FAIL_ZERO_PROVIDER_POST",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S2-DIGEST-TWO-SOURCES",
+      "disposition": "REQUEST_CONTRACT_FAIL_ZERO_PROVIDER_POST",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S5-SUMMARY",
+      "disposition": "PROVIDER_TIMEOUT",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S5-EXPLAIN",
+      "disposition": "GROUNDING_FAIL",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    },
+    {
+      "taskId": "M5V4-S5-QA-MEANING",
+      "disposition": "GROUNDING_FAIL",
+      "usableAnswer": false,
+      "factualReview": "NO_ACCEPTED_CLAIMS_RETURNED",
+      "baselineComparison": "Manual pinned fields available; AI produced no usable accepted answer"
+    }
+  ],
+  "ui": [
+    {
+      "caseId": "M5V4-UI-S2-SOURCE-SUMMARY",
+      "disposition": "ERROR",
+      "technicalTestPassed": true,
+      "aiCapabilityPassed": false
+    },
+    {
+      "caseId": "M5V4-UI-S5-EXPLAIN",
+      "disposition": "FALLBACK",
+      "technicalTestPassed": true,
+      "aiCapabilityPassed": false
+    }
+  ],
+  "diagnostic": {
+    "s2Api": "Runner overwrote frozen request UUID; strict owner Zod rejected with HTTP400 before provider",
+    "s2Ui": "Actual Course advisory lock returned void; main reproduced Prisma P2010 void-decode error; fixed by owner existing ::text convention",
+    "frozenBeforeFix": "scripts/fixtures/m5-v4-frozen-source/draft-assistance.service.ts.txt"
+  },
+  "qualityTuning": false,
+  "productionQualified": false,
+  "supplementalReview": [
+    {
+      "taskId": "M5V4-S2-REWRITE-SUMMARY-CLARIFY",
+      "operation": "rewrite",
+      "acceptedClaims": [
+        {
+          "claimId": "c1",
+          "sourceMembership": true,
+          "mainFactualVerdict": "SUPPORTED_BY_EXACT_QUOTE",
+          "explanation": "Request/response roles and optional input/returned body follow quote; added supported detail clarifies selected text"
+        }
+      ],
+      "operationVerdict": "CLARIFY_SELECTED_SUMMARY_ONLY",
+      "generatedProseNotExactQuote": true,
+      "nonSelectedFieldsPreserved": true,
+      "latencyMs": 15316,
+      "qualityScope": "ONE_SYNTHETIC_DEVELOPMENT_SCENARIO",
+      "baselineComparison": "Grounded usable proposal; no human productivity or net improvement measurement",
+      "productionQualified": false,
+      "taskAccepted": true
+    },
+    {
+      "taskId": "M5V4-S2-SOURCE-SUMMARY",
+      "operation": "summary",
+      "acceptedClaims": [
+        {
+          "claimId": "c1",
+          "sourceMembership": true,
+          "mainFactualVerdict": "SUPPORTED_BY_EXACT_QUOTE",
+          "explanation": "Request shape/input and response status/body/200 caveat follow exact quotes"
+        },
+        {
+          "claimId": "c2",
+          "sourceMembership": true,
+          "mainFactualVerdict": "SUPPORTED_BY_EXACT_QUOTE",
+          "explanation": "Request shape/input and response status/body/200 caveat follow exact quotes"
+        }
+      ],
+      "operationVerdict": "QUALITY_FAIL_MISSING_FROZEN_REQUIRED_FACTS",
+      "generatedProseNotExactQuote": true,
+      "nonSelectedFieldsPreserved": true,
+      "latencyMs": 12668,
+      "qualityScope": "ONE_SYNTHETIC_DEVELOPMENT_SCENARIO",
+      "baselineComparison": "Individually supported condensed prose, but task incomplete versus frozen oracle; not capability PASS",
+      "productionQualified": false,
+      "missingRequiredFacts": [
+        "HTTP-CLIENT-SERVER",
+        "HTTP-EMPTY-GET"
+      ],
+      "taskAccepted": false
+    }
+  ],
+  "supplementalFailed": [
+    {
+      "taskId": "M5V4-S2-DRAFT-SEVEN-FIELDS",
+      "httpStatus": 422,
+      "failureCode": "S2_UNSUPPORTED_ENTITY",
+      "acceptedClaims": 0,
+      "usableAnswer": false,
+      "disposition": "REJECTED_FAIL_CLOSED",
+      "rawRejectedOutputRetained": false,
+      "qualityRetry": false
+    },
+    {
+      "taskId": "M5V4-S2-DIGEST-TWO-SOURCES",
+      "httpStatus": 422,
+      "failureCode": "S2_SUPPORT_INVALID",
+      "acceptedClaims": 0,
+      "usableAnswer": false,
+      "disposition": "REJECTED_FAIL_CLOSED",
+      "rawRejectedOutputRetained": false,
+      "qualityRetry": false
+    }
+  ],
+  "capabilityDisposition": {
+    "s2": "PARTIAL_REAL_AI_REWRITE_ONLY",
+    "s5": "IMPLEMENTED_SAFE_OFF_NOT_DEVELOPMENT_COMPLETE",
+    "s7": "NOT_READY_FOR_FULL_QUALIFICATION",
+    "m5": "OPEN",
+    "productionPrimary": null,
+    "productionFallback": null
+  },
+  "reviewCorrections": [
+    {
+      "observedAt": "2026-10-04T18:26:59.457Z",
+      "finding": "Main initially conflated claim-level grounding and condensation with full task acceptance",
+      "verifiedAgainst": "Frozen summary requiredFacts HTTP-CLIENT-SERVER and HTTP-EMPTY-GET absent",
+      "resolution": "Summary QUALITY_FAIL retained without retries; rewrite only task accepted"
+    }
+  ]
+}

@@ -24,6 +24,7 @@ interface PaymentStatusPanelProps {
   amount: number;
   currency: string;
   orderStatus?: OrderStatus;
+  checkoutEnabled?: boolean;
   expiresAt?: string | null;
   initialPaymentInfo?: PaymentInfo | null;
   triggerLabel?: string;
@@ -37,6 +38,7 @@ export function PaymentStatusPanel({
   amount,
   currency,
   orderStatus: initialOrderStatus = 'PENDING',
+  checkoutEnabled: initialCheckoutEnabled = true,
   expiresAt: initialExpiresAt = null,
   initialPaymentInfo = null,
   triggerLabel,
@@ -44,6 +46,7 @@ export function PaymentStatusPanel({
 }: PaymentStatusPanelProps) {
   const [activeOrderId, setActiveOrderId] = useState(initialOrderId);
   const [status, setStatus] = useState<OrderStatus>(initialOrderStatus);
+  const [checkoutEnabled, setCheckoutEnabled] = useState(initialCheckoutEnabled);
   const [expiresAt, setExpiresAt] = useState(initialPaymentInfo?.expiresAt ?? initialExpiresAt);
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(initialPaymentInfo);
   const [enrollment, setEnrollment] = useState<EnrollmentStatus>('UNKNOWN');
@@ -78,6 +81,8 @@ export function PaymentStatusPanel({
 
       if (orderResult.success && orderResult.data) {
         setStatus(orderResult.data.status);
+        setCheckoutEnabled(orderResult.data.checkoutEnabled !== false);
+        if (orderResult.data.checkoutEnabled === false) setPaymentInfo(null);
         setExpiresAt(orderResult.data.expiresAt);
       } else {
         setCheckError(orderResult.message || 'Không thể kiểm tra trạng thái đơn hàng.');
@@ -103,7 +108,7 @@ export function PaymentStatusPanel({
 
   useEffect(() => {
     if (!isOpen || timedOut || enrollment === 'REVOKED' || enrollment === 'ERROR') return;
-    const shouldPoll = (status === 'PENDING' && enrollment !== 'ACTIVE')
+    const shouldPoll = (checkoutEnabled && status === 'PENDING' && enrollment !== 'ACTIVE')
       || (status === 'COMPLETED' && enrollment !== 'ACTIVE');
     if (!shouldPoll) return;
 
@@ -126,10 +131,10 @@ export function PaymentStatusPanel({
       active = false;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [enrollment, isOpen, refreshStatus, status, timedOut]);
+  }, [checkoutEnabled, enrollment, isOpen, refreshStatus, status, timedOut]);
 
   const continuePayment = async () => {
-    if (isStarting) return;
+    if (isStarting || !checkoutEnabled) return;
     setIsStarting(true);
     setCheckError('');
     try {
@@ -200,7 +205,7 @@ export function PaymentStatusPanel({
       return;
     }
     setIsOpen(true);
-    if (status === 'PENDING' || status === 'EXPIRED' || status === 'FAILED') {
+    if (checkoutEnabled && (status === 'PENDING' || status === 'EXPIRED' || status === 'FAILED')) {
       void continuePayment();
     } else {
       void refreshStatus(true);
@@ -210,7 +215,7 @@ export function PaymentStatusPanel({
   const expiryTime = expiresAt ? Date.parse(expiresAt) : Number.NaN;
   const qrExpiryUnknown = Boolean(paymentInfo && status === 'PENDING' && !Number.isFinite(expiryTime));
   const qrExpired = Boolean(paymentInfo && status === 'PENDING' && Number.isFinite(expiryTime) && nowMs > 0 && expiryTime <= nowMs);
-  const canStartPayment = status === 'PENDING' || status === 'EXPIRED' || status === 'FAILED';
+  const canStartPayment = checkoutEnabled && (status === 'PENDING' || status === 'EXPIRED' || status === 'FAILED');
   const statusLabel: Record<OrderStatus, string> = {
     PENDING: 'Đang chờ thanh toán',
     COMPLETED: 'Đã thanh toán',
@@ -226,6 +231,8 @@ export function PaymentStatusPanel({
           {isStarting ? <Loader2 className="size-4 animate-spin" /> : <ExternalLink className="size-4" />}
           {isStarting
             ? 'Đang kiểm tra đơn...'
+            : !checkoutEnabled && status !== 'COMPLETED'
+              ? 'Xem trạng thái đơn'
             : triggerLabel
               ? triggerLabel
             : isOpen
@@ -249,11 +256,12 @@ export function PaymentStatusPanel({
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
               {status === 'COMPLETED' ? <CheckCircle2 className="size-3.5" /> : status === 'FAILED' || status === 'EXPIRED' || status === 'REFUNDED' ? <XCircle className="size-3.5" /> : <Clock3 className="size-3.5" />}
-              {statusLabel[status]}
+              {!checkoutEnabled && status === 'PENDING' ? 'Đơn đang chờ · thanh toán đang tắt' : statusLabel[status]}
             </span>
           </div>
 
-          {paymentInfo && status === 'PENDING' && enrollment === 'NOT_ENROLLED' ? (
+          {!checkoutEnabled && <p role="status" className="mt-3 text-sm text-slate-600">Thanh toán đang tắt trong môi trường development. Không chuyển khoản; vẫn có thể kiểm tra lịch sử và quyền học.</p>}
+          {checkoutEnabled && paymentInfo && status === 'PENDING' && enrollment === 'NOT_ENROLLED' ? (
             <div className="mt-4 grid gap-4 sm:grid-cols-[160px_1fr] sm:items-center">
               {qrExpired || qrExpiryUnknown ? (
                 <div className="flex aspect-square items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-4 text-center text-sm font-semibold text-amber-800">{qrExpired ? 'Mã QR đã hết hạn' : 'Chưa xác định được hạn QR'}</div>
@@ -294,7 +302,7 @@ export function PaymentStatusPanel({
               {isChecking ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               Kiểm tra lại trạng thái
             </Button>
-            {enrollment === 'NOT_ENROLLED' && (qrExpired || qrExpiryUnknown || (canStartPayment && (status !== 'PENDING' || !paymentInfo))) ? (
+            {checkoutEnabled && enrollment === 'NOT_ENROLLED' && (qrExpired || qrExpiryUnknown || (canStartPayment && (status !== 'PENDING' || !paymentInfo))) ? (
               <Button type="button" size="sm" className="rounded-xl" disabled={isStarting} onClick={() => void continuePayment()}>
                 {isStarting ? 'Đang tạo mã QR...' : 'Tạo mã QR hợp lệ'}
               </Button>

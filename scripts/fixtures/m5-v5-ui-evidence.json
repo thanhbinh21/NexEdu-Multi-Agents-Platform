@@ -1,0 +1,36 @@
+{
+  "observedAt": "2026-10-05T17:04:44.059Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "protocolSha256": "e0ed8dd654abb05bbf6205053726a043b785df97828fc533ad78e8b084c7e2bb",
+  "method": "Playwright MCP normal Web server actions, Course through Kong",
+  "learner": {
+    "unitId": "036f3f09-ba4f-4b3f-a4df-b08c4124a433",
+    "intent": "EXPLAIN",
+    "generations": 1,
+    "result": "READ_UNIT displayed; no answer or citation success",
+    "providerAttempts": "UNKNOWN: Web action response not captured",
+    "concurrentApiRun": true,
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "scrollWidth": 390
+    }
+  },
+  "creator": {
+    "versionId": "0365786c-a812-4a97-8759-721ae9290ec0",
+    "operation": "rewrite",
+    "field": "summary",
+    "generations": 1,
+    "reviewedSources": 2,
+    "explicitConsent": true,
+    "result": "Output failed safe operation checks; manual authoring remains available",
+    "reviewCount": 0,
+    "apply": false,
+    "publish": false,
+    "providerAttempts": 1,
+    "failureCode": "S2_SUPPORT_INVALID",
+    "providerAttemptEvidence": "scripts/fixtures/m5-v5-persistence-cleanup.json"
+  },
+  "aiSuccess": 0,
+  "limitations": "No accepted Creator review/edit/apply; no accepted Learner AI output. Source corpus is synthetic authored development content, not authentic external source availability."
+}
