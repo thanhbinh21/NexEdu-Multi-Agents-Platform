@@ -25,13 +25,13 @@ export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
         <PublicPageHeader
           centered
           eyebrow="Khám phá"
-          title={<><span className="text-primary">Khóa học</span> NexEdu</>}
-          description="Không thể tải danh sách khóa học lúc này. Vui lòng thử lại sau."
+          title={<><span className="text-primary">Nội dung Creator</span> của NEXT Edu</>}
+          description="Chưa tải được danh sách nội dung Creator. Vui lòng thử lại sau."
         />
         <PublicState
           variant="error"
-          title="Không tải được dữ liệu khóa học"
-          description="Dịch vụ khóa học có thể đang khởi động hoặc mất kết nối tạm thời."
+          title="Không tải được nội dung Creator"
+          description="Dịch vụ nội dung có thể đang khởi động hoặc mất kết nối tạm thời."
         />
       </div>
     );
@@ -49,14 +49,14 @@ export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
       <PublicPageHeader
         centered
         eyebrow="Khám phá"
-        title={<><span className="text-primary">Khóa học</span> theo mục tiêu của bạn</>}
-        description="Tìm kiếm, lọc theo danh mục, trình độ, giá và đánh giá để chọn khóa học phù hợp nhất."
+        title={<><span className="text-primary">Nội dung Creator</span> theo nhu cầu của bạn</>}
+        description="Khóa học của Creator là tài nguyên học chuyên sâu tùy chọn, có thể miễn phí hoặc trả phí. Xem chi tiết phiên bản trước khi chọn học."
         actions={<SearchBar />}
       />
 
       <div className="glass-panel flex flex-col gap-3 rounded-2xl border-white/70 p-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm font-semibold text-muted-foreground">
-          Hiển thị <span className="text-foreground">{courses.length}</span> / {total} khóa học
+          Hiển thị <span className="text-foreground">{courses.length}</span> / {total} nội dung Creator
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <SortDropdown />
@@ -89,7 +89,7 @@ export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
             />
             <aside className="absolute right-0 top-0 h-full w-[min(22rem,92vw)] overflow-y-auto bg-background p-5 shadow-2xl">
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-lg font-bold">Bộ lọc khóa học</h2>
+                <h2 className="text-lg font-bold">Lọc nội dung Creator</h2>
                 <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Đóng bộ lọc">
                   <X className="size-5" />
                 </Button>

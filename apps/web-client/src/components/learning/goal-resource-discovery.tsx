@@ -10,6 +10,7 @@ import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { buildLearningUnitHref, getGoalJourneyContextKey } from '@/lib/goal-journey';
 import { withNestedReturnIntent } from '@/lib/return-intent';
+import { learningLifecycleLabel } from '@/lib/learning-labels';
 import { getReviewedContributionGoalNeeds, groupRankedGoalResources, rankGoalResourceCandidates, type ContributionGoalContext, type ContributionGoalSnapshot, type GoalResourceCandidate, type GoalResourceKind, type RankedGoalResource } from '@lms/types';
 
 type RequirementSnapshotItem = { claimKey: string; skillKeys: string[] };
@@ -141,15 +142,15 @@ function courseReason(unitTitles: string[], claimLabels: Map<string, string>, cl
 }
 
 function packVersionLabel(pack: GoalLearningPackDto): string {
-  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `${pack.coverage.baseline} · bản ${pack.version} · supported-live`;
-  if (pack.coverage?.support === 'EXPLORATION') return `${pack.key} · bản ${pack.version} · khám phá`;
-  return `${pack.key} · bản ${pack.version} · chưa rõ coverage`;
+  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `${pack.title} · bản ${pack.version} · được hỗ trợ trong phạm vi đã công bố`;
+  if (pack.coverage?.support === 'EXPLORATION') return `${pack.title} · bản ${pack.version} · khám phá`;
+  return `${pack.title} · bản ${pack.version} · chưa rõ phạm vi hỗ trợ`;
 }
 
 function pinnedPackVersionLabel(journey: GoalJourneyDto, pack: GoalLearningPackDto | undefined): string {
   if (pack) return packVersionLabel(pack);
-  if (journey.packLifecycle) return `${journey.packLifecycle.title} · v${journey.packLifecycle.version} · ${journey.packLifecycle.status}`;
-  return journey.packVersionId ? `Phiên bản gói đã ghim · ${journey.packVersionId.slice(0, 8)}` : 'Phiên bản gói đang ghim';
+  if (journey.packLifecycle) return `${journey.packLifecycle.title} · bản ${journey.packLifecycle.version} · ${learningLifecycleLabel(journey.packLifecycle.status)}`;
+  return journey.packVersionId ? 'Phiên bản kiến thức đã ghim' : 'Chưa ghim phiên bản kiến thức';
 }
 
 function resourceRoleLabel(role: GoalResourceCandidate['role'], kind: GoalResourceKind): string {
@@ -188,7 +189,7 @@ function unavailableUnitReason(unit: NonNullable<GoalJourneyDto['path']>['units'
   if (unit.reasonCodes.includes('NOT_ENTITLED')) return 'Phần này thuộc khóa học; xem thông tin truy cập trên trang khóa học.';
   if (unit.reasonCodes.includes('FRESHNESS_BLOCKED')) return 'Phần này đang chờ nội dung được rà soát lại.';
   if (unit.reasonCodes.some((code) => code.startsWith('PREREQUISITE_BLOCKED'))) return 'Cần xử lý phần kiến thức tiên quyết trước.';
-  return 'Phần này hiện chưa khả dụng; NexEdu không tự chọn một tài nguyên thay thế chưa được nối mapping.';
+  return 'Phần này hiện chưa khả dụng; NEXT Edu giữ nguyên tài nguyên đã liên kết để bạn có thể kiểm tra phiên bản và thử lại.';
 }
 
 function resultData<T>(result: PromiseSettledResult<{ success: boolean; data: T | null }>): T | null {
@@ -592,8 +593,8 @@ export function GoalResourceDiscovery({
         {visibleLoad.failedSources > 0
           ? 'Không thể tải đầy đủ tài nguyên lúc này. Bước học đang đề xuất vẫn dùng được; hãy thử tải lại.'
           : journey.nextAction.action === 'BLOCKED'
-            ? 'Chưa có tài nguyên thay thế được nối chính xác. Các phần đang bị chặn đã được giải thích phía trên; NexEdu không suy ra mức phù hợp chỉ từ từ khóa.'
-            : 'Chưa có tài nguyên khác được nối chính xác với phần kiến thức còn thiếu. NexEdu không suy ra mức phù hợp chỉ từ từ khóa; bạn vẫn có thể tiếp tục bước học đang đề xuất phía trên.'}
+            ? 'Chưa có tài nguyên thay thế được nối chính xác. Các phần đang bị chặn đã được giải thích phía trên; NEXT Edu không suy ra mức phù hợp chỉ từ từ khóa.'
+            : 'Chưa có tài nguyên khác được nối chính xác với phần kiến thức còn thiếu. NEXT Edu không suy ra mức phù hợp chỉ từ từ khóa; bạn vẫn có thể tiếp tục bước học đang đề xuất phía trên.'}
       </p>}
 
     {visibleLoad.failedSources > 0 && visibleLoad.resources.length > 0 && <p className="mt-3 text-xs text-amber-800" role="status">Một số nguồn tài nguyên chưa tải được; các gợi ý đang hiển thị dựa trên mapping đã xác minh.</p>}

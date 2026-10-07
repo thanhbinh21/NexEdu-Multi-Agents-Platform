@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowUpRight, Flame, Sparkles, Star, TrendingUp } from 'lucide-react';
+import { ArrowUpRight, Sparkles, Star, TrendingUp } from 'lucide-react';
 import type { TechnologyOpportunityDto } from '@/app/actions/technology';
 import { Button } from '@/components/ui/button';
 import { withNestedReturnIntent } from '@/lib/return-intent';
@@ -16,15 +16,15 @@ export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto
   return (
     <section className="space-y-4">
       <div className="flex items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500">
-          <Flame className="size-4 fill-amber-500" />
+        <span className="flex size-7 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <Sparkles className="size-4" />
         </span>
         <div>
           <h2 className="text-lg font-extrabold tracking-tight text-foreground">
-            Đáng chú ý & Trending trong tuần
+            Đáng chú ý theo nguồn
           </h2>
           <p className="text-xs text-muted-foreground">
-            Các dự án và bản phát hành có độ tăng trưởng và ảnh hưởng mạnh nhất hiện nay
+            Tóm tắt cập nhật gần đây từ các nguồn đã chọn; số liệu tăng trưởng chỉ hiện khi nguồn cung cấp.
           </p>
         </div>
       </div>
@@ -36,7 +36,7 @@ export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-semibold">
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-3 py-1 font-bold text-primary">
-                  <Sparkles className="size-3.5" /> Spotlight
+                  <Sparkles className="size-3.5" /> Theo nguồn
                 </span>
                 {topItem.vendor ? (
                   <span className="rounded-full bg-muted px-2.5 py-0.5 text-muted-foreground">
@@ -44,7 +44,7 @@ export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto
                   </span>
                 ) : null}
               </div>
-              <span className="text-xs text-muted-foreground">{formatRelativeTime(topItem.publishedAt)}</span>
+            <span className="text-xs text-muted-foreground">{formatRelativeTime(topItem.itemType === 'REPOSITORY' || topItem.itemType === 'TOOL' ? topItem.lastSeenAt || topItem.publishedAt : topItem.publishedAt)}</span>
             </div>
 
             <h3 className="text-xl font-extrabold tracking-tight text-foreground transition-colors hover:text-primary sm:text-2xl">
@@ -81,7 +81,7 @@ export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto
             {/* Why trending */}
             {topItem.whyTrending || topItem.impactSummary ? (
               <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-xs leading-relaxed text-foreground">
-                <p className="font-bold text-primary">Vì sao đang dẫn đầu?</p>
+                <p className="font-bold text-primary">Tín hiệu theo nguồn</p>
                 <p className="mt-1 text-muted-foreground">{topItem.whyTrending || topItem.impactSummary}</p>
               </div>
             ) : null}
@@ -117,7 +117,7 @@ export function RadarHero({ items, returnTo }: { items: TechnologyOpportunityDto
                     <span className="rounded-full bg-muted px-2.5 py-0.5 text-foreground">
                       {item.vendor || item.sourceName}
                     </span>
-                    <span>{formatRelativeTime(item.publishedAt)}</span>
+                    <span>{formatRelativeTime(item.itemType === 'REPOSITORY' || item.itemType === 'TOOL' ? item.lastSeenAt || item.publishedAt : item.publishedAt)}</span>
                   </div>
 
                   <h4 className="mt-2.5 text-base font-bold text-foreground transition-colors hover:text-primary">

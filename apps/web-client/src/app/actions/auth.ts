@@ -3,6 +3,8 @@
 import { cookies } from 'next/headers';
 import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
 import { callApi } from '@/lib/api-client';
+import { normalizeReturnIntent } from '@/lib/return-intent';
+import { googleOAuthPkceCookieName } from '@lms/types';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
@@ -460,13 +462,11 @@ export async function logoutAction(): Promise<{ success: boolean }> {
       });
     }
 
-    await clearAuthCookies();
-
-    return { success: true };
-  } catch (error) {
-    console.error('Logout action error:', error);
-    return { success: false };
+  } catch {
+    // Local logout must finish even when the session owner is unavailable.
   }
+  await clearAuthCookies();
+  return { success: true };
 }
 
 export async function requestPasswordResetAction(email: string) {
@@ -510,5 +510,76 @@ export async function confirmPasswordResetAction(token: string, newPassword: str
       success: false,
       message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
     };
+  }
+}
+
+export async function getGoogleOAuthCapabilitiesAction(): Promise<{ available: boolean }> {
+  try {
+    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/google/capabilities`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+    });
+    const result = await response.json();
+    return { available: Boolean(response.ok && result?.success && result?.data?.googleLoginEnabled) };
+  } catch {
+    return { available: false };
+  }
+}
+
+export async function startGoogleLinkAction(returnTo: string): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
+  const safeReturnTo = normalizeReturnIntent(returnTo);
+  if (!safeReturnTo) return { success: false, message: 'Đường dẫn quay lại không hợp lệ. Hãy tải lại phần cài đặt bảo mật.' };
+
+  try {
+    const cookieStore = await cookies();
+    let accessToken = cookieStore.get('accessToken')?.value;
+    const refreshToken = cookieStore.get('refreshToken')?.value;
+    const payload = accessToken ? decodeTokenPayload(accessToken) : null;
+    if (!accessToken || !payload?.userId || !payload.exp || payload.exp * 1000 <= Date.now() + 30_000) {
+      if (!refreshToken) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
+      const refreshed = await refreshWithToken(refreshToken);
+      if (!refreshed) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
+      accessToken = refreshed.accessToken;
+      await writeAuthCookies({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken });
+    }
+
+    const authorizationUrl = new URL(`${AUTH_PREFIX}/google/link`, GATEWAY_URL);
+    authorizationUrl.searchParams.set('returnTo', safeReturnTo);
+    const response = await fetch(authorizationUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+    });
+    const location = response.headers.get('location');
+    let providerUrl: URL | null = null;
+    try { providerUrl = location ? new URL(location) : null; } catch { providerUrl = null; }
+    const pkceCookieName = googleOAuthPkceCookieName(providerUrl?.searchParams.get('state'));
+    const escapedCookieName = pkceCookieName?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pkceCookie = escapedCookieName
+      ? response.headers.get('set-cookie')?.match(new RegExp(`(?:^|,\\s*)${escapedCookieName}=([^;]+)`))?.[1]
+      : undefined;
+    if (response.status !== 302 || !providerUrl || providerUrl.origin !== 'https://accounts.google.com' || providerUrl.pathname !== '/o/oauth2/v2/auth' || !pkceCookieName || !pkceCookie) {
+      return { success: false, message: response.status === 401 ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' : 'Chưa thể bắt đầu liên kết Google. Thử lại sau ít phút.' };
+    }
+
+    const cookieDomain = process.env.AUTH_COOKIE_DOMAIN || undefined;
+    const cookieOptions = {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax' as const,
+      path: '/auth/google',
+      maxAge: 10 * 60,
+    };
+    cookieStore.set(pkceCookieName, decodeURIComponent(pkceCookie), {
+      ...cookieOptions,
+      ...(cookieDomain ? { domain: cookieDomain } : {}),
+    });
+    return { success: true, authorizationUrl: providerUrl.toString() };
+  } catch {
+    return { success: false, message: 'Chưa thể bắt đầu liên kết Google. Giữ nguyên trang này và thử lại sau.' };
   }
 }

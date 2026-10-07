@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const authClientMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 vi.mock('../../src/lib/course-client.js', () => ({
+  getCatalogSelectionSnapshot: vi.fn(),
   getGoalLearningPackVersionSnapshot: vi.fn(),
   getGoalPackVersionLifecycle: vi.fn(),
   getLearningPathVersionSnapshot: vi.fn(),
@@ -8,7 +9,7 @@ vi.mock('../../src/lib/course-client.js', () => ({
 }));
 vi.mock('../../src/lib/auth-client.js', () => authClientMock);
 import { FoundationController, FoundationFeatureInterceptor } from '../../src/foundation/foundation.controller.js';
-import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../../src/lib/course-client.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -58,6 +59,7 @@ describe('FoundationController', () => {
   let controller: FoundationController;
 
   beforeEach(() => {
+    vi.mocked(getCatalogSelectionSnapshot).mockReset();
     prisma = {
       goalPlan: {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -110,6 +112,175 @@ describe('FoundationController', () => {
     goalJourney = { getCurrent: vi.fn() };
     authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     controller = new FoundationController(prisma, undefined, goalJourney);
+  });
+
+  it('saves a claimless catalog selection from the exact owner snapshot without pinning a legacy path or pack', async () => {
+    const snapshot = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'INTERVIEW', roleKey: 'java-backend', compositionHash: 'hash-catalog-v1',
+      status: 'PUBLISHED', notice: null,
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], references: [{ packVersionId: 'foundation-v6', unitId: 'java-unit-1', unitKey: 'JAVA_TYPES' }], canStart: true }],
+    };
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(snapshot as any);
+    const input = {
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'INTERVIEW', roleKey: 'java-backend', focus: 'ownership' },
+      expectedActivePlanId: null,
+      idempotencyKey: 'catalog-save-001',
+    };
+    const res = response();
+
+    await controller.saveGoal(request(input), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('catalog-v1', { throwOnUnavailable: true });
+    expect(getGoalLearningPackVersionSnapshot).not.toHaveBeenCalled();
+    expect(prisma.goalPlan.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      goalId: 'INTERVIEW', catalogSelection: { ...snapshot, focus: 'ownership' },
+    }) }));
+    const saved = prisma.goalPlan.create.mock.calls[0]?.[0].data;
+    expect(saved).not.toHaveProperty('packVersionId');
+    expect(saved).not.toHaveProperty('pathVersionId');
+    expect(saved).not.toHaveProperty('requirementHash');
+    expect(saved).not.toHaveProperty('knowledgeStatePolicyVersion');
+    expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+    expect(prisma.learningJourneyEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      eventType: 'GOAL_SELECTED', dedupeKey: 'student-1:M3_GOAL:catalog-save-001',
+    }) }));
+  });
+
+  it('returns the saved plan on a retry with the same catalog idempotency key', async () => {
+    const snapshot = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'KNOWLEDGE', topicKey: 'java', compositionHash: 'hash-catalog-v1',
+      status: 'PUBLISHED', notice: null,
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], references: [{ packVersionId: 'foundation-v6', unitId: 'java-unit-1', unitKey: 'JAVA_TYPES' }], canStart: true }],
+    };
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(snapshot as any);
+    const input = {
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'KNOWLEDGE', topicKey: 'java' },
+      expectedActivePlanId: null,
+      idempotencyKey: 'catalog-save-retry-001',
+    };
+    const first = response();
+    await controller.saveGoal(request(input), first);
+    expect(first.statusCode).toBe(201);
+
+    const createdEvent = prisma.learningJourneyEvent.create.mock.calls[0]?.[0].data;
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'plan-1', userId: 'student-1', status: 'ACTIVE' });
+    prisma.learningJourneyEvent.findUnique.mockResolvedValue({
+      goalPlanId: 'plan-1', metadata: { payloadHash: createdEvent.metadata.payloadHash },
+    });
+    const retry = response();
+    await controller.saveGoal(request(input), retry);
+
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.data).toEqual(expect.objectContaining({ id: 'plan-1' }));
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledTimes(1);
+    expect(prisma.goalPlan.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects catalog selections without any actionable module', async () => {
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue({
+      schemaVersion: 1, catalogVersionId: 'catalog-empty', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'KNOWLEDGE', compositionHash: 'empty-hash', status: 'PUBLISHED', modules: [
+        { key: 'planned', title: 'Planned', order: 0, prerequisites: [], references: [], canStart: false },
+      ],
+    } as any);
+    const res = response();
+
+    await controller.saveGoal(request({
+      catalogSelection: { catalogVersionId: 'catalog-empty', mode: 'KNOWLEDGE' },
+      expectedActivePlanId: null,
+      idempotencyKey: 'catalog-empty-001',
+    }), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(prisma.goalPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects mixed catalog and legacy pins before resolving or saving a selection', async () => {
+    const res = response();
+    await controller.saveGoal(request({
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'KNOWLEDGE', topicKey: 'java' },
+      packVersionId: 'pack-v1',
+    }), res);
+    expect(res.statusCode).toBe(400);
+    expect(getCatalogSelectionSnapshot).not.toHaveBeenCalled();
+    expect(prisma.goalPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects catalog selection metadata outside the owner slug contract', async () => {
+    const res = response();
+    await controller.saveGoal(request({
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'KNOWLEDGE', topicKey: 'java_topic' },
+      expectedActivePlanId: null,
+      idempotencyKey: 'catalog-invalid-topic-001',
+    }), res);
+    expect(res.statusCode).toBe(400);
+    expect(getCatalogSelectionSnapshot).not.toHaveBeenCalled();
+    expect(prisma.goalPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('projects exact catalog lifecycle into history without a latest-version fallback', async () => {
+    const saved = (catalogVersionId: string) => ({ schemaVersion: 1, catalogVersionId, catalogKey: 'java', catalogVersion: 1, title: 'Java', mode: 'KNOWLEDGE', compositionHash: `hash-${catalogVersionId}`, status: 'PUBLISHED', modules: [] });
+    prisma.goalPlan.findMany.mockResolvedValue([
+      { id: 'retired-plan', catalogSelection: saved('catalog-retired') },
+      { id: 'withdrawn-plan', catalogSelection: saved('catalog-withdrawn') },
+      { id: 'missing-plan', catalogSelection: saved('catalog-missing') },
+    ]);
+    vi.mocked(getCatalogSelectionSnapshot).mockImplementation(async (id) => id === 'catalog-missing' ? null : ({
+      ...saved(id), status: id === 'catalog-retired' ? 'RETIRED' : 'WITHDRAWN', notice: id === 'catalog-withdrawn' ? 'Correction requested.' : null,
+    } as any));
+    const res = response();
+
+    await controller.goalHistory(request(undefined), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'retired-plan', catalogLifecycle: expect.objectContaining({ status: 'RETIRED' }), resumeAllowed: true }),
+      expect.objectContaining({ id: 'withdrawn-plan', catalogLifecycle: expect.objectContaining({ status: 'WITHDRAWN', notice: 'Correction requested.' }), resumeAllowed: false }),
+      expect.objectContaining({ id: 'missing-plan', catalogLifecycle: expect.objectContaining({ status: 'MISSING' }), resumeAllowed: false }),
+    ]));
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledTimes(3);
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('catalog-missing', { throwOnUnavailable: true });
+  });
+
+  it('replays a prior catalog resume before consulting changed owner lifecycle', async () => {
+    const selection = { schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1, title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'hash-v1', status: 'PUBLISHED', modules: [] };
+    const target = { id: 'catalog-plan', userId: 'student-1', goalId: 'FOUNDATION', catalogSelection: selection, status: 'ARCHIVED' };
+    prisma.goalPlan.findFirst.mockResolvedValue(target);
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue({ ...selection, status: 'WITHDRAWN' } as any);
+    prisma.learningJourneyEvent.findUnique.mockResolvedValue({
+      goalPlanId: 'catalog-plan', metadata: { command: { expectedActivePlanId: null, idempotencyKey: 'resume-catalog-replay-001' } },
+    });
+    const req = request({ expectedActivePlanId: null, idempotencyKey: 'resume-catalog-replay-001' });
+    req.params = { planId: 'catalog-plan' };
+    const res = response();
+
+    await controller.resumeGoal(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual(expect.objectContaining({ id: 'catalog-plan' }));
+    expect(getCatalogSelectionSnapshot).not.toHaveBeenCalled();
+    expect(prisma.goalPlan.updateMany).not.toHaveBeenCalled();
+    expect(prisma.learningJourneyEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('does not resume a withdrawn catalog selection and retains the saved plan', async () => {
+    const selection = { schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1, title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'hash-v1', status: 'PUBLISHED', modules: [] };
+    const target = { id: 'catalog-plan', userId: 'student-1', goalId: 'FOUNDATION', catalogSelection: selection, status: 'ARCHIVED' };
+    prisma.goalPlan.findFirst.mockResolvedValue(target);
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue({ ...selection, status: 'WITHDRAWN', notice: 'Correction requested.' } as any);
+    const req = request({ expectedActivePlanId: null, idempotencyKey: 'resume-catalog-001' });
+    req.params = { planId: 'catalog-plan' };
+    const res = response();
+
+    await controller.resumeGoal(req, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('catalog-v1', { throwOnUnavailable: true });
+    expect(prisma.goalPlan.updateMany).not.toHaveBeenCalled();
+    expect(prisma.learningJourneyEvent.create).not.toHaveBeenCalled();
   });
 
   it('projects withdrawal reason and replacement and disables history resume', async () => {
@@ -355,6 +526,47 @@ describe('FoundationController', () => {
     await controller.currentLearningJourney(req, res);
     expect(res.statusCode).toBe(409);
     expect(res.body.data).toBeNull();
+  });
+
+  it('resolves a catalog journey for a Unit pack referenced by the active selection', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1,
+      title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'catalog-hash', status: 'PUBLISHED',
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], canStart: true,
+        references: [{ packVersionId: 'pack-v5', unitId: 'unit-v5', unitKey: 'WEB_API_UI_STATES' }] }],
+    };
+    prisma.goalPlan.findFirst.mockImplementation(async ({ where }: any) => where?.packVersionId ? null : ({
+      id: 'catalog-plan', status: 'ACTIVE', packVersionId: null, catalogSelection: selection,
+    }));
+    goalJourney.getCurrent.mockResolvedValue({
+      status: 'READY', mode: 'CATALOG_SELECTION', goalPlanId: 'catalog-plan', catalogSelection: selection,
+      modules: [{ ...selection.modules[0], status: 'AVAILABLE', progression: 'NOT_STARTED', attempted: 0, totalAttempts: 5 }],
+    });
+    const req = request(undefined);
+    req.query = { goalPlanId: 'catalog-plan', packVersionId: 'pack-v5' };
+    const res = response();
+
+    await controller.currentLearningJourney(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({ mode: 'CATALOG_SELECTION', goalPlanId: 'catalog-plan' });
+    expect(goalJourney.getCurrent).toHaveBeenCalledWith('student-1');
+  });
+
+  it('rejects a catalog journey request for a pack outside its active selection', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1,
+      title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'catalog-hash', status: 'PUBLISHED', modules: [],
+    };
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'catalog-plan', status: 'ACTIVE', packVersionId: null, catalogSelection: selection });
+    goalJourney.getCurrent.mockResolvedValue({ status: 'READY', mode: 'CATALOG_SELECTION', goalPlanId: 'catalog-plan', catalogSelection: selection, modules: [] });
+    const req = request(undefined);
+    req.query = { goalPlanId: 'catalog-plan', packVersionId: 'unrelated-pack' };
+    const res = response();
+
+    await controller.currentLearningJourney(req, res);
+
+    expect(res.statusCode).toBe(409);
   });
 
   it('preserves mastery evidence when the knowledge-state projection is ready', async () => {
@@ -1194,6 +1406,53 @@ describe('FoundationController', () => {
     });
     expect(res.body.data).toMatchObject({ authority: 'SELF_REPORTED', affectsMastery: false, kind: 'SELF_CHECK' });
     expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+  });
+
+  it('records catalog self-checks against exact referenced Units and the active catalog plan', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1,
+      title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'catalog-hash', status: 'PUBLISHED',
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], canStart: true,
+        references: [{ packVersionId: 'pack-v5', unitId: 'unit-v5', unitKey: 'WEB_API_UI_STATES' }] }],
+    };
+    const catalogPlan = { id: 'catalog-plan', userId: 'student-1', status: 'ACTIVE', packVersionId: null, catalogSelection: selection };
+    prisma.goalPlan.findFirst.mockImplementation(async ({ where }: any) => {
+      if (where?.packVersionId) return null;
+      if (where?.id === 'catalog-plan' && !where?.status) return catalogPlan;
+      if (where?.id === 'catalog-plan' && where?.status === 'ACTIVE') return catalogPlan;
+      return null;
+    });
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(selection as any);
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(foundationPracticePack() as any);
+    const res = response();
+
+    await controller.recordFoundationPracticeAttempt(request(foundationPracticeAttemptInput({ goalPlanId: 'catalog-plan' })), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('catalog-v1', { throwOnUnavailable: true });
+    expect(prisma.foundationPracticeAttempt.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      userId: 'student-1', goalPlanId: 'catalog-plan', packVersionId: 'pack-v5', unitId: 'unit-v5', unitKey: 'WEB_API_UI_STATES',
+    }) });
+    expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a self-check outside the active catalog composition reference set', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1,
+      title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'catalog-hash', status: 'PUBLISHED',
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], canStart: true,
+        references: [{ packVersionId: 'different-pack', unitId: 'unit-other', unitKey: 'OTHER_UNIT' }] }],
+    };
+    const catalogPlan = { id: 'catalog-plan', userId: 'student-1', status: 'ACTIVE', packVersionId: null, catalogSelection: selection };
+    prisma.goalPlan.findFirst.mockImplementation(async ({ where }: any) => where?.packVersionId ? null : where?.id === 'catalog-plan' ? catalogPlan : null);
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(selection as any);
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(foundationPracticePack() as any);
+    const res = response();
+
+    await controller.recordFoundationPracticeAttempt(request(foundationPracticeAttemptInput({ goalPlanId: 'catalog-plan' })), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(prisma.foundationPracticeAttempt.create).not.toHaveBeenCalled();
   });
 
   it('resolves legacy implicit goal association inside the user lock after a concurrent goal switch', async () => {

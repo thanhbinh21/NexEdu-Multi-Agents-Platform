@@ -50,9 +50,9 @@ export function AppShell({
   }
 
   return (
-    <div className={cn('glass-page min-h-screen overflow-hidden text-foreground', className)}>
+    <div className={cn('glass-page flex min-h-dvh flex-col overflow-x-clip text-foreground', className)}>
       <SharedNavbar />
-      <main className={cn('relative z-10 mx-auto w-full max-w-7xl px-4 py-8 md:px-8', mainClassName)}>
+      <main className={cn('relative z-10 mx-auto w-full max-w-7xl flex-1 px-4 py-8 md:px-8', mainClassName)}>
         {breadcrumb && <div className="mb-4">{breadcrumb}</div>}
         {pageHeader && <div className="mb-6">{pageHeader}</div>}
         {children}

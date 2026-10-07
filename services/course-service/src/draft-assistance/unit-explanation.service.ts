@@ -23,6 +23,9 @@ const MAX_PROVIDER_ATTEMPTS_PER_DAY = 20;
 const MAX_RESERVATION_ATTEMPTS = 5;
 const TOTAL_DEADLINE_MS = 15_000;
 const GENERATION_DEADLINE_MS = 9_000;
+// Keep S5 closed at the owner boundary until exact claim-to-source relationship
+// support passes a bounded acceptance. Runtime flags cannot override this gate.
+const UNIT_EXPLANATION_SOURCE_SUPPORT_ACCEPTED = false;
 let dailyBudgetDay = '';
 let reservedProviderAttempts = 0;
 let providerCallActive = false;
@@ -243,6 +246,9 @@ export class UnitExplanationService {
     const unit = await this.loadEligibleUnit(unitId);
     if (!unit) throw new UnitExplanationError(404, 'UNIT_NOT_FOUND', 'Published free learning Unit not found');
     const intent = parsed.data.intent;
+    if (!UNIT_EXPLANATION_SOURCE_SUPPORT_ACCEPTED) {
+      return fallbackResult({ intent, unitId, status: 'DISABLED', reason: 'SOURCE_SUPPORT_NOT_ACCEPTED' });
+    }
     if (process.env.NODE_ENV === 'production') {
       return fallbackResult({ intent, unitId, status: 'DISABLED' });
     }

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalJourneyService } from '../../src/foundation/goal-journey.service.js';
-import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 vi.mock('../../src/lib/course-client.js', () => ({
+  getCatalogSelectionSnapshot: vi.fn(),
   getGoalLearningPackVersionSnapshot: vi.fn(),
   getGoalPackVersionLifecycle: vi.fn(),
 }));
@@ -28,10 +29,90 @@ describe('GoalJourneyService', () => {
     prisma = basePrisma();
     knowledgeState = { getCurrent: vi.fn() };
     service = new GoalJourneyService(prisma, knowledgeState);
+    vi.mocked(getCatalogSelectionSnapshot).mockReset();
     vi.mocked(getGoalLearningPackVersionSnapshot).mockReset();
     vi.mocked(getGoalPackVersionLifecycle).mockReset().mockImplementation(async (id) => ({
       id, packKey: 'foundation', title: 'Foundation', version: 6, status: 'PUBLISHED', contentAvailable: true, reason: null, replacement: null,
     }));
+  });
+
+  it('resumes the unfinished exact catalog module and never asks mastery for claimless progress', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'INTERVIEW', roleKey: 'java-backend', focus: 'api-boundary', compositionHash: 'catalog-hash',
+      status: 'PUBLISHED', notice: null,
+      modules: [
+        { key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], references: [{ packVersionId: 'foundation-v6', unitId: 'unit-java', unitKey: 'JAVA_TYPES' }], canStart: true },
+        { key: 'api-boundary', title: 'API boundary', order: 1, prerequisites: ['java-basics'], references: [{ packVersionId: 'foundation-v5', unitId: 'unit-api', unitKey: 'JAVA_HTTP' }], canStart: true },
+      ],
+    };
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'catalog-plan', goalId: 'INTERVIEW', status: 'ACTIVE', catalogSelection: selection });
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(selection as any);
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockImplementation(async id => id === 'foundation-v6'
+      ? { id, isFoundation: true, status: 'PUBLISHED', units: [{ id: 'unit-java', key: 'JAVA_TYPES', courseId: null, courseVersionId: null, lessonVersionId: null, practiceItems: [{ key: 'types-q1' }, { key: 'types-q2' }] }] } as any
+      : { id, isFoundation: true, status: 'PUBLISHED', units: [{ id: 'unit-api', key: 'JAVA_HTTP', courseId: null, courseVersionId: null, lessonVersionId: null, practiceItems: [{ key: 'api-q1' }] }] } as any);
+    prisma.foundationPracticeAttempt.findMany.mockResolvedValue([
+      { id: 'one-answer', userId: 'learner', goalPlanId: 'catalog-plan', packVersionId: 'foundation-v6', unitId: 'unit-java', unitKey: 'JAVA_TYPES', practiceKey: 'types-q1', isCorrect: true, attemptedAt: new Date('2026-10-06T00:00:00Z') },
+    ]);
+
+    const result = await service.getCurrent('learner');
+
+    expect(result).toMatchObject({
+      status: 'READY', mode: 'CATALOG_SELECTION', goalPlanId: 'catalog-plan',
+      catalogSelection: { catalogVersionId: 'catalog-v1', compositionHash: 'catalog-hash' },
+      catalogProgression: { recorded: 0, total: 2, completedSelfPractice: false },
+      nextAction: { action: 'RESUME_MODULE', targetType: 'CATALOG_MODULE', targetId: 'java-basics', reasonCode: 'RESUME_UNFINISHED_MODULE' },
+    });
+    expect(prisma.foundationPracticeAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      userId: 'learner', goalPlanId: 'catalog-plan', packVersionId: { in: ['foundation-v6', 'foundation-v5'] },
+    } }));
+    expect(knowledgeState.getCurrent).not.toHaveBeenCalled();
+    expect(prisma.enrollment.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps a missing exact catalog version unavailable without resolving a newer version', async () => {
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'catalog-plan', goalId: 'FOUNDATION', status: 'ACTIVE', catalogSelection: {
+      schemaVersion: 1, catalogVersionId: 'missing-v1', catalogKey: 'java', catalogVersion: 1, title: 'Java', mode: 'KNOWLEDGE',
+      compositionHash: 'missing-hash', status: 'PUBLISHED', notice: null, modules: [],
+    } });
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(null);
+
+    const result = await service.getCurrent('learner');
+
+    expect(result).toMatchObject({ status: 'CATALOG_UNAVAILABLE', availability: 'MISSING', resumeAllowed: false, nextAction: { action: 'RESELECT_CATALOG' } });
+    expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('missing-v1', { throwOnUnavailable: true });
+    expect(getGoalLearningPackVersionSnapshot).not.toHaveBeenCalled();
+    expect(knowledgeState.getCurrent).not.toHaveBeenCalled();
+  });
+
+  it('keeps identical unit and quiz keys scoped to their exact pack versions', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java', catalogVersion: 1,
+      title: 'Java', mode: 'KNOWLEDGE', compositionHash: 'catalog-hash', status: 'PUBLISHED',
+      modules: [
+        { key: 'module-a', title: 'Module A', order: 0, prerequisites: [], references: [{ packVersionId: 'pack-a', unitId: 'shared-unit', unitKey: 'SHARED_UNIT' }], canStart: true },
+        { key: 'module-b', title: 'Module B', order: 1, prerequisites: [], references: [{ packVersionId: 'pack-b', unitId: 'shared-unit', unitKey: 'SHARED_UNIT' }], canStart: true },
+      ],
+    };
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'catalog-plan', goalId: 'FOUNDATION', status: 'ACTIVE', catalogSelection: selection });
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(selection as any);
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockImplementation(async id => ({
+      id, isFoundation: true, status: 'PUBLISHED', units: [{
+        id: 'shared-unit', key: 'SHARED_UNIT', courseId: null, courseVersionId: null, lessonVersionId: null,
+        practiceItems: [{ key: 'same-quiz' }],
+      }],
+    } as any));
+    prisma.foundationPracticeAttempt.findMany.mockResolvedValue([{
+      id: 'module-a-answer', userId: 'learner', goalPlanId: 'catalog-plan', packVersionId: 'pack-a',
+      unitId: 'shared-unit', unitKey: 'SHARED_UNIT', practiceKey: 'same-quiz', isCorrect: true,
+    }]);
+
+    const result = await service.getCurrent('learner');
+
+    expect(result.modules).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'module-a', progression: 'SELF_CHECK_RECORDED', attempted: 1 }),
+      expect.objectContaining({ key: 'module-b', progression: 'NOT_STARTED', attempted: 0 }),
+    ]));
   });
 
   it('uses latest exact-version self-checks inside prerequisite closure without granting knowledge', async () => {

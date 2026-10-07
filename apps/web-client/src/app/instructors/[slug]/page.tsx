@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { BookOpen, ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Star, Twitter, UserCircle, Youtube } from 'lucide-react';
@@ -7,13 +8,19 @@ import { getPublicCommunityUserAction } from '@/app/actions/community';
 import { PublicCourseCard } from '@/components/shared/public-course-card';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 export default async function InstructorProfilePublicPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug } = await params;
+  const query = await searchParams;
+  const returnTo = normalizeReturnIntent(typeof query.returnTo === 'string' ? query.returnTo : null);
+  const creatorContext = withNestedReturnIntent(`/instructors/${encodeURIComponent(slug)}`, returnTo);
   const result = await getInstructorBySlugAction(slug);
 
   if (!result.success || !result.data) {
@@ -31,6 +38,7 @@ export default async function InstructorProfilePublicPage({
   }
 
   const { profile, courseCount, averageRating, courses, contributions = [] } = result.data;
+  const isDemo = /demo phát triển/i.test(`${profile.bio ?? ''} ${profile.headline ?? ''}`);
   const activity = await getPublicCommunityUserAction(profile.instructorId);
   const socialIcons: Record<string, ReactNode> = {
     website: <Globe className="size-4" />,
@@ -49,11 +57,12 @@ export default async function InstructorProfilePublicPage({
 
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-10 py-10">
+      {returnTo && <Link href={returnTo} className="inline-flex text-sm font-semibold text-primary hover:underline">Quay lại nội dung trước</Link>}
       <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
         <div className="flex flex-col gap-6 md:flex-row md:items-start">
           <div className="relative mx-auto size-32 shrink-0 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:mx-0 md:size-40">
             {profile.avatar ? (
-              <img src={profile.avatar} alt={profile.displayName} className="size-full object-cover" />
+              <Image src={profile.avatar} alt={profile.displayName} fill sizes="(min-width: 768px) 160px, 128px" unoptimized className="object-cover" />
             ) : (
               <UserCircle className="size-full text-primary/30" />
             )}
@@ -63,9 +72,11 @@ export default async function InstructorProfilePublicPage({
             <PublicPageHeader
               eyebrow="Hồ sơ Creator"
               title={profile.displayName}
-              description={profile.headline || 'Creator tại NexEdu'}
+              description={profile.headline || 'Creator tại NEXT Edu'}
               className="py-0"
             />
+
+            {isDemo && <p className="mt-3 text-sm text-muted-foreground">Hồ sơ demo phát triển; thông tin chuyên môn và hoạt động minh họa không phải xác nhận từ người thật.</p>}
 
             {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
               <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
@@ -81,13 +92,13 @@ export default async function InstructorProfilePublicPage({
                 </p>
                 <p className="text-xs font-semibold uppercase text-muted-foreground">Khóa học</p>
               </div>
-              <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3">
+              {!isDemo && <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3">
                 <p className="inline-flex items-center gap-2 text-lg font-extrabold text-amber-600">
                   <Star className="size-5 fill-current" />
                   {averageRating.toFixed(1)}
                 </p>
                 <p className="text-xs font-semibold uppercase text-muted-foreground">Đánh giá</p>
-              </div>
+              </div>}
             </div>
 
             {profile.socialLinks && Object.values(profile.socialLinks).some(Boolean) ? (
@@ -161,17 +172,17 @@ export default async function InstructorProfilePublicPage({
               <article key={contribution.versionId} className="glass-panel rounded-2xl border-white/70 p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{contribution.key} · v{contribution.version}</p>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Phiên bản {contribution.version}</p>
                     <h3 className="mt-1 font-bold">{contribution.title}</h3>
                   </div>
-                  <Link href={`/learning-packs/${encodeURIComponent(contribution.key)}?versionId=${encodeURIComponent(contribution.versionId)}`} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
-                    Mở version này <ExternalLink className="size-3.5" />
+                  <Link href={withNestedReturnIntent(`/learning-packs/${encodeURIComponent(contribution.key)}?versionId=${encodeURIComponent(contribution.versionId)}`, creatorContext)} className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+                    Mở nội dung <ExternalLink className="size-3.5" />
                   </Link>
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${new Date(contribution.publishedAt).toLocaleDateString('vi-VN')}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
                 {contribution.metadata ? (
                   <div className="mt-4 space-y-2 border-t border-border/50 pt-3 text-sm">
-                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NexEdu'})</span></p>
+                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NEXT Edu'})</span></p>
                     <p className="whitespace-pre-wrap text-muted-foreground"><span className="font-semibold text-foreground">Phạm vi đóng góp:</span> {contribution.metadata.scopeSummary || 'Chưa có tóm tắt phạm vi.'}</p>
                   </div>
                 ) : (
@@ -187,7 +198,7 @@ export default async function InstructorProfilePublicPage({
         <section className="space-y-4">
           <div>
             <h2 className="text-xl font-bold">Hoạt động Community công khai</h2>
-            <p className="text-sm font-medium text-muted-foreground">Các thảo luận được Creator này chia sẻ công khai trên NexEdu.</p>
+            <p className="text-sm font-medium text-muted-foreground">Các thảo luận được Creator này chia sẻ công khai trên NEXT Edu.</p>
           </div>
           {activity.data.threads.length === 0 ? (
             <PublicState icon={UserCircle} title="Chưa có hoạt động công khai" description="Hoạt động Community mới sẽ xuất hiện ở đây khi Creator chia sẻ bài viết công khai." />
@@ -195,7 +206,7 @@ export default async function InstructorProfilePublicPage({
             <div className="grid gap-4 md:grid-cols-2">
               {activity.data.threads.slice(0, 4).map((thread) => (
                 <Link key={thread.id} href={`/community/threads/${thread.id}`} className="glass-panel rounded-2xl border-white/70 p-5 transition-colors hover:border-primary/40">
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{thread.kind === 'QUESTION' ? 'Question' : 'Discussion'}</p>
+                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{thread.kind === 'QUESTION' ? 'Câu hỏi' : 'Thảo luận'}</p>
                   <h3 className="mt-2 font-bold">{thread.title}</h3>
                   <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">{thread.content}</p>
                   <p className="mt-3 text-xs font-semibold text-muted-foreground">{thread.replyCount} phản hồi · {new Date(thread.createdAt).toLocaleDateString('vi-VN')}</p>
@@ -231,7 +242,7 @@ export default async function InstructorProfilePublicPage({
         ) : (
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {courses.map((course) => (
-              <PublicCourseCard key={course.id} course={course} />
+              <PublicCourseCard key={course.id} course={course} returnTo={creatorContext} />
             ))}
           </div>
         )}

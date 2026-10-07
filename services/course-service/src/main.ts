@@ -1,5 +1,6 @@
 import './lib/load-env.js';
 import 'reflect-metadata';
+import express from 'express';
 import helmet from 'helmet';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
@@ -71,8 +72,11 @@ function startEmbeddedBackgroundServices(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { logger: false });
+  const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
 
+  // Source-backed Foundation drafts can exceed Express's 100 KB default; keep a finite service limit.
+  app.use(express.json({ limit: '512kb' }));
+  app.use(express.urlencoded({ extended: true, limit: '100kb' }));
   app.use(helmet());
   app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
   app.useGlobalFilters(new CourseExceptionFilter(app.get(HttpAdapterHost)));

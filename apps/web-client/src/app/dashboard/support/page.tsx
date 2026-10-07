@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
@@ -43,16 +43,18 @@ export default function DashboardSupportPage() {
   const { user, isAuthenticated } = useAppSelector((state) => state.auth);
   const ownerId = user?.id;
   const currentOwnerId = useRef(ownerId);
-  currentOwnerId.current = ownerId;
   const currentTicketQuery = useRef(requestedTicketQuery);
-  currentTicketQuery.current = requestedTicketQuery;
   const loadVersion = useRef(0);
   const loadScope = JSON.stringify([ownerId ?? null, requestedTicketQuery]);
   const previousLoadScope = useRef(loadScope);
-  if (previousLoadScope.current !== loadScope) {
-    previousLoadScope.current = loadScope;
-    loadVersion.current += 1;
-  }
+  useLayoutEffect(() => {
+    currentOwnerId.current = ownerId;
+    currentTicketQuery.current = requestedTicketQuery;
+    if (previousLoadScope.current !== loadScope) {
+      previousLoadScope.current = loadScope;
+      loadVersion.current += 1;
+    }
+  }, [ownerId, requestedTicketQuery, loadScope]);
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
   const [ticketsOwnerId, setTicketsOwnerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,21 +111,18 @@ export default function DashboardSupportPage() {
   }
 
   useEffect(() => {
-    setSubmitting(false);
-    setReplying(false);
+    return scheduleTask(() => { setSubmitting(false); setReplying(false); });
   }, [ownerId]);
 
   useEffect(() => {
-    setTickets([]);
-    setTicketsOwnerId(null);
-    setSelectedId('');
-    setReplyMessage('');
-    if (!isAuthenticated || !ownerId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    return scheduleTask(() => void loadTickets(ownerId));
+    return scheduleTask(() => {
+      setTickets([]);
+      setTicketsOwnerId(null);
+      setSelectedId('');
+      setReplyMessage('');
+      if (!isAuthenticated || !ownerId) { setLoading(false); return; }
+      void loadTickets(ownerId);
+    });
   }, [isAuthenticated, ownerId, requestedTicketQuery]);
 
   const currentTickets = ticketsOwnerId === ownerId ? tickets : [];

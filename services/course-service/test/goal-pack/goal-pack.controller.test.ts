@@ -149,6 +149,37 @@ describe('Goal pack prerequisite contract', () => {
     expect(findFirst).not.toHaveBeenCalled();
   });
 
+  it('keeps an exact authenticated historical version available for a legacy acceptance pack', async () => {
+    const historicalVersion = {
+      id: 'creator-mutation-outcome-v1', version: 1, status: 'RETIRED', goalId: 'FOUNDATION',
+      title: 'Historical Creator mutation outcome companion', description: 'Historical evidence context.',
+      publishedAt: new Date('2026-04-01T00:00:00.000Z'), targetClaims: [], requirements: [], prerequisites: [],
+      pack: { key: 'CREATOR_MUTATION_OUTCOME_COMPANION', isFoundation: false }, units: [],
+    };
+    const findFirst = vi.fn().mockResolvedValue(historicalVersion);
+    const controller = new GoalPackController({ goalLearningPackVersion: { findFirst } } as any);
+    const res = response();
+
+    await controller.getPublishedPack({
+      params: { key: 'CREATOR_MUTATION_OUTCOME_COMPANION' }, query: { versionId: historicalVersion.id },
+      headers: { 'x-user-id': 'learner-1', 'x-user-role': 'STUDENT', 'x-trace-id': 'trace-legacy-pack-history' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({
+      versionId: historicalVersion.id,
+      key: 'CREATOR_MUTATION_OUTCOME_COMPANION',
+      status: 'RETIRED',
+    });
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: historicalVersion.id,
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        pack: { key: 'CREATOR_MUTATION_OUTCOME_COMPANION' },
+      }),
+    }));
+  });
+
   it('does not resolve a development-only unit through a public unit id', async () => {
     const findFirst = vi.fn().mockResolvedValue({
       id: 'm3-fixture-unit',
@@ -727,6 +758,11 @@ describe('Public standalone knowledge units', () => {
             pack: { key: 'P2_CREATOR_PUBLIC_HTTP_RETRY' }, units: [],
           },
           {
+            id: 'creator-mutation-outcome-v1', version: 1, goalId: 'FOUNDATION', title: 'NexEdu M4 Development Creator', description: 'Legacy development acceptance content.',
+            publishedAt: new Date('2026-04-01T00:00:00.000Z'), targetClaims: [], requirements: [], prerequisites: [],
+            pack: { key: 'CREATOR_MUTATION_OUTCOME_COMPANION' }, units: [],
+          },
+          {
             id: 'standalone-v1', version: 1, goalId: 'FOUNDATION', title: 'Web/API recovery', description: 'Learn request handling.',
             publishedAt: new Date('2026-09-27T00:00:00.000Z'), targetClaims: ['web.api.request-race'], requirements: [], prerequisites: ['JavaScript basics'],
             pack: { key: 'PUBLIC_WEB_API_RECOVERY' },
@@ -751,7 +787,7 @@ describe('Public standalone knowledge units', () => {
 
     const directResponse = response();
     await new GoalPackController(prisma).getPublicPack({
-      params: { key: 'P2_CREATOR_PUBLIC_HTTP_RETRY' }, headers: { 'x-trace-id': 'trace-creator-acceptance-direct' },
+      params: { key: 'CREATOR_MUTATION_OUTCOME_COMPANION' }, headers: { 'x-trace-id': 'trace-creator-acceptance-direct' },
     } as any, directResponse);
 
     expect(directResponse.statusCode).toBe(404);

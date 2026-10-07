@@ -49,9 +49,8 @@ export function computeVelocityScore(factors: RankingFactors, now: Date): number
   if (factors.itemType === 'REPOSITORY' || factors.itemType === 'TOOL') {
     const delta24h = factors.starsDelta24h ?? 0;
     const delta7d = factors.starsDelta7d ?? 0;
-    const effectiveVelocity = Math.max(delta24h * 5, delta7d);
+    const effectiveVelocity = Math.max(delta24h, delta7d);
     if (effectiveVelocity <= 0) return 0;
-    // Logarithmic scaling: 100 -> ~17, 1000 -> 25, 10000+ -> 30
     return Math.min(WEIGHTS.VELOCITY_MAX, Math.round(Math.log10(effectiveVelocity + 1) * 7.5));
   }
 

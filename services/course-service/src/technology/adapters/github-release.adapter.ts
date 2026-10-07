@@ -5,7 +5,7 @@ import type {
   TechnologySourceRecord,
 } from '../types/technology.types.js';
 import { cleanCanonicalUrl, generateExternalKey } from '../pipeline/deduplicator.js';
-import { parseSafeDate } from '../pipeline/normalizer.js';
+import { parseSourceDate } from '../pipeline/normalizer.js';
 import { evaluateRelease } from '../pipeline/release-evaluator.js';
 
 export class GithubReleaseAdapter implements TechnologySourceAdapter {
@@ -40,7 +40,8 @@ export class GithubReleaseAdapter implements TechnologySourceAdapter {
       const canonicalUrl = cleanCanonicalUrl(rawUrl);
       const repoKey = repository || source.key;
       const externalKey = generateExternalKey('github:release', `${repoKey}:${rawTag}`);
-      const publishedAt = parseSafeDate(item.published_at || item.created_at, context.now);
+      const publishedAt = parseSourceDate(item.published_at || item.created_at);
+      if (!publishedAt || publishedAt.getTime() > context.now.getTime()) continue;
 
       // Semantic Release Evaluation
       const evaluated = evaluateRelease(projectName, rawTitle, rawBody);

@@ -1,6 +1,6 @@
 'use server';
 
-import type { PublicContributionEditorialReview, CreatorContributionMetadata } from '@lms/types';
+import type { CatalogSelectionInput, CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -55,7 +55,8 @@ export interface LearnDataDto {
     instructorId: string;
     courseVersionId?: string;
     courseVersionNumber?: number;
-    completionPolicy?: { requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    creatorContent?: CreatorContentSnapshot | null;
   };
   enrolled: boolean;
   chapters: LearnChapterDto[];
@@ -123,6 +124,8 @@ export interface MyCertificateSummary {
 
 export interface GoalPlanDto {
   packLifecycle?: import('@lms/types').GoalPackLifecycleDto | null;
+  catalogLifecycle?: { status: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN' | 'MISSING' | 'UNAVAILABLE'; notice: string | null } | null;
+  catalogSelection?: CatalogSelectionSnapshot | null;
   resumeAllowed?: boolean;
   id: string;
   userId: string;
@@ -357,12 +360,27 @@ export interface NextLearningActionDto {
 
 export interface GoalJourneyDto {
   packLifecycle?: import('@lms/types').GoalPackLifecycleDto | null;
+  catalogSelection?: CatalogSelectionSnapshot | null;
+  catalogNotice?: string | null;
+  catalogProgression?: { recorded: number; total: number; completedSelfPractice: boolean; planned?: number };
+  modules?: Array<{
+    key: string;
+    title: string;
+    order: number;
+    prerequisites: string[];
+    references: Array<{ packVersionId: string; unitId: string; unitKey: string }>;
+    canStart: boolean;
+    status: 'AVAILABLE' | 'PLANNED' | 'UNAVAILABLE';
+    progression: 'NOT_STARTED' | 'IN_PROGRESS' | 'NEEDS_REVISIT' | 'SELF_CHECK_RECORDED' | 'UNAVAILABLE';
+    attempted: number;
+    totalAttempts: number;
+  }>;
   resumeAllowed?: boolean;
   reason?: string;
   recentExploration?: { unitId: string; unitKey: string; packVersionId: string; attemptedAt: string } | null;
-  status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED';
+  status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED' | 'CATALOG_UNAVAILABLE';
   goalPlanId: string | null;
-  mode?: 'GUIDED_GOAL' | 'EXPLORATION';
+  mode?: 'GUIDED_GOAL' | 'EXPLORATION' | 'CATALOG_SELECTION';
   availability?: import('@lms/types').JourneyAvailability;
   progression?: import('@lms/types').FoundationProgression;
   coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
@@ -505,8 +523,9 @@ export interface GoalLearningUnitDto {
   assessmentBlueprint?: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
   workedExample?: { input: string; expectedOutput: string; explanation: string } | null;
   practiceItems?: FoundationPracticeQuestionDto[];
+  studyGuide?: StudyGuide | null;
   continuityNotice?: FoundationContinuityNoticeDto | null;
-  sourceReferences: Array<{ title: string; uri: string; version: string; reviewedAt: string }>;
+  sourceReferences: Array<ContentSourceReference & { reviewedAt: string; useBasis?: string; attribution?: string }>;
   freshnessAt: string | null;
   estimatedMinutes: number;
   courseId: string | null;
@@ -730,7 +749,25 @@ export async function getCurrentGoalPlanAction(expectedUserId?: string) {
   );
 }
 
-export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'> & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>> & { expectedActivePlanId?: string | null; idempotencyKey?: string }, expectedUserId?: string) {
+type LegacyGoalPlanSaveInput = Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'>
+  & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>>
+  & { expectedActivePlanId?: string | null; idempotencyKey?: string };
+
+type CatalogGoalPlanSaveInput = {
+  catalogSelection: CatalogSelectionInput;
+  timeframe?: GoalPlanDto['timeframe'];
+  experience?: GoalPlanDto['experience'];
+  targetOutcome?: string;
+  weeklyBudgetMinutes?: number;
+  implementationObstacle?: string;
+  implementationAction?: string;
+  expectedActivePlanId: string | null;
+  idempotencyKey: string;
+};
+
+export type GoalPlanSaveInput = LegacyGoalPlanSaveInput | CatalogGoalPlanSaveInput;
+
+export async function saveGoalPlanAction(input: GoalPlanSaveInput, expectedUserId?: string) {
   const { implementationObstacle, implementationAction, ...planInput } = input;
   return callApi<GoalPlanDto>(
     `${LEARNING_API_PREFIX}/goal-plans`,
@@ -799,6 +836,15 @@ export async function getGoalLearningPacksAction(goalId?: string) {
 export async function getPublicGoalLearningPacksAction(goalId?: string) {
   const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
   return callApi<GoalLearningPackDto[]>(`/course/api/public/goal-packs${query}`, { method: 'GET' });
+}
+
+export async function getPublicLearningPathCatalogAction() {
+  return callApi<LearningPathCatalogDto[]>(`/course/api/public/learning-paths`, { method: 'GET' });
+}
+
+export async function getPublicLearningPathAction(key: string, version?: number) {
+  const query = version ? `?version=${encodeURIComponent(String(version))}` : '';
+  return callApi<LearningPathCatalogDto>(`/course/api/public/learning-paths/${encodeURIComponent(key)}${query}`, { method: 'GET' });
 }
 
 export async function getGoalLearningPackAction(key: string, versionId?: string) {

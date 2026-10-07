@@ -209,14 +209,34 @@ afterEach(() => {
 });
 
 describe('M5 S2 draft-assistance service v4', () => {
-  it('creates a condensed summary proposal with claim-level pinned evidence and a separate verifier call', async () => {
+  it('advertises only selected-field rewrite and rejects other operations before reservation or provider calls', async () => {
     enableProvider();
     const harness = createHarness();
     const fetcher = providerFetch();
     vi.stubGlobal('fetch', fetcher);
     const service = new DraftAssistanceService(harness.prisma as PrismaService);
 
-    const proposal = await service.createProposal(input(), { userId: ownerId, role: 'CREATOR', requestId: 's2-summary' });
+    expect(service.getConfig()).toMatchObject({
+      enabled: true,
+      supportedOperations: ['rewrite'],
+      operationDisposition: {
+        rewrite: 'ON', draft: 'SAFE_OFF', summary: 'REJECT', source_digest: 'REJECT',
+      },
+    });
+    await expect(service.createProposal(input('summary'), { userId: ownerId, role: 'CREATOR', requestId: 's2-summary-safeoff' }))
+      .rejects.toMatchObject({ status: 409, code: 'S2_OPERATION_UNAVAILABLE' });
+    expect(harness.prisma.$transaction).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('creates a selected-field rewrite proposal with claim-level pinned evidence and a separate verifier call', async () => {
+    enableProvider();
+    const harness = createHarness({ baseline: true });
+    const fetcher = providerFetch();
+    vi.stubGlobal('fetch', fetcher);
+    const service = new DraftAssistanceService(harness.prisma as PrismaService);
+
+    const proposal = await service.createProposal(input('rewrite'), { userId: ownerId, role: 'CREATOR', requestId: 's2-rewrite' });
 
     expect(proposal.status).toBe('PROPOSED');
     expect(proposal.fields).toMatchObject({
@@ -246,7 +266,7 @@ describe('M5 S2 draft-assistance service v4', () => {
     expect(sentBodies[0].input).not.toContain('PRIVATE OUTLINE');
     expect(sentBodies[1].input).toContain('Check factual entailment');
     expect(harness.rows[0].usage).toMatchObject({
-      operation: 'summary',
+      operation: 'rewrite',
       s2: { claimCount: 1, verifier: 'same_provider_model_all_supported' },
       attemptCount: 2,
     });
@@ -255,6 +275,51 @@ describe('M5 S2 draft-assistance service v4', () => {
     expect(applied.status).toBe('APPLIED');
     expect(harness.updateUnit).toHaveBeenCalledTimes(1);
     expect(harness.updateUnit.mock.calls[0]?.[0].data.summary).toBe(summaryClaim);
+    const replay = await service.applyProposal(proposal.id, { expectedUpdatedAt: proposal.baseDraftUpdatedAt.toISOString() }, { userId: ownerId, role: 'CREATOR' });
+    expect(replay.status).toBe('APPLIED');
+    expect(harness.updateUnit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not apply a selected rewrite after losing the exact draft revision CAS', async () => {
+    enableProvider();
+    const harness = createHarness({ baseline: true });
+    vi.stubGlobal('fetch', providerFetch());
+    const service = new DraftAssistanceService(harness.prisma as PrismaService);
+    const proposal = await service.createProposal(input('rewrite'), { userId: ownerId, role: 'CREATOR', requestId: 's2-stale-apply' });
+    harness.tx.goalLearningPackVersion.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(service.applyProposal(proposal.id, { expectedUpdatedAt: proposal.baseDraftUpdatedAt.toISOString() }, { userId: ownerId, role: 'CREATOR' }))
+      .rejects.toMatchObject({ status: 409, code: 'STALE_PROPOSAL' });
+    expect(harness.tx.goalLearningPackVersion.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: proposal.packVersionId, status: 'DRAFT', updatedAt: proposal.baseDraftUpdatedAt } }));
+    expect(harness.updateUnit).not.toHaveBeenCalled();
+    expect(harness.rows[0].status).toBe('PROPOSED');
+  });
+
+  it('rejects apply edits to unselected fields and preserves them when applying the selected rewrite', async () => {
+    enableProvider();
+    const harness = createHarness({ baseline: true });
+    vi.stubGlobal('fetch', providerFetch());
+    const service = new DraftAssistanceService(harness.prisma as PrismaService);
+    const proposal = await service.createProposal(input('rewrite'), { userId: ownerId, role: 'CREATOR', requestId: 's2-unselected-apply' });
+    const tamperedFields = { ...proposal.fields, mentalModel: 'A changed unselected field that must not be applied.' };
+
+    await expect(service.applyProposal(proposal.id, {
+      expectedUpdatedAt: proposal.baseDraftUpdatedAt.toISOString(),
+      fields: tamperedFields,
+    }, { userId: ownerId, role: 'CREATOR' })).rejects.toMatchObject({ code: 'S2_UNSELECTED_FIELD_CHANGED' });
+    expect(harness.updateUnit).not.toHaveBeenCalled();
+
+    const applied = await service.applyProposal(proposal.id, { expectedUpdatedAt: proposal.baseDraftUpdatedAt.toISOString() }, { userId: ownerId, role: 'CREATOR' });
+    expect(applied.status).toBe('APPLIED');
+    expect(harness.updateUnit.mock.calls[0]?.[0].data).toEqual({ summary: summaryClaim });
+    expect(harness.liveVersion.units[0]).toMatchObject({
+      summary: summaryClaim,
+      mentalModel: existingFields.mentalModel,
+      examples: existingFields.examples,
+      counterexamples: existingFields.counterexamples,
+      misconceptions: existingFields.misconceptions,
+      tradeoffs: existingFields.tradeoffs,
+      verificationCues: existingFields.verificationCues,
+    });
   });
 
   it('blocks rewrite of an unclassified private draft field before reserving or calling a provider', async () => {
@@ -401,7 +466,7 @@ describe('M5 S2 draft-assistance service v4', () => {
     expect(harness.prisma.draftAssistanceProposal.create).not.toHaveBeenCalled();
   });
 
-  it('records source conflicts as a no-fields abstention and skips the verifier', async () => {
+  it('rejects source digest before any provider call or persistence', async () => {
     enableProvider();
     const conflictExcerpt = 'The platform accepts a replay with changed input. The platform rejects a replay with changed input.';
     const harness = createHarness({ sourceExcerpt: conflictExcerpt });
@@ -423,18 +488,15 @@ describe('M5 S2 draft-assistance service v4', () => {
     vi.stubGlobal('fetch', fetcher);
     const service = new DraftAssistanceService(harness.prisma as PrismaService);
 
-    await expect(service.createProposal(input('summary', { ...source, excerpt: conflictExcerpt }), { userId: ownerId, role: 'CREATOR', requestId: 's2-conflict' }))
-      .rejects.toMatchObject<DraftAssistanceError>({ status: 422, code: 'S2_SOURCE_CONFLICT' });
-
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(harness.rows[0].status).toBe('FAILED');
-    expect(harness.rows[0].fields).toEqual({});
-    expect(harness.rows[0].usage).toMatchObject({ failureCode: 'S2_SOURCE_CONFLICT', abstention: { status: 'SOURCE_CONFLICT' } });
+    await expect(service.createProposal({ ...input(), operation: 'source_digest' }, { userId: ownerId, role: 'CREATOR', requestId: 's2-conflict' }))
+      .rejects.toMatchObject<DraftAssistanceError>({ status: 409, code: 'S2_OPERATION_UNAVAILABLE', details: { disposition: 'REJECT' } });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(harness.rows).toHaveLength(0);
   });
 
   it('uses configured Groq as primary for generation and the same-provider verifier', async () => {
     enableGroqPrimary();
-    const harness = createHarness();
+    const harness = createHarness({ baseline: true });
     const grant = (harness.liveVersion.units[0].sourceReferences[0] as any).aiProcessing;
     grant.providers = ['groq'];
     const fetcher = providerFetch();
@@ -442,7 +504,7 @@ describe('M5 S2 draft-assistance service v4', () => {
     const service = new DraftAssistanceService(harness.prisma as PrismaService);
 
     expect(service.getConfig()).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
-    const proposal = await service.createProposal(input(), { userId: ownerId, role: 'CREATOR', requestId: 's2-groq-primary' });
+    const proposal = await service.createProposal(input('rewrite'), { userId: ownerId, role: 'CREATOR', requestId: 's2-groq-primary' });
 
     expect(proposal.provider).toBe('groq');
     expect(proposal.model).toBe('openai/gpt-oss-120b');
@@ -450,7 +512,7 @@ describe('M5 S2 draft-assistance service v4', () => {
     expect(fetcher.mock.calls.every(([url]) => String(url) === 'https://api.groq.com/openai/v1/chat/completions')).toBe(true);
   });
 
-  it('does not persist proposed fields when the independent verifier does not support a claim', async () => {
+  it('keeps seven-field draft generation safe-off before provider calls or persistence', async () => {
     enableProvider();
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('M5_REJECTED_OUTPUT_DIAGNOSTICS_ENABLED', 'true');
@@ -461,35 +523,25 @@ describe('M5 S2 draft-assistance service v4', () => {
     let failure: unknown;
 
     try {
-      await service.createProposal({ ...input(), operation: 'source_digest' }, { userId: ownerId, role: 'CREATOR', requestId: 's2-verifier-digest-fail' });
+      await service.createProposal({ ...input(), operation: 'draft' }, { userId: ownerId, role: 'CREATOR', requestId: 's2-draft-safeoff' });
     } catch (error) {
       failure = error;
     }
 
     expect(failure).toMatchObject<DraftAssistanceError>({
-      status: 422,
-      code: 'GROUNDING_FAIL',
-      details: { developmentDiagnostic: { stage: 'SEMANTIC_SUPPORT', reason: 'VERIFIER_UNSUPPORTED' } },
+      status: 409,
+      code: 'S2_OPERATION_UNAVAILABLE',
+      details: { disposition: 'SAFE_OFF', operation: 'draft' },
     });
-    const diagnostic = (failure as DraftAssistanceError).details?.developmentDiagnostic as { output: string };
-    expect(diagnostic.output).toContain('claim-summary-1');
-    expect(diagnostic.output).toContain(summaryClaim);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(harness.rows[0].status).toBe('FAILED');
-    expect(harness.rows[0].fields).toEqual({});
-    expect(harness.rows[0].usage).toMatchObject({
-      failureCode: 'GROUNDING_FAIL',
-      operation: 'source_digest',
-      attemptCount: 2,
-      developmentDiagnostic: { stage: 'SEMANTIC_SUPPORT', reason: 'VERIFIER_UNSUPPORTED' },
-    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(harness.rows).toHaveLength(0);
   });
 
   it('returns and persists bounded diagnostics for rejected public-reviewed output only after explicit development opt-in', async () => {
     enableProvider();
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('M5_REJECTED_OUTPUT_DIAGNOSTICS_ENABLED', 'true');
-    const harness = createHarness();
+    const harness = createHarness({ baseline: true });
     const rejectedOutput = {
       claims: [{
         claimId: 'claim-diagnostic',
@@ -504,7 +556,7 @@ describe('M5 S2 draft-assistance service v4', () => {
     let failure: unknown;
 
     try {
-      await service.createProposal(input(), { userId: ownerId, role: 'CREATOR', requestId: 's2-diagnostic-public' });
+      await service.createProposal(input('rewrite'), { userId: ownerId, role: 'CREATOR', requestId: 's2-diagnostic-public' });
     } catch (error) {
       failure = error;
     }

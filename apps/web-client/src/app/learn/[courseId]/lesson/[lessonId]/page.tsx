@@ -5,10 +5,13 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Clock3, PlayCircle, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, ListChecks, X } from 'lucide-react';
 import { completeLessonAction, getLearnDataAction, getMediaDeliveryAction, type LearnDataDto, type LearnLessonDto } from '@/app/actions/learning';
+import { creatorAllowsDedicatedQa } from '@lms/types';
 import { VideoPlayer } from '@/components/learning/video-player';
 import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { QaPanel } from '@/components/learning/qa-panel';
 import { LearnerTranscriptPanel } from '@/components/learning/learner-transcript-panel';
+import { CreatorContentPanel } from '@/components/learning/creator-content-panel';
+import { LessonReading } from '@/components/learning/lesson-reading';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
@@ -221,6 +224,8 @@ export default function LessonPage() {
   const hasTextContent = lesson.contentType === 'TEXT' && lesson.content;
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
   const isCompleted = lesson.progress?.isCompleted || false;
+  const creatorContent = data.course.creatorContent?.format === 'SINGLE_VIDEO' ? data.course.creatorContent : null;
+  const hasDedicatedCreatorQa = creatorAllowsDedicatedQa(data.course.creatorContent);
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -228,14 +233,22 @@ export default function LessonPage() {
       <div className="mx-auto max-w-5xl space-y-4 px-4 pt-4">
         {/* Meta Bar */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
-            <BookOpen className="size-3.5 text-slate-400" />
-            Bài {lessonMeta.lessonNumber}/{data.totalLessons}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
-            <ListChecks className="size-3.5 text-slate-400" />
-            {lessonMeta.chapterTitle || 'Nội dung'}
-          </span>
+          {creatorContent ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
+              <PlayCircle className="size-3.5 text-primary" /> Video chính
+            </span>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
+                <BookOpen className="size-3.5 text-slate-400" />
+                Bài {lessonMeta.lessonNumber}/{data.totalLessons}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
+                <ListChecks className="size-3.5 text-slate-400" />
+                {lessonMeta.chapterTitle || 'Nội dung'}
+              </span>
+            </>
+          )}
           {lesson.duration > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 shadow-sm">
               <Clock3 className="size-3.5 text-slate-400" />
@@ -306,7 +319,7 @@ export default function LessonPage() {
         {hasTextContent && (
           <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm">
             <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
-            <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{lesson.content}</div>
+            <LessonReading content={lesson.content!} />
           </div>
         )}
 
@@ -324,18 +337,26 @@ export default function LessonPage() {
           />
         )}
 
+        {creatorContent ? (
+          <CreatorContentPanel creatorContent={creatorContent} courseVersionNumber={data.course.courseVersionNumber} />
+        ) : null}
+
         <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">
-          <h2 id="completion-checklist-title" className="text-base font-bold text-slate-800">Điều kiện hoàn thành</h2>
+          <h2 id="completion-checklist-title" className="text-base font-bold text-slate-800">{creatorContent ? 'Trạng thái xem nội dung' : 'Điều kiện hoàn thành'}</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Đã hoàn thành {data.completedLessons}/{data.totalLessons} bài bắt buộc.
+            {creatorContent
+              ? `Đã xem xong ${data.completedLessons}/${data.totalLessons} video chính.`
+              : `Đã hoàn thành ${data.completedLessons}/${data.totalLessons} bài bắt buộc.`}
           </p>
-          {(data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
+          {!creatorContent && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
             <p className="mt-1 text-sm text-slate-600">
               Cần đạt {data.course.completionPolicy!.requiredAssessmentKeys.length} bài đánh giá bắt buộc.
             </p>
           )}
           {data.completionDecision?.outcome === 'COMPLETED' ? (
-            <p className="mt-3 font-semibold text-emerald-700">Bạn đã đáp ứng toàn bộ điều kiện của phiên bản khóa học này.</p>
+            <p className="mt-3 font-semibold text-emerald-700">{creatorContent
+              ? 'Bạn đã xem xong nội dung trong phiên bản này; trạng thái này ghi nhận việc tiêu thụ nội dung.'
+              : 'Bạn đã đáp ứng toàn bộ điều kiện của phiên bản khóa học này.'}</p>
           ) : data.completionDecision?.missingRequirements.length ? (
             <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800">
               {data.completionDecision.missingRequirements.map((requirement) => (
@@ -347,11 +368,16 @@ export default function LessonPage() {
               ))}
             </ul>
           ) : (
-            <p className="mt-3 text-sm text-slate-500">Trạng thái sẽ được đánh giá sau khi bạn hoàn thành một yêu cầu.</p>
+            <p className="mt-3 text-sm text-slate-500">{creatorContent
+              ? 'Trạng thái xem sẽ cập nhật khi bạn đáp ứng quy tắc theo dõi video của phiên bản này.'
+              : 'Trạng thái sẽ được đánh giá sau khi bạn hoàn thành một yêu cầu.'}</p>
           )}
+          {creatorContent && data.course.completionPolicy?.certificateEligible === false ? (
+            <p className="mt-2 text-sm text-slate-600">Phiên bản này không cấp chứng chỉ.</p>
+          ) : null}
         </section>
 
-        {!lessonMeta.next && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
+        {!creatorContent && !lessonMeta.next && (data.course.completionPolicy?.requiredAssessmentKeys.length || 0) > 0 && (
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
             <h2 className="text-base font-bold text-slate-800">Bài đánh giá bắt buộc</h2>
             {data.course.completionPolicy!.requiredAssessmentKeys.map((assessmentVersionId) => (
@@ -360,7 +386,7 @@ export default function LessonPage() {
           </div>
         )}
 
-        <QaPanel courseId={courseId} lessonId={lesson.id} />
+        {hasDedicatedCreatorQa ? <QaPanel courseId={courseId} lessonId={lesson.id} /> : null}
       </div>
 
       {/* Floating Bottom Bar */}

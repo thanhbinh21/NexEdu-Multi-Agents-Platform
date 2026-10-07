@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
 
 vi.mock('@lms/cache', () => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
+vi.mock('../../src/lib/auth-client.js', () => ({
+  checkCreatorMutationEligibility: vi.fn().mockResolvedValue({ allowed: true }),
+  fetchPublicCreators: vi.fn().mockResolvedValue({ available: true, creatorIds: [] }),
+}));
 const { CourseController } = await import('../../src/course/course.controller.js');
 
 const promise = {
@@ -31,6 +35,153 @@ describe('Course publish command', () => {
     };
     publisher = { publish: vi.fn() };
     controller = new CourseController(prisma, publisher);
+  });
+
+  it('does not classify a canonical uploaded video without a public URL as an empty article', async () => {
+    prisma.lesson.findMany.mockResolvedValue([{ title: 'Private video', content: null, sourceType: 'UPLOAD', mediaAssetId: 'asset-1' }]);
+    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0);
+    expect(guard.emptyArticleLessonTitles).toEqual([]);
+  });
+
+  it.each([
+    { price: 0, isFree: true, key: '11111111-1111-4111-8111-111111111111' },
+    { price: 29000, isFree: false, key: '22222222-2222-4222-8222-222222222222' },
+  ])('creates a SINGLE_VIDEO container with preview access matching price $price and replays its key', async ({ price, isFree, key }) => {
+    let stored: any = null;
+    const tx = {
+      course: {
+        create: vi.fn(async ({ data }: any) => (stored = {
+          ...data, draftPrice: null, totalLessons: 0, draftRevision: 0,
+          createdAt: new Date(), updatedAt: new Date(), status: 'DRAFT',
+        })),
+        update: vi.fn(async ({ data }: any) => {
+          stored = { ...stored, ...data };
+          return stored;
+        }),
+      },
+      chapter: { create: vi.fn(async ({ data }: any) => ({ ...data, id: 'chapter-1' })) },
+      lesson: { create: vi.fn(async ({ data }: any) => ({ ...data, id: 'lesson-1' })) },
+    };
+    const findUnique = vi.fn(async () => stored);
+    prisma = {
+      course: { findUnique, findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    controller = new CourseController(prisma, publisher);
+    const request = { headers: {}, params: {}, user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: { title: 'Retry budgets', description: 'A practical retry guide.', price, format: 'SINGLE_VIDEO', idempotencyKey: key },
+      query: {}, method: 'POST', url: '' };
+    const first = response();
+    await controller.createCourse(request as any, first);
+
+    expect(first.statusCode).toBe(201);
+    expect(tx.chapter.create).toHaveBeenCalledTimes(1);
+    expect(tx.lesson.create).toHaveBeenCalledTimes(1);
+    expect(tx.lesson.create.mock.calls[0][0].data.isFree).toBe(isFree);
+    expect(stored).toMatchObject({
+      id: key,
+      totalLessons: 1,
+      authoringDraft: { creatorContent: { format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', support: { mode: 'NONE' } } },
+    });
+
+    const retry = response();
+    await controller.createCourse(request as any, retry);
+    expect(retry.statusCode).toBe(200);
+    expect(tx.chapter.create).toHaveBeenCalledTimes(1);
+    expect(tx.lesson.create).toHaveBeenCalledTimes(1);
+    const mismatchedPrice = response();
+    await controller.createCourse({ ...request, body: { ...request.body, price: price === 0 ? 29000 : 0 } } as any, mismatchedPrice);
+    expect(mismatchedPrice.statusCode).toBe(409);
+    expect(tx.chapter.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not allow a SINGLE_VIDEO draft update to drop its explicit format snapshot', async () => {
+    const creatorContent = {
+      schemaVersion: 1,
+      format: 'SINGLE_VIDEO',
+      primaryLessonKey: 'lesson:lesson-1',
+      tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+    };
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', slug: 'single-video', price: 0, status: 'DRAFT',
+      draftRevision: 1,
+      authoringDraft: { creatorContent },
+    });
+    prisma.course.update = vi.fn();
+    const res = response();
+
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-format-preservation' },
+      params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+      body: {
+        authoringDraft: {
+          promise: {
+            outcomes: [], targetLearners: [], prerequisites: [], workload: '20 minutes',
+            guidedLearningMinutes: null, optionalPracticeMinutes: null, language: 'vi', completionSummary: 'Watch the video.',
+          },
+          completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+        },
+        expectedRevision: 1,
+      },
+      query: {}, method: 'PUT', url: '',
+    } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.message).toContain('format metadata must remain');
+    expect(prisma.course.update).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 99000])('projects only permitted SINGLE_VIDEO public preview for price %s', async (price) => {
+    const creatorContent = {
+      schemaVersion: 1,
+      format: 'SINGLE_VIDEO',
+      primaryLessonKey: 'lesson:lesson-1',
+      tips: ['Check the timeout before retrying.'],
+      resources: [
+        { key: 'sample', title: 'Example', kind: 'CODE', uri: 'https://example.test/retry', description: 'Private code notes' },
+        { key: 'worksheet', title: 'Worksheet', kind: 'FILE', mediaAssetId: '22222222-2222-4222-8222-222222222222' },
+      ],
+      sources: [{ title: 'Retry guide', uri: 'https://example.test/source' }],
+      support: { mode: 'NONE' },
+    };
+    prisma.course.findFirst = vi.fn().mockResolvedValue({
+      id: 'course-1', slug: 'retry-safely', categoryId: null, instructorId: 'owner-1', status: 'PUBLISHED',
+      createdAt: new Date('2026-10-01T00:00:00Z'), updatedAt: new Date('2026-10-02T00:00:00Z'),
+      averageRating: 0, ratingCount: 0, enrollmentCount: 0, totalLessons: 1, totalDuration: 60, category: null,
+      versions: [{
+        id: 'version-1', versionNumber: 1, title: 'Retry safely', description: 'A short retry guide.',
+        thumbnail: 'https://example.test/cover.png', price, level: 'BEGINNER', outcomes: [], targetLearners: ['Developers'],
+        prerequisites: [], workload: '20 minutes', workloadBreakdown: {}, language: 'vi',
+        completionSummary: 'Watch the video.', accessibilitySummary: null,
+        completionPolicy: { schemaVersion: 2, completionMode: 'CONTENT_ONLY', certificateEligible: false, requiredLessonKeys: ['lesson:lesson-1'], requiredAssessmentKeys: [] },
+        creatorContent,
+        sections: [{ id: 'section-1', title: 'Primary video', order: 0, lessons: [{
+          id: 'lesson-version-1', title: 'Retry safely', order: 0, duration: 60, isFree: true,
+          videoSource: 'UPLOAD', type: 'VIDEO', isRequired: true, completionRule: { type: 'WATCH_THRESHOLD', thresholdPercent: 80 },
+        }] }],
+      }],
+    });
+    prisma.instructorProfile = { findUnique: vi.fn().mockResolvedValue({ displayName: 'Creator', bio: null, avatar: null, slug: 'creator' }) };
+    const res = response();
+
+    await controller.getCourseBySlug({ headers: { 'x-trace-id': 'trace-public-single-video' }, params: { slug: 'retry-safely' } } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.creatorContent).toMatchObject({
+      format: 'SINGLE_VIDEO', tips: price > 0 ? [] : creatorContent.tips, sources: creatorContent.sources, support: { mode: 'NONE' },
+    });
+    expect(res.body.data.creatorContent.resources).toEqual([
+      price > 0 ? { key: 'sample', title: 'Example', kind: 'CODE' } : creatorContent.resources[0],
+      { key: 'worksheet', title: 'Worksheet', kind: 'FILE' },
+    ]);
+    expect(res.body.data.creatorContent.resources[1]).not.toHaveProperty('mediaAssetId');
+    expect(res.body.data.completionPolicy).toMatchObject({ schemaVersion: 2, certificateEligible: false });
+    expect(prisma.course.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({
+        versions: expect.objectContaining({ select: expect.objectContaining({ creatorContent: true }) }),
+      }),
+    }));
   });
 
   function request() {

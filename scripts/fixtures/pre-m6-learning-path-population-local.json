@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-10-07T04:21:54.843Z",
+  "technicalEvidenceOnly": true,
+  "humanLearningValidation": "PENDING",
+  "foundationVersions": [
+    {
+      "key": "GOAL_PUBLIC_WEB_API_FOUNDATION",
+      "id": "0b4a8f5d-b0c4-4abc-a481-3574fe930b5b",
+      "version": 6,
+      "contentSha256": null,
+      "unitKeys": [
+        "WEB_API_REQUEST_RACE",
+        "WEB_API_UI_STATES",
+        "WEB_HTTP_BOUNDARY",
+        "WEB_REQUEST_RECOVERY"
+      ]
+    },
+    {
+      "key": "JAVA_BACKEND_FOUNDATION",
+      "id": "954b6454-fb21-412c-881d-7a598e93c5c9",
+      "version": 1,
+      "contentSha256": "14d6c9e885ebc58417aff943ffec2f474158e5a209fb7ac5b24fa9695094d348",
+      "unitKeys": [
+        "JAVA_BACKEND_DISTRIBUTED_COMM",
+        "JAVA_BACKEND_OPERATIONS",
+        "JAVA_DOCKER_DEPLOY",
+        "JAVA_EXCEPTIONS",
+        "JAVA_GIT",
+        "JAVA_HTTP_API",
+        "JAVA_JPA_PERSISTENCE",
+        "JAVA_OBJECT_COLLECTIONS",
+        "JAVA_SECURITY",
+        "JAVA_SPRING_DI_CONFIG",
+        "JAVA_SPRING_REST",
+        "JAVA_SQL_JOINS_TRANSACTIONS",
+        "JAVA_SQL_RELATIONAL",
+        "JAVA_TESTING",
+        "JAVA_TYPES_CONTROL",
+        "JAVA_VALIDATION_ERRORS"
+      ]
+    }
+  ],
+  "learningPathVersions": [
+    {
+      "key": "backend-development",
+      "id": "a5846f62-451f-4e71-a5c5-e83ee487e0a9",
+      "version": 1,
+      "contentSha256": "4712cf6fad12fb199401596f89b50a0a96afc56eb0479b197c5d97e23818334e",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "database-sql-foundations",
+      "id": "918973f1-625a-4226-8ea3-93a389323ac8",
+      "version": 1,
+      "contentSha256": "7fff4fdf266af87d28cfba9b02130aca9e2e4701984deeec4e740a67fa116617",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "git-project-workflow",
+      "id": "f1998041-c9b5-481a-9d9b-4b55a8fee9f4",
+      "version": 1,
+      "contentSha256": "bbfefdec5ab69958b04f9626ced35e75ca4a36e10b5cf85057717b85d26820a7",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "http-api-fundamentals",
+      "id": "a3709ceb-e5ec-454e-a529-93fdb20f59da",
+      "version": 1,
+      "contentSha256": "b09fce027a05217362de6690a7856aba24b40ab003cf0971889f75ea836bc903",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "java-backend-with-spring",
+      "id": "5204a61f-203e-411c-8ef0-eb526ffab66c",
+      "version": 1,
+      "contentSha256": "4c66a8d639f01f0b5aa7430943dc4c78b6542bf270ec76bf65aed2e5515aed3a",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "java-foundations",
+      "id": "ea8bd04f-5291-43fc-a1e2-c5fca5e9c31f",
+      "version": 1,
+      "contentSha256": "ebddd72b9849eedc9fd42965815a528fa712bccd2b47f81ccbe607218f9671a5",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "microservices-distributed-communication",
+      "id": "4dba9154-19bf-4cde-92fa-31ff4b3cd572",
+      "version": 1,
+      "contentSha256": "8d8aa4049a59f8584c44d87b9d67b41c34830d717cb01ce5e30553ff5d5c026a",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "programming-foundations",
+      "id": "f7a13471-6c28-4fef-a153-e79809753e4d",
+      "version": 1,
+      "contentSha256": "391a212592477814cc82e6f5835b6637c08600a4e4e9a0b90fee694840886d20",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "system-design-application-operations",
+      "id": "24afc229-6200-4d43-aa91-d7dff94678f0",
+      "version": 1,
+      "contentSha256": "3ca8582e0bee0523b5f7d1406136710e39ff7c57c43968665d4343fc2292d57b",
+      "status": "PUBLISHED"
+    },
+    {
+      "key": "web-application-foundations",
+      "id": "9d14277a-d67c-4b43-8e40-8c8bbf9ac233",
+      "version": 1,
+      "contentSha256": "05514d794bb63086640d6975e4c83044e15d944f94884f702d13de784a77a7c2",
+      "status": "PUBLISHED"
+    }
+  ],
+  "relatedCourses": [
+    {
+      "key": "api-ui",
+      "courseId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "courseVersionId": "9110a4ce-6ed5-455b-bd79-fd23e9face37"
+    },
+    {
+      "key": "docker-compose",
+      "courseId": "d6972f01-5134-4fa6-81c3-6ee231b42284",
+      "courseVersionId": "76fd8e5e-c29d-44bb-894c-85a40aea0c47"
+    },
+    {
+      "key": "git-team",
+      "courseId": "6dee9bda-9ca1-43a1-a270-05cc16178233",
+      "courseVersionId": "8bafdeb8-ac50-4e80-a5b5-e861ad322591"
+    },
+    {
+      "key": "java-collections",
+      "courseId": "4fda2960-b274-4f96-8897-d21256519a60",
+      "courseVersionId": "5c5afc86-b120-4f28-92f8-715385eb071c"
+    },
+    {
+      "key": "spring-validation-testing",
+      "courseId": "78dd0f96-c09a-4db6-89a4-5d84828c4ee7",
+      "courseVersionId": "3708b737-2b2d-45ff-bb87-d5e752d86273"
+    },
+    {
+      "key": "sql-reports",
+      "courseId": "87e643f2-39fb-4210-a85d-a5408eafd4da",
+      "courseVersionId": "b87adb74-f31c-43b4-8910-b712466a11ec"
+    }
+  ],
+  "review": {
+    "authorId": "nexedu-canonical-admin",
+    "reviewerId": "0df4cb52-9f1a-4023-a5c9-0b9eb7f0b367",
+    "reviewerRole": "ADMIN",
+    "distinctAuthor": true
+  }
+}

@@ -43,9 +43,9 @@ export function buildLearningUnitHref(unitId: string, returnTo = DEFAULT_RETURN_
 }
 
 export function getJourneyStatusCopy(journey: GoalJourneyDto): string {
-  if (journey.status === 'NO_ACTIVE_GOAL') return 'Bạn có thể học tự do hoặc chọn một mục tiêu để lưu phạm vi học.';
-  if (journey.status === 'NEEDS_PUBLISHED_PACK') return 'Nhu cầu đã lưu. Chỉ ghim gói đã phát hành khi scope và prerequisite phù hợp; nếu chưa có gói phù hợp, bạn vẫn có thể khám phá nội dung công khai.';
-  if (journey.status === 'PACK_RETIRED') return 'Gói kiến thức hiện tại không còn khả dụng; hãy chọn gói mới.';
+  if (journey.status === 'NO_ACTIVE_GOAL') return 'Bạn có thể học tự do hoặc chọn một lộ trình để lưu và tiếp tục.';
+  if (journey.status === 'NEEDS_PUBLISHED_PACK') return 'Chưa có nội dung đã phát hành phù hợp với lựa chọn cũ. Bạn vẫn có thể xem lộ trình công khai và chọn phạm vi khác.';
+  if (journey.status === 'PACK_RETIRED') return 'Phiên bản hiện tại đã ngừng nhận lựa chọn mới. Lịch sử vẫn giữ nguyên; hãy xem trạng thái trước khi chọn phiên bản khác.';
 
   switch (journey.nextAction.action) {
     case 'NO_ACTION':
@@ -53,11 +53,11 @@ export function getJourneyStatusCopy(journey: GoalJourneyDto): string {
     case 'LEARN_UNIT':
       return journey.nextAction.reasonCode === 'SELF_CHECK_NEEDS_REVISIT' ? 'Xem lại lời giải và thử lại phần cần ôn.' : journey.nextAction.reasonCode === 'SELF_CHECK_TRY_FIRST' ? 'Thử tự kiểm tra trước; đọc lại mô hình khi cần.' : 'Đọc mô hình và tự kiểm tra để tiếp tục.';
     case 'GOAL_ACHIEVED':
-      return 'Các yêu cầu kiến thức đã ghim cho hành trình này đang đạt theo bằng chứng hiện có; điều này không xác nhận outcome khác ngoài scope của gói.';
+      return 'Các yêu cầu kiến thức đã lưu đang đạt theo bằng chứng hiện có; điều này không xác nhận outcome ngoài phạm vi đã chọn.';
     case 'WAIT_UNTIL':
       return 'Bạn đã hoàn thành bước hiện tại; hệ thống sẽ kiểm tra lại khi đến thời điểm phù hợp.';
     case 'BLOCKED':
-      return journey.nextAction.reasonCode === 'OUTSIDE_COVERAGE' ? 'Trọng tâm này chưa có trong phạm vi gói. Chọn một outcome được hỗ trợ hoặc khám phá các lựa chọn có giới hạn.' : 'Một phần cần được xử lý trước khi bạn tiếp tục.';
+      return journey.nextAction.reasonCode === 'OUTSIDE_COVERAGE' ? 'Trọng tâm này chưa có nội dung tương ứng trong lộ trình đã chọn. Hãy chọn một chủ đề có nội dung hoặc xem các lựa chọn khác.' : 'Một phần cần được xử lý trước khi bạn tiếp tục.';
     case 'START_PRACTICE':
     case 'REVISE_PRACTICE':
       return 'Bước tiếp theo là thực hành để kiểm tra khả năng áp dụng kiến thức.';
@@ -67,7 +67,7 @@ export function getJourneyStatusCopy(journey: GoalJourneyDto): string {
     case 'TAKE_KNOWLEDGE_CHECK':
       return 'Hoàn thành bài kiểm tra ngắn được gắn với mục tiêu hiện tại.';
     case 'RESELECT_PACK':
-      return 'Hãy chọn lại gói kiến thức để tiếp tục hành trình.';
+      return 'Hãy xem lựa chọn lộ trình để tiếp tục hành trình.';
     default:
       return 'Bước tiếp theo được chọn theo mục tiêu và bằng chứng hiện tại của bạn.';
   }

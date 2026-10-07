@@ -117,8 +117,8 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
         <>
           <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
             <Link href="/" className="flex items-center gap-2">
-              <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={28} height={28} />
-              <span className="text-sm font-bold">NexEdu Creator Studio</span>
+              <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={28} height={28} />
+              <span className="text-sm font-bold">NEXT Edu Creator Studio</span>
             </Link>
             <Button
               variant="ghost"
@@ -153,8 +153,8 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
           >
             <div className="flex h-full flex-col overflow-y-auto overscroll-contain p-5 pt-20 [scrollbar-width:thin] md:pt-6">
               <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
-                <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={32} height={32} />
-                <span className="token-section-title">NexEdu Creator Studio</span>
+                <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={32} height={32} />
+                <span className="token-section-title">NEXT Edu Creator Studio</span>
               </Link>
 
               <div className="mb-2 space-y-4">

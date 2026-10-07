@@ -53,6 +53,7 @@ export function ProfileSettings() {
   const { user, isAuthenticated, accessToken } = useAppSelector((state) => state.auth);
   const normalizedRole = (user?.role || '').toUpperCase();
   const isAdmin = normalizedRole === 'ADMIN';
+  const isLearner = normalizedRole === 'LEARNER' || normalizedRole === 'STUDENT';
   const canAccessInstructorStudio = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
 
   const tabParam = searchParams.get('tab') as TabId | null;
@@ -245,8 +246,8 @@ export function ProfileSettings() {
       <header className="sticky top-0 z-40 border-b border-white/40 bg-white/50 shadow-sm backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
           <Link href="/dashboard" className="flex items-center gap-2">
-            <Image src="/nexedu-logo.svg" alt="Logo NexEdu" width={40} height={40} priority />
-            <span className="text-xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="Logo NEXT Edu" width={40} height={40} priority />
+            <span className="text-xl font-bold tracking-tight">NEXT Edu</span>
           </Link>
 
           <div className="flex items-center gap-4">
@@ -396,7 +397,16 @@ export function ProfileSettings() {
                             </Link>
                           </Button>
                         )}
+                        {isLearner && (
+                          <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
+                            <Link href="/creator/apply">
+                              <Clapperboard className="size-4 shrink-0" />
+                              Gửi hồ sơ Creator bằng tài khoản này
+                            </Link>
+                          </Button>
+                        )}
                       </div>
+                      {isLearner && <p className="text-sm text-muted-foreground">Duyệt hồ sơ chỉ cấp quyền đóng góp; danh tính, lịch sử học và quyền truy cập vẫn thuộc tài khoản hiện tại.</p>}
                     </div>
                     <div className="space-y-2">
                       <label className="text-sm font-bold text-foreground">Họ và Tên</label>

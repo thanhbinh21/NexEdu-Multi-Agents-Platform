@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Headphones, Search, Send } from 'lucide-react';
@@ -15,6 +15,7 @@ import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
 import {
+  getSupportTicketAction,
   getAdminSupportTicketsAction,
   replyAdminSupportTicketAction,
   updateAdminSupportTicketAction,
@@ -45,7 +46,6 @@ export default function AdminSupportPage() {
   const currentUserId = useRef(userId);
   const searchParams = useSearchParams();
   const requestedTicketValues = searchParams.getAll('ticketId');
-  const ticketRequest = resolveSupportTicketRequest(requestedTicketValues);
   const requestedTicketQuery = JSON.stringify(requestedTicketValues);
   const currentTicketQuery = useRef(requestedTicketQuery);
   const loadVersion = useRef(0);
@@ -56,9 +56,13 @@ export default function AdminSupportPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const listQuery = JSON.stringify([statusFilter, categoryFilter, search]);
+  const currentListQuery = useRef(listQuery);
+  const currentFilters = useRef({ statusFilter, categoryFilter, search });
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [caseReason, setCaseReason] = useState('');
   const [caseBusy, setCaseBusy] = useState(false);
+  const [reconciliationTicketId, setReconciliationTicketId] = useState<string | null>(null);
   const mutationGeneration = useRef(0);
   const currentSelection = useRef(selectedId);
   useLayoutEffect(() => {
@@ -74,36 +78,45 @@ export default function AdminSupportPage() {
     return () => { mutationGeneration.current += 1; cancel(); };
   }, [selectedId, requestedTicketQuery, userId]);
 
-  async function loadTickets() {
+  useLayoutEffect(() => {
+    currentListQuery.current = listQuery;
+    currentFilters.current = { statusFilter, categoryFilter, search };
+  }, [listQuery, statusFilter, categoryFilter, search]);
+
+  const loadTickets = useCallback(async () => {
     const version = ++loadVersion.current;
-    const requestTicketQuery = requestedTicketQuery;
+    const ticketRequestNow = resolveSupportTicketRequest(JSON.parse(currentTicketQuery.current) as string[]);
     const requestUserId = userId;
-    const isCurrent = () => version === loadVersion.current && currentTicketQuery.current === requestTicketQuery && currentUserId.current === requestUserId;
+    const filters = currentFilters.current;
+    const requestTicketQuery = currentTicketQuery.current;
+    const requestListQuery = currentListQuery.current;
+    const isCurrent = () => version === loadVersion.current && currentTicketQuery.current === requestTicketQuery
+      && currentListQuery.current === requestListQuery && currentUserId.current === requestUserId;
     setLoading(true);
     try {
     const result = await getAdminSupportTicketsAction({
       page: 1,
       limit: 100,
-      status: statusFilter ? statusFilter as SupportTicketStatus : undefined,
-      category: categoryFilter ? categoryFilter as SupportTicketCategory : undefined,
-      search: search || undefined,
+      status: filters.statusFilter ? filters.statusFilter as SupportTicketStatus : undefined,
+      category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
+      search: filters.search || undefined,
     });
     if (!isCurrent()) return;
     if (result.success && result.data) {
       const data = result.data;
       let items = data.items;
-      if (ticketRequest.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequest.id)) {
+      if (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id)) {
         for (let page = 2; page <= data.pagination.totalPages; page += 1) {
           const pageResult = await getAdminSupportTicketsAction({
             page,
             limit: 100,
-            status: statusFilter ? statusFilter as SupportTicketStatus : undefined,
-            category: categoryFilter ? categoryFilter as SupportTicketCategory : undefined,
-            search: search || undefined,
+            status: filters.statusFilter ? filters.statusFilter as SupportTicketStatus : undefined,
+            category: filters.categoryFilter ? filters.categoryFilter as SupportTicketCategory : undefined,
+            search: filters.search || undefined,
           });
           if (!isCurrent()) return;
           if (!pageResult.success || !pageResult.data) break;
-          const target = pageResult.data.items.find((ticket) => ticket.id === ticketRequest.id);
+          const target = pageResult.data.items.find((ticket) => ticket.id === ticketRequestNow.id);
           if (target) {
             items = [...items, target];
             break;
@@ -111,12 +124,13 @@ export default function AdminSupportPage() {
         }
       }
       setTickets(items);
+      if (reconciliationTicketId && items.some((ticket) => ticket.id === reconciliationTicketId)) setReconciliationTicketId(null);
       setSelectedId((current) => {
-        if (ticketRequest.kind === 'invalid') return '__invalid_requested_ticket__';
-        if (ticketRequest.kind === 'ticket') return ticketRequest.id;
+        if (ticketRequestNow.kind === 'invalid') return '__invalid_requested_ticket__';
+        if (ticketRequestNow.kind === 'ticket') return ticketRequestNow.id;
         return items.some((ticket) => ticket.id === current) ? current : items[0]?.id || '';
       });
-      if (ticketRequest.kind === 'invalid' || (ticketRequest.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequest.id))) {
+      if (ticketRequestNow.kind === 'invalid' || (ticketRequestNow.kind === 'ticket' && !items.some((ticket) => ticket.id === ticketRequestNow.id))) {
         setMessage({ type: 'error', text: 'Ticket not found or unavailable for the current filters.' });
       } else {
         setMessage(null);
@@ -129,12 +143,12 @@ export default function AdminSupportPage() {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }
+  }, [userId, reconciliationTicketId]);
 
   useEffect(() => {
     const cancel = scheduleTask(() => void loadTickets());
     return () => { loadVersion.current += 1; cancel(); };
-  }, [statusFilter, categoryFilter, requestedTicketQuery, userId]);
+  }, [loadTickets, statusFilter, categoryFilter, requestedTicketQuery]);
 
   const selectedTicket = useMemo(
     () => tickets.find((ticket) => ticket.id === selectedId) || (selectedId ? null : tickets[0] || null),
@@ -144,59 +158,122 @@ export default function AdminSupportPage() {
   const contributionContext = selectedTicket?.caseEvents?.find((event) => event.eventType === 'CASE_CREATED')?.metadata?.contributionContext;
   const contributionEvidence = selectedTicket?.caseEvents?.slice().reverse().find((event) => event.metadata?.contributionEvidence)?.metadata?.contributionEvidence;
 
+  async function reconcileTicket(
+    ticketId: string,
+    expectedUserId: string | undefined,
+    expectedTicketQuery = currentTicketQuery.current,
+    expectedListQuery = currentListQuery.current,
+  ) {
+    const result = await getSupportTicketAction(ticketId, expectedUserId);
+    if (!result.success || !result.data) return false;
+    if (currentUserId.current !== expectedUserId
+      || currentTicketQuery.current !== expectedTicketQuery
+      || currentListQuery.current !== expectedListQuery) return false;
+    setTickets((items) => items.some((item) => item.id === ticketId)
+      ? items.map((item) => item.id === ticketId ? result.data! : item)
+      : [result.data!, ...items]);
+    setReconciliationTicketId((current) => current === ticketId ? null : current);
+    return true;
+  }
+
   async function updateTicket(status?: SupportTicketStatus, refresh = false) {
-    if (!selectedTicket || caseBusy) return;
+    if (!selectedTicket || caseBusy || reconciliationTicketId === selectedTicket.id) return;
     const ticketId = selectedTicket.id;
     const query = requestedTicketQuery;
+    const filters = listQuery;
     const requestUserId = userId;
     const generation = ++mutationGeneration.current;
     const isCurrent = () => generation === mutationGeneration.current && currentSelection.current === ticketId && currentTicketQuery.current === query && currentUserId.current === requestUserId;
+    const isWorkspaceCurrent = () => currentTicketQuery.current === query && currentListQuery.current === filters && currentUserId.current === requestUserId;
     setCaseBusy(true);
     try {
     const result = await updateAdminSupportTicketAction(ticketId, {
       ...(refresh ? { refreshContributionContext: true as const } : { status }),
       ...(contributionContext ? { expectedCaseVersion: selectedTicket.caseVersion, ...(caseReason.trim() ? { reason: caseReason.trim() } : {}) } : {}),
     }, requestUserId);
-    if (!isCurrent()) return;
     if (result.success && result.data) {
+      if (!isWorkspaceCurrent()) {
+        if (currentUserId.current === requestUserId) {
+          setReconciliationTicketId(ticketId);
+          if (currentListQuery.current === filters) await reconcileTicket(ticketId, requestUserId);
+          else await loadTickets();
+        }
+        return;
+      }
       loadVersion.current += 1;
       setLoading(false);
-      setTickets((items) => items.map((item) => (item.id === result.data?.id ? result.data : item)));
-      setMessage({ type: 'success', text: refresh ? 'Đã xác minh lại context. Đọc lại revision trước khi quyết định.' : 'Đã cập nhật trạng thái ticket.' });
+      setReconciliationTicketId(ticketId);
+      if (await reconcileTicket(ticketId, requestUserId)) await loadTickets();
+      if (isCurrent()) setMessage({ type: 'success', text: refresh ? 'Đã xác minh lại context. Đọc lại revision trước khi quyết định.' : 'Đã cập nhật trạng thái ticket.' });
     } else {
-      setMessage({ type: 'error', text: result.message || 'Không thể cập nhật ticket.' });
+      if (result.code >= 500 || result.code === 409) {
+        if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
+        if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
+      }
+      if (isCurrent()) setMessage({ type: 'error', text: result.message || 'Không thể cập nhật ticket.' });
     }
     } catch {
-      if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Tải lại case để đối chiếu trước khi gửi lại quyết định.' });
+    if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
+    if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
+    if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Tải lại case để đối chiếu trước khi gửi lại quyết định.' });
     } finally {
       if (isCurrent()) setCaseBusy(false);
     }
   }
 
   async function submitReply() {
-    if (!selectedTicket || caseBusy || replyMessage.trim().length < 2) return;
+    if (!selectedTicket || caseBusy || reconciliationTicketId === selectedTicket.id || replyMessage.trim().length < 2) return;
     const ticketId = selectedTicket.id;
     const query = requestedTicketQuery;
+    const filters = listQuery;
     const requestUserId = userId;
     const generation = ++mutationGeneration.current;
     const isCurrent = () => generation === mutationGeneration.current && currentSelection.current === ticketId && currentTicketQuery.current === query && currentUserId.current === requestUserId;
+    const isWorkspaceCurrent = () => currentTicketQuery.current === query && currentListQuery.current === filters && currentUserId.current === requestUserId;
     setCaseBusy(true);
     try {
     const result = await replyAdminSupportTicketAction(ticketId, replyMessage, requestUserId);
-    if (!isCurrent()) return;
     if (result.success && result.data) {
+      if (!isWorkspaceCurrent()) {
+        if (currentUserId.current === requestUserId) {
+          setReconciliationTicketId(ticketId);
+          if (currentListQuery.current === filters) await reconcileTicket(ticketId, requestUserId);
+          else await loadTickets();
+        }
+        return;
+      }
       loadVersion.current += 1;
       setLoading(false);
-      setReplyMessage('');
-      setTickets((items) => items.map((item) => (item.id === result.data?.id ? result.data : item)));
-      setMessage({ type: 'success', text: 'Đã gửi phản hồi cho người dùng.' });
+      if (isCurrent()) setReplyMessage('');
+      setReconciliationTicketId(ticketId);
+      if (await reconcileTicket(ticketId, requestUserId)) await loadTickets();
+      if (isCurrent()) setMessage({ type: 'success', text: 'Đã gửi phản hồi cho người dùng.' });
     } else {
-      setMessage({ type: 'error', text: result.message || 'Không thể gửi phản hồi.' });
+      if (result.code >= 500 || result.code === 409) {
+        if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
+        if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
+      }
+      if (isCurrent()) setMessage({ type: 'error', text: result.message || 'Không thể gửi phản hồi.' });
     }
     } catch {
-      if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Giữ nội dung và tải lại case trước khi gửi lại phản hồi.' });
+    if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
+    if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
+    if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Giữ nội dung và tải lại case trước khi gửi lại phản hồi.' });
     } finally {
       if (isCurrent()) setCaseBusy(false);
+    }
+  }
+
+  async function reloadPendingTicket() {
+    if (!reconciliationTicketId || caseBusy) return;
+    setCaseBusy(true);
+    try {
+      const loaded = await reconcileTicket(reconciliationTicketId, userId, requestedTicketQuery, listQuery);
+      if (!loaded) setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+    } catch {
+      setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+    } finally {
+      setCaseBusy(false);
     }
   }
 
@@ -210,6 +287,12 @@ export default function AdminSupportPage() {
       />
 
       {message && <StatusMessage type={message.type} message={message.text} />}
+      {selectedTicket && reconciliationTicketId === selectedTicket.id && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
+          <span>Trạng thái sau thao tác chưa được xác minh. Tải lại ticket trước khi thử lại.</span>
+          <Button variant="outline" size="sm" disabled={caseBusy} onClick={() => void reloadPendingTicket()}>Tải lại ticket</Button>
+        </div>
+      )}
 
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
@@ -218,12 +301,20 @@ export default function AdminSupportPage() {
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_180px_180px_auto]">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
+              <Input value={search} onChange={(event) => {
+                const nextSearch = event.target.value;
+                currentListQuery.current = JSON.stringify([statusFilter, categoryFilter, nextSearch]);
+                setSearch(nextSearch);
+              }} placeholder="Tìm theo tiêu đề hoặc mô tả..." className="h-10 rounded-xl pl-9" />
             </div>
             <Select
               aria-label="Lọc theo trạng thái"
               value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
+              onChange={(event) => {
+                const nextStatus = event.target.value;
+                currentListQuery.current = JSON.stringify([nextStatus, categoryFilter, search]);
+                setStatusFilter(nextStatus);
+              }}
               options={[
                 { label: 'Tất cả trạng thái', value: '' },
                 ...Object.entries(STATUS_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
@@ -232,7 +323,11 @@ export default function AdminSupportPage() {
             <Select
               aria-label="Lọc theo nhóm"
               value={categoryFilter}
-              onChange={(event) => setCategoryFilter(event.target.value)}
+              onChange={(event) => {
+                const nextCategory = event.target.value;
+                currentListQuery.current = JSON.stringify([statusFilter, nextCategory, search]);
+                setCategoryFilter(nextCategory);
+              }}
               options={[
                 { label: 'Tất cả nhóm', value: '' },
                 ...Object.entries(CATEGORY_LABEL).map(([val, lab]) => ({ label: lab, value: val })),
@@ -292,7 +387,7 @@ export default function AdminSupportPage() {
                           variant={selectedTicket.status === status ? 'default' : 'outline'}
                           className="rounded-xl text-xs font-semibold shadow-xs"
                           onClick={() => updateTicket(status)}
-                          disabled={caseBusy || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
+                          disabled={caseBusy || reconciliationTicketId === selectedTicket.id || Boolean(contributionContext && (selectedTicket.caseVersion === undefined || (status !== 'IN_PROGRESS' && caseReason.trim().length < 5)))}
                         >
                           {STATUS_LABEL[status]}
                         </Button>
@@ -314,7 +409,7 @@ export default function AdminSupportPage() {
                       <p className="text-xs text-muted-foreground">Snapshot này không chứa body hoặc quyết định chuyên môn. Rights/relation dispute cần đối chiếu nội dung và quyền dùng của exact revision trước khi adjudicate.</p>
                       <label htmlFor="contribution-case-reason">Lý do quyết định hoặc xác minh lại</label>
                       <Textarea id="contribution-case-reason" value={caseReason} disabled={caseBusy} onChange={(event) => setCaseReason(event.target.value)} />
-                      <Button variant="outline" disabled={caseBusy || selectedTicket.caseVersion === undefined || caseReason.trim().length < 5} onClick={() => updateTicket(undefined, true)}>Xác minh lại exact context</Button>
+                      <Button variant="outline" disabled={caseBusy || reconciliationTicketId === selectedTicket.id || selectedTicket.caseVersion === undefined || caseReason.trim().length < 5} onClick={() => updateTicket(undefined, true)}>Xác minh lại exact context</Button>
                       <p className="text-xs text-muted-foreground">Xác minh lại không đóng case và không thay đổi publication. Khi outcome chưa rõ, tải lại case trước khi gửi tiếp.</p>
                     </div>
                   )}
@@ -347,7 +442,7 @@ export default function AdminSupportPage() {
                         disabled={caseBusy}
                         onChange={(event) => setReplyMessage(event.target.value)}
                       />
-                      <Button className="rounded-xl font-bold shadow-xs text-xs gap-1.5" disabled={caseBusy || replyMessage.trim().length < 2} onClick={submitReply}>
+                      <Button className="rounded-xl font-bold shadow-xs text-xs gap-1.5" disabled={caseBusy || reconciliationTicketId === selectedTicket.id || replyMessage.trim().length < 2} onClick={submitReply}>
                         <Send className="size-3.5" />
                         Gửi phản hồi
                       </Button>

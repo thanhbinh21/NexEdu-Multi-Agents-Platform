@@ -105,7 +105,7 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="NexEdu Admin"
+        eyebrow="NEXT Edu Admin"
         title="Tổng quan hệ thống"
         description="Bảng điều khiển quản trị — theo dõi người dùng, khóa học, đánh giá và hệ thống."
         variant="workspace"

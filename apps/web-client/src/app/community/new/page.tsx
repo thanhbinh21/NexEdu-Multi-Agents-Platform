@@ -9,8 +9,8 @@ export default async function NewCommunityThreadPage({ searchParams }: { searchP
   const contextId = params.contextId;
   return (
     <PublicPageShell mainClassName="max-w-4xl space-y-6 py-10">
-      <Link href="/community" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><ArrowLeft className="size-4" />Quay lại Community</Link>
-      <PublicPageHeader eyebrow="Community composer" title="Bắt đầu một cuộc thảo luận" description="Viết rõ bối cảnh, mục tiêu hoặc câu hỏi. Nội dung plain text giúp mọi người đọc nhanh và phản hồi đúng trọng tâm." />
+      <Link href="/community" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><ArrowLeft className="size-4" />Quay lại cộng đồng</Link>
+      <PublicPageHeader eyebrow="Cộng đồng" title="Bắt đầu một cuộc thảo luận" description="Câu hỏi và thảo luận là trao đổi tự nguyện giữa cộng đồng, không thay thế Hỏi đáp theo quyền lợi khóa học. Viết rõ bối cảnh và điều bạn muốn nhận phản hồi." />
       <CommunityComposer contextType={contextType} contextId={contextId} />
     </PublicPageShell>
   );

@@ -358,13 +358,27 @@ export class CloudinaryStorageProvider implements StorageProvider {
     if (deliveryType !== 'authenticated') {
       throw new Error('Cloudinary asset is not confirmed for private delivery');
     }
+    const rawFormat = resourceType === 'raw' ? path.extname(publicId).slice(1).toLowerCase() : '';
+    if (resourceType === 'raw' && !/^[a-z0-9]{1,12}$/.test(rawFormat)) {
+      throw new Error('Raw Cloudinary asset extension is missing');
+    }
 
-    const url = cloudinary.url(publicId, {
-      secure: true,
-      resource_type: resourceType,
-      type: 'authenticated',
-      sign_url: true,
-    });
+    const url = resourceType === 'raw'
+      ? cloudinary.utils.private_download_url(
+        publicId,
+        rawFormat,
+        {
+          resource_type: 'raw',
+          type: 'authenticated',
+          expires_at: Math.floor(Date.now() / 1000) + 300,
+        },
+      )
+      : cloudinary.url(publicId, {
+        secure: true,
+        resource_type: resourceType,
+        type: 'authenticated',
+        sign_url: true,
+      });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     let response: globalThis.Response;

@@ -25,11 +25,11 @@ export function truncateSummary(text: string, maxLength = 600): string {
   return `${cleaned.slice(0, maxLength - 3).trimEnd()}...`;
 }
 
-export function parseSafeDate(raw: unknown, fallback?: Date): Date {
-  if (!raw) return fallback ?? new Date();
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
+export function parseSourceDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
   const parsed = new Date(String(raw));
-  return Number.isNaN(parsed.getTime()) ? (fallback ?? new Date()) : parsed;
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 export function slugify(text: string): string {

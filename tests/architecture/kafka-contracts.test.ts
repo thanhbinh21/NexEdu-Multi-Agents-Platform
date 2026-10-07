@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QaAnswerCreatedSchema, QaQuestionCreatedSchema } from '@lms/kafka-client';
+import { QaAnswerCreatedSchema, QaQuestionCreatedSchema } from '../../packages/kafka-client/src/index';
 
 describe('Kafka question and answer event contracts', () => {
   it('accepts public question events with course-version lineage', () => {

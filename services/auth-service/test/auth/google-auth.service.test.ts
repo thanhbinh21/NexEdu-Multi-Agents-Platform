@@ -31,7 +31,7 @@ vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: v
 
 function createPrismaMock() {
   return {
-    user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
     refreshToken: { create: vi.fn() },
     googleOAuthState: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     googleOAuthIdentity: { findUnique: vi.fn(), create: vi.fn() },
@@ -57,6 +57,34 @@ describe('AuthService Google OAuth boundary', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id_token: 'signed-google-token' }) }));
   });
 
+  it('rejects an already consumed state before exchanging a provider code or writing identity', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({ id: 'state-used', consumedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) });
+    await expect(service.completeGoogleCallback({ code: 'replayed-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'replay' })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent loser claiming the same state before provider exchange', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({ id: 'state-race', consumedAt: null, expiresAt: new Date(Date.now() + 60_000) });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.completeGoogleCallback({ code: 'race-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'state-race' })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('denies an inactive Google identity before creating a session handoff', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({ id: 'inactive-state', consumedAt: null, expiresAt: new Date(Date.now() + 60_000), codeVerifierHash: hashOAuthSecret('raw-code-verifier'), nonceHash: 'nonce-hash', intent: 'LOGIN' });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({ sub: 'inactive-subject', email: 'inactive@example.test', emailVerified: true });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue({ userId: 'inactive-user' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'inactive-user', status: 'SUSPENDED' });
+    await expect(service.completeGoogleCallback({ code: 'provider-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'inactive-google' })).rejects.toThrow();
+    expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
   it('persists only hashes for state, nonce and verifier before redirecting to Google', async () => {
     const result = await service.startGoogleAuthorization({ intent: 'LOGIN', traceId: 'trace-google-1' });
 
@@ -69,6 +97,30 @@ describe('AuthService Google OAuth boundary', () => {
         intent: 'LOGIN',
       }),
     });
+    const state = new URL(result.authorizationUrl).searchParams.get('state');
+    expect(result.pkceCookieName).toBe(`oauth_google_pkce_${state}`);
+  });
+
+  it('stores a whitelisted Register origin in the server-owned OAuth state', async () => {
+    await service.startGoogleAuthorization({ intent: 'LOGIN', origin: 'REGISTER', traceId: 'trace-google-register' });
+
+    expect(prisma.googleOAuthState.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ intent: 'LOGIN', origin: 'REGISTER', returnTo: null }),
+    });
+  });
+
+  it('returns a cancelled Register attempt to Register with its safe continuation', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-register', stateHash: 'state-hash', intent: 'LOGIN', origin: 'REGISTER', userId: null,
+      returnTo: '/learning-packs/java?catalogVersion=2', expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+
+    const destination = await service.googleCallbackFailureRedirect('cancelled', 'raw-state');
+
+    expect(new URL(destination).pathname).toBe('/register');
+    expect(new URL(destination).searchParams.get('oauthError')).toBe('cancelled');
+    expect(new URL(destination).searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
   });
 
   it('creates a one-time handoff for an active existing account without exposing tokens', async () => {
@@ -80,7 +132,7 @@ describe('AuthService Google OAuth boundary', () => {
     mocks.verifyGoogleIdToken.mockResolvedValue({
       sub: 'google-subject-1', email: 'learner@example.test', emailVerified: true, name: 'Learner', picture: null,
     });
-    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue({ userId: 'user-1' });
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
     });
@@ -92,10 +144,41 @@ describe('AuthService Google OAuth boundary', () => {
     });
 
     expect(result.redirectUrl).toMatch(/^http:\/\/localhost:3000\/auth\/google\/callback\?handoff=/);
+    const callbackUrl = new URL(result.redirectUrl);
+    expect(callbackUrl.searchParams.get('oauthCookieName')).toBe('oauth_google_pkce_raw-state');
+    expect(callbackUrl.searchParams.get('oauthOrigin')).toBe('LOGIN');
+    expect(callbackUrl.searchParams.get('returnTo')).toBe('/dashboard');
     expect(result.redirectUrl).not.toContain('access-token');
     expect(result.redirectUrl).not.toContain('refresh-token');
-    expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ provider: 'GOOGLE', providerSubject: 'google-subject-1', userId: 'user-1' }),
+    expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('carries only a validated continuation through the callback for recovery after handoff failure', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-register', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
+      intent: 'LOGIN', origin: 'REGISTER', userId: null, returnTo: '/learning-packs/java?catalogVersion=2',
+      expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({
+      sub: 'google-subject-register', email: 'new@example.test', emailVerified: true, name: 'New learner', picture: null,
+    });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.user.create.mockResolvedValue({
+      id: 'user-new', email: 'new@example.test', name: 'New learner', username: 'new', role: 'STUDENT', status: 'ACTIVE',
+    });
+    prisma.googleOAuthHandoff.create.mockResolvedValue({ id: 'handoff-register' });
+
+    const result = await service.completeGoogleCallback({
+      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-register',
+    });
+
+    const callbackUrl = new URL(result.redirectUrl);
+    expect(callbackUrl.searchParams.get('oauthOrigin')).toBe('REGISTER');
+    expect(callbackUrl.searchParams.get('returnTo')).toBe('/learning-packs/java?catalogVersion=2');
+    expect(prisma.googleOAuthHandoff.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ returnTo: '/learning-packs/java?catalogVersion=2' }),
     });
   });
 
@@ -109,7 +192,7 @@ describe('AuthService Google OAuth boundary', () => {
       sub: 'google-subject-new', email: 'new@example.test', emailVerified: true, name: 'New learner', picture: null,
     });
     prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
-    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.findMany.mockResolvedValue([]);
     prisma.user.create.mockResolvedValue({
       id: 'user-new', email: 'new@example.test', name: 'New learner', username: 'new', role: 'STUDENT', status: 'ACTIVE',
     });
@@ -120,14 +203,14 @@ describe('AuthService Google OAuth boundary', () => {
     });
 
     expect(prisma.user.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ email: 'new@example.test', sourceType: 'GOOGLE', role: 'STUDENT' }),
+      data: expect.objectContaining({ email: 'new@example.test', sourceType: 'GOOGLE', role: 'LEARNER' }),
     });
     expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ providerSubject: 'google-subject-new', userId: 'user-new' }),
     });
   });
 
-  it('rejects an explicit link when the Google subject is already owned by another user', async () => {
+  it('redirects an explicit-link subject conflict back to settings without changing either account', async () => {
     prisma.googleOAuthState.findUnique.mockResolvedValue({
       id: 'state-link', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
       intent: 'LINK', userId: 'current-user', returnTo: null, expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
@@ -138,10 +221,73 @@ describe('AuthService Google OAuth boundary', () => {
     });
     prisma.googleOAuthIdentity.findUnique.mockResolvedValue({ userId: 'different-user' });
 
-    await expect(service.completeGoogleCallback({
+    const result = await service.completeGoogleCallback({
       code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-conflict',
-    })).rejects.toMatchObject({ status: 409 });
+    });
+    expect(result.redirectUrl).toContain('oauthError=google_link_conflict');
     expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('requires the existing credential account to authenticate before linking its verified email', async () => {
+    const original = '/learn/unit/123e4567-e89b-12d3-a456-426614174000?goalPlanId=goal-1';
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-email-owner', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
+      intent: 'LOGIN', userId: null, returnTo: original, expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({
+      sub: 'google-subject-email-owner', email: 'existing@example.test', emailVerified: true, name: 'Existing', picture: null,
+    });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.user.findMany.mockResolvedValue([{
+      id: 'credential-user', email: 'Existing@Example.Test', name: 'Existing', username: 'existing',
+      avatar: null, role: 'LEARNER', status: 'ACTIVE', sourceType: 'CREDENTIALS',
+    }]);
+
+    const result = await service.completeGoogleCallback({
+      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-email-owner',
+    });
+    const url = new URL(result.redirectUrl);
+    const returnTo = url.searchParams.get('returnTo');
+
+    expect(url.pathname).toBe('/login');
+    expect(url.searchParams.get('oauthError')).toBe('existing_account_required');
+    expect(returnTo).toBe(original);
+    expect(prisma.googleOAuthIdentity.create).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+  });
+
+  it('links an email-matching account only after an authenticated LINK intent', async () => {
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'state-link', nonceHash: 'nonce-hash', codeVerifierHash: hashOAuthSecret('raw-code-verifier'),
+      intent: 'LINK', userId: 'credential-user', returnTo: '/profile?tab=security',
+      expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({
+      sub: 'google-subject-link', email: 'existing@example.test', emailVerified: true, name: 'Existing', picture: null,
+    });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'credential-user', email: 'Existing@Example.Test', name: 'Existing', username: 'existing',
+      avatar: null, role: 'LEARNER', status: 'ACTIVE', sourceType: 'CREDENTIALS',
+    });
+    prisma.user.findMany.mockResolvedValue([{
+      id: 'credential-user', email: 'Existing@Example.Test', name: 'Existing', username: 'existing',
+      avatar: null, role: 'LEARNER', status: 'ACTIVE', sourceType: 'CREDENTIALS',
+    }]);
+
+    const result = await service.completeGoogleCallback({
+      code: 'google-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-explicit-link',
+    });
+
+    expect(new URL(result.redirectUrl).searchParams.get('oauthLink')).toBe('1');
+    expect(prisma.googleOAuthIdentity.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ providerSubject: 'google-subject-link', userId: 'credential-user' }),
+    });
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it('refuses to exchange a handoff for a suspended account and does not mint tokens', async () => {

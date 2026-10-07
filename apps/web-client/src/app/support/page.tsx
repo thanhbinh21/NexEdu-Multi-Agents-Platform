@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { scheduleTask } from '@/lib/schedule-task';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -25,8 +27,8 @@ const faqs = [
   },
   {
     icon: MessageSquare,
-    question: 'Tôi đặt câu hỏi cho Creator ở đâu?',
-    answer: 'Trong màn hình học, mở mục Hỏi đáp của bài học hoặc vào Dashboard > Hỏi đáp để theo dõi phản hồi.',
+    question: 'Khi nào tôi có thể hỏi Creator?',
+    answer: 'Nếu khóa học công bố hỗ trợ Hỏi đáp và tài khoản của bạn có quyền truy cập, mở mục Hỏi đáp trên trang học. Theo dõi câu hỏi tại Dashboard > Hỏi đáp.',
   },
   {
     icon: Mail,
@@ -43,13 +45,18 @@ const faqs = [
 export default function SupportPage() {
   const searchParams = useSearchParams();
   const { user, isAuthenticated } = useAppSelector((state) => state.auth);
+  const currentOwnerId = useRef(user?.id);
+  const ownerGeneration = useRef(0);
+  const pendingOwnerId = useRef<string | null>(null);
+  useLayoutEffect(() => { currentOwnerId.current = user?.id; pendingOwnerId.current = null; ownerGeneration.current += 1; }, [user?.id]);
   const searchParamsText = searchParams.toString();
   const parsedContext = useMemo(() => parseSupportLearningContext(new URLSearchParams(searchParamsText)), [searchParamsText]);
   const [form, setForm] = useState({ subject: '', message: '' });
   const [fieldError, setFieldError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  useEffect(() => scheduleTask(() => { setSubmitted(false); setSubmitting(false); setFieldError(''); }), [user?.id]);
+  const mounted = useHydrated();
   const [contextReloadKey, setContextReloadKey] = useState(0);
   const [omitLearningContext, setOmitLearningContext] = useState(false);
   const [contextState, setContextState] = useState<
@@ -58,47 +65,53 @@ export default function SupportPage() {
     | { status: 'unavailable'; message: string }
   >({ status: 'idle' });
 
-  useEffect(() => { setMounted(true); }, []);
-
   useEffect(() => {
-    setOmitLearningContext(false);
+    return scheduleTask(() => setOmitLearningContext(false));
   }, [searchParamsText]);
 
   useEffect(() => {
     const subject = searchParams.get('subject');
     const message = searchParams.get('message');
-    if (subject || message) setForm((current) => ({ subject: subject ?? current.subject, message: message ?? current.message }));
+    return scheduleTask(() => {
+      if (subject || message) setForm((current) => ({ subject: subject ?? current.subject, message: message ?? current.message }));
+    });
   }, [searchParams]);
 
   useEffect(() => {
-    if (omitLearningContext || parsedContext.status === 'none') {
-      setContextState({ status: 'idle' });
-      return;
-    }
-    if (parsedContext.status === 'invalid') {
-      setContextState({ status: 'unavailable', message: parsedContext.message });
-      return;
-    }
-    if (!isAuthenticated || !user?.id) {
-      setContextState({ status: 'unavailable', message: 'Đăng nhập để xác minh ngữ cảnh trong dữ liệu của tài khoản.' });
-      return;
-    }
-
     let active = true;
-    setContextState({ status: 'loading' });
-    void resolveSupportLearningContextAction(parsedContext.request, user.id).then((result) => {
-      if (!active) return;
-      if (result.success) setContextState({ status: 'verified', userId: user.id, data: result.data });
-      else setContextState({ status: 'unavailable', message: result.message });
-    }).catch(() => {
-      if (active) setContextState({ status: 'unavailable', message: 'Không kết nối được owner để xác minh ngữ cảnh. Nội dung đã nhập vẫn được giữ lại.' });
-    });
+    const cancel = scheduleTask(() => {
+      if (omitLearningContext || parsedContext.status === 'none') {
+        setContextState({ status: 'idle' });
+        return;
+      }
+      if (parsedContext.status === 'invalid') {
+        setContextState({ status: 'unavailable', message: parsedContext.message });
+        return;
+      }
+      if (!isAuthenticated || !user?.id) {
+        setContextState({ status: 'unavailable', message: 'Đăng nhập để xác minh ngữ cảnh trong dữ liệu của tài khoản.' });
+        return;
+      }
 
-    return () => { active = false; };
+      setContextState({ status: 'loading' });
+      void resolveSupportLearningContextAction(parsedContext.request, user.id).then((result) => {
+        if (!active) return;
+        if (result.success) setContextState({ status: 'verified', userId: user.id, data: result.data });
+        else setContextState({ status: 'unavailable', message: result.message });
+      }).catch(() => {
+        if (active) setContextState({ status: 'unavailable', message: 'Không kết nối được owner để xác minh ngữ cảnh. Nội dung đã nhập vẫn được giữ lại.' });
+      });
+
+    });
+    return () => { active = false; cancel(); };
   }, [contextReloadKey, isAuthenticated, omitLearningContext, parsedContext, user?.id]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const requestOwnerId = user?.id;
+    const generation = ownerGeneration.current;
+    const isCurrent = () => currentOwnerId.current === requestOwnerId && ownerGeneration.current === generation;
+    if (requestOwnerId && pendingOwnerId.current === requestOwnerId) return;
     setFieldError('');
 
     if (!isAuthenticated) {
@@ -125,6 +138,7 @@ export default function SupportPage() {
     }
 
     setSubmitting(true);
+    pendingOwnerId.current = requestOwnerId ?? null;
     let result: Awaited<ReturnType<typeof createSupportTicketAction>>;
     try {
       const ticket = {
@@ -134,23 +148,25 @@ export default function SupportPage() {
         priority: 'NORMAL' as const,
       };
       result = contextRequest
-        ? await createSupportTicketWithContextAction({ ticket, contextRequest, expectedUserId: user?.id ?? '' })
-        : await createSupportTicketAction({ ...ticket, sourceRoute: normalizeSupportSourceRoute(searchParams.get('sourceRoute')) }, user?.id);
+        ? await createSupportTicketWithContextAction({ ticket, contextRequest, expectedUserId: requestOwnerId ?? '' })
+        : await createSupportTicketAction({ ...ticket, sourceRoute: normalizeSupportSourceRoute(searchParams.get('sourceRoute')) }, requestOwnerId);
+      if (!isCurrent()) return;
       if (contextRequest && !result.success) {
         setContextState({ status: 'unavailable', message: result.message || 'Ngữ cảnh thay đổi trước khi gửi; ticket chưa được tạo.' });
       }
     } catch {
+      if (!isCurrent()) return;
       setFieldError('Không thể gửi yêu cầu lúc này. Nội dung vẫn được giữ lại; hãy thử lại sau.');
       setSubmitting(false);
       return;
     } finally {
-      setSubmitting(false);
+      if (isCurrent()) { pendingOwnerId.current = null; setSubmitting(false); }
     }
 
     if (result.success) {
       setSubmitted(true);
       setForm({ subject: '', message: '' });
-      toast('success', 'Đã gửi yêu cầu', 'Đội ngũ hỗ trợ sẽ phản hồi trong dashboard của bạn.');
+      toast('success', 'Đã gửi yêu cầu', 'Bạn có thể xem trạng thái ticket trong Dashboard hỗ trợ.');
       return;
     }
 
@@ -162,8 +178,8 @@ export default function SupportPage() {
       <PublicPageHeader
         centered
         eyebrow="Hỗ trợ"
-        title={<><span className="text-primary">Trung tâm</span> trợ giúp NexEdu</>}
-        description="Tìm câu trả lời nhanh hoặc gửi ticket để đội ngũ hỗ trợ xử lý theo tài khoản của bạn."
+        title={<><span className="text-primary">Trung tâm</span> trợ giúp NEXT Edu</>}
+        description="Tìm hướng dẫn về tài khoản và quyền truy cập, hoặc gửi ticket gắn với tài khoản. Hỏi đáp với Creator phụ thuộc điều kiện đã công bố trên từng khóa học."
       />
 
       <section className="grid gap-4 md:grid-cols-2">
@@ -191,7 +207,7 @@ export default function SupportPage() {
             Gửi ticket hỗ trợ
           </CardTitle>
           <p className="text-sm font-medium text-muted-foreground">
-            Ticket cá nhân yêu cầu đăng nhập để bảo vệ dữ liệu và giúp bạn theo dõi phản hồi tại Dashboard.
+            Đăng nhập để gửi ticket gắn với tài khoản và theo dõi trạng thái trong Dashboard hỗ trợ.
           </p>
         </CardHeader>
         <CardContent>
@@ -276,7 +292,7 @@ export default function SupportPage() {
 
       <div className="flex flex-col items-center gap-3 text-center text-sm font-medium text-muted-foreground">
         <span className="inline-flex items-center gap-2"><Mail className="size-4" /> support@nexedu.com</span>
-        <span className="inline-flex items-center gap-2"><Clock className="size-4" /> Đội ngũ hỗ trợ sẽ phản hồi qua ticket của bạn trong giờ làm việc.</span>
+        <span className="inline-flex items-center gap-2"><Clock className="size-4" /> Theo dõi trạng thái ticket tại Dashboard hỗ trợ.</span>
       </div>
     </PublicPageShell>
   );

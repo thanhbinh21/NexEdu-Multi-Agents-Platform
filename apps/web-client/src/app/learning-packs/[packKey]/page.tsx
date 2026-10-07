@@ -7,15 +7,29 @@ import { ArrowLeft, BookOpen, Clock3, Lock, Loader2, Target } from 'lucide-react
 import { getGoalLearningPackAction, getPublicGoalLearningPackAction, type GoalLearningPackDto } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
 import { ContributionProvenance } from '@/components/learning/contribution-provenance';
+import { LearningPathCatalogDetail } from '@/components/learning/learning-path-catalog-detail';
+import { PublicPageShell } from '@/components/shared/public-page';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 function coverageLabel(pack: GoalLearningPackDto): string {
-  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `Supported-live · ${pack.coverage.baseline}`;
+  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `Được NEXT Edu hỗ trợ trong phạm vi đã công bố · bản ${pack.version}`;
   if (pack.coverage?.support === 'EXPLORATION') return `Khám phá · bản ${pack.version}`;
   return `Chưa có nhãn hỗ trợ · bản ${pack.version}`;
 }
 
 export default function LearningPackPage() {
+  const params = useParams<{ packKey: string }>();
+  const searchParams = useSearchParams();
+  const catalogVersions = searchParams.getAll('catalogVersion');
+  if (catalogVersions.length > 0) {
+    const rawVersion = catalogVersions[0];
+    const version = catalogVersions.length === 1 && searchParams.getAll('versionId').length === 0 && rawVersion && /^\d{1,8}$/.test(rawVersion) && Number(rawVersion) > 0 ? Number(rawVersion) : null;
+    return <LearningPathCatalogDetail pathKey={String(params.packKey || '')} requestedVersion={version} returnTo={searchParams.get('returnTo')} />;
+  }
+  return <LegacyLearningPackPage />;
+}
+
+function LegacyLearningPackPage() {
   const params = useParams<{ packKey: string }>();
   const searchParams = useSearchParams();
   const packKey = String(params.packKey || '');
@@ -69,11 +83,11 @@ export default function LearningPackPage() {
   const packHref = withNestedReturnIntent(`/learning-packs/${encodeURIComponent(pack.key)}?versionId=${encodeURIComponent(pack.versionId)}`, origin);
 
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
+    <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+      <div className="mx-auto w-full max-w-4xl space-y-6">
         <Link href={catalogHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {origin ? 'Quay lại nhu cầu trước' : 'Gói kiến thức'}</Link>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> {pack.contributionMetadata ? 'Đóng góp bổ sung' : 'Phần học theo mục tiêu'} · bản {pack.version}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><Target className="size-4" /> {pack.contributionMetadata ? 'Nội dung Creator' : 'Nội dung kiến thức'} · bản {pack.version}</div>
           <p className="mt-3 inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{coverageLabel(pack)}</p>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{pack.title}</h1>
           {pack.status === 'WITHDRAWN' && <div role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
@@ -82,7 +96,7 @@ export default function LearningPackPage() {
             {pack.replacementVersionId && <Link href={withNestedReturnIntent(`/learning-packs/${encodeURIComponent(pack.key)}?versionId=${encodeURIComponent(pack.replacementVersionId)}`, origin)} className="mt-2 inline-flex font-semibold underline">Xem phiên bản thay thế · cần xác nhận riêng</Link>}
           </div>}
           {pack.status === 'RETIRED' && <p role="status" className="mt-4 text-sm text-slate-600">Bản đã được thay thế. Lịch sử giữ phiên bản này; mở bản mới không tự chuyển mục tiêu hoặc bằng chứng.</p>}
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Một gói kiến thức tập trung vào những phần cần cho mục tiêu hiện tại.'}</p>
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{pack.description || 'Nội dung kiến thức theo phạm vi và phiên bản đã phát hành.'}</p>
           <div className="mt-6 grid gap-3 md:grid-cols-2">
             <div className="rounded-2xl bg-slate-50 p-4">
               <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{claimsTitle}</p>
@@ -99,7 +113,7 @@ export default function LearningPackPage() {
         </header>
         {pack.status !== 'WITHDRAWN' && pack.contributionMetadata && <ContributionProvenance metadata={pack.contributionMetadata} review={pack.contributionReview} version={pack.version} versionId={pack.versionId} returnTo={packHref} />}
         <section aria-labelledby="learning-units-title" className="space-y-3">
-          <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Các phần kiến thức</h2></div>
+          <div className="flex items-center gap-2"><BookOpen className="size-5 text-primary" /><h2 id="learning-units-title" className="text-xl font-bold text-slate-900">Các mô-đun kiến thức</h2></div>
           {pack.units.map((unit) => {
             const access = unit.courseId
               ? (unit.access ?? 'ENROLLMENT_REQUIRED')
@@ -115,7 +129,7 @@ export default function LearningPackPage() {
                 <div key={unit.id} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm opacity-80">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-primary">Mô-đun {unit.order + 1}</p>
                       <h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3>
                     </div>
                     <div className="flex items-center gap-2">
@@ -133,8 +147,8 @@ export default function LearningPackPage() {
               );
             }
             return (
-              <Link key={unit.id} href={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(unit.id)}`, packHref)} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
-                <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Phần {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+                <Link key={unit.id} href={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(unit.id)}`, packHref)} className="block rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-primary">Mô-đun {unit.order + 1}</p><h3 className="mt-1 text-lg font-bold text-slate-900">{unit.title}</h3></div><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{unit.summary}</p>
                 {prerequisiteText && <p className="mt-3 text-xs leading-5 text-slate-500">{prerequisiteText}</p>}
               </Link>
@@ -142,10 +156,10 @@ export default function LearningPackPage() {
           })}
         </section>
       </div>
-    </main>
+    </PublicPageShell>
   );
 }
 
 function PackState({ loading, message, onRetry, returnTo }: { loading?: boolean; message?: string; onRetry?: () => void; returnTo?: string | null }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div role="alert"><p className="text-sm font-semibold text-rose-700">{message}</p><Button type="button" variant="outline" className="mt-4" onClick={onRetry}>Thử tải lại</Button><Button asChild variant="outline" className="ml-2 mt-4"><Link href={withNestedReturnIntent('/learning-packs', returnTo)}>Xem gói kiến thức</Link></Button></div>}</div>;
+  return <PublicPageShell mainClassName="flex flex-1 items-center justify-center py-8 text-center">{loading ? <div role="status" className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải gói kiến thức...</div> : <div role="alert"><p className="text-sm font-semibold text-rose-700">{message}</p><Button type="button" variant="outline" className="mt-4" onClick={onRetry}>Thử tải lại</Button><Button asChild variant="outline" className="ml-2 mt-4"><Link href={withNestedReturnIntent('/learning-packs', returnTo)}>Xem gói kiến thức</Link></Button></div>}</PublicPageShell>;
 }

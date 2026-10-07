@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "technicalEvidenceOnly": true,
+  "media": {
+    "videoPath": "tmp/nextedu-simplification/media/http-retry.mp4",
+    "transcriptPath": "tmp/nextedu-simplification/media/transcript.txt",
+    "freeResourceV1Path": "tmp/nextedu-simplification/media/http-retry-v1.pdf",
+    "freeResourceV2Path": "tmp/nextedu-simplification/media/http-retry-v2.pdf",
+    "paidResourcePath": "tmp/nextedu-simplification/media/http-retry-v1.pdf",
+    "mimeType": "application/pdf"
+  },
+  "learner": {
+    "idempotentEmail": "nextedu-simplification-learner@nexedu.test",
+    "name": "NexEdu simplification technical learner"
+  },
+  "courses": {
+    "free": {
+      "idempotencyKey": "d4ef0e0e-53d5-4a63-b027-43084b80b601",
+      "title": "Timeout HTTP: Xác minh trước khi thử lại (Demo phát triển)",
+      "description": "Dữ liệu demo phát triển NEXT Edu. Technical scenario về timeout, kết quả chưa rõ và retry có kiểm soát; không phải human validation.",
+      "price": 0,
+      "resourceKeyV1": "http-retry-decision-v1",
+      "resourceKeyV2": "http-retry-decision-v2"
+    },
+    "paid": {
+      "idempotencyKey": "d4ef0e0e-53d5-4a63-b027-43084b80b602",
+      "title": "Timeout HTTP: Bản thực hành nâng cao (Demo phát triển)",
+      "description": "Dữ liệu demo phát triển NEXT Edu. Course có giá để kiểm tra trạng thái entitlement; không tạo order, checkout hay payment.",
+      "price": 99000,
+      "resourceKeyV1": "http-retry-decision-paid-v1"
+    }
+  }
+}

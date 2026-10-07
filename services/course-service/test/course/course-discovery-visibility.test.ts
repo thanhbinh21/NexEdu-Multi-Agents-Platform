@@ -5,10 +5,12 @@ const mocks = vi.hoisted(() => ({
   cacheInvalidate: vi.fn(),
   cacheInvalidatePattern: vi.fn(),
   withRetry: vi.fn(async (load: () => Promise<unknown>) => load()),
+  publicCreators: vi.fn(async () => ({ available: true, creatorIds: ['creator-1'] })),
 }));
 
 vi.mock('@lms/cache', () => mocks);
 vi.mock('@lms/db-prisma', () => ({ withRetry: mocks.withRetry }));
+vi.mock('../../src/lib/auth-client.js', () => ({ fetchPublicCreators: mocks.publicCreators, checkCreatorMutationEligibility: vi.fn() }));
 
 const { CourseController } = await import('../../src/course/course.controller.js');
 
@@ -25,6 +27,7 @@ describe('public Course discovery visibility', () => {
   const excludedSlugWhere = {
     AND: [
       { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
+      { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
       { NOT: { slug: 'foundation-runtime-publish-verification' } },
     ],
   };
@@ -84,7 +87,8 @@ describe('public Course discovery visibility', () => {
       }],
     };
     const findFirst = vi.fn().mockResolvedValue(publishedCourse);
-    const findMany = vi.fn().mockResolvedValue([]);
+    const related = { id: 'demo-related', slug: 'git-trong-du-an-nhom', title: 'Git trong dự án nhóm', description: 'Dữ liệu demo phát triển NexEdu. Nội dung Git.', totalLessons: 6, totalDuration: 0, level: 'BEGINNER', price: 0 };
+    const findMany = vi.fn().mockImplementation(async ({ select }) => [Object.fromEntries(Object.entries(related).filter(([key]) => select[key]))]);
     const prisma = {
       course: { findFirst, findMany },
       instructorProfile: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -103,9 +107,20 @@ describe('public Course discovery visibility', () => {
         status: 'PUBLISHED',
         ...excludedSlugWhere,
         id: { not: 'course-1' },
+        discoveryStatus: 'VISIBLE', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',
+        instructorId: { in: ['creator-1'] },
         categoryId: 'category-1',
       }),
     }));
     expect(res.body.data.slug).toBe('nexedu-canonical-course');
+    expect(res.body.data.relatedCourses[0]).toMatchObject({ description: related.description, totalLessons: 6, level: 'BEGINNER' });
+    // An Auth outage must remove recommendations without hiding historical detail.
+    mocks.publicCreators.mockResolvedValueOnce({ available: false, creatorIds: [] });
+    findMany.mockClear();
+    const unavailable = response();
+    await controller.getCourseBySlug({ params: { slug: 'nexedu-canonical-course' }, headers: {} } as any, unavailable);
+    expect(unavailable.statusCode).toBe(200);
+    expect(unavailable.body.data.relatedCourses).toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

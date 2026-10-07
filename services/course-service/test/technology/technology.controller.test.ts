@@ -256,15 +256,36 @@ describe('TechnologyController', () => {
   });
 
   it('does not expose operation metadata on the public list', async () => {
+    const recentDate = new Date(Date.now() - 60 * 60_000);
     prisma.technologyOpportunity.findMany.mockResolvedValue([{
       ...payload,
       id: 'opportunity-1',
+      publishedAt: recentDate,
       status: 'PUBLISHED',
+      itemType: 'ARTICLE',
       ownerId: 'creator-1',
+      isHidden: false,
+      significance: 'MEDIUM',
+      lastFetchedAt: null,
+      lastSeenAt: null,
+      ingestionError: null,
+      contentType: 'EDITORIAL',
+      sourceKind: 'MANUAL',
+      externalId: null,
+      canonicalUrl: null,
+      provenance: {},
       createdAt: new Date('2026-09-07T00:00:00.000Z'),
       updatedAt: new Date('2026-09-07T00:00:00.000Z'),
     }]);
+    prisma.technologyOpportunity.findMany.mockResolvedValueOnce([{
+      ...payload,
+      id: 'opportunity-1', publishedAt: recentDate, status: 'PUBLISHED', itemType: 'ARTICLE', ownerId: 'creator-1', isHidden: false,
+      significance: 'MEDIUM', lastFetchedAt: null, lastSeenAt: null, ingestionError: null, contentType: 'EDITORIAL',
+      sourceKind: 'MANUAL', externalId: null, canonicalUrl: null, provenance: {},
+      createdAt: new Date('2026-09-07T00:00:00.000Z'), updatedAt: new Date('2026-09-07T00:00:00.000Z'),
+    }]).mockResolvedValueOnce([]);
     prisma.technologyOpportunity.count.mockResolvedValue(1);
+    prisma.technologySource.findMany.mockResolvedValue([]);
     const res = response();
     await controller.list({ headers: {}, query: {} } as any, res);
     expect(res.statusCode).toBe(200);
@@ -286,6 +307,37 @@ describe('TechnologyController', () => {
     await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
     expect(res.statusCode).toBe(201);
     expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String), { allowDraftPreparation: true });
+  });
+
+  it('loads separate bounded event and repository projections and returns source freshness', async () => {
+    const now = new Date();
+    const event = {
+      ...payload,
+      id: 'event-1', slug: 'event-1', publishedAt: new Date(now.getTime() - 60 * 60_000),
+      status: 'PUBLISHED', ownerId: null, contentType: 'INGESTED', sourceKind: 'RSS', externalId: 'event-1',
+      canonicalUrl: payload.sourceUrl, provenance: { sourceKey: 'news-a' }, lastFetchedAt: now,
+      lastSeenAt: now, isHidden: false, ingestionError: null,
+    };
+    prisma.technologyOpportunity.findMany.mockImplementation(async ({ where }: any) =>
+      where.itemType.in ? [] : [event]);
+    prisma.technologySource.findMany.mockResolvedValue([{ lastSuccessAt: now, consecutiveFailures: 1 }]);
+    const res = response();
+
+    await controller.list({ headers: {}, query: {} } as any, res);
+
+    expect(prisma.technologyOpportunity.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.technologyOpportunity.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ itemType: { notIn: ['REPOSITORY', 'TOOL'] }, publishedAt: expect.any(Object) }),
+      take: 240,
+    }));
+    expect(prisma.technologyOpportunity.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ itemType: { in: ['REPOSITORY', 'TOOL'] }, lastSeenAt: expect.any(Object) }),
+      take: 60,
+    }));
+    expect(res.body.data).toMatchObject({
+      total: 1, limit: 10, windowDays: 7, stale: false,
+      sourceStatus: { state: 'partial', enabledSources: 1, failedSources: 1, lastSuccessAt: now.toISOString() },
+    });
   });
 
   it('rejects non-http source links', async () => {

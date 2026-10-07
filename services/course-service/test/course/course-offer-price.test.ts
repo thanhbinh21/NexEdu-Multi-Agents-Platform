@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictException } from '@nestjs/common';
+vi.mock('../../src/lib/auth-client.js', () => ({
+  checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
+  fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
+}));
 
 const mocks = vi.hoisted(() => ({ cacheInvalidate: vi.fn(), cacheInvalidatePattern: vi.fn() }));
 vi.mock('@lms/cache', () => mocks);

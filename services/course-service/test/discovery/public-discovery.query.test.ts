@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { normalizeDiscoveryText, rankPublicDiscoveryRecords } from '../../src/discovery/public-discovery.query.js';
 
 describe('public discovery lexical query', () => {
+  it('browses deterministically and maps Java intent without promising readiness', () => {
+    const records = [
+      { kind: 'COURSE' as const, id: 'course', versionId: 'c1', title: 'Java Collections', href: '/courses/java', snippet: 'Java' },
+      { kind: 'PATH' as const, id: 'path', versionId: 'p1', title: 'Java Foundations', href: '/learning-packs/java?catalogVersion=1', snippet: 'Java Core' },
+    ];
+    expect(rankPublicDiscoveryRecords(records, '').map(item => item.record.id)).toEqual(['path', 'course']);
+    expect(rankPublicDiscoveryRecords(records, 'tôi muốn phỏng vấn Java').map(item => item.record.id)).toEqual(['path', 'course']);
+  });
   it('folds Vietnamese accents, đ, case and whitespace without losing entity punctuation', () => {
     expect(normalizeDiscoveryText('  LẬP   Trình ĐẸP  ')).toBe('lap trinh dep');
     expect(normalizeDiscoveryText('C# / .NET')).toBe('c# / .net');

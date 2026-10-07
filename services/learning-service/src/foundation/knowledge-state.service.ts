@@ -332,7 +332,9 @@ export class KnowledgeStateService {
           },
         });
       }
-      await tx.goalPlan.update({ where: { id: plan.id }, data: { knowledgeStatePolicyVersion: KNOWLEDGE_STATE_POLICY_VERSION } });
+      if (plan.knowledgeStatePolicyVersion !== KNOWLEDGE_STATE_POLICY_VERSION) {
+        await tx.goalPlan.update({ where: { id: plan.id }, data: { knowledgeStatePolicyVersion: KNOWLEDGE_STATE_POLICY_VERSION } });
+      }
     });
 
     return {

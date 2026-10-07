@@ -51,6 +51,10 @@ export function evaluateCourseCompletion(params: EvaluateCompletionParams): Comp
     courseVersionId,
     evaluatorVersion: policy.evaluatorVersion,
     policySchemaVersion: policy.schemaVersion,
+    ...(policy.schemaVersion >= 2 ? {
+      completionMode: policy.completionMode,
+      certificateEligible: policy.certificateEligible === true,
+    } : {}),
     requiredLessons: [...(policy.requiredLessonKeys || [])].sort(),
     requiredAssessments: [...(policy.requiredAssessmentKeys || [])].sort(),
     minPassScore: policy.minPassScore ?? null,

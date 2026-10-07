@@ -6,7 +6,7 @@ import type {
   TechnologySourceRecord,
 } from '../types/technology.types.js';
 import { cleanCanonicalUrl, generateExternalKey } from '../pipeline/deduplicator.js';
-import { parseSafeDate, stripHtml, truncateSummary } from '../pipeline/normalizer.js';
+import { parseSourceDate, stripHtml, truncateSummary } from '../pipeline/normalizer.js';
 
 export class GenericRssAdapter implements TechnologySourceAdapter {
   private readonly parser = new XMLParser({
@@ -54,7 +54,8 @@ export class GenericRssAdapter implements TechnologySourceAdapter {
       const canonicalUrl = cleanCanonicalUrl(rawLink || rawId, source.baseUrl || source.endpoint);
       const rawSummary = String(raw.summary || raw.description || raw['content:encoded'] || rawTitle);
       const summary = truncateSummary(rawSummary, 600);
-      const publishedAt = parseSafeDate(raw.published || raw.pubDate || raw.updated || raw['dc:date'], context.now);
+      const publishedAt = parseSourceDate(raw.published || raw.pubDate || raw.updated || raw['dc:date']);
+      if (!publishedAt || publishedAt.getTime() > context.now.getTime()) continue;
 
       const itemType = isArxiv ? 'PAPER' : 'ARTICLE';
       const prefix = isArxiv ? 'arxiv' : `rss:${source.key}`;

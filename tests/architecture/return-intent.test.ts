@@ -9,6 +9,7 @@ describe('safe authentication return intent', () => {
     expect(normalizeReturnIntent('/dashboard/orders')).toBe('/dashboard/orders');
     expect(normalizeReturnIntent('/community/new')).toBe('/community/new');
     expect(normalizeReturnIntent('/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
+    expect(normalizeReturnIntent('/profile')).toBe('/profile');
     expect(normalizeReturnIntent('/technology?window=24h')).toBe('/technology?window=24h');
     expect(normalizeReturnIntent('/technology/react-query-v5')).toBe('/technology/react-query-v5');
     expect(normalizeReturnIntent('/learning-packs/foundation-pack')).toBe('/learning-packs/foundation-pack');
@@ -30,12 +31,10 @@ describe('safe authentication return intent', () => {
     expect(normalizeReturnIntent('/courses/%2e%2e/admin')).toBeNull();
     expect(normalizeReturnIntent('/courses/react-fundamentals?returnTo=//attacker.example')).toBeNull();
     expect(normalizeReturnIntent('/courses/react-fundamentals?returnTo=https://attacker.example')).toBeNull();
-    expect(normalizeReturnIntent('/courses/react-fundamentals?returnTo=/profile')).toBeNull();
     expect(normalizeReturnIntent('/learn/12345678-1234-1234-1234-123456789012/lesson/22345678-1234-1234-1234-123456789012?returnTo=%2F%2Fattacker.example')).toBeNull();
     expect(normalizeReturnIntent('/learn/12345678-1234-1234-1234-123456789012/lesson/unsafe.id')).toBeNull();
     expect(normalizeReturnIntent('/learn/12345678-1234-1234-1234-123456789012?returnTo=%2Fdashboard%3Fresume%3Dgoal%26returnTo%3Dhttps%253A%252F%252Fattacker.example')).toBeNull();
     expect(normalizeReturnIntent('/learning-packs/GOAL_PUBLIC_WEB_API_FOUNDATION?returnTo=%ZZ')).toBeNull();
-    expect(normalizeReturnIntent('/profile')).toBeNull();
   });
 
   it('encodes nested continuations while rejecting malformed destination routes', () => {
@@ -60,10 +59,11 @@ describe('safe authentication return intent', () => {
     expect(withNestedReturnIntent('/courses/react-fundamentals', 'https://attacker.example')).toBe('/courses/react-fundamentals');
   });
 
-  it('does not send an administrator to a learner return path', () => {
+  it('preserves safe return context across roles and falls back for unsupported paths', () => {
     expect(loginDestination('ADMIN', '/learn/12345678-1234-1234-1234-123456789012')).toBe('/learn/12345678-1234-1234-1234-123456789012');
     expect(loginDestination('INSTRUCTOR', '/community/threads/thread-123?reply=1')).toBe('/community/threads/thread-123?reply=1');
-    expect(loginDestination('STUDENT', '/profile')).toBe('/dashboard');
+    expect(loginDestination('STUDENT', '/profile')).toBe('/profile');
+    expect(loginDestination('INSTRUCTOR', 'https://attacker.example')).toBe('/studio');
     expect(withReturnIntent('/login', '/learn/12345678-1234-1234-1234-123456789012')).toContain('returnTo=');
   });
 });

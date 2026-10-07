@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Bell, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -32,7 +32,8 @@ export function NotificationBell() {
   const { user } = useAppSelector((state) => state.auth);
   const ownerId = user?.id;
   const currentOwnerId = useRef(ownerId);
-  currentOwnerId.current = ownerId;
+  const requestSequence = useRef(0);
+  useLayoutEffect(() => { currentOwnerId.current = ownerId; requestSequence.current += 1; }, [ownerId]);
   const [notificationsOwnerId, setNotificationsOwnerId] = useState<string | null>(null);
   const router = useRouter();
 
@@ -41,9 +42,11 @@ export function NotificationBell() {
   const hasStaleNotifications = Boolean(error && ownerNotifications.length > 0);
 
   const fetchNotifications = useCallback(async (requestOwnerId: string) => {
+    const sequence = ++requestSequence.current;
+    const isCurrent = () => currentOwnerId.current === requestOwnerId && requestSequence.current === sequence;
     try {
       const res = await getMyNotificationsAction({ limit: 10 }, requestOwnerId);
-      if (currentOwnerId.current !== requestOwnerId) return;
+      if (!isCurrent()) return;
       if (res.success && res.data) {
         setNotifications(res.data.items || []);
         setUnreadCount(res.data.unreadCount || 0);
@@ -54,25 +57,23 @@ export function NotificationBell() {
 
       setError(res.message || 'Không tải được thông báo.');
     } catch {
-      if (currentOwnerId.current !== requestOwnerId) return;
+      if (!isCurrent()) return;
       setError('Không kết nối được notification-service. Vui lòng thử lại.');
     } finally {
-      if (currentOwnerId.current === requestOwnerId) setInitialLoading(false);
+      if (isCurrent()) setInitialLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    setNotifications([]);
-    setUnreadCount(0);
-    setNotificationsOwnerId(null);
-    setError('');
-    if (!ownerId) {
-      setInitialLoading(false);
-      return;
-    }
-    setInitialLoading(true);
-    const cancelInitial = scheduleTask(() => void fetchNotifications(ownerId));
-    const interval = setInterval(() => void fetchNotifications(ownerId), 60000);
+    const cancelInitial = scheduleTask(() => {
+      setNotifications([]);
+      setUnreadCount(0);
+      setNotificationsOwnerId(null);
+      setError('');
+      setInitialLoading(Boolean(ownerId));
+      if (ownerId) void fetchNotifications(ownerId);
+    });
+    const interval = ownerId ? setInterval(() => void fetchNotifications(ownerId), 60000) : undefined;
     return () => {
       cancelInitial();
       clearInterval(interval);

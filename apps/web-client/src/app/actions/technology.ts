@@ -57,6 +57,24 @@ export interface TechnologyOpportunityDto {
   lastSeenAt?: string | null;
 }
 
+export interface TechnologyFeedSourceStatus {
+  state: 'healthy' | 'partial' | 'stale' | 'unavailable';
+  enabledSources: number;
+  failedSources: number;
+  lastSuccessAt: string | null;
+}
+
+export interface TechnologyFeedDto {
+  items: TechnologyOpportunityDto[];
+  total: number;
+  page: 1;
+  limit: number;
+  windowDays: number;
+  generatedAt: string;
+  stale: boolean;
+  sourceStatus: TechnologyFeedSourceStatus;
+}
+
 export interface TechnologyAuthoringOption {
   versionId: string;
   goalKey: string;
@@ -79,7 +97,7 @@ export interface TechnologySourceDto {
 }
 
 export async function listTechnologyOpportunitiesAction(params?: {
-  tab?: 'trending' | 'latest';
+  tab?: 'trending' | 'notable' | 'latest';
   type?: string;
   goalKey?: string;
   conceptKey?: string;
@@ -93,7 +111,7 @@ export async function listTechnologyOpportunitiesAction(params?: {
   for (const [key, value] of Object.entries(params || {})) {
     if (value !== undefined && value !== '') query.set(key, String(value));
   }
-  return callApi<{ items: TechnologyOpportunityDto[]; total: number; page: number; limit: number }>(
+  return callApi<TechnologyFeedDto>(
     `/course/api/technology-opportunities?${query.toString()}`,
     { method: 'GET' },
   );

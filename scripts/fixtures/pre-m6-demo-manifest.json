@@ -1,0 +1,458 @@
+{
+  "schemaVersion": 1,
+  "identities": {
+    "admin": {
+      "id": "nexedu-canonical-admin",
+      "name": "NexEdu Admin",
+      "email": "admin@nexedu.test",
+      "role": "ADMIN"
+    },
+    "khanh-linh": {
+      "id": "22129fcf-90e0-41ad-93ae-9a11c57ea5e5",
+      "name": "Khánh Linh",
+      "email": "pre-m6-demo-khanh-linh@nexedu.test",
+      "role": "LEARNER"
+    },
+    "tuan-anh": {
+      "id": "6f6b66bc-a029-4f44-bc14-f74c4b246d35",
+      "name": "Tuấn Anh",
+      "email": "pre-m6-demo-tuan-anh@nexedu.test",
+      "role": "LEARNER"
+    },
+    "bao-ngoc": {
+      "id": "f19d2143-db66-446c-8ebd-67a634c4f4c8",
+      "name": "Bảo Ngọc",
+      "email": "pre-m6-demo-bao-ngoc@nexedu.test",
+      "role": "LEARNER"
+    },
+    "hoang-nam": {
+      "id": "a167f26a-f216-496e-8281-987330dd37ec",
+      "name": "Hoàng Nam",
+      "email": "pre-m6-demo-hoang-nam@nexedu.test",
+      "role": "LEARNER"
+    },
+    "thu-ha": {
+      "id": "67b08c76-648b-46ec-9420-05606abfc6d7",
+      "name": "Thu Hà",
+      "email": "pre-m6-demo-thu-ha@nexedu.test",
+      "role": "LEARNER"
+    },
+    "duc-long": {
+      "id": "b43018db-82dd-4d3e-b43b-c06584e95a63",
+      "name": "Đức Long",
+      "email": "pre-m6-demo-duc-long@nexedu.test",
+      "role": "LEARNER"
+    },
+    "mai-phuong": {
+      "id": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "name": "Mai Phương",
+      "email": "pre-m6-demo-mai-phuong@nexedu.test",
+      "role": "CREATOR"
+    },
+    "tran-minh": {
+      "id": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "name": "Trần Minh",
+      "email": "pre-m6-demo-tran-minh@nexedu.test",
+      "role": "CREATOR"
+    },
+    "le-an": {
+      "id": "2a9d77ed-634b-4c91-8524-08fa219b1581",
+      "name": "Lê An",
+      "email": "pre-m6-demo-le-an@nexedu.test",
+      "role": "CREATOR"
+    },
+    "vu-huy": {
+      "id": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "name": "Vũ Huy",
+      "email": "pre-m6-demo-vu-huy@nexedu.test",
+      "role": "CREATOR"
+    }
+  },
+  "applications": {
+    "pre-m6-demo-mai-phuong@nexedu.test": {
+      "id": "cd8a1676-4d9c-48d7-94f7-473367a850f6",
+      "status": "approved",
+      "userId": "56276e02-07ca-4fb3-b12c-6a953a37ac15"
+    },
+    "pre-m6-demo-tran-minh@nexedu.test": {
+      "id": "8ef9b56b-090e-473e-b386-2e79f279bde6",
+      "status": "approved",
+      "userId": "96fc5cf5-297b-467a-96bc-8e092d643aa3"
+    },
+    "pre-m6-demo-le-an@nexedu.test": {
+      "id": "220f8a0b-741e-4fdb-9515-bee39467b270",
+      "status": "approved",
+      "userId": "2a9d77ed-634b-4c91-8524-08fa219b1581"
+    },
+    "pre-m6-demo-vu-huy@nexedu.test": {
+      "id": "c25c18ce-5148-44bd-82ce-dd5c2a90acc8",
+      "status": "approved",
+      "userId": "6f79917d-1816-446c-8727-c9dfaadfd2d3"
+    }
+  },
+  "creators": {
+    "pre-m6-demo-mai-phuong@nexedu.test": {
+      "id": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "profileId": "7241fd23-2760-4bb2-a101-2f55a7370d24",
+      "slug": "mai-phuong-web"
+    },
+    "pre-m6-demo-tran-minh@nexedu.test": {
+      "id": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "profileId": "de18da8a-94f0-4ca1-a232-40f5a5811da8",
+      "slug": "tran-minh-java"
+    },
+    "pre-m6-demo-le-an@nexedu.test": {
+      "id": "2a9d77ed-634b-4c91-8524-08fa219b1581",
+      "profileId": "24d390cd-3dd6-43ed-8c96-f0f5e0f3627b",
+      "slug": "le-an-data"
+    },
+    "pre-m6-demo-vu-huy@nexedu.test": {
+      "id": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "profileId": "47391b5b-499a-4ddd-9544-2707a44824cd",
+      "slug": "vu-huy-devops"
+    }
+  },
+  "courses": {
+    "api-ui": {
+      "id": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "slug": "c-api-v-x-l-trng-thi-giao-din",
+      "price": 0,
+      "status": "PUBLISHED",
+      "instructorId": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": null,
+      "versionId": "9110a4ce-6ed5-455b-bd79-fd23e9face37"
+    },
+    "git-team": {
+      "id": "6dee9bda-9ca1-43a1-a270-05cc16178233",
+      "slug": "git-trong-d-n-nhm",
+      "price": 0,
+      "status": "PUBLISHED",
+      "instructorId": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": null,
+      "versionId": "8bafdeb8-ac50-4e80-a5b5-e861ad322591"
+    },
+    "sql-reports": {
+      "id": "87e643f2-39fb-4210-a85d-a5408eafd4da",
+      "slug": "sql-cho-bo-co-n-gin",
+      "price": 0,
+      "status": "PUBLISHED",
+      "instructorId": "2a9d77ed-634b-4c91-8524-08fa219b1581",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": null,
+      "versionId": "b87adb74-f31c-43b4-8910-b712466a11ec"
+    },
+    "java-collections": {
+      "id": "4fda2960-b274-4f96-8897-d21256519a60",
+      "slug": "java-collections-qua-qun-l-sch",
+      "price": 0,
+      "status": "PUBLISHED",
+      "instructorId": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": null,
+      "versionId": "5c5afc86-b120-4f28-92f8-715385eb071c"
+    },
+    "spring-validation-testing": {
+      "id": "78dd0f96-c09a-4db6-89a4-5d84828c4ee7",
+      "slug": "spring-boot-api-c-validation-v-kim-th",
+      "price": 19000,
+      "status": "PUBLISHED",
+      "instructorId": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": "75729d5a-4153-4953-9df9-4bcf3fed5fa7",
+      "versionId": "3708b737-2b2d-45ff-bb87-d5e752d86273"
+    },
+    "docker-compose": {
+      "id": "d6972f01-5134-4fa6-81c3-6ee231b42284",
+      "slug": "trin-khai-ng-dng-vi-docker-compose",
+      "price": 29000,
+      "status": "PUBLISHED",
+      "instructorId": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "ownership": "PRE_M6_DEMO_MANIFEST",
+      "assessmentVersionId": "af5aaf9e-599d-4b5c-94f4-fad19d5059d9",
+      "versionId": "76fd8e5e-c29d-44bb-894c-85a40aea0c47"
+    }
+  },
+  "assessments": {
+    "spring-validation-testing": {
+      "assessmentId": "5f3e6765-4abf-415f-ab56-79b558f86d8e",
+      "versionId": "75729d5a-4153-4953-9df9-4bcf3fed5fa7",
+      "courseId": "78dd0f96-c09a-4db6-89a4-5d84828c4ee7",
+      "creatorId": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "contentFingerprint": "b8ee28f113580c6c32f6167ea1c04e64ed985cdade18f0e41c4931d5219ab694",
+      "status": "PUBLISHED",
+      "technicalDevelopmentEvidence": true
+    },
+    "docker-compose": {
+      "assessmentId": "e12f62e8-021e-421a-9f65-40ae9a0d0b85",
+      "versionId": "af5aaf9e-599d-4b5c-94f4-fad19d5059d9",
+      "courseId": "d6972f01-5134-4fa6-81c3-6ee231b42284",
+      "creatorId": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "contentFingerprint": "e1fa82a702970aab58eed97c0f73e1f06cba53b3117c36e42c5cfd22746edaae",
+      "status": "PUBLISHED",
+      "technicalDevelopmentEvidence": true
+    }
+  },
+  "contributions": {
+    "DEMO_HTTP_OUTCOME_UNCERTAINTY": {
+      "id": "b223a83e-f26d-4e11-996e-3b8be42d31c8",
+      "packId": "0015d4e5-9a81-4585-8719-70e2f1daa890",
+      "version": 1,
+      "status": "PUBLISHED",
+      "creatorId": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "reviewerId": "nexedu-canonical-admin",
+      "reviewAuthority": "NEXEDU_EDITORIAL",
+      "contentFingerprint": "12df06f20376dc3ccfd759f78803a3a8408093586fa927ea8e58fef9f7b0491c",
+      "technicalDevelopmentEvidence": true
+    },
+    "DEMO_WEB_REQUEST_RACE": {
+      "id": "07e70f05-502a-449c-8c89-c70e03fcd940",
+      "packId": "ef52b48f-36f4-4c3f-aa61-04ebb70bcefc",
+      "version": 1,
+      "status": "PUBLISHED",
+      "creatorId": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "reviewerId": "nexedu-canonical-admin",
+      "reviewAuthority": "NEXEDU_EDITORIAL",
+      "contentFingerprint": "37207c9d1a71a81f3e1b57b0016c92300c3cd2d5eb000c2a4fdbd4011870ef97",
+      "technicalDevelopmentEvidence": true
+    },
+    "DEMO_HTTP_NETWORK_TRACE": {
+      "id": "bdebcc18-2898-486d-bf5c-3b2effd2e5ec",
+      "packId": "91f4b76a-1ea6-4e54-aaa4-09dba48be2b5",
+      "version": 1,
+      "status": "PUBLISHED",
+      "creatorId": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "reviewerId": "nexedu-canonical-admin",
+      "reviewAuthority": "NEXEDU_EDITORIAL",
+      "contentFingerprint": "077d2406e13487c02c18906474ddfb37f2e0edf0696dff89fb28cfb635c7e7e2",
+      "technicalDevelopmentEvidence": true
+    },
+    "DEMO_SQL_JOIN_REPORT": {
+      "id": "90c3a583-bc6c-4f52-a8bf-450baca850c1",
+      "packId": "8feca68e-5998-4cbb-892a-8a54f0fcec07",
+      "version": 1,
+      "status": "PUBLISHED",
+      "creatorId": "2a9d77ed-634b-4c91-8524-08fa219b1581",
+      "reviewerId": "nexedu-canonical-admin",
+      "reviewAuthority": "NEXEDU_EDITORIAL",
+      "contentFingerprint": "7b0a8c9a2e526a44ee096954a5435266e4022de8b1d7830ac36b6dbc79a07213",
+      "technicalDevelopmentEvidence": true
+    }
+  },
+  "community": {
+    "API 200 trả mảng rỗng nên hiện gì?": {
+      "id": "64c70efa-38eb-4483-9b73-40b0c36d4970",
+      "authorId": "22129fcf-90e0-41ad-93ae-9a11c57ea5e5",
+      "authorPersona": "khanh-linh",
+      "contextId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "replyCount": 3,
+      "topic": "http-api",
+      "demo": true
+    },
+    "POST timeout: gửi lại có tạo hai bản ghi?": {
+      "id": "8fa2420b-cfc6-450c-b287-b34eb8f7354a",
+      "authorId": "6f6b66bc-a029-4f44-bc14-f74c4b246d35",
+      "authorPersona": "tuan-anh",
+      "contextId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "replyCount": 3,
+      "topic": "http-api",
+      "demo": true
+    },
+    "Kết quả cũ ghi đè từ khóa mới": {
+      "id": "04c4ff14-ecdf-4629-8a16-9ddc93e5d873",
+      "authorId": "f19d2143-db66-446c-8ebd-67a634c4f4c8",
+      "authorPersona": "bao-ngoc",
+      "contextId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "replyCount": 2,
+      "topic": "web",
+      "demo": true
+    },
+    "Focus form biến mất khi đóng hộp thoại": {
+      "id": "98f8c737-b555-44e5-8ccb-8c71a764e6da",
+      "authorId": "a167f26a-f216-496e-8281-987330dd37ec",
+      "authorPersona": "hoang-nam",
+      "contextId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "replyCount": 2,
+      "topic": "web",
+      "demo": true
+    },
+    "Mini catalog đầu tiên cần framework chưa?": {
+      "id": "b21b0746-3d76-47ad-aa14-0cd247c7db33",
+      "authorId": "67b08c76-648b-46ec-9420-05606abfc6d7",
+      "authorPersona": "thu-ha",
+      "contextId": "a56c4709-8b65-4cce-9a8f-68f65c7aa532",
+      "replyCount": 2,
+      "topic": "web",
+      "demo": true
+    },
+    "Set vẫn có hai đối tượng sách giống nhau": {
+      "id": "c714a903-b7de-4334-b59a-aebc8a47c609",
+      "authorId": "b43018db-82dd-4d3e-b43b-c06584e95a63",
+      "authorPersona": "duc-long",
+      "contextId": "4fda2960-b274-4f96-8897-d21256519a60",
+      "replyCount": 2,
+      "topic": "java",
+      "demo": true
+    },
+    "Khi nào interface thay inheritance?": {
+      "id": "d00c7c00-93b9-40a8-bc81-6bce2a002b09",
+      "authorId": "22129fcf-90e0-41ad-93ae-9a11c57ea5e5",
+      "authorPersona": "khanh-linh",
+      "contextId": "4fda2960-b274-4f96-8897-d21256519a60",
+      "replyCount": 0,
+      "topic": "java",
+      "demo": true
+    },
+    "Validation ở DTO hay service?": {
+      "id": "cc556362-9fec-4a47-ad43-50305a0620dc",
+      "authorId": "a167f26a-f216-496e-8281-987330dd37ec",
+      "authorPersona": "hoang-nam",
+      "contextId": "78dd0f96-c09a-4db6-89a4-5d84828c4ee7",
+      "replyCount": 2,
+      "topic": "java",
+      "demo": true
+    },
+    "API list trả page metadata gì?": {
+      "id": "e8585070-6131-45bf-8686-1b9558b37da1",
+      "authorId": "f19d2143-db66-446c-8ebd-67a634c4f4c8",
+      "authorPersona": "bao-ngoc",
+      "contextId": "78dd0f96-c09a-4db6-89a4-5d84828c4ee7",
+      "replyCount": 0,
+      "topic": "java",
+      "demo": true
+    },
+    "Join làm tổng số sách gấp đôi": {
+      "id": "9db7ce66-3513-443d-b829-d9a2bc9c414f",
+      "authorId": "6f6b66bc-a029-4f44-bc14-f74c4b246d35",
+      "authorPersona": "tuan-anh",
+      "contextId": "87e643f2-39fb-4210-a85d-a5408eafd4da",
+      "replyCount": 3,
+      "topic": "database",
+      "demo": true
+    },
+    "Query 10 dòng nhanh, 100.000 dòng chậm": {
+      "id": "427dd8c7-5a5c-4f0b-a4ae-373e16f084ad",
+      "authorId": "b43018db-82dd-4d3e-b43b-c06584e95a63",
+      "authorPersona": "duc-long",
+      "contextId": "87e643f2-39fb-4210-a85d-a5408eafd4da",
+      "replyCount": 2,
+      "topic": "database",
+      "demo": true
+    },
+    "Transaction rollback email được không?": {
+      "id": "106b98d6-1000-4d32-92f5-d11298bb9de7",
+      "authorId": "f19d2143-db66-446c-8ebd-67a634c4f4c8",
+      "authorPersona": "bao-ngoc",
+      "contextId": "87e643f2-39fb-4210-a85d-a5408eafd4da",
+      "replyCount": 2,
+      "topic": "database",
+      "demo": true
+    },
+    "Commit nhầm file cấu hình xử lý sao?": {
+      "id": "7b048003-493e-45fc-a8a9-05bd288ff3f5",
+      "authorId": "67b08c76-648b-46ec-9420-05606abfc6d7",
+      "authorPersona": "thu-ha",
+      "contextId": "6dee9bda-9ca1-43a1-a270-05cc16178233",
+      "replyCount": 2,
+      "topic": "git-engineering",
+      "demo": true
+    },
+    "Conflict chọn ours hay theirs?": {
+      "id": "82959b2a-fc6d-4784-ab21-badfbb785489",
+      "authorId": "a167f26a-f216-496e-8281-987330dd37ec",
+      "authorPersona": "hoang-nam",
+      "contextId": "6dee9bda-9ca1-43a1-a270-05cc16178233",
+      "replyCount": 2,
+      "topic": "git-engineering",
+      "demo": true
+    },
+    "Compose không gọi được DB": {
+      "id": "79477cab-34a1-4ed8-a84c-8d6797b06bde",
+      "authorId": "b43018db-82dd-4d3e-b43b-c06584e95a63",
+      "authorPersona": "duc-long",
+      "contextId": "d6972f01-5134-4fa6-81c3-6ee231b42284",
+      "replyCount": 3,
+      "topic": "operations",
+      "demo": true
+    },
+    "Dự án nhỏ cần microservices không?": {
+      "id": "ec69036f-9ec2-4ba0-a329-9257bb38596c",
+      "authorId": "6f6b66bc-a029-4f44-bc14-f74c4b246d35",
+      "authorPersona": "tuan-anh",
+      "contextId": "d6972f01-5134-4fa6-81c3-6ee231b42284",
+      "replyCount": 2,
+      "topic": "operations",
+      "demo": true
+    },
+    "Release mới buộc đổi project học không?": {
+      "id": "a563fbb5-acb4-4855-bb7b-3d8c8fd6ec17",
+      "authorId": "67b08c76-648b-46ec-9420-05606abfc6d7",
+      "authorPersona": "thu-ha",
+      "contextId": null,
+      "replyCount": 0,
+      "topic": "technology-updates",
+      "demo": true
+    },
+    "Java cơ bản: HTTP hay Spring trước?": {
+      "id": "fe84c5a3-cdc7-4c40-bbcc-c5e8e14f9274",
+      "authorId": "22129fcf-90e0-41ad-93ae-9a11c57ea5e5",
+      "authorPersona": "khanh-linh",
+      "contextId": "4fda2960-b274-4f96-8897-d21256519a60",
+      "replyCount": 0,
+      "topic": "learning-paths",
+      "demo": true
+    }
+  },
+  "updatedAt": "2026-10-06T20:23:26.184Z",
+  "credentialCommands": {
+    "mai-phuong": {
+      "userId": "56276e02-07ca-4fb3-b12c-6a953a37ac15",
+      "applicationId": "cd8a1676-4d9c-48d7-94f7-473367a850f6",
+      "idempotencyKey": "development-demo-creator-credential-mai-phuong-active",
+      "commandId": "development-demo-creator-credential-mai-phuong-active",
+      "status": "ACTIVE",
+      "reason": "Pre-M6 technical development demo Creator application reconciliation.",
+      "technicalDevelopmentEvidence": true,
+      "credentialId": "faae4af4-bbe7-48bc-aaa5-0a71909eb9f0",
+      "credentialVersion": 1,
+      "reviewerId": "nexedu-canonical-admin"
+    },
+    "tran-minh": {
+      "userId": "96fc5cf5-297b-467a-96bc-8e092d643aa3",
+      "applicationId": "8ef9b56b-090e-473e-b386-2e79f279bde6",
+      "idempotencyKey": "development-demo-creator-credential-tran-minh-active",
+      "commandId": "development-demo-creator-credential-tran-minh-active",
+      "status": "ACTIVE",
+      "reason": "Pre-M6 technical development demo Creator application reconciliation.",
+      "technicalDevelopmentEvidence": true,
+      "credentialId": "37b25e5d-c982-410e-b90a-ae995174cfbc",
+      "credentialVersion": 1,
+      "reviewerId": "nexedu-canonical-admin"
+    },
+    "le-an": {
+      "userId": "2a9d77ed-634b-4c91-8524-08fa219b1581",
+      "applicationId": "220f8a0b-741e-4fdb-9515-bee39467b270",
+      "idempotencyKey": "development-demo-creator-credential-le-an-active",
+      "commandId": "development-demo-creator-credential-le-an-active",
+      "status": "ACTIVE",
+      "reason": "Pre-M6 technical development demo Creator application reconciliation.",
+      "technicalDevelopmentEvidence": true,
+      "credentialId": "c169b2a2-8569-41a3-80e4-12317e48b816",
+      "credentialVersion": 1,
+      "reviewerId": "nexedu-canonical-admin"
+    },
+    "vu-huy": {
+      "userId": "6f79917d-1816-446c-8727-c9dfaadfd2d3",
+      "applicationId": "c25c18ce-5148-44bd-82ce-dd5c2a90acc8",
+      "idempotencyKey": "development-demo-creator-credential-vu-huy-active",
+      "commandId": "development-demo-creator-credential-vu-huy-active",
+      "status": "ACTIVE",
+      "reason": "Pre-M6 technical development demo Creator application reconciliation.",
+      "technicalDevelopmentEvidence": true,
+      "credentialId": "6758022c-feb7-49b5-8e8b-0e604053d53b",
+      "credentialVersion": 1,
+      "reviewerId": "nexedu-canonical-admin"
+    }
+  }
+}

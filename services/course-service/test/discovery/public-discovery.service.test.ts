@@ -70,10 +70,11 @@ describe('PublicDiscoveryService', () => {
       course('course-1', 'HTTP Recovery Course'),
       course('p2-published-price-acceptance-case', 'HTTP Recovery Acceptance Fixture'),
     ]);
-    prisma.goalLearningPackVersion.count.mockResolvedValue(2);
+    prisma.goalLearningPackVersion.count.mockResolvedValue(3);
     prisma.goalLearningPackVersion.findMany.mockResolvedValue([
       pack('pack-version-1', 'http-recovery', 'HTTP Recovery Pack'),
       pack('dev-version', 'M5_AI_ACCEPTANCE', 'HTTP Recovery Acceptance Pack'),
+      pack('creator-outcome-version', 'CREATOR_MUTATION_OUTCOME_COMPANION', 'NexEdu M4 Development Creator'),
     ]);
     prisma.learningUnit.count.mockResolvedValue(2);
     prisma.learningUnit.findMany.mockResolvedValue([
@@ -110,11 +111,20 @@ describe('PublicDiscoveryService', () => {
       take: 500,
     }));
     expect(prisma.goalLearningPackVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ status: 'PUBLISHED' }),
+      where: expect.objectContaining({
+        status: 'PUBLISHED',
+        pack: { key: { notIn: expect.arrayContaining(['CREATOR_MUTATION_OUTCOME_COMPANION']) } },
+      }),
       take: 500,
     }));
     expect(prisma.learningUnit.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ courseId: null, packVersion: expect.objectContaining({ status: 'PUBLISHED' }) }),
+      where: expect.objectContaining({
+        courseId: null,
+        packVersion: expect.objectContaining({
+          status: 'PUBLISHED',
+          pack: { key: { notIn: expect.arrayContaining(['CREATOR_MUTATION_OUTCOME_COMPANION']) } },
+        }),
+      }),
       take: 500,
     }));
   });

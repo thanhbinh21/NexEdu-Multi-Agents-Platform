@@ -79,9 +79,9 @@ export class InstructorRequestService {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, status: true } });
     if (!user) throw new HttpException({ success: false, code: 401, message: 'Không tìm thấy người dùng', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
     if (!['CREATOR', 'INSTRUCTOR', 'LEARNER', 'STUDENT'].includes(String(user.role)) || (user.status && user.status !== 'ACTIVE')) {
-      const isLearner = String(user.role) === 'STUDENT' || String(user.role) === 'LEARNER';
-      const message = isLearner
-        ? 'Tài khoản người học hiện chưa gửi được hồ sơ Creator trên cùng tài khoản. Hãy giữ lịch sử và quyền truy cập hiện có; không tạo tài khoản thứ hai để thay thế.'
+      const inactive = Boolean(user.status && user.status !== 'ACTIVE');
+      const message = inactive
+        ? 'Tài khoản hiện chưa hoạt động. Vui lòng khôi phục quyền truy cập trước khi gửi hồ sơ Creator.'
         : 'Tài khoản này chưa có quyền gửi hồ sơ Creator.';
       throw new HttpException({ success: false, code: 400, message, data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
@@ -127,7 +127,7 @@ export class InstructorRequestService {
         });
         await writeAuditLog({
           actorId: userId,
-          actorRole: 'CREATOR',
+          actorRole: String(user.role),
           action: v.submissionType === 'EVIDENCE_UPDATE' ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_SUBMITTED' : 'CREATOR_APPLICATION_SUBMITTED',
           resourceType: 'CREATOR_APPLICATION',
           resourceId: created.id,
@@ -170,7 +170,7 @@ export class InstructorRequestService {
             status: 'pending', rejectionReason: null,
           },
         });
-        await writeAuditLog({ actorId: userId, actorRole: 'CREATOR', action: v.submissionType === 'EVIDENCE_UPDATE' ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_SUBMITTED' : 'CREATOR_APPLICATION_SUBMITTED', resourceType: 'CREATOR_APPLICATION', resourceId: created.id, targetLabel: created.fullName, payload: { submissionType: v.submissionType, expertise: created.expertise, courseTitle: created.courseTitle }, traceId }, this.prisma);
+        await writeAuditLog({ actorId: userId, actorRole: String(user.role), action: v.submissionType === 'EVIDENCE_UPDATE' ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_SUBMITTED' : 'CREATOR_APPLICATION_SUBMITTED', resourceType: 'CREATOR_APPLICATION', resourceId: created.id, targetLabel: created.fullName, payload: { submissionType: v.submissionType, expertise: created.expertise, courseTitle: created.courseTitle }, traceId }, this.prisma);
         return created;
       })());
 
@@ -226,9 +226,18 @@ export class InstructorRequestService {
         if (!updated) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy hồ sơ Creator', data: null, trace_id: traceId }, HttpStatus.NOT_FOUND);
         const applicant = await tx.user.findUnique({ where: { id: found.userId }, select: { role: true, status: true } });
         if (!applicant || applicant.status !== 'ACTIVE') throw new HttpException('Applicant is not active', HttpStatus.CONFLICT);
-        if (['LEARNER', 'STUDENT'].includes(String(applicant.role))) await tx.user.update({ where: { id: found.userId }, data: { role: 'CREATOR' as any } });
-        await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId }, traceId }, tx);
+        if (updated.requestType === 'APPLICATION' && ['LEARNER', 'STUDENT'].includes(String(applicant.role))) await tx.user.update({ where: { id: found.userId }, data: { role: 'CREATOR' as any } });
         const isEvidenceUpdate = updated.requestType === 'EVIDENCE_UPDATE';
+        if (updated.requestType === 'APPLICATION') {
+          // An approved application grants the Creator credential in the same
+          // owner transaction. Preserve a pre-existing suspension or revocation.
+          await tx.creatorCredential.upsert({
+            where: { userId: found.userId },
+            create: { userId: found.userId, status: 'ACTIVE', reason: 'Approved Creator application', reviewedBy: adminId },
+            update: {},
+          });
+        }
+        await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId }, traceId }, tx);
         await enqueueAuthNotificationIntent(tx, {
           recipientUserId: found.userId, recipientRole: 'CREATOR', type: 'CREATOR_CREDENTIAL',
           title: isEvidenceUpdate ? 'Cập nhật hồ sơ Creator đã được xử lý' : 'Hồ sơ Creator đã được duyệt',

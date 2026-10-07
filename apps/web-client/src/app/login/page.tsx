@@ -14,8 +14,8 @@ export default function LoginPage() {
       <div className="hidden lg:flex w-[55%] relative z-10 flex-col justify-center px-16 xl:px-24">
         <div className="space-y-8">
           <Link href="/" className="flex items-center gap-3 mb-10 inline-flex w-fit hover:opacity-80 transition-opacity">
-            <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={80} height={80} priority />
-            <span className="text-3xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={80} height={80} priority />
+            <span className="text-3xl font-bold tracking-tight">NEXT Edu</span>
           </Link>
           
           <div className="space-y-4">
@@ -47,8 +47,8 @@ export default function LoginPage() {
         {/* Mobile Logo Fallback */}
         <div className="absolute top-6 left-6 lg:hidden">
           <Link href="/" className="flex items-center gap-2">
-            <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={44} height={44} priority />
-            <span className="text-xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={44} height={44} priority />
+            <span className="text-xl font-bold tracking-tight">NEXT Edu</span>
           </Link>
         </div>
 

@@ -3,26 +3,27 @@ import Link from 'next/link';
 
 const footerGroups = [
   {
-    title: 'NexEdu',
+    title: 'Học tập',
     links: [
       { label: 'Giới thiệu', href: '/about' },
-      { label: 'Khóa học', href: '/courses' },
-      { label: 'Tech News', href: '/technology' },
-      { label: 'Creators', href: '/instructors' },
-      { label: 'Community', href: '/community' },
+      { label: 'Lộ trình học', href: '/learning-packs' },
+      { label: 'Nội dung Creator', href: '/courses' },
     ],
   },
   {
-    title: 'Nghề nghiệp',
+    title: 'Khám phá',
     links: [
-      { label: 'Trở thành Creator', href: '/register/creator' },
-      { label: 'Tuyển dụng', href: '/careers' },
+      { label: 'Cộng đồng', href: '/community' },
+      { label: 'Công nghệ', href: '/technology' },
+      { label: 'Người sáng tạo', href: '/instructors' },
     ],
   },
   {
     title: 'Hỗ trợ',
     links: [
       { label: 'Trung tâm hỗ trợ', href: '/support' },
+      { label: 'Trở thành Creator', href: '/creator/apply' },
+      { label: 'Tuyển dụng', href: '/careers' },
       { label: 'Điều khoản sử dụng', href: '/terms' },
       { label: 'Chính sách bảo mật', href: '/privacy' },
     ],
@@ -35,11 +36,11 @@ export function SharedFooter() {
       <div className="mx-auto grid w-full max-w-6xl gap-8 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div className="space-y-4">
           <div className="flex items-center gap-3">
-            <Image src="/nexedu-logo.svg" alt="Logo NexEdu" width={44} height={44} />
-            <p className="text-lg font-bold">NexEdu Academy</p>
+            <Image src="/nexedu-logo.svg" alt="" width={44} height={44} />
+            <p className="text-lg font-bold">NEXT Edu</p>
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
-            NexEdu hướng đến kiến thức công nghệ có scope và nguồn rõ. Creator chịu trách nhiệm nội dung mình công bố; phạm vi hỗ trợ hiển thị theo từng resource.
+            Học kiến thức nền miễn phí theo lộ trình của NEXT Edu. Nội dung Creator giúp bạn học sâu hơn; phạm vi và điều kiện hiển thị trên từng tài nguyên.
           </p>
         </div>
 
@@ -60,7 +61,7 @@ export function SharedFooter() {
       </div>
 
       <div className="mx-auto mt-10 flex w-full max-w-6xl flex-col items-center justify-between gap-3 border-t border-primary/10 pt-6 text-xs font-medium text-muted-foreground md:flex-row">
-        <p>© 2026 NexEdu Academy. All rights reserved.</p>
+        <p>© 2026 NEXT Edu. Bảo lưu mọi quyền.</p>
         <div className="flex gap-5">
           <Link href="/privacy" className="hover:text-primary">Bảo mật</Link>
           <Link href="/terms" className="hover:text-primary">Điều khoản</Link>

@@ -35,6 +35,7 @@ function createPrismaMock() {
   return {
     user: {
       findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn(),
       create: vi.fn(),
     },
@@ -88,9 +89,10 @@ describe('AuthService containment policy', () => {
   });
 
   it.each(['SUSPENDED', 'BANNED'])('does not mint tokens for a %s account during login', async (status) => {
-    prisma.user.findUnique.mockResolvedValue({
+    const user = {
       id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status,
-    });
+    };
+    prisma.user.findMany.mockResolvedValue([user]);
 
     await expect(service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login'))
       .rejects.toMatchObject({ status: 403 });
@@ -114,9 +116,9 @@ describe('AuthService containment policy', () => {
   });
 
   it('hashes the refresh token before storing it in the database on login and refresh', async () => {
-    prisma.user.findUnique.mockResolvedValue({
+    prisma.user.findMany.mockResolvedValue([{
       id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
-    });
+    }]);
 
     await service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login');
 
@@ -129,9 +131,9 @@ describe('AuthService containment policy', () => {
   });
 
   it('uses a short-lived refresh session when remember-me is disabled', async () => {
-    prisma.user.findUnique.mockResolvedValue({
+    prisma.user.findMany.mockResolvedValue([{
       id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
-    });
+    }]);
 
     await service.login({ email: 'learner@example.test', password: 'password123', rememberMe: false }, 'trace-login');
 
@@ -189,9 +191,9 @@ describe('AuthService containment policy', () => {
 
   describe('Password Recovery flow', () => {
     it('returns a generic non-enumerating message on forgotPassword request', async () => {
-      prisma.user.findUnique.mockResolvedValue({
+      prisma.user.findMany.mockResolvedValue([{
         id: 'user-1', email: 'user@example.test', status: 'ACTIVE',
-      });
+      }]);
       prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
 
       const res = await service.requestPasswordReset({ email: 'user@example.test' }, 'trace-reset');
@@ -216,7 +218,7 @@ describe('AuthService containment policy', () => {
     });
 
     it('invalidates the reset token when email delivery fails without enumerating the account', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'user@example.test', status: 'ACTIVE' });
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-1', email: 'user@example.test', status: 'ACTIVE' }]);
       prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
       authMocks.axiosPost.mockRejectedValue(new Error('notification unavailable'));
 

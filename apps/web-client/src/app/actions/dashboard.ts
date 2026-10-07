@@ -1,5 +1,5 @@
 'use server';
-import { getPublicCoursesAction } from '@/app/actions/instructor';
+import { getPublicCoursesAction, listInstructorsAction } from '@/app/actions/instructor';
 import {
   getMyCoursesAction,
   getMyCertificatesAction,
@@ -41,14 +41,17 @@ export interface DashboardData {
 }
 
 export async function getDashboardData(expectedUserId?: string): Promise<{ success: boolean; data?: DashboardData; seeded: boolean }> {
-  const [myCoursesSettled, publicSettled, certificatesSettled] = await Promise.allSettled([
+  const [myCoursesSettled, publicSettled, certificatesSettled, creatorsSettled] = await Promise.allSettled([
     getMyCoursesAction(expectedUserId),
     getPublicCoursesAction(1, 6),
     getMyCertificatesAction(expectedUserId),
+    listInstructorsAction(1, 50),
   ]);
   const myCoursesResult = myCoursesSettled.status === 'fulfilled' ? myCoursesSettled.value : null;
   const publicResult = publicSettled.status === 'fulfilled' ? publicSettled.value : null;
   const certificatesResult = certificatesSettled.status === 'fulfilled' ? certificatesSettled.value : null;
+  const creatorNames = new Map(creatorsSettled.status === 'fulfilled' && creatorsSettled.value.success
+    ? creatorsSettled.value.data?.items.map(profile => [profile.instructorId, profile.displayName] as const) ?? [] : []);
 
   const sourceStatus = {
     library: myCoursesResult?.success && Array.isArray(myCoursesResult.data) ? 'available' as const : 'unavailable' as const,
@@ -81,7 +84,7 @@ export async function getDashboardData(expectedUserId?: string): Promise<{ succe
         title: item.title,
         progress: item.progressPercent,
         thumbnail: item.thumbnail,
-        instructor: item.instructorId?.slice(0, 8).toUpperCase() ?? null,
+        instructor: item.instructorId ? creatorNames.get(item.instructorId) ?? null : null,
         lastAccessed: new Date(item.lastAccessedAt || item.enrolledAt).toLocaleDateString('vi-VN'),
       })) ?? null,
     recommendedCourses: publicCourses?.slice(0, 3).map((item) => ({

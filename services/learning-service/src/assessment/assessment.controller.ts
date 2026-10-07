@@ -29,6 +29,7 @@ import {
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
   UpdateAssessmentDraftSchema,
+  PublishAssessmentSchema,
 } from './assessment.dto.js';
 
 @Controller('api/assessment-attempts')
@@ -167,13 +168,18 @@ export class AssessmentAuthoringController {
 
   @Post(':assessmentId/publish')
   async publish(
+    @Body() body: unknown,
     @Param('assessmentId') assessmentId: string,
     @UserId() userId: string,
     @UserRole() userRole: string,
     @TraceId() traceId: string,
   ) {
+    const parsed = PublishAssessmentSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid publish body', 400, traceId), 400);
+    }
     return createSuccessResponse(
-      await this.attemptService.publishAssessment(userId, userRole, assessmentId),
+      await this.attemptService.publishAssessment(userId, userRole, assessmentId, parsed.data.expectedUpdatedAt),
       'Assessment version published',
       traceId,
     );

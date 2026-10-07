@@ -19,7 +19,7 @@ import {
   type DraftAssistanceProposalDto,
 } from '@/app/actions/instructor';
 import { getAiSourceReviewsAction, grantAiSourceAction, type ReviewedAiSource } from '@/app/actions/instructor/goal-packs';
-import { parseSourceDigestAbstention, resolveCreatorCitationSource, resolveUncoveredCreatorSources, shouldRotateDraftAssistanceRequestId, type DraftAssistanceAbstentionDto, type DraftAssistanceAbstentionSupportDto } from '@/lib/draft-assistance-presentation';
+import { resolveCreatorCitationSource, shouldRotateDraftAssistanceRequestId } from '@/lib/draft-assistance-presentation';
 import type { GoalPackEditorState, UnitForm } from './goal-pack-structured-editor';
 
 type Props = {
@@ -43,10 +43,7 @@ const fieldLabels: Array<{ key: DraftAssistanceFieldName; label: string }> = [
 ];
 
 const operationOptions: Array<{ value: DraftAssistanceOperation; label: string; description: string }> = [
-  { value: 'draft', label: 'Tạo nháp 7 trường', description: 'Đề xuất nội dung cho cả bảy trường để Creator rà soát.' },
   { value: 'rewrite', label: 'Viết lại một trường', description: 'Chỉ đề xuất trường đã chọn; các trường còn lại giữ theo version hiện tại.' },
-  { value: 'summary', label: 'Tóm tắt nguồn đã duyệt', description: 'Tạo summary ngắn hơn chỉ từ excerpt đã duyệt; không gửi summary hiện có trong DRAFT.' },
-  { value: 'source_digest', label: 'Kiểm tra độ bao phủ nguồn', description: 'Tóm lược các ý có nguồn hỗ trợ; hệ thống sẽ abstain khi thiếu hoặc xung đột.' },
 ];
 
 const editIntents: Array<{ value: DraftAssistanceEditIntent; label: string }> = [
@@ -98,24 +95,9 @@ function isDraftAssistanceProposal(value: unknown): value is DraftAssistanceProp
     && Boolean(proposal.fields && typeof proposal.fields === 'object' && !Array.isArray(proposal.fields));
 }
 
-function resolveDigestSupport(support: DraftAssistanceAbstentionSupportDto, sources: ReviewedAiSource[]) {
-  const source = resolveCreatorCitationSource({
-    sourceId: support.sourceId,
-    version: support.version,
-    locator: support.locator,
-  }, sources.map(({ referenceId, title, uri, version, locator }) => ({
-    sourceId: referenceId,
-    title,
-    uri,
-    version,
-    ...(locator ? { locator } : {}),
-  })));
-  return source;
-}
-
 export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baselineEditor, config, editable, onApplied }: Props) {
   const [selectedUnitKey, setSelectedUnitKey] = useState(editor.units[0]?.key || '');
-  const [operation, setOperation] = useState<DraftAssistanceOperation>('draft');
+  const operation: DraftAssistanceOperation = 'rewrite';
   const [selectedField, setSelectedField] = useState<DraftAssistanceFieldName>('summary');
   const [editIntent, setEditIntent] = useState<DraftAssistanceEditIntent>('CLARIFY');
   const [allowSelectedFieldProcessing, setAllowSelectedFieldProcessing] = useState(false);
@@ -128,7 +110,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [digestAbstention, setDigestAbstention] = useState<DraftAssistanceAbstentionDto | null>(null);
   const requestId = useRef('');
 
   const selectedUnit = useMemo(() => editor.units.find((unit) => unit.key === selectedUnitKey) || editor.units[0], [editor.units, selectedUnitKey]);
@@ -139,7 +120,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
     [sources, selectedField],
   );
   const allowedSources = useMemo(() => sources.filter((source) => source.allowed), [sources]);
-  const uncoveredDigestSources = resolveUncoveredCreatorSources(proposal?.usage.s2?.uncoveredSourceIds ?? [], sources);
 
   const selectUnit = (unit: UnitForm) => {
     setSelectedUnitKey(unit.key);
@@ -152,7 +132,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
     requestId.current = '';
     setMessage('');
     setError('');
-    setDigestAbstention(null);
   };
 
   if (!config) return null;
@@ -166,7 +145,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
     setLoading(true);
     setError('');
     setMessage('');
-    setDigestAbstention(null);
     try {
       const result = await getAiSourceReviewsAction(versionId, selectedUnit.id || selectedUnit.key);
       if (!result.success || !result.data) {
@@ -192,7 +170,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
     setLoading(true);
     setError('');
     setMessage('');
-    setDigestAbstention(null);
     try {
       const result = await grantAiSourceAction(versionId, selectedUnit.id || selectedUnit.key, {
         expectedUpdatedAt: serverRevision || draftUpdatedAt,
@@ -228,7 +205,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
     setLoading(true);
     setError('');
     setMessage('');
-    setDigestAbstention(null);
     const selectedSources = operation === 'rewrite' ? eligibleRewriteSources : allowedSources;
     const sourceBundle = selectedSources
       .map(({ title, uri, version, locator, excerpt }) => ({ title, uri, version, ...(locator ? { locator } : {}), excerpt }));
@@ -247,15 +223,7 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
         : { ...baseInput, operation });
       if (!result.success || !result.data) {
         if (shouldRotateDraftAssistanceRequestId(result)) requestId.current = '';
-        const abstention = operation === 'source_digest' && result.code === 422
-          ? parseSourceDigestAbstention(result.data)
-          : null;
-        if (abstention) {
-          setDigestAbstention(abstention);
-          setError('');
-        } else {
-          setError(result.message || 'Không tạo được đề xuất từ nguồn đã duyệt.');
-        }
+        setError(result.message || 'Kh?ng t?o ???c ?? xu?t t? ngu?n ?? duy?t.');
         return;
       }
       if (!isDraftAssistanceProposal(result.data)) {
@@ -333,6 +301,9 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
       <CardContent className="flex flex-col gap-4">
         {!config.enabled && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Tính năng hỗ trợ đang tắt ({config.provider}). Creator vẫn có thể biên soạn thủ công; không có provider request nào được gửi.</div>}
         {config.enabled && editable && selectedUnit && <>
+          <p role="status" className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+            Chỉ bật viết lại trường đã chọn. Tạo nháp bảy trường đang tắt an toàn; tóm tắt nguồn và kiểm tra độ bao phủ nguồn bị từ chối. Creator vẫn có thể biên soạn thủ công.
+          </p>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="draft-assistance-unit">Unit</Label>
             <select id="draft-assistance-unit" value={selectedUnit.key} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { const unit = editor.units.find((item) => item.key === event.target.value); if (unit) selectUnit(unit); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
@@ -354,10 +325,8 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
           </section>
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="draft-assistance-operation">Thao tác</Label>
-            <select id="draft-assistance-operation" value={operation} disabled={loading || proposal?.status === 'PROPOSED'} onChange={(event) => { setOperation(event.target.value as DraftAssistanceOperation); setAllowSelectedFieldProcessing(false); setProposal(null); setBeforeFields(null); setReviewFields(null); setMessage(''); setError(''); setDigestAbstention(null); requestId.current = ''; }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-              {operationOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
+            <Label>Thao tác</Label>
+            <p className="text-sm font-medium">{activeOperation.label}</p>
             <p className="text-xs text-muted-foreground">{activeOperation.description}</p>
           </div>
 
@@ -395,32 +364,6 @@ export function DraftAssistancePanel({ versionId, draftUpdatedAt, editor, baseli
             {loading ? 'Đang tạo đề xuất…' : operation === 'rewrite' ? 'Tạo đề xuất viết lại' : operation === 'summary' ? 'Tóm tắt nguồn đã duyệt' : operation === 'source_digest' ? 'Kiểm tra và tóm lược nguồn' : 'Tạo nháp 7 trường'}
           </Button>
         </>}
-
-        {digestAbstention && <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-          <p className="font-semibold">Không có proposal để Apply.</p>
-          <p className="mt-1 text-xs leading-5">{digestAbstention.status === 'INSUFFICIENT_SOURCE' ? 'Nguồn đã ghim chưa bao phủ chủ đề cần kiểm tra.' : 'Nguồn đã ghim có nội dung xung đột.'} DRAFT chưa thay đổi; bạn có thể tiếp tục biên soạn thủ công.</p>
-          {digestAbstention.missingTopics.length > 0 && <div className="mt-3">
-            <p className="text-xs font-semibold">Chủ đề còn thiếu</p>
-            <ul className="mt-1 list-disc pl-5 text-xs leading-5">{digestAbstention.missingTopics.map((topic, index) => <li key={`${index}-${topic}`}>{topic}</li>)}</ul>
-          </div>}
-          {digestAbstention.conflicts.map((conflict, conflictIndex) => <section key={`${conflictIndex}-${conflict.topic}`} className="mt-3 border-t border-amber-300/70 pt-2">
-            <p className="text-xs font-semibold">Xung đột · {conflict.topic}</p>
-            <ul className="mt-2 flex flex-col gap-2">{conflict.supports.map((support, supportIndex) => {
-              const source = resolveDigestSupport(support, sources);
-              return <li key={`${conflictIndex}-${supportIndex}`} className="rounded-lg bg-background/70 p-2 text-xs leading-5">
-                <p className="font-medium">{source?.title ?? 'Nguồn đã ghim'} · {source?.version ?? support.version}{(source?.locator ?? support.locator) ? ` · ${source?.locator ?? support.locator}` : ''}</p>
-                {source && <a href={source.uri} target="_blank" rel="noopener noreferrer" className="mt-1 block break-all text-primary underline-offset-4 hover:underline">{source.uri}</a>}
-                <blockquote className="mt-1 border-l-2 border-primary/40 pl-2 text-muted-foreground">“{support.quote}”</blockquote>
-              </li>;
-            })}</ul>
-          </section>)}
-        </div>}
-
-        {proposal && operation === 'source_digest' && uncoveredDigestSources.length > 0 && <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-          <p className="font-semibold">Digest chưa bao phủ mọi nguồn đã chọn.</p>
-          <p className="mt-1 text-xs leading-5">Đây là kết quả một phần, không xác nhận độ bao phủ toàn bộ. Rà soát các nguồn còn thiếu trước khi dựa vào digest cho quyết định tiếp theo.</p>
-          <ul className="mt-2 list-disc pl-5 text-xs leading-5">{uncoveredDigestSources.map(({ id, label }) => <li key={id}>{label}</li>)}</ul>
-        </div>}
 
         {proposal && beforeFields && reviewFields && <section aria-labelledby="draft-assistance-review-title" className="flex flex-col gap-3 rounded-xl border border-border/60 bg-background/80 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">

@@ -140,6 +140,9 @@ export const validateAuthServiceEnv = () => {
   if (configured > 0 && configured < 3) {
     throw new Error('GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URL must be configured together');
   }
+  if (configured === 3 && !env.WEB_APP_URL) {
+    throw new Error('WEB_APP_URL is required when Google OAuth is configured');
+  }
   return env;
 };
 

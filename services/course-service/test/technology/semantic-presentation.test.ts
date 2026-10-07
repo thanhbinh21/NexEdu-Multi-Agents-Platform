@@ -17,7 +17,8 @@ describe('Technology Radar Semantic Presentation & Significance Tests', () => {
     let storedGroupItem: any = null;
 
     const prismaMock: any = {
-      $queryRaw: vi.fn().mockResolvedValue([{ locked: true }]),
+      $queryRaw: vi.fn().mockResolvedValue([{ key: 'technology-feed-v1' }]),
+      $executeRaw: vi.fn().mockResolvedValue(1),
       technologySource: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -33,6 +34,7 @@ describe('Technology Radar Semantic Presentation & Significance Tests', () => {
         update: vi.fn(),
       },
       technologyOpportunity: {
+        findMany: vi.fn().mockResolvedValue([]),
         findFirst: vi.fn().mockImplementation(({ where }) => {
           if (where.releaseGroupKey && storedGroupItem) {
             return Promise.resolve(storedGroupItem);
@@ -86,7 +88,7 @@ describe('Technology Radar Semantic Presentation & Significance Tests', () => {
     // Subsequent releases updated the group row
     expect(prismaMock.technologyOpportunity.update).toHaveBeenCalled();
     // Aggregated title mentions multiple updates in 24 hours
-    expect(storedGroupItem.displayTitle).toContain('3 cập nhật mới trong 24 giờ');
+    expect(storedGroupItem.displayTitle).toContain('3 phiên bản cập nhật');
     expect(storedGroupItem.aggregatedVersions).toHaveLength(3);
   });
 
@@ -203,11 +205,23 @@ describe('Technology Radar Semantic Presentation & Significance Tests', () => {
     );
 
     expect(summary.whatItDoes).toContain('AI Agent');
-    expect(summary.whyTrending).toContain('12.400 stars trong tuần qua');
+    expect(summary.whyTrending).toContain('12.400 stars trong 7 ngày');
 
     // In trending adapter, tagline is joined:
     const repoName = 'browser-use';
     const displayTitle = `${repoName} — ${summary.whatItDoes.slice(0, 80)}`;
     expect(displayTitle).toContain('browser-use — Framework giúp AI Agent');
+  });
+
+  it('does not invent use cases or popularity claims when the source has no evidence', () => {
+    const summary = extractStructuredReadme(undefined, {
+      fullName: 'example/project',
+      description: 'A source-described development utility.',
+      primaryLanguage: 'TypeScript',
+      topics: ['build-tool'],
+    });
+
+    expect(summary.useCases).toEqual([]);
+    expect(summary.whyTrending).toBe('');
   });
 });

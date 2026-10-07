@@ -3,26 +3,26 @@ import { CalendarDays, TrendingUp } from 'lucide-react';
 
 const FILTER_TYPES = [
   { label: 'Tất cả loại', value: '' },
-  { label: 'Repositories', value: 'REPOSITORY' },
-  { label: 'Models AI', value: 'MODEL_RELEASE' },
-  { label: 'Releases', value: 'LIBRARY_RELEASE' },
-  { label: 'Research', value: 'PAPER' },
+  { label: 'Kho mã nguồn', value: 'REPOSITORY' },
+  { label: 'Mô hình AI', value: 'MODEL_RELEASE' },
+  { label: 'Bản phát hành', value: 'LIBRARY_RELEASE' },
+  { label: 'Nghiên cứu', value: 'PAPER' },
 ];
 
 const FILTER_TOPICS = [
   { label: 'Tất cả chủ đề', value: '' },
-  { label: 'AI & Models', value: 'ai' },
-  { label: 'Agents', value: 'agent' },
+  { label: 'AI & mô hình', value: 'ai' },
+  { label: 'AI Agent', value: 'agent' },
   { label: 'Frontend', value: 'frontend' },
   { label: 'Backend', value: 'backend' },
   { label: 'DevOps & Cloud', value: 'devops' },
-  { label: 'Database', value: 'database' },
-  { label: 'Security', value: 'security' },
-  { label: 'Open Source', value: 'open-source' },
+  { label: 'Cơ sở dữ liệu', value: 'database' },
+  { label: 'Bảo mật', value: 'security' },
+  { label: 'Mã nguồn mở', value: 'open-source' },
 ];
 
 interface RadarFiltersProps {
-  currentTab: 'trending' | 'latest';
+  currentTab: 'notable' | 'latest';
   currentType?: string;
   currentTopic?: string;
   currentWindow?: string;
@@ -43,7 +43,7 @@ export function RadarFilters({
     const topic = overrides.topic !== undefined ? overrides.topic : currentTopic;
     const window = overrides.window !== undefined ? overrides.window : currentWindow;
 
-    if (tab && tab !== 'trending') params.set('tab', tab);
+    if (tab && tab !== 'notable') params.set('tab', tab);
     if (type) params.set('type', type);
     if (topic) params.set('topic', topic);
     if (window) params.set('window', window);
@@ -55,19 +55,19 @@ export function RadarFilters({
 
   return (
     <div className="space-y-4 rounded-3xl border border-border/70 bg-card/60 p-5 shadow-sm">
-      {/* Top row: Tab selector (Trending vs Latest) + Time Window */}
+      {/* Top row: Source-notable vs latest + time window */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-border/50 pb-4">
         <div className="flex items-center gap-1.5 rounded-2xl bg-muted/60 p-1">
           <Link
-            href={buildHref({ tab: 'trending' })}
+            href={buildHref({ tab: 'notable' })}
             className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
-              currentTab === 'trending'
+              currentTab === 'notable'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <TrendingUp className="size-3.5 text-primary" />
-            Trending
+            Đáng chú ý theo nguồn
           </Link>
           <Link
             href={buildHref({ tab: 'latest' })}
@@ -98,7 +98,7 @@ export function RadarFilters({
                     : 'text-muted-foreground hover:bg-muted'
                 }`}
               >
-                {label}
+            {label === 'Tất cả' ? '7 ngày' : label}
               </Link>
             );
           })}

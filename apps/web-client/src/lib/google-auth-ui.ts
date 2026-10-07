@@ -1,0 +1,18 @@
+const googleOAuthErrors: Record<string, string> = {
+  cancelled: 'Bạn đã hủy đăng nhập Google. Bạn có thể tiếp tục bằng email hoặc thử lại.',
+  callback_failed: 'Không thể hoàn tất đăng nhập Google. Bạn có thể thử lại hoặc dùng email.',
+  existing_account_required: 'Email Google này đã có tài khoản NEXT Edu. Hãy đăng nhập bằng email và mật khẩu trước, rồi mở Hồ sơ → Bảo mật để liên kết Google. NEXT Edu không tự gộp tài khoản.',
+  google_link_cancelled: 'Bạn đã hủy liên kết Google. Tài khoản hiện tại vẫn được giữ nguyên.',
+  google_link_failed: 'Không thể hoàn tất liên kết Google. Tài khoản hiện tại vẫn được giữ nguyên; hãy thử lại sau.',
+  google_link_conflict: 'Tài khoản Google này đã liên kết với tài khoản NEXT Edu khác. Hãy đăng nhập bằng tài khoản đó để tiếp tục; NEXT Edu không tự chuyển liên kết.',
+};
+
+export function googleOAuthErrorMessage(error: string | null): string | null {
+  return error ? googleOAuthErrors[error] ?? null : null;
+}
+
+export function googleOAuthSuccessMessage(status: string | null): string | null {
+  return status === 'google_linked'
+    ? 'Tài khoản Google đã liên kết với tài khoản NEXT Edu hiện tại. Lịch sử học tập và quyền truy cập vẫn được giữ nguyên.'
+    : null;
+}

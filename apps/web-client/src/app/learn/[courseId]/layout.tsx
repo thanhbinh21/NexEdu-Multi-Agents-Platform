@@ -240,7 +240,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
             <Link href="/dashboard" className="text-xs font-semibold text-muted-foreground hover:text-primary">Dashboard</Link>
             <span className="text-xs text-muted-foreground">/</span>
           </div>
-          <h1 className="line-clamp-1 flex-1 text-sm font-bold text-foreground">{data.course.title}</h1>
+          <p className="line-clamp-1 flex-1 text-sm font-bold text-foreground">{data.course.title}</p>
           <div className="hidden items-center gap-2 sm:flex">
             <span className="text-xs font-bold text-emerald-700">{data.progressPercent}%</span>
             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">

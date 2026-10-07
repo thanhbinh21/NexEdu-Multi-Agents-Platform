@@ -119,14 +119,20 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
 
     await expect(service.authorizePrivateCreatorUpload('creator-1', 'CREATOR', 'trace-private-upload'))
       .resolves.toEqual({ allowed: true });
+    await expect(service.authorizePrivateCreatorUpload('creator-1', 'INSTRUCTOR', 'trace-legacy-upload'))
+      .resolves.toEqual({ allowed: true });
     eligible = false;
     await expect(service.authorizePrivateCreatorUpload('creator-1', 'CREATOR', 'trace-private-confirm'))
+      .resolves.toMatchObject({ allowed: false, status: 403 });
+    await expect(service.authorizePrivateCreatorUpload('creator-1', 'INSTRUCTOR', 'trace-legacy-revoked'))
       .resolves.toMatchObject({ allowed: false, status: 403 });
     await expect(service.authorizePrivateCreatorUpload('admin-1', 'ADMIN', 'trace-private-admin'))
       .resolves.toEqual({ allowed: true });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      'http://auth.test/internal/creators/creator-1/eligibility',
+      'http://auth.test/internal/creators/creator-1/eligibility',
       'http://auth.test/internal/creators/creator-1/eligibility',
       'http://auth.test/internal/creators/creator-1/eligibility',
     ]);
@@ -174,5 +180,22 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
       actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'asset-doc-1',
       mediaType: 'DOCUMENT', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-invalid-entitlement',
     })).resolves.toMatchObject({ allowed: false, status: 503 });
+  });
+
+  it.each(['mismatched', 'course-outage', 'learning-outage'])('does not deliver a resource with %s authorization', async (condition) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      if ((condition === 'course-outage' && value.includes('/course-versions'))
+        || (condition === 'learning-outage' && value.includes('/enrollment/check'))) return new Response('', { status: 503 });
+      const data = value.includes('/internal/users/') ? { id: 'learner-1', status: 'ACTIVE' }
+        : value.includes('/internal/courses/') ? { id: 'course-1', instructorId: 'creator-1' }
+        : value.includes('/course-versions') ? { versions: [{ courseId: 'course-1', courseVersionId: 'resource-v2' }] }
+        : { enrolled: true, courseVersionId: 'pinned-v1', reason: 'ACTIVE' };
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    }));
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'v2-only-document',
+      mediaType: 'DOCUMENT', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-resource-pin',
+    })).resolves.toMatchObject({ allowed: false, status: condition === 'mismatched' ? 403 : 503 });
   });
 });

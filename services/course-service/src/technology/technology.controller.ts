@@ -4,10 +4,17 @@ import { z } from 'zod';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles, GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
+import { getCacheClient } from '@lms/cache';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { TechnologyIngestionService } from './technology-ingestion.service.js';
+import {
+  TECHNOLOGY_FEED_POLICY_VERSION,
+  TECHNOLOGY_PUBLIC_LIMIT,
+  selectPublicFeed,
+} from './feed-policy.js';
+import { TechnologyFeedCache } from './technology-feed-cache.js';
 
 const httpUrl = z.string().url().refine((value) => {
   const protocol = new URL(value).protocol;
@@ -34,15 +41,15 @@ const opportunitySchema = z.object({
 });
 
 const listQuerySchema = z.object({
-  tab: z.enum(['trending', 'latest']).default('trending'),
+  tab: z.enum(['trending', 'notable', 'latest']).transform((value) => value === 'trending' ? 'notable' : value).default('latest'),
   type: z.enum(['REPOSITORY', 'MODEL_RELEASE', 'LIBRARY_RELEASE', 'ARTICLE', 'PAPER', 'TOOL']).optional(),
   goalKey: z.string().trim().optional(),
   conceptKey: z.string().trim().optional(),
   technologyKey: z.string().trim().optional(),
   topic: z.string().trim().max(80).optional(),
   window: z.enum(['24h', '72h', '7d']).optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(12),
+  page: z.coerce.number().int().min(1).max(1).default(1),
+  limit: z.coerce.number().int().min(1).max(TECHNOLOGY_PUBLIC_LIMIT).default(TECHNOLOGY_PUBLIC_LIMIT),
 });
 
 type OpportunityRecord = {
@@ -105,6 +112,12 @@ type OpportunityRecord = {
   updatedAt: Date;
 };
 
+type PublicFeedValue = {
+  items: OpportunityRecord[];
+  generatedAt: string;
+  sourceStatus: { state: 'healthy' | 'partial' | 'stale' | 'unavailable'; enabledSources: number; failedSources: number; lastSuccessAt: string | null };
+};
+
 function jsonStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
@@ -136,7 +149,9 @@ function present(record: OpportunityRecord, includeOperations = false) {
     forks: typeof record.forks === 'number' ? record.forks : 0,
     primaryLanguage: record.primaryLanguage || null,
     whatItDoes: record.whatItDoes || null,
-    whyTrending: record.whyTrending || null,
+    whyTrending: record.itemType === 'REPOSITORY' && !((record.starsDelta24h ?? 0) > 0 || (record.starsDelta7d ?? 0) > 0)
+      ? null
+      : record.whyTrending || null,
     keyFeatures: jsonStringArray(record.keyFeatures),
     releaseType: record.releaseType || null,
     releaseChannel: record.releaseChannel || null,
@@ -178,6 +193,8 @@ function present(record: OpportunityRecord, includeOperations = false) {
 
 @Controller('api/technology-opportunities')
 export class TechnologyController {
+  private readonly feedCache = new TechnologyFeedCache<PublicFeedValue>(getCacheClient());
+
   constructor(private readonly prisma: PrismaService, private readonly ingestion: TechnologyIngestionService) {}
 
   @Get()
@@ -186,48 +203,44 @@ export class TechnologyController {
     const parsed = listQuerySchema.safeParse(req.query);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Query khong hop le', data: null, trace_id: traceId });
     try {
-      const { tab, type, goalKey, conceptKey, technologyKey, topic, window, page, limit } = parsed.data;
-      const windowHours = window === '24h' ? 24 : window === '72h' ? 72 : window === '7d' ? 168 : null;
-      const technologyFilter = topic || technologyKey;
-      const where = {
-        status: 'PUBLISHED',
-        isHidden: false,
-        ...(type ? { itemType: type } : {}),
-        ...(goalKey ? { goalKeys: { array_contains: [goalKey] } } : {}),
-        ...(conceptKey ? { conceptKeys: { array_contains: [conceptKey] } } : {}),
-        ...(technologyFilter ? { technologyKeys: { array_contains: [technologyFilter] } } : {}),
-        ...(windowHours ? { publishedAt: { gte: new Date(Date.now() - windowHours * 60 * 60 * 1000) } } : {}),
-      } as any;
-      const orderBy = tab === 'latest'
-        ? [{ publishedAt: 'desc' as const }, { id: 'desc' as const }]
-        : [{ rankScore: 'desc' as const }, { publishedAt: 'desc' as const }, { id: 'desc' as const }];
-
-      let rows: OpportunityRecord[];
-      let total: number;
-
-      try {
-        const whereWithSignificance = {
-          ...where,
-          significance: { not: 'LOW' },
-        };
-        [rows, total] = await Promise.all([
-          this.prisma.technologyOpportunity.findMany({ where: whereWithSignificance, orderBy, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
-          this.prisma.technologyOpportunity.count({ where: whereWithSignificance }),
-        ]);
-      } catch (err) {
-        // Fallback gracefully if running in-memory Prisma client has not reloaded schema
-        if (err && typeof err === 'object' && 'name' in err && err.name === 'PrismaClientValidationError') {
-          [rows, total] = await Promise.all([
-            this.prisma.technologyOpportunity.findMany({ where, orderBy, skip: (page - 1) * limit, take: limit }) as unknown as Promise<OpportunityRecord[]>,
-            this.prisma.technologyOpportunity.count({ where }),
-          ]);
-          rows = rows.filter((r) => r.significance !== 'LOW');
-        } else {
-          throw err;
-        }
-      }
-      const items = rows.map((row) => present(row));
-      const body: ApiResponse<unknown> = { success: true, code: 200, message: 'Technology opportunities fetched', data: { items, total, page, limit }, trace_id: traceId };
+      const { tab, type, goalKey, conceptKey, technologyKey, topic, window, limit } = parsed.data;
+      const cacheKey = `cache:technology:feed:${JSON.stringify([
+        TECHNOLOGY_FEED_POLICY_VERSION,
+        tab,
+        type || '',
+        topic || '',
+        technologyKey || '',
+        goalKey || '',
+        conceptKey || '',
+        window || '7d',
+        limit,
+      ])}`;
+      const snapshot = await this.feedCache.get(cacheKey, () => this.loadPublicFeed({
+        tab,
+        type,
+        topic: topic || technologyKey,
+        goalKey,
+        conceptKey,
+        window,
+        limit,
+      }));
+      const items = snapshot.value.items.map((row) => present(row));
+      const body: ApiResponse<unknown> = {
+        success: true,
+        code: 200,
+        message: 'Technology opportunities fetched',
+        data: {
+          items,
+          total: items.length,
+          page: 1,
+          limit,
+          windowDays: 7,
+          generatedAt: snapshot.value.generatedAt,
+          stale: snapshot.stale,
+          sourceStatus: snapshot.value.sourceStatus,
+        },
+        trace_id: traceId,
+      };
       return res.status(200).json(body);
     } catch (error) {
       return handlePrismaError(error, res, traceId, 'listTechnologyOpportunities');
@@ -407,6 +420,79 @@ export class TechnologyController {
     } catch (error) {
       return handlePrismaError(error, res, traceId, update ? 'updateTechnologyOpportunity' : 'createTechnologyOpportunity');
     }
+  }
+
+  private async loadPublicFeed(options: {
+    tab: 'latest' | 'notable';
+    type?: string;
+    topic?: string;
+    goalKey?: string;
+    conceptKey?: string;
+    window?: '24h' | '72h' | '7d';
+    limit: number;
+  }): Promise<{
+    items: OpportunityRecord[];
+    generatedAt: string;
+    sourceStatus: { state: 'healthy' | 'partial' | 'stale' | 'unavailable'; enabledSources: number; failedSources: number; lastSuccessAt: string | null };
+  }> {
+    const now = new Date();
+    const eventDays = options.window === '24h' ? 1 : options.window === '72h' ? 3 : 7;
+    const repositoryDays = options.window ? eventDays : 14;
+    const windowStart = new Date(now.getTime() - eventDays * 86_400_000);
+    const repositoryStart = new Date(now.getTime() - repositoryDays * 86_400_000);
+    const resourceTypes = ['REPOSITORY', 'TOOL'];
+    const baseWhere = {
+      status: 'PUBLISHED',
+      isHidden: false,
+      significance: { not: 'LOW' },
+      ...(options.goalKey ? { goalKeys: { array_contains: [options.goalKey] } } : {}),
+      ...(options.conceptKey ? { conceptKeys: { array_contains: [options.conceptKey] } } : {}),
+    } as any;
+    const eventOrderBy = options.tab === 'latest'
+      ? [{ publishedAt: 'desc' as const }, { id: 'desc' as const }]
+      : [{ significance: 'asc' as const }, { publishedAt: 'desc' as const }, { id: 'desc' as const }];
+    const repositoryOrderBy = options.tab === 'latest'
+      ? [{ lastSeenAt: 'desc' as const }, { id: 'desc' as const }]
+      : [{ significance: 'asc' as const }, { lastSeenAt: 'desc' as const }, { id: 'desc' as const }];
+    const [eventRows, repositoryRows, sources] = await Promise.all([
+      this.prisma.technologyOpportunity.findMany({
+        where: { ...baseWhere, itemType: { notIn: resourceTypes }, publishedAt: { gte: windowStart, lte: now } },
+        orderBy: eventOrderBy,
+        take: 240,
+      }) as unknown as Promise<OpportunityRecord[]>,
+      this.prisma.technologyOpportunity.findMany({
+        where: { ...baseWhere, itemType: { in: resourceTypes }, lastSeenAt: { gte: repositoryStart, lte: now } },
+        orderBy: repositoryOrderBy,
+        take: 60,
+      }) as unknown as Promise<OpportunityRecord[]>,
+      this.prisma.technologySource.findMany({
+        where: { enabled: true },
+        select: { lastSuccessAt: true, consecutiveFailures: true },
+      }),
+    ]);
+    const candidateRows = [...eventRows, ...repositoryRows];
+    const selected = selectPublicFeed(candidateRows, {
+      now,
+      tab: options.tab,
+      type: options.type,
+      topic: options.topic,
+      goalKey: options.goalKey,
+      conceptKey: options.conceptKey,
+      window: options.window,
+      limit: options.limit,
+    }) as OpportunityRecord[];
+    const lastSuccessAt = sources
+      .map((source) => source.lastSuccessAt)
+      .filter((value): value is Date => value instanceof Date)
+      .sort((left, right) => right.getTime() - left.getTime())[0] ?? null;
+    const failedSources = sources.filter((source) => source.consecutiveFailures > 0).length;
+    const isOutdated = !lastSuccessAt || now.getTime() - lastSuccessAt.getTime() > 24 * 60 * 60_000;
+    const state = sources.length === 0 ? 'unavailable' : isOutdated ? 'stale' : failedSources > 0 ? 'partial' : 'healthy';
+    return {
+      items: selected,
+      generatedAt: now.toISOString(),
+      sourceStatus: { state, enabledSources: sources.length, failedSources, lastSuccessAt: lastSuccessAt?.toISOString() ?? null },
+    };
   }
 
   private async getPublishReadinessIssue(

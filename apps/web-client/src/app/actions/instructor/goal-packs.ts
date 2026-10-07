@@ -105,6 +105,9 @@ export interface DraftAssistanceConfigDto {
   model: string;
   schemaVersion: string;
   promptVersion: string;
+  operations: Array<'rewrite'>;
+  supportedOperations: Array<'rewrite'>;
+  operationDisposition: { rewrite: 'ON'; draft: 'SAFE_OFF'; summary: 'REJECT'; source_digest: 'REJECT' };
   applyRequiresExplicitAction: boolean;
   publishRemainsSeparate: boolean;
 }

@@ -209,6 +209,7 @@ model CourseVersion {
   completionSummary   String?       @map("completion_summary")
   accessibilitySummary String?      @map("accessibility_summary")
   completionPolicy    Json          @default("{}") @map("completion_policy")
+  creatorContent      Json?         @map("creator_content")
 
   publishedAt   DateTime?           @map("published_at")
   createdAt     DateTime            @default(now()) @map("created_at")
@@ -897,6 +898,7 @@ model GoalLearningPackVersion {
 }
 
 model LearningUnit {
+  studyGuide           Json?    @map("study_guide")
   id                   String   @id @default(uuid())
   packVersionId        String   @map("pack_version_id")
   key                  String
@@ -935,6 +937,69 @@ model LearningUnit {
   @@index([courseVersionId])
   @@index([lessonVersionId])
   @@map("learning_units")
+}
+
+// Platform-managed Learning Path catalog. The path/version composition is
+// immutable after publication and stores exact pack-version/Unit references;
+// learner progression remains owned by Learning Service.
+model PlatformLearningPath {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  ownerId   String   @map("owner_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  versions PlatformLearningPathVersion[]
+
+  @@map("platform_learning_paths")
+}
+
+model PlatformLearningPathVersion {
+  id             String   @id @default(uuid())
+  pathId         String   @map("path_id")
+  version        Int
+  status         String   @default("DRAFT")
+  ownerId        String   @map("owner_id")
+  title          String
+  titleVi        String?  @map("title_vi")
+  description    String   @db.Text
+  aliases        Json     @default("[]")
+  audience       Json     @default("[]")
+  prerequisites  Json     @default("[]")
+  outcomes       Json     @default("[]")
+  technologyKeys Json     @default("[]") @map("technology_keys")
+  coverage       Json     @default("{}")
+  composition    Json     @default("{}")
+  contentHash    String?  @map("content_hash")
+  reviewStatus   String   @default("PENDING") @map("review_status")
+  reviewedBy     String?  @map("reviewed_by")
+  reviewedAt     DateTime? @map("reviewed_at")
+  reviewNote     String?  @map("review_note") @db.Text
+  reviewContentHash String? @map("review_content_hash")
+  lifecycleNotice String? @map("lifecycle_notice") @db.Text
+  replacementVersionId String? @map("replacement_version_id")
+  publishedAt    DateTime? @map("published_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  path PlatformLearningPath @relation(fields: [pathId], references: [id], onDelete: Restrict)
+  replacementVersion PlatformLearningPathVersion? @relation("PlatformLearningPathReplacement", fields: [replacementVersionId], references: [id], onDelete: Restrict)
+  replacedVersions PlatformLearningPathVersion[] @relation("PlatformLearningPathReplacement")
+
+  @@unique([pathId, version])
+  @@index([status, publishedAt])
+  @@index([replacementVersionId])
+  @@map("platform_learning_path_versions")
+}
+
+model TechnologyIngestionLease {
+  key        String   @id
+  ownerToken String   @map("owner_token")
+  leaseUntil DateTime @map("lease_until")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("technology_ingestion_leases")
 }
 
 // Phase 23: AI draft assistance proposals are isolated from authored content.

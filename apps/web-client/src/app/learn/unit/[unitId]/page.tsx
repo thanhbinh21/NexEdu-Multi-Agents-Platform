@@ -20,11 +20,13 @@ import { AssessmentPanel } from '@/components/learning/assessment-panel';
 import { RetryReasoningLab } from '@/components/learning/retry-reasoning-lab';
 import { UnitAssistancePanel } from '@/components/learning/unit-assistance-panel';
 import { Button } from '@/components/ui/button';
+import { PublicPageShell } from '@/components/shared/public-page';
 import { ContributionProvenance } from '@/components/learning/contribution-provenance';
+import { ModuleStudyGuide } from '@/components/learning/module-study-guide';
 import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 import { getSafeJourneyReturnPath, getJourneyStatusCopy, buildLearningUnitHref } from '@/lib/goal-journey';
 import { useAppSelector } from '@/lib/redux/hooks';
-import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 
 const contentSections = [
   ['Mô hình tư duy', 'mentalModel'],
@@ -67,6 +69,9 @@ function LearningUnitContent() {
   const draftKey = `nexedu.self-check.pending:${user?.id ?? 'guest'}:${unitId}:${expectedGoalPlanId ?? 'exploration'}`;
 
   useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+    if (!active) return;
     if (!isAuthenticated || !user?.id) { setDraftLoaded(true); return; }
     try {
       const raw = sessionStorage.getItem(draftKey);
@@ -82,6 +87,8 @@ function LearningUnitContent() {
       }
     } catch { /* Storage failure does not change server history. */ }
     setDraftLoaded(true);
+    });
+    return () => { active = false; };
   }, [draftKey, expectedGoalPlanId, isAuthenticated, unitId, user?.id]);
 
   useEffect(() => {
@@ -110,13 +117,13 @@ function LearningUnitContent() {
         setError(null);
         setUnit(result.data);
       }
-      else setError(result.message || 'Không thể mở learning unit.');
+      else setError(result.message || 'Không thể mở bài học.');
     }).catch(() => { if (active) setError('Chưa kết nối được dịch vụ nội dung. Thử tải lại.'); });
     return () => { active = false; };
-  }, [isAuthenticated, isAuthLoading, unitId, reloadKey]);
+  }, [isAuthenticated, isAuthLoading, unitId, reloadKey, user?.id]);
 
   useEffect(() => {
-    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || !unit.packVersionId || unit.courseId || unit.pack.isFoundation !== true || unit.pack.coverage?.support !== 'SUPPORTED_LIVE') return;
+    if (!unit || unit.kind === 'CONTINUITY_NOTICE' || !unit.packVersionId || unit.courseId || unit.pack.isFoundation !== true || (!expectedGoalPlanId && unit.pack.coverage?.support !== 'SUPPORTED_LIVE')) return;
     let active = true;
     void getCurrentLearningJourneyAction(unit.packVersionId, !isAuthenticated, isAuthenticated ? expectedGoalPlanId ?? undefined : undefined, user?.id).then(result => {
       if (!active) return;
@@ -124,7 +131,7 @@ function LearningUnitContent() {
       else { setJourney(null); setJourneyError(result.message || 'Chưa tải được bước tiếp theo.'); }
     }).catch(() => { if (active) { setJourney(null); setJourneyError('Chưa tải được bước tiếp theo.'); } });
     return () => { active = false; };
-  }, [unit, isAuthenticated, practiceAttempts, reloadKey, expectedGoalPlanId]);
+  }, [unit, isAuthenticated, practiceAttempts, reloadKey, expectedGoalPlanId, user?.id]);
 
   async function retrySave(itemKey: string, payload = pendingSaves[itemKey]) {
     if (!payload || !unit || unit.kind === 'CONTINUITY_NOTICE' || unit.pack.isFoundation !== true) return;
@@ -160,7 +167,7 @@ function LearningUnitContent() {
       else setHistoryError(result.message || 'Chưa tải được lịch sử tự luyện.');
     }).catch(() => { if (active) setHistoryError('Chưa tải được lịch sử tự luyện.'); });
     return () => { active = false; };
-  }, [isAuthenticated, unit, reloadKey, historyReloadKey]);
+  }, [isAuthenticated, unit, reloadKey, historyReloadKey, user?.id]);
 
   async function submitPractice(item: NonNullable<GoalLearningUnitDto['practiceItems']>[number]) {
     if (!unit || unit.kind === 'CONTINUITY_NOTICE' || unit.pack.isFoundation !== true || practiceBusyKey !== null || pendingSaves[item.key]) return;
@@ -202,7 +209,7 @@ function LearningUnitContent() {
   if (unit.kind === 'CONTINUITY_NOTICE') return <WithdrawnUnitNotice notice={unit} returnHref={returnHref} />;
 
   const isSupportedFoundation = unit.pack.isFoundation === true && unit.pack.coverage?.support === 'SUPPORTED_LIVE';
-  const canUseUnitAssistance = isAuthenticated && ['LEARNER', 'STUDENT'].includes(user?.role ?? '');
+  const canUseUnitAssistance = !unit.studyGuide && isAuthenticated && ['LEARNER', 'STUDENT'].includes(user?.role ?? '');
   const verificationClaims = unit.outcomes?.length ? unit.outcomes : [unit.summary];
   const presentLearnerText = (value: string) => {
     if (value.startsWith('Inspect a concrete ')) return `Xem một tình huống thực tế về ${unit.title.toLowerCase()}.`;
@@ -227,7 +234,7 @@ function LearningUnitContent() {
       ...(expectedGoalPlanId ? { goalPlanId: expectedGoalPlanId } : {}),
     } : {}),
     sourceRoute: isContribution || isFoundationPack ? `/learn/unit/${unit.id}${expectedGoalPlanId ? `?goalPlanId=${encodeURIComponent(expectedGoalPlanId)}` : ''}` : '/support',
-    subject: `${isContribution ? 'Báo lỗi đóng góp' : 'Báo lỗi Foundation'} · ${unit.pack.key} v${unit.pack.version}`,
+    subject: `${isContribution ? 'Báo lỗi đóng góp' : 'Báo lỗi nội dung học'} · ${unit.pack.key} v${unit.pack.version}`,
     message: `Phần học: ${unit.title}\n\nMô tả vấn đề và điều bạn mong đợi:`,
   });
   const supportHref = isContribution && !unit.packVersionId ? null : `/support?${supportQuery.toString()}`;
@@ -238,14 +245,14 @@ function LearningUnitContent() {
     : withNestedReturnIntent(exactPackRoute, returnHref);
 
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
+    <PublicPageShell mainClassName="max-w-4xl py-8">
       <article className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Quay lại workspace</Link>
-          <Link href={packHref} className="text-sm font-semibold text-slate-600 hover:text-primary">Xem gói kiến thức</Link>
+          <Link href={returnHref} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> Quay lại nội dung trước</Link>
+          <Link href={packHref} className="text-sm font-semibold text-slate-600 hover:text-primary">Xem lộ trình học</Link>
         </div>
         <header className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>{unit.pack.contributionMetadata ? 'Đóng góp bổ sung' : unit.pack.coverage?.support === 'SUPPORTED_LIVE' ? 'Kiến thức nền được NexEdu hỗ trợ' : 'Nội dung khám phá'}</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary"><span>{unit.pack.contributionMetadata ? 'Đóng góp bổ sung' : unit.pack.coverage?.support === 'SUPPORTED_LIVE' ? 'Kiến thức nền được NEXT Edu hỗ trợ' : 'Nội dung khám phá'}</span><span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-600"><Clock3 className="size-3.5" /> {unit.estimatedMinutes} phút</span></div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{unit.title}</h1>
           <p className="mt-3 text-base leading-7 text-slate-600">{unit.summary}</p>
           <p className="mt-4 text-xs font-medium text-slate-500">Nguồn: {unit.pack.title} · phiên bản v{unit.pack.version}{unit.courseVersion ? ` · nội dung ${unit.courseVersion.versionNumber}` : ''}</p>
@@ -257,9 +264,10 @@ function LearningUnitContent() {
           <p className="mt-1 leading-6">{unit.continuityNotice.reason} {unit.continuityNotice.contentAvailable ? 'Bạn vẫn có thể đọc nội dung đã ghim trong lịch sử.' : 'Nội dung đã được rút khỏi phục vụ.'}</p>
           {unit.continuityNotice.replacement && (unit.continuityNotice.replacement.contentAvailable && unit.continuityNotice.replacement.href ? <Link className="mt-2 inline-flex font-semibold underline underline-offset-4" href={withNestedReturnIntent(unit.continuityNotice.replacement.href, returnHref)}>Mở phiên bản v{unit.continuityNotice.replacement.version}: {unit.continuityNotice.replacement.title}</Link> : <p className="mt-2">Phiên bản thay thế đã ghi nhận v{unit.continuityNotice.replacement.version} · {unit.continuityNotice.replacement.status} · hiện không khả dụng.</p>)}
         </section>}
+        <ModuleStudyGuide part="CORE" guide={unit.studyGuide} title={unit.title} summary={unit.summary} />
         <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="mental-model-title">
           <h2 id="mental-model-title" className="text-base font-bold text-slate-900">Mô hình tư duy</h2>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700">{unit.mentalModel}</p>
+          <p className="mt-2 whitespace-pre-wrap text-base leading-7 text-slate-700">{unit.mentalModel}</p>
         </section>
         {['RETRY_MENTAL_MODEL', 'IDEMPOTENCY_BOUNDARY', 'ERROR_REASONING'].includes(unit.key) && <RetryReasoningLab />}
         {unit.workedExample && <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="worked-example-title">
@@ -268,19 +276,19 @@ function LearningUnitContent() {
             <div><p className="text-xs font-semibold text-slate-500">Đầu vào</p><pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-800">{unit.workedExample.input}</pre></div>
             <div><p className="text-xs font-semibold text-slate-500">Kết quả mong đợi</p><pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-800">{unit.workedExample.expectedOutput}</pre></div>
           </div>
-          <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{unit.workedExample.explanation}</p>
+          <p className="whitespace-pre-wrap text-base leading-7 text-slate-700">{unit.workedExample.explanation}</p>
         </section>}
         <div className="grid gap-4 md:grid-cols-2">
-          {contentSections.slice(1).map(([label, key]) => {
+          {contentSections.slice(1).filter(([, key]) => !unit.studyGuide || key === 'examples' || key === 'misconceptions').map(([label, key]) => {
             const values = (unit[key] as string[]).map(presentLearnerText);
-            return <section key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">{label}</h2><ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-700">{values.map((value) => <li key={value}>{value}</li>)}</ul></section>;
+            return <section key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">{label}</h2><ul className="mt-3 list-disc space-y-2 pl-5 text-base leading-7 text-slate-700">{values.map((value) => <li key={value}>{value}</li>)}</ul></section>;
           })}
         </div>
         {unit.pack.isFoundation === true && unit.practiceItems && unit.practiceItems.length > 0 && <section className="space-y-4 rounded-2xl border border-primary/20 bg-white p-5 shadow-sm" aria-labelledby="foundation-practice-title">
           <div>
             <h2 id="foundation-practice-title" className="text-base font-bold text-slate-900">Tự kiểm tra và nhận lời giải</h2>
             <p className="mt-1 text-sm leading-6 text-slate-600">Đáp án được kiểm tra theo quy tắc xác định của bài. Đây là lượt tự luyện, không phải bài chấm điểm và không tạo VERIFIED hay mastery.</p>
-            {!isAuthenticated && <p className="mt-1 text-xs text-slate-500">Bạn có thể luyện miễn phí. Đăng nhập để lưu các lượt tự kiểm tra vào tài khoản.</p>}
+            {!isAuthenticated && <p className="mt-1 text-xs text-slate-500">Bạn có thể luyện miễn phí. <Link className="font-semibold text-primary underline" href={withReturnIntent('/login', buildLearningUnitHref(unit.id, returnHref, expectedGoalPlanId))}>Đăng nhập để lưu lượt tự kiểm tra</Link> vào tài khoản.</p>}
           </div>
           {historyError && <div role="status"><p className="text-sm text-amber-800">{historyError} Kết quả hiện có chưa được xác nhận.</p><Button variant="outline" onClick={() => setReloadKey(key => key + 1)}>Thử tải lịch sử</Button></div>}
           {unit.practiceItems.map((item) => {
@@ -304,19 +312,27 @@ function LearningUnitContent() {
             </div>;
           })}
         </section>}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="verification-title">
+        {unit.outcomes?.length ? <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="verification-title">
           <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-emerald-600" /><h2 id="verification-title" className="text-base font-bold text-slate-900">Bạn sẽ kiểm tra được gì</h2></div>
           <ul className="mt-3 space-y-2 text-sm text-slate-700">{verificationClaims.map((claim) => <li key={claim} className="flex gap-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />{claim}</li>)}</ul>
           <p className="mt-4 text-xs text-slate-500">Các ý này giúp bạn biết mình cần hiểu và kiểm chứng điều gì sau khi học.</p>
-        </section>
+        </section> : null}
         {isAuthenticated && unit.courseId && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="knowledge-check-title">
           <div>
-            <h2 id="knowledge-check-title" className="text-base font-bold text-slate-900">Knowledge check</h2>
+            <h2 id="knowledge-check-title" className="text-base font-bold text-slate-900">Kiểm tra kiến thức</h2>
             <p className="mt-1 text-sm text-slate-600">Bài kiểm tra ngắn giúp bạn kiểm tra mức hiểu trước khi chuyển sang phần tiếp theo.</p>
           </div>
-          {knowledgeChecks.length > 0 ? knowledgeChecks.map((check) => <AssessmentPanel key={check.id} assessmentVersionId={check.id} onCompleted={() => undefined} />) : <p className="text-sm text-slate-500">Chưa có knowledge check được publish cho unit này.</p>}
+          {knowledgeChecks.length > 0 ? knowledgeChecks.map((check) => <AssessmentPanel key={check.id} assessmentVersionId={check.id} onCompleted={() => undefined} />) : <p className="text-sm text-slate-500">Chưa có bài kiểm tra kiến thức được xuất bản cho bài học này.</p>}
         </section>}
-        {!unit.courseId && !isSupportedFoundation && <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="unit-exploration-title">
+        {journey?.mode === 'CATALOG_SELECTION' && <section className="rounded-2xl border border-primary/20 bg-primary/5 p-5" aria-labelledby="catalog-next-title">
+          <h2 id="catalog-next-title" className="font-bold">Tiếp theo</h2>
+          <p className="mt-2 text-sm leading-6">Tự luyện giúp bạn ôn các ý chính; kết quả không tự xác nhận mastery hoặc khả năng vượt phỏng vấn.</p>
+          {journey.modules?.filter(module => module.key === journey.nextAction.targetId && module.canStart).flatMap(module => module.references.slice(0, 1).map(reference =>
+            <Button asChild key={reference.unitId} className="mt-3"><Link href={buildLearningUnitHref(reference.unitId, returnHref, journey.goalPlanId)}>{module.title}</Link></Button>,
+          ))}
+          <Button asChild variant="outline" className="ml-2 mt-3"><Link href={returnHref}>Xem lộ trình đã lưu</Link></Button>
+        </section>}
+        {!unit.courseId && !isSupportedFoundation && journey?.mode !== 'CATALOG_SELECTION' && <section className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-5" aria-labelledby="unit-exploration-title">
           <h2 id="unit-exploration-title" className="text-base font-bold text-slate-900">Tiếp tục khám phá</h2>
           <p className="mt-2 text-sm leading-6 text-slate-700">{isContribution
             ? 'Đóng góp này bổ sung cách giải thích hoặc ví dụ; nó không tạo bước Goal tiếp theo, lượt tự kiểm tra được chấm/lưu hay learning evidence. Quay lại gói để chọn Unit khác.'
@@ -329,33 +345,52 @@ function LearningUnitContent() {
           {journeyError && <Button className="mt-4" variant="outline" onClick={() => setReloadKey(key => key + 1)}>Thử tải bước tiếp theo</Button>}
           {!isAuthenticated && <Link className="mt-3 block text-sm underline" href={`/login?returnTo=${encodeURIComponent(buildLearningUnitHref(unit.id, returnHref, expectedGoalPlanId))}`}>Đăng nhập để lưu lượt tự luyện tại phần này</Link>}
         </section>}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-base font-bold text-slate-900">Nguồn tham khảo</h2><ul className="mt-3 space-y-2 text-sm">{unit.sourceReferences.map((source) => <li key={`${source.uri}-${source.version}`}><a href={source.uri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">{source.title} <ExternalLink className="size-3.5" /></a><span className="ml-2 text-xs text-slate-500">Đối chiếu nguồn {new Date(source.reviewedAt).toLocaleDateString('vi-VN')}</span></li>)}</ul></section>
-        {!unit.courseId && <Link className="inline-flex text-sm font-semibold text-slate-600 underline underline-offset-4 hover:text-primary" href={`/support?${supportQuery.toString()}`}>Báo lỗi nội dung hoặc đáp án</Link>}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-base font-bold text-slate-900">Nguồn để học sâu</h2>
+          <ul className="mt-3 space-y-4 text-sm">{unit.sourceReferences.map((source) => <li key={`${source.uri}-${source.version}`}>
+            <a href={source.uri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">{source.title} <ExternalLink className="size-3.5" /></a>
+            <p className="mt-1 text-xs leading-5 text-slate-500">{[source.owner, source.version, source.locator].filter(Boolean).join(' · ')} · Đối chiếu {new Date(source.reviewedAt).toLocaleDateString('vi-VN')}</p>
+            {source.attribution && <p className="mt-1 text-xs leading-5 text-slate-500">{source.attribution}</p>}
+          </li>)}</ul>
+        </section>
+        <ModuleStudyGuide part="PROMPTS" guide={unit.studyGuide} title={unit.title} summary={unit.summary} />
+        {!unit.courseId && supportHref && <Link className="inline-flex text-sm font-semibold text-slate-600 underline underline-offset-4 hover:text-primary" href={supportHref}>Báo lỗi nội dung hoặc đáp án</Link>}
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-          {!unit.courseId && <p className="mr-auto text-sm leading-6 text-slate-600">Chọn phần tiếp theo trong gói để tiếp tục học theo thứ tự.</p>}
-          <Button asChild variant="outline"><Link href={unit.courseId ? returnHref : packHref}>{unit.courseId ? 'Quay lại mục tiêu' : 'Chọn phần tiếp theo'}</Link></Button>
+          {!unit.courseId && <p className="mr-auto text-sm leading-6 text-slate-600">Quay lại lộ trình để chọn phần học tiếp theo.</p>}
+          <Button asChild variant="outline"><Link href={unit.courseId || returnHref.includes('catalogVersion=') ? returnHref : packHref}>{unit.courseId ? 'Quay lại mục tiêu' : 'Chọn phần tiếp theo'}</Link></Button>
           {unit.courseVersion?.courseId && <Button asChild variant="outline"><Link href={`/learn/${unit.courseVersion.courseId}`}>Xem khóa học đầy đủ</Link></Button>}
         </div>
       </article>
-    </main>
+    </PublicPageShell>
   );
 }
 
 function UnitState({ loading, message, returnHref = '/dashboard', onRetry }: { loading?: boolean; message?: string; returnHref?: string; onRetry?: () => void }) {
-  return <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-center">{loading ? <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải learning unit...</div> : <div><p className="text-sm font-semibold text-rose-700">{message}</p><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-slate-500">Thử tải lại đúng phần đang mở. Lỗi tải không có nghĩa phiên bản hoặc lịch sử học đã thay đổi; bạn cũng có thể quay lại nhu cầu học để chọn tài nguyên khác.</p><div className="mt-4 flex flex-wrap justify-center gap-2">{onRetry && <Button onClick={onRetry}>Thử lại phần này</Button>}<Button asChild><Link href={returnHref}>Quay lại workspace</Link></Button><Button asChild variant="outline"><Link href="/learning-packs">Mở learning packs</Link></Button><Button asChild variant="outline"><Link href="/courses">Khám phá courses</Link></Button></div></div>}</div>;
+  return <PublicPageShell mainClassName="flex items-center justify-center py-12 text-center">
+    {loading ? <div role="status" className="flex items-center gap-2 text-sm font-semibold text-slate-600"><Loader2 className="size-5 animate-spin" /> Đang tải bài học...</div> : <div>
+      <p role="alert" className="text-sm font-semibold text-rose-700">{message}</p>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Thử tải lại đúng phần đang mở. Lỗi tải không có nghĩa phiên bản hoặc lịch sử học đã thay đổi; bạn cũng có thể quay lại nhu cầu học để chọn tài nguyên khác.</p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {onRetry && <Button onClick={onRetry}>Thử lại phần này</Button>}
+        <Button asChild variant="outline"><Link href={returnHref}>Quay lại nội dung trước</Link></Button>
+        <Button asChild variant="outline"><Link href="/learning-packs">Mở lộ trình học</Link></Button>
+        <Button asChild variant="outline"><Link href="/courses">Khám phá khóa học</Link></Button>
+      </div>
+    </div>}
+  </PublicPageShell>;
 }
 
 function WithdrawnUnitNotice({ notice, returnHref }: { notice: Extract<GoalLearningUnitResponseDto, { kind: 'CONTINUITY_NOTICE' }>; returnHref: string }) {
-  return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
+  return <PublicPageShell mainClassName="flex items-center justify-center py-10">
     <section className="w-full max-w-xl space-y-4 rounded-2xl border border-amber-300 bg-white p-6 shadow-sm" role="status">
       <p className="text-xs font-bold uppercase tracking-wide text-amber-800">Nội dung đã được rút</p>
       <h1 className="text-2xl font-bold text-slate-900">{notice.title}</h1>
       <p className="text-sm leading-6 text-slate-700">{notice.continuityNotice.reason}</p>
       {notice.continuityNotice.replacement && !notice.continuityNotice.replacement.contentAvailable && <p className="text-sm text-slate-600">Phiên bản thay thế đã ghi nhận v{notice.continuityNotice.replacement.version} · {notice.continuityNotice.replacement.status} · hiện không khả dụng.</p>}
       <div className="flex flex-wrap gap-2">
-        {notice.continuityNotice.replacement?.contentAvailable && notice.continuityNotice.replacement.href ? <Button asChild><Link href={withNestedReturnIntent(notice.continuityNotice.replacement.href, returnHref)}>Mở nội dung thay thế v{notice.continuityNotice.replacement.version}</Link></Button> : <Button asChild><Link href={withNestedReturnIntent('/learning-packs', returnHref)}>Khám phá gói kiến thức khác</Link></Button>}
+        {notice.continuityNotice.replacement?.contentAvailable && notice.continuityNotice.replacement.href ? <Button asChild><Link href={withNestedReturnIntent(notice.continuityNotice.replacement.href, returnHref)}>Mở nội dung thay thế v{notice.continuityNotice.replacement.version}</Link></Button> : <Button asChild><Link href={withNestedReturnIntent('/learning-packs', returnHref)}>Khám phá nội dung học khác</Link></Button>}
         <Button asChild variant="outline"><Link href={returnHref}>Quay lại mục tiêu</Link></Button>
       </div>
     </section>
-  </main>;
+  </PublicPageShell>;
 }

@@ -9,7 +9,7 @@ describe('KnowledgeStateService', () => {
       goalPlan: {
         findFirst: vi.fn().mockResolvedValue({ id: 'goal-1', packVersionId: 'pack-v1', requirementVersion: 'pack:pack-v1:v1', requirementHash: 'hash', requirementSnapshot: [{
           claimKey: 'retry-classification', description: 'Retry classification', conceptKeys: ['RETRY_REASONING'], skillKeys: ['backend.retry'], unitKeys: ['RETRY_MENTAL_MODEL'], criteria: [{ key: 'objective', source: 'OBJECTIVE', itemKeys: ['Q1'] }, { key: 'practical', source: 'PRACTICAL', rubricKeys: ['retry'] }, { key: 'delayed', source: 'RETRIEVAL', retrievalItemIds: ['RETRY_MENTAL_MODEL'] }], verification: { requiresDelayedRecall: true },
-        }], updatedAt: new Date('2026-09-01') }),
+        }], knowledgeStatePolicyVersion: 'claim-evidence-v1', updatedAt: new Date('2026-09-01') }),
         update,
       },
       objectiveAssessmentEvidence: { findMany: vi.fn().mockResolvedValue([{ id: 'objective-1', status: 'ACTIVE', skillKeys: ['backend.retry'], conceptKeys: ['RETRY_REASONING'], isPassed: true, percentage: 90, definitionVersion: 'v1', createdAt: new Date('2026-09-01'), provenance: { itemResults: [{ itemKey: 'Q1', isCorrect: true }] } }]) },
@@ -20,8 +20,11 @@ describe('KnowledgeStateService', () => {
     const service = new KnowledgeStateService(db);
 
     const result = await service.getCurrent('learner-1');
+    await service.getCurrent('learner-1');
 
     expect(result.status).toBe('READY');
+    expect(update).not.toHaveBeenCalled();
+    for (const [projection] of upsert.mock.calls) expect(projection.update).toEqual({});
     expect(result.projections[0]).toMatchObject({ claimKey: 'retry-classification', state: 'VERIFIED' });
     expect(result.excludedEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'retrieval:training-1:retry-classification' })]));
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ goalPlanId_claimKey_policyVersion_inputFingerprint: expect.objectContaining({ goalPlanId: 'goal-1', claimKey: 'retry-classification', policyVersion: 'claim-evidence-v1' }) }) }));

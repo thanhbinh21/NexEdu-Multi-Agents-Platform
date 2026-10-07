@@ -82,6 +82,7 @@ services:
                       or path == "/auth/readyz"
                       or path == "/auth/google"
                       or path == "/auth/google/callback"
+                      or path == "/auth/google/capabilities"
                     then
                       return
                     end
@@ -354,6 +355,9 @@ services:
                       or path:match("^/course/api/technology%-opportunities/[^/]+$")
                       or path == "/course/api/public/goal-packs"
                       or path == "/course/api/public/discovery"
+                      or path == "/course/api/public/discovery/v2"
+                      or path == "/course/api/public/learning-paths"
+                      or path:match("^/course/api/public/learning%-paths/[^/]+$")
                       or path:match("^/course/api/public/goal%-packs/[^/]+$")
                       or path:match("^/course/api/public/learning%-units/[^/]+$")
                     then

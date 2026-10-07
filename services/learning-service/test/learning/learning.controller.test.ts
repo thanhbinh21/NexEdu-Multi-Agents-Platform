@@ -33,6 +33,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   beforeEach(() => {
     vi.clearAllMocks();
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-1', courseId: 'course-1', creatorContent: null, sections: [] });
     authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     mockPrisma = {
       lessonProgress: {
@@ -748,6 +749,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it('creates a question and its instructor notification fact in one transaction', async () => {
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-1', courseId: 'course-1', creatorContent: null, sections: [] });
     courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'instructor-1' });
     mockPrisma.question.create.mockResolvedValue({
       id: 'question-1', title: 'Cần giải thích', createdAt: new Date('2026-08-20T00:00:00.000Z'),
@@ -808,6 +810,204 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     expect(outboxMock.enqueueQaAnswerCreatedOutbox).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
       answer_id: 'answer-1', question_id: 'question-1', recipient_user_id: 'learner-1', lesson_id: 'lesson-1',
     }), 'trace-answer');
+  });
+
+  it('limits enrolled learner Q&A lists to their pinned version and legacy threads from a legacy version', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-2', courseId: 'course-1', creatorContent: null });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+
+    const response = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-version-list' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(mockPrisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: [{ courseVersionId: 'version-2' }, { courseVersionId: null }],
+      }),
+    }));
+  });
+
+  it('does not include null-version legacy threads in an explicit-policy learner Q&A list', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-2', courseId: 'course-1', creatorContent: { schemaVersion: 1, format: 'SINGLE_VIDEO' },
+    });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+
+    const response = await controller.listQuestions({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(mockPrisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ courseVersionId: 'version-2' }),
+    }));
+    expect(mockPrisma.question.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
+  });
+
+  it('requires an active learner enrollment to have a pinned version before listing Q&A', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'unpinned-enrollment', courseVersionId: null, revokedAt: null });
+
+    const response = await controller.listQuestions({
+      headers: { 'x-trace-id': 'trace-qa-unpinned' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 409, trace_id: 'trace-qa-unpinned' });
+    expect(mockPrisma.question.findMany).not.toHaveBeenCalled();
+  });
+
+  it('blocks a learner from replying to another explicit course version', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-v1', userId: 'other-learner', courseVersionId: 'version-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-qa-cross-version' }, params: { courseId: 'course-1', questionId: 'question-v1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-v1/answers',
+      user: { userId: 'learner-v2', userRole: 'STUDENT' }, body: { content: 'Cross-version reply' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-qa-cross-version' });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
+  });
+
+  it('allows a learner on the exact pinned version to reply to its thread', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-v2', userId: 'other-learner', courseVersionId: 'version-2', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    mockPrisma.answer.create.mockResolvedValue({ id: 'answer-v2', createdAt: new Date('2026-10-03T10:00:00.000Z') });
+
+    const response = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'question-v2' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-v2/answers',
+      user: { userId: 'learner-v2', userRole: 'STUDENT' }, body: { content: 'Same-version reply' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201 });
+    expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+    expect(mockPrisma.answer.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ userId: 'learner-v2', enrollmentId: 'enrollment-v2' }),
+    }));
+  });
+
+  it('blocks an author from replying to their historical explicit-version thread after moving versions', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-v1', userId: 'learner-v2', courseVersionId: 'version-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    const response = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'question-v1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-v1/answers',
+      user: { userId: 'learner-v2', userRole: 'STUDENT' }, body: { content: 'Follow-up on my question' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps null-version legacy threads replyable for an enrollment pinned to a legacy version', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'legacy-question', userId: 'other-learner', courseVersionId: null, isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-2', courseId: 'course-1', creatorContent: null });
+    mockPrisma.answer.create.mockResolvedValue({ id: 'answer-legacy', createdAt: new Date('2026-10-03T10:00:00.000Z') });
+
+    const response = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'legacy-question' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/legacy-question/answers',
+      user: { userId: 'learner-v2', userRole: 'STUDENT' }, body: { content: 'Legacy-compatible reply' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201 });
+    expect(mockPrisma.answer.create).toHaveBeenCalled();
+  });
+
+  it('blocks a reply to a null-version thread from an explicit NONE enrollment', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'legacy-question', userId: 'other-learner', courseVersionId: null, isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-2', courseId: 'course-1', creatorContent: {
+        schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1',
+        tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+      },
+    });
+
+    const response = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'legacy-question' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/legacy-question/answers',
+      user: { userId: 'learner-v2', userRole: 'STUDENT' }, body: { content: 'Reply under NONE' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null });
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['ADMIN', 'INSTRUCTOR'] as const)('preserves %s replies to threads from another learner version', async (role) => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-v1', userId: 'learner-1', courseVersionId: 'version-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({
+      id: 'staff-enrollment', courseVersionId: 'version-2', revokedAt: null,
+    });
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'instructor-1' });
+    mockPrisma.answer.create.mockResolvedValue({ id: 'answer-staff', createdAt: new Date('2026-10-03T10:00:00.000Z') });
+
+    const response = await controller.createAnswer({
+      headers: {}, params: { courseId: 'course-1', questionId: 'question-v1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-v1/answers',
+      user: { userId: role === 'ADMIN' ? 'admin-1' : 'instructor-1', userRole: role }, body: { content: 'Owner/Admin answer' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 201 });
+    expect(mockPrisma.answer.create).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['version changed', { id: 'enrollment-1', courseVersionId: 'version-2', revokedAt: null }],
+    ['revoked', { id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: new Date('2026-10-03T10:00:00.000Z') }],
+  ] as const)('rejects an answer if enrollment is %s during the write', async (_case, currentEnrollment) => {
+    mockPrisma.question.findFirst.mockResolvedValue({
+      id: 'question-v1', userId: 'other-learner', courseVersionId: 'version-1', isHidden: false,
+    });
+    mockPrisma.enrollment.findUnique
+      .mockResolvedValueOnce({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null })
+      .mockResolvedValueOnce(currentEnrollment);
+
+    const response = await controller.createAnswer({
+      headers: { 'x-trace-id': 'trace-qa-write-conflict' }, params: { courseId: 'course-1', questionId: 'question-v1' }, query: {},
+      method: 'POST', url: '/api/courses/course-1/qa/question-v1/answers',
+      user: { userId: 'learner-1', userRole: 'STUDENT' }, body: { content: 'Concurrent reply' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 409, data: null, trace_id: 'trace-qa-write-conflict' });
+    expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+    expect(mockPrisma.answer.create).not.toHaveBeenCalled();
+    expect(mockPrisma.question.update).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1019,7 +1219,8 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
   });
 
   it('keeps enrolled learner and Admin Q&A list access independent from the Course owner lookup', async () => {
-    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', revokedAt: null });
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-1', courseId: 'course-1', creatorContent: null });
     mockPrisma.question.findMany.mockResolvedValue([]);
 
     const learnerResponse = await controller.listQuestions({
@@ -1028,18 +1229,22 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
     expect(learnerResponse).toMatchObject({ success: true, code: 200 });
 
-    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'admin-enrollment', courseVersionId: 'version-2', revokedAt: null });
     const adminResponse = await controller.listQuestions({
       headers: { 'x-trace-id': 'trace-qa-list-admin' }, params: { courseId: 'course-1' }, query: {},
       method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'admin-1', userRole: 'ADMIN' },
     });
     expect(adminResponse).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.question.findMany.mock.calls.at(-1)?.[0].where).not.toHaveProperty('OR');
     expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
   });
 
-  it('keeps an enrolled Creator Q&A list read on the learner path without a Course owner lookup', async () => {
-    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', revokedAt: null });
+  it('keeps an enrolled non-owner Creator Q&A list read on the learner path', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null });
+    courseClientMock.getCourseVersionById.mockResolvedValue({ id: 'version-1', courseId: 'course-1', creatorContent: null });
     mockPrisma.question.findMany.mockResolvedValue([]);
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'another-creator' });
 
     const response = await controller.listQuestions({
       headers: { 'x-trace-id': 'trace-qa-list-creator-enrolled' }, params: { courseId: 'course-1' }, query: {},
@@ -1047,7 +1252,22 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 200 });
-    expect(courseClientMock.getCourseById).not.toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
+    expect(courseClientMock.getCourseById).toHaveBeenCalledWith('course-1', { throwOnUnavailable: true });
     expect(mockPrisma.question.findMany).toHaveBeenCalled();
+  });
+
+  it('keeps enrolled course-owner Q&A list access across course versions', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'owner-enrollment', courseVersionId: 'version-2', revokedAt: null });
+    mockPrisma.question.findMany.mockResolvedValue([]);
+    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
+
+    const response = await controller.listQuestions({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/courses/course-1/qa', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: true, code: 200 });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+    expect(mockPrisma.question.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
   });
 });

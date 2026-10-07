@@ -6,6 +6,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 
 const PUBLIC_CREATOR_LIMIT = 500;
+// Preserve these acceptance identities and references, but keep them out of guest-facing Creator discovery.
+const NON_PUBLIC_TECHNICAL_CREATOR_IDS = [
+  '9edd9ba1-ed80-4457-98e7-51cad06eaf2f', // Plan 2 Creator
+  '3753beef-308f-4c58-9761-9006a6ffd3d0', // Plan 2 Course Author
+  '0fe5d5d1-1925-4000-875f-423648cd87f5', // M3 Journey Acceptance
+  '25354009-e755-4027-9040-d1a8cacb8e33', // M3 Matrix Learner
+] as const;
 
 @Injectable()
 export class InternalService {
@@ -79,6 +86,7 @@ export class InternalService {
         AND credential.status = 'ACTIVE'
       WHERE u.role IN ('CREATOR', 'INSTRUCTOR')
         AND u.status = 'ACTIVE'
+        AND u.id NOT IN (${Prisma.join(NON_PUBLIC_TECHNICAL_CREATOR_IDS)})
         AND EXISTS (
           SELECT 1
           FROM "instructor_requests" AS application

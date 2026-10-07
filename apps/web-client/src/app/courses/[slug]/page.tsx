@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 import { EnrollButton, CourseReviewPanel } from './enroll-button';
 
 interface CourseDetailPageProps {
@@ -62,12 +63,15 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   }
 
   const course = result.data;
+  const creatorContent = course.creatorContent?.format === 'SINGLE_VIDEO' ? course.creatorContent : null;
+  const isDemo = isDevelopmentDemoCourse(course.slug ?? slug, course.description);
   const coursePath = `/courses/${encodeURIComponent(course.slug ?? slug)}${resourceVersionId ? `?resourceVersionId=${encodeURIComponent(resourceVersionId)}` : ''}`;
   const courseReturnPath = withNestedReturnIntent(coursePath, returnTo);
   const resourceVersionMismatch = Boolean(resourceVersionId && course.activeVersionId && resourceVersionId !== course.activeVersionId);
   const resourceVersionUnverified = Boolean(resourceVersionId && !course.activeVersionId);
   const totalLessons = course.chapters.reduce((acc, chapter) => acc + chapter.lessons.length, 0);
   const totalChapters = course.chapters.length;
+  const primaryVideo = creatorContent ? course.chapters.flatMap((chapter) => chapter.lessons)[0] ?? null : null;
   const declaredVideoDuration = course.chapters.flatMap((chapter) => chapter.lessons)
     .filter((lesson) => lesson.type === 'VIDEO')
     .reduce((total, lesson) => total + lesson.duration, 0);
@@ -100,6 +104,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   });
   const isAccessRevoked = enrollmentStatusRes.success && enrollmentStatusRes.data?.status === 'REVOKED';
   const isEnrolled = enrollmentStatusRes.success && enrollmentStatusRes.data?.status === 'ACTIVE';
+  const canOpenCurrentVersionResources = Boolean(isEnrolled
+    && course.activeVersionId
+    && enrollmentStatusRes.data?.courseVersionId === course.activeVersionId);
   const pendingOrder: OrderDto | null = isEnrolled || isAccessRevoked || !ordersRes.success
     ? null
     : [...(ordersRes.data ?? [])]
@@ -123,7 +130,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         {returnTo ? (
           <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
             <ArrowLeft className="size-4" />
-            Trở lại mục tiêu học tập
+            Quay lại nội dung trước
           </Link>
         ) : (
           <Link href="/courses" className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
@@ -153,11 +160,11 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       {resourceVersionId ? (
         <section role="status" className={`rounded-xl border p-4 text-sm leading-6 ${resourceVersionMismatch || resourceVersionUnverified ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-950'}`}>
           {resourceVersionUnverified ? (
-            <p>Không xác minh được CourseVersion hiện đang công bố. Tải lại trang khóa học trước khi ghi danh hoặc thanh toán.</p>
+            <p>Không xác minh được phiên bản nội dung hiện đang công bố. Tải lại trang trước khi ghi danh hoặc thanh toán.</p>
           ) : resourceVersionMismatch ? (
-            <p>CourseVersion được nối trong gợi ý đã thay đổi. Trang này đang hiển thị CourseVersion v{course.activeVersionNumber ?? 'hiện hành'}; mapping không xác nhận hai phiên bản tương đương. Hãy xem curriculum và giá hiện tại trước khi tiếp tục. Ghi danh sẽ ghim phiên bản mà Course service đang công bố khi xử lý yêu cầu.</p>
+            <p>Phiên bản nội dung trong gợi ý đã thay đổi. Trang này đang hiển thị bản v{course.activeVersionNumber ?? 'hiện hành'}; liên kết không xác nhận hai phiên bản tương đương. Hãy xem nội dung và giá hiện tại trước khi tiếp tục. Ghi danh sẽ lưu phiên bản đang công bố khi xử lý yêu cầu.</p>
           ) : (
-            <p>CourseVersion v{course.activeVersionNumber ?? 'hiện hành'} được nối trong gợi ý vẫn là phiên bản đang công bố. Mapping này không chuyển bằng chứng học tập sang Course.</p>
+            <p>Bản v{course.activeVersionNumber ?? 'hiện hành'} trong gợi ý vẫn đang công bố. Liên kết này không chuyển bằng chứng học tập sang nội dung Creator.</p>
           )}
         </section>
       ) : null}
@@ -165,16 +172,23 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
       <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
         <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
           <div>
-            <PublicPageHeader
-              eyebrow="Chi tiết khóa học"
+              <PublicPageHeader
+              eyebrow={creatorContent ? 'Nội dung Creator' : 'Chi tiết khóa học'}
               title={course.title}
               description={course.description || 'Khóa học đang được Creator cập nhật nội dung chi tiết.'}
-              className="py-0"
-            />
+                className="py-0"
+              />
+              {isDemo ? <p className="mt-3 text-sm text-muted-foreground">Dữ liệu demo phát triển. Nội dung dùng thử không chứng minh đánh giá từ người học thật, doanh thu hoặc kết quả học tập.</p> : null}
             <div className="mt-5 flex flex-wrap gap-2">
               <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{levelLabel(course.level)}</Badge>
-              <Badge variant="secondary">{totalChapters} chương</Badge>
-              <Badge variant="secondary">{totalLessons} bài học</Badge>
+              {creatorContent ? (
+                <Badge variant="secondary">Nội dung video</Badge>
+              ) : (
+                <>
+                  <Badge variant="secondary">{totalChapters} chương</Badge>
+                  <Badge variant="secondary">{totalLessons} bài học</Badge>
+                </>
+              )}
               {isEnrolled ? <Badge className="bg-emerald-600 hover:bg-emerald-600">Đã ghi danh</Badge> : null}
             </div>
           </div>
@@ -182,14 +196,14 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           <Card className="rounded-2xl border-white/70 bg-white/60">
             <CardContent className="space-y-4 p-5">
               <div>
-                <p className="text-sm font-semibold text-muted-foreground">Giá khóa học</p>
+                <p className="text-sm font-semibold text-muted-foreground">{creatorContent ? 'Giá nội dung' : 'Giá khóa học'}</p>
                 <p className="mt-1 text-3xl font-extrabold text-primary">{formattedPrice}</p>
               </div>
               <div className="grid gap-3 text-sm">
                 <div className="flex items-center gap-2 font-semibold">
                   <UserCircle className="size-4 text-primary" />
                   {course.instructor?.slug ? (
-                    <Link href={`/instructors/${course.instructor.slug}`} className="text-primary hover:underline">
+                    <Link href={withNestedReturnIntent(`/instructors/${course.instructor.slug}`, courseReturnPath)} className="text-primary hover:underline">
                       {instructorDisplayName}
                     </Link>
                   ) : (
@@ -206,7 +220,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         </div>
       </section>
 
-      {course.promise ? (
+      {course.promise && !creatorContent ? (
         <section className="grid gap-4 md:grid-cols-2" aria-labelledby="course-promise-title">
           <Card className="glass-panel rounded-2xl border-white/70">
             <CardHeader><CardTitle id="course-promise-title" className="text-lg">Bạn sẽ đạt được gì</CardTitle></CardHeader>
@@ -223,9 +237,9 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                 {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
               </ul>
               <p><strong>Mô tả thời lượng:</strong> {course.promise.workload}</p>
-              <p><strong>Media duration:</strong> {formatDuration(course.promise.workloadBreakdown?.mediaDurationSeconds ?? declaredVideoDuration)} <span className="text-xs text-slate-500">(tổng duration của video trong CourseVersion)</span></p>
-              <p><strong>Guided learning estimate:</strong> {formatEstimate(course.promise.workloadBreakdown?.guidedLearningMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.guidedLearningSource === 'CREATOR_ESTIMATE' ? 'Creator estimate' : 'Unknown'})</span></p>
-              <p><strong>Optional practice estimate:</strong> {formatEstimate(course.promise.workloadBreakdown?.optionalPracticeMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.optionalPracticeSource === 'CREATOR_ESTIMATE' ? 'Creator estimate' : 'Unknown'})</span></p>
+              {declaredVideoDuration > 0 && <p><strong>Thời lượng video:</strong> {formatDuration(course.promise.workloadBreakdown?.mediaDurationSeconds ?? declaredVideoDuration)}</p>}
+              <p><strong>Thời gian học có hướng dẫn:</strong> {formatEstimate(course.promise.workloadBreakdown?.guidedLearningMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.guidedLearningSource === 'CREATOR_ESTIMATE' ? 'Creator ước tính' : 'Chưa công bố'})</span></p>
+              <p><strong>Thời gian tự luyện tùy chọn:</strong> {formatEstimate(course.promise.workloadBreakdown?.optionalPracticeMinutes)} <span className="text-xs text-slate-500">({course.promise.workloadBreakdown?.optionalPracticeSource === 'CREATOR_ESTIMATE' ? 'Creator ước tính' : 'Chưa công bố'})</span></p>
               <p><strong>Điều kiện hoàn thành:</strong> {course.promise.completionSummary}</p>
               {course.promise.prerequisites.length > 0 && <p><strong>Kiến thức cần có:</strong> {course.promise.prerequisites.join(', ')}</p>}
               {course.promise.accessibilitySummary && <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p>}
@@ -234,21 +248,122 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         </section>
       ) : null}
 
+      {creatorContent ? (
+        <section className="space-y-4" aria-labelledby="creator-video-content-title">
+          <div>
+            <h2 id="creator-video-content-title" className="text-xl font-bold">Video, kinh nghiệm và tài liệu</h2>
+            <p className="text-sm text-muted-foreground">Thông tin và tài liệu thuộc phiên bản nội dung {course.activeVersionNumber ?? 'đang công bố'}.</p>
+          </div>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardContent className="p-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Video chính</p>
+              <p className="mt-1 text-base font-semibold">{primaryVideo?.title || course.title}</p>
+              {primaryVideo?.duration ? <p className="mt-1 text-sm text-muted-foreground">{formatDuration(primaryVideo.duration)}</p> : null}
+            </CardContent>
+          </Card>
+          {course.promise ? (
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader><CardTitle className="text-base">Phạm vi nội dung</CardTitle></CardHeader>
+              <CardContent className="space-y-2 text-sm text-slate-700">
+                <div>
+                  <p className="font-semibold">Phù hợp với</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-5">
+                    {course.promise.targetLearners.map((learner) => <li key={learner}>{learner}</li>)}
+                  </ul>
+                </div>
+                <p><strong>Thời lượng hoặc cách sử dụng:</strong> {course.promise.workload}</p>
+                {course.promise.prerequisites.length > 0 ? <p><strong>Điều kiện trước khi xem:</strong> {course.promise.prerequisites.join(', ')}</p> : null}
+                {course.promise.accessibilitySummary ? <p><strong>Hỗ trợ tiếp cận:</strong> {course.promise.accessibilitySummary}</p> : null}
+              </CardContent>
+            </Card>
+          ) : null}
+          {creatorContent.tips.length > 0 ? (
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader><CardTitle className="text-base">Kinh nghiệm đi kèm video</CardTitle></CardHeader>
+              <CardContent><ul className="list-disc space-y-2 pl-5 text-sm text-slate-700">
+                {creatorContent.tips.map((tip, index) => <li key={`${index}-${tip}`}>{tip}</li>)}
+              </ul></CardContent>
+            </Card>
+          ) : null}
+          {creatorContent.resources.length > 0 ? (
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader><CardTitle className="text-base">Tài liệu</CardTitle></CardHeader>
+              <CardContent>
+                <ul className="space-y-3">
+                  {creatorContent.resources.map((resource) => {
+                    const primaryLessonId = creatorContent.primaryLessonKey.startsWith('lesson:')
+                      ? creatorContent.primaryLessonKey.slice('lesson:'.length)
+                      : null;
+                    const needsEntitlement = !resource.uri;
+                    const learnerHref = needsEntitlement && canOpenCurrentVersionResources && primaryLessonId
+                      ? `/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(primaryLessonId)}`
+                      : null;
+                    return (
+                      <li key={resource.key} className="rounded-xl border border-white/70 bg-white/70 px-4 py-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold">{resource.title}</p>
+                            {resource.description ? <p className="mt-1 text-sm text-muted-foreground">{resource.description}</p> : null}
+                          </div>
+                          {resource.uri ? (
+                            <a href={resource.uri} target="_blank" rel="noreferrer" className="text-sm font-semibold text-primary underline-offset-4 hover:underline">
+                              Mở tài liệu
+                            </a>
+                          ) : learnerHref ? (
+                            <Link href={learnerHref} className="text-sm font-semibold text-primary underline-offset-4 hover:underline">
+                              Mở trong nội dung đã ghi danh
+                            </Link>
+                          ) : needsEntitlement ? (
+                            <span className="text-xs text-muted-foreground">Tài nguyên dành cho người học có quyền với phiên bản này</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : null}
+          {creatorContent.sources.length > 0 ? (
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader><CardTitle className="text-base">Nguồn tham khảo</CardTitle></CardHeader>
+              <CardContent><ul className="space-y-2 text-sm">
+                {creatorContent.sources.map((source) => (
+                  <li key={`${source.uri}:${source.title}`}>
+                    <a href={source.uri} target="_blank" rel="noreferrer" className="font-semibold text-primary underline-offset-4 hover:underline">{source.title}</a>
+                    {[source.owner, source.version, source.locator].filter(Boolean).join(' · ') ? (
+                      <span className="ml-2 text-muted-foreground">{[source.owner, source.version, source.locator].filter(Boolean).join(' · ')}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul></CardContent>
+            </Card>
+          ) : null}
+        </section>
+      ) : null}
+
       <Card className="glass-panel rounded-2xl border-white/70" aria-labelledby="course-value-title">
         <CardHeader><CardTitle id="course-value-title" className="text-lg">{price > 0 ? 'Giá trị của khóa học trả phí' : 'Lựa chọn học miễn phí'}</CardTitle></CardHeader>
         <CardContent className="space-y-3 text-sm text-slate-700">
           {price > 0 ? (
             <>
-              <p>Khoản phí {formattedPrice} mở quyền học CourseVersion đang công bố{course.activeVersionNumber ? ` (phiên bản ${course.activeVersionNumber})` : ''}, gồm cấu trúc {totalChapters} chương và {totalLessons} bài học.</p>
-              {(requiredLessonCount ?? 0) > 0 || (requiredAssessmentCount ?? 0) > 0 ? (
+              <p>Khoản phí {formattedPrice} mở quyền học nội dung đang công bố{course.activeVersionNumber ? ` (phiên bản ${course.activeVersionNumber})` : ''}{creatorContent ? ', gồm video chính và tài liệu đi kèm.' : `, gồm cấu trúc ${totalChapters} chương và ${totalLessons} bài học.`}</p>
+              {!creatorContent && ((requiredLessonCount ?? 0) > 0 || (requiredAssessmentCount ?? 0) > 0) ? (
                 <ul className="list-disc space-y-1 pl-5">
                   {(requiredLessonCount ?? 0) > 0 ? <li>{requiredLessonCount} bài học bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
                   {(requiredAssessmentCount ?? 0) > 0 ? <li>{requiredAssessmentCount} bài đánh giá bắt buộc theo điều kiện hoàn thành của Course.</li> : null}
                 </ul>
-              ) : <p>Course chưa công bố số lượng bài học hoặc bài đánh giá bắt buộc trong điều kiện hoàn thành.</p>}
-              <p>Các gói kiến thức công khai vẫn miễn phí; giá trị thêm ở Course này là chương trình theo thứ tự cùng policy hoàn thành cụ thể ở trên.</p>
-              <p>Hoàn thành Course ghi nhận việc đáp ứng policy của khóa học; kết quả đó không tự xác nhận mastery cho mọi kiến thức.</p>
-              {course.promise?.supportPromise?.hasDirectSupport ? (
+              ) : !creatorContent ? <p>Course chưa công bố số lượng bài học hoặc bài đánh giá bắt buộc trong điều kiện hoàn thành.</p> : null}
+              {!creatorContent && <p>Các gói kiến thức công khai vẫn miễn phí; giá trị thêm ở Course này là chương trình theo thứ tự cùng policy hoàn thành cụ thể ở trên.</p>}
+              <p>{creatorContent
+                ? 'Trạng thái hoàn tất ghi nhận việc tiêu thụ nội dung phiên bản này; kết quả đó không xác nhận mastery.'
+                : 'Hoàn thành Course ghi nhận việc đáp ứng policy của khóa học; kết quả đó không tự xác nhận mastery cho mọi kiến thức.'}</p>
+              {creatorContent && course.completionPolicy?.certificateEligible === false ? (
+                <p>Nội dung này không cấp chứng chỉ.</p>
+              ) : null}
+              {creatorContent?.support.mode === 'NONE' ? (
+                <p>Video và tài liệu không bao gồm hỏi đáp hoặc hỗ trợ riêng từ Creator.</p>
+              ) : course.promise?.supportPromise?.hasDirectSupport ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1 text-slate-800">
                   <p className="font-semibold text-emerald-950">Cam kết hỗ trợ từ Creator:</p>
                   <p>
@@ -269,8 +384,14 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               )}
             </>
           ) : (
-            <p>Khóa học này miễn phí. Bạn có thể ghi danh để mở nội dung và lưu tiến độ học.</p>
+            <p>{creatorContent ? 'Nội dung này miễn phí. Bạn có thể ghi danh để mở video và tài liệu riêng tư, đồng thời lưu tiến độ.' : 'Khóa học này miễn phí. Bạn có thể ghi danh để mở nội dung và lưu tiến độ học.'}</p>
           )}
+          {price === 0 && creatorContent?.support.mode === 'NONE' ? (
+            <p>Nội dung miễn phí không bao gồm hỏi đáp hoặc hỗ trợ riêng từ Creator.</p>
+          ) : null}
+          {creatorContent && course.completionPolicy?.certificateEligible === false && price === 0 ? (
+            <p>Nội dung này không cấp chứng chỉ.</p>
+          ) : null}
           <Link href="/learning-packs" className="inline-flex font-semibold text-primary underline-offset-4 hover:underline">Khám phá gói kiến thức công khai</Link>
         </CardContent>
       </Card>
@@ -285,9 +406,13 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               <p className="text-xs text-blue-700/80">Giải trình do Creator cung cấp kèm phiên bản xuất bản để người học đối chiếu với kết quả học tập.</p>
             </div>
           ) : (
-            <p className="text-muted-foreground">NexEdu chưa có mapping xác minh chuyên môn Creator với outcome của CourseVersion. Thông tin công khai giúp bạn tự đối chiếu, không bảo đảm kết quả học tập.</p>
+            <p className="text-muted-foreground">NEXT Edu chưa xác minh chuyên môn Creator với kết quả học tập của phiên bản nội dung này. Thông tin công khai giúp bạn tự đối chiếu, không bảo đảm kết quả học tập.</p>
           )}
-          <p><strong>Outcome CourseVersion:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'CourseVersion chưa công bố outcome.'}</p>
+          {!creatorContent ? (
+            <p><strong>Kết quả học tập đã công bố:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'Phiên bản khóa học chưa công bố kết quả học tập.'}</p>
+          ) : (
+            <p>Nội dung video chia sẻ hướng dẫn và kinh nghiệm của Creator; trạng thái xem không xác nhận kết quả học tập hay mastery.</p>
+          )}
           {!course.instructor?.slug || creatorProfileRes?.code === 404 ? (
             <p>Chưa có hồ sơ Creator công khai để đối chiếu.</p>
           ) : !creatorProfileRes?.success ? (
@@ -314,17 +439,17 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                       </ul>
                     </div>
                   ) : null}
-                  <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NexEdu xác minh.</p>
+                  <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NEXT Edu xác minh.</p>
                 </>
               ) : (
-                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={`/instructors/${encodeURIComponent(course.instructor.slug)}`} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NexEdu chưa xác nhận mức độ liên quan với outcome khóa học.</p>
+                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={withNestedReturnIntent(`/instructors/${encodeURIComponent(course.instructor.slug)}`, courseReturnPath)} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NEXT Edu chưa xác nhận mức độ liên quan với kết quả học tập khóa học.</p>
               )}
             </>
           )}
         </CardContent>
       </Card>
 
-      <section className="space-y-4">
+      {!creatorContent ? <section className="space-y-4">
         <h2 className="text-xl font-bold">Giáo trình khóa học</h2>
         {course.chapters.length === 0 ? (
           <PublicState
@@ -365,7 +490,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
             ))}
           </div>
         )}
-      </section>
+      </section> : null}
 
       {Array.isArray(course.relatedCourses) && course.relatedCourses.length > 0 ? (
         <section className="space-y-4">
@@ -381,7 +506,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
         </section>
       ) : null}
 
-      {progressStateUnknown ? (
+      {isDemo ? <p className="text-sm text-muted-foreground">Khóa học minh họa không hiển thị đánh giá như tín hiệu từ người học thật.</p> : progressStateUnknown ? (
         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           Chưa thể xác nhận điều kiện gửi đánh giá. Tải lại trạng thái ở phía trên để tiếp tục.
         </p>

@@ -6,6 +6,7 @@ import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/sha
 import { InstructorAvatar } from '@/components/shared/instructor-avatar';
 import { InstructorFilters } from '@/components/shared/instructor-filters';
 import { ErrorState } from '@/components/ui/empty-state';
+import { withNestedReturnIntent, normalizeReturnIntent } from '@/lib/return-intent';
 
 export default async function InstructorsPage({
   searchParams,
@@ -16,6 +17,7 @@ export default async function InstructorsPage({
   const page = params.page ? Number(params.page) : 1;
   const q = params.q || '';
   const sortBy = params.sortBy || 'newest';
+  const origin = normalizeReturnIntent(params.returnTo);
 
   const result = await listInstructorsAction(page, 20, q, sortBy);
   const items = result.success && result.data ? result.data.items : [];
@@ -26,7 +28,7 @@ export default async function InstructorsPage({
         centered
         eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
+        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXT Edu."
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp */}
@@ -52,7 +54,7 @@ export default async function InstructorsPage({
         <PublicState
           icon={UserCircle}
           title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
-          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NexEdu.'}
+          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NEXT Edu.'}
           action={
             <Button asChild className="rounded-xl font-semibold shadow-xs">
               <Link href="/register/creator">
@@ -67,8 +69,10 @@ export default async function InstructorsPage({
       {/* Hiển thị danh sách Creator thành công */}
       {result.success && items.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {items.map((instructor) => (
-            <Link key={instructor.id} href={`/instructors/${instructor.slug}`} className="group">
+          {items.map((instructor) => {
+            const isDemo = /demo phát triển/i.test(`${instructor.bio ?? ''} ${instructor.headline ?? ''}`);
+            return (
+            <Link key={instructor.id} href={withNestedReturnIntent(`/instructors/${instructor.slug}`, origin)} className="group rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
               <article className="glass-panel glass-card-hover h-full rounded-2xl border-white/70 p-6 flex flex-col justify-between transition-all duration-normal hover:-translate-y-1 hover:shadow-glass">
                 <div className="flex flex-col items-center text-center">
                   <div className="relative size-24 overflow-hidden rounded-full border-4 border-white bg-white shadow-xs flex items-center justify-center">
@@ -82,13 +86,14 @@ export default async function InstructorsPage({
                   <h2 className="mt-4 line-clamp-1 text-base font-bold text-foreground transition-colors group-hover:text-primary">
                     {instructor.displayName}
                   </h2>
+                  {isDemo && <span className="mt-2 text-sm text-muted-foreground">Hồ sơ demo phát triển</span>}
                   {(instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED') ? (
                     <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
                       <ShieldCheck className="size-3.5" /> Đã duyệt quyền publish
                     </span>
                   ) : null}
                   <p className="mt-1 line-clamp-2 min-h-8 text-xs font-bold uppercase tracking-wide text-primary">
-                    {instructor.headline || 'Creator NexEdu'}
+                    {instructor.headline || 'Creator NEXT Edu'}
                   </p>
 
                   <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground min-h-[3rem]">
@@ -102,27 +107,24 @@ export default async function InstructorsPage({
                       <p className="text-lg font-extrabold text-foreground">{instructor.courseCount}</p>
                       <p className="text-overline text-muted-foreground">Khóa học</p>
                     </div>
-                    <div>
+                    {!isDemo && <div>
                       <p className="inline-flex items-center justify-center gap-1 text-lg font-extrabold text-amber-600">
                         <Star className="size-4 fill-current" />
                         {instructor.averageRating.toFixed(1)}
                       </p>
                       <p className="text-overline text-muted-foreground">Đánh giá</p>
-                    </div>
+                    </div>}
                   </div>
 
                   <div className="mt-5 w-full">
-                    <Button
-                      variant="outline"
-                      className="w-full h-10 rounded-xl text-xs font-bold tracking-wide transition-all group-hover:bg-primary group-hover:text-primary-foreground group-hover:border-primary shadow-xs"
-                    >
+                    <span className="flex h-10 w-full items-center justify-center rounded-xl border text-sm font-bold transition-all group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
                       Xem hồ sơ
-                    </Button>
+                    </span>
                   </div>
                 </div>
               </article>
             </Link>
-          ))}
+          ); })}
         </div>
       ) : null}
     </PublicPageShell>

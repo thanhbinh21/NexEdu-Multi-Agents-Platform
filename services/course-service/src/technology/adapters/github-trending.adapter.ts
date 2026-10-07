@@ -5,7 +5,7 @@ import type {
   TechnologySourceRecord,
 } from '../types/technology.types.js';
 import { cleanCanonicalUrl, generateExternalKey } from '../pipeline/deduplicator.js';
-import { parseSafeDate } from '../pipeline/normalizer.js';
+import { parseSourceDate } from '../pipeline/normalizer.js';
 import { extractStructuredReadme } from '../pipeline/readme-extractor.js';
 
 export class GithubTrendingAdapter implements TechnologySourceAdapter {
@@ -46,10 +46,12 @@ export class GithubTrendingAdapter implements TechnologySourceAdapter {
       const stars = Number(item.stargazers_count ?? item.stars ?? 0);
       const forks = Number(item.forks_count ?? item.forks ?? 0);
       const starsDelta24h = Number(item.stars_today ?? item.currentPeriodStars ?? item.stars_delta_24h ?? 0);
-      const starsDelta7d = Number(item.stars_this_week ?? item.stars_delta_7d ?? (starsDelta24h ? starsDelta24h * 5 : 0));
+      const rawStarsDelta7d = item.stars_this_week ?? item.stars_delta_7d;
+      const starsDelta7d = rawStarsDelta7d == null ? undefined : Number(rawStarsDelta7d);
       const language = item.language ? String(item.language).trim() : undefined;
       const description = String(item.description || item.summary || fullName).trim();
-      const publishedAt = parseSafeDate(item.created_at || item.pushed_at, context.now);
+      const publishedAt = parseSourceDate(item.pushed_at || item.created_at);
+      if (!publishedAt || publishedAt.getTime() > context.now.getTime()) continue;
       const rawTopics = Array.isArray(item.topics) ? item.topics.map(String) : [];
 
       // Extract structured README summary (with fallback to description)
@@ -69,8 +71,8 @@ export class GithubTrendingAdapter implements TechnologySourceAdapter {
         : readmeSummary.whatItDoes.slice(0, 80);
       const displayTitle = tagline ? `${repoName} — ${tagline.slice(0, 90)}` : fullName;
 
-      const significance = (starsDelta7d > 5000 || starsDelta24h > 1000) ? 'HIGH' : 'MEDIUM';
-      const tags = Array.from(new Set(['GitHub', 'Open Source', 'Trending', ...(language ? [language] : []), ...rawTopics.slice(0, 3)]));
+      const significance = ((starsDelta7d ?? 0) > 5000 || starsDelta24h > 1000) ? 'HIGH' : 'MEDIUM';
+      const tags = Array.from(new Set(['GitHub', 'Open Source', ...(language ? [language] : []), ...rawTopics.slice(0, 3)]));
 
       candidates.push({
         externalKey,
@@ -91,7 +93,8 @@ export class GithubTrendingAdapter implements TechnologySourceAdapter {
         forks,
         primaryLanguage: language,
         whatItDoes: readmeSummary.whatItDoes,
-        whyTrending: readmeSummary.whyTrending,
+        // Repository size and README-derived copy are not evidence of a current trend.
+        whyTrending: readmeSummary.whyTrending || undefined,
         keyFeatures: readmeSummary.keyFeatures,
         useCases: readmeSummary.useCases,
         readmeHash: readmeSummary.readmeHash,

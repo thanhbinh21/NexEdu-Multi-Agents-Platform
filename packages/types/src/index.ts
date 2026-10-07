@@ -144,3 +144,7 @@ export * from './creator-contribution.js';
 
 
 export * from './public-discovery.js';
+export * from './return-intent.js';
+export * from './google-oauth.js';
+export * from './learning-path-catalog.js';
+export * from './product-simplification.js';

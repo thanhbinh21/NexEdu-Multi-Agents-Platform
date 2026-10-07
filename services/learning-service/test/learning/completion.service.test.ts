@@ -113,6 +113,23 @@ describe('CompletionService.reconcileEnrollment', () => {
     ]);
   });
 
+  it.each([true, false])('keeps certificate history untouched for certificate-ineligible content (completed=%s)', async (completed) => {
+    const version = await getCourseVersionById();
+    version.completionPolicy = { ...version.completionPolicy, schemaVersion: 2, certificateEligible: false };
+    getCourseVersionById.mockResolvedValue(version);
+    if (!completed) prisma.lessonCompletionEvidence.findMany.mockResolvedValue([]);
+    prisma.certificates.push({ id: 'historical-certificate', enrollmentId: '11111111-1111-4111-8111-111111111111', status: 'ISSUED' });
+
+    const result = await service.reconcileEnrollment('11111111-1111-4111-8111-111111111111');
+
+    expect(result.decision.outcome).toBe(completed ? 'COMPLETED' : 'INELIGIBLE');
+    expect(result.certificate).toBeNull();
+    expect(prisma.tx.certificate.create).not.toHaveBeenCalled();
+    expect(prisma.tx.certificate.updateMany).not.toHaveBeenCalled();
+    expect(prisma.certificates[0].status).toBe('ISSUED');
+    expect(prisma.outbox.map((event) => event.topic)).toEqual(['learning.completion.decided.v1']);
+  });
+
   it('is idempotent for the same policy and evidence', async () => {
     const first = await service.reconcileEnrollment('11111111-1111-4111-8111-111111111111', 'trace-1');
     const second = await service.reconcileEnrollment('11111111-1111-4111-8111-111111111111', 'trace-2');

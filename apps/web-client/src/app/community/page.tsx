@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { communityTopicLabel, isDemoThread } from '@/lib/community-labels';
 
 function buildHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number; returnTo?: string | null }) {
   const query = new URLSearchParams();
@@ -57,18 +58,19 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
     <PublicPageShell mainClassName="space-y-8 py-10">
       {returnTo ? <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><span aria-hidden="true">←</span>Quay lại nhu cầu trước</Link> : null}
       <PublicPageHeader
-        eyebrow="NexEdu Community"
-        title="Hỏi đúng, chia sẻ thật, học cùng nhau."
-        description="Khám phá các cuộc thảo luận công khai từ người học và Creator. Đọc trước khi đăng nhập, tham gia khi bạn đã sẵn sàng."
+        eyebrow="Cộng đồng NEXT Edu"
+        title="Trao đổi tự nguyện về việc học."
+        description="Đọc và chia sẻ thảo luận công khai giữa người học và Creator. Hỏi đáp hỗ trợ theo khóa học vẫn theo điều kiện đã công bố."
         actions={<Button asChild className="rounded-xl font-semibold shadow-xs"><Link href={composerHref(query)}><Plus className="mr-2 size-4" />Tạo bài viết</Link></Button>}
       />
 
-      <form action="/community" className="glass-panel grid gap-3 rounded-2xl border-white/70 p-4 md:grid-cols-[1fr_auto_auto_auto]">
+      <form key={communityHref} action="/community" className="glass-panel grid gap-3 rounded-2xl border-white/70 p-4 md:grid-cols-[1fr_auto_auto_auto]">
+        {query.topic ? <input type="hidden" name="topic" value={query.topic} /> : null}
         {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
         {query.contextType ? <input type="hidden" name="contextType" value={query.contextType} /> : null}
         {query.contextId ? <input type="hidden" name="contextId" value={query.contextId} /> : null}
         <div className="relative block">
-          <label htmlFor="search-input" className="sr-only">Tìm kiếm Community</label>
+          <label htmlFor="search-input" className="sr-only">Tìm kiếm cộng đồng</label>
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             id="search-input"
@@ -110,7 +112,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
       </form>
 
       {topics.length > 0 ? (
-        <nav aria-label="Chủ đề Community" className="flex flex-wrap gap-2">
+        <nav aria-label="Chủ đề cộng đồng" className="flex flex-wrap gap-2">
           <Link
             href={buildHref({ ...filters, topic: undefined })}
             className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
@@ -127,7 +129,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
                 params.topic === topic ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-primary/10 text-primary hover:bg-primary/15'
               }`}
             >
-              {topic}
+              {communityTopicLabel(topic)}
             </Link>
           ))}
         </nav>
@@ -137,7 +139,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
         <PublicState
           icon={MessageCircle}
           variant="error"
-          title="Community tạm thời chưa khả dụng"
+          title="Cộng đồng tạm thời chưa khả dụng"
           description="Không thể tải danh sách lúc này. Bạn có thể thử lại hoặc quay lại sau."
           action={<Button asChild variant="outline" className="rounded-xl"><Link href={communityHref}>Thử lại</Link></Button>}
         />
@@ -149,7 +151,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
           action={<Button asChild className="rounded-xl shadow-xs"><Link href={composerHref(query)}>Tạo bài viết</Link></Button>}
         />
       ) : (
-        <section aria-label="Danh sách thread Community" className="space-y-4">
+        <section aria-label="Danh sách thảo luận" className="space-y-4">
           {items.map((item) => (
             <article
               key={item.id}
@@ -159,7 +161,8 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
                 <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-bold text-primary">
                   {item.kind === 'QUESTION' ? 'Câu hỏi' : 'Thảo luận'}
                 </span>
-                {item.topicKey ? <span>{item.topicKey}</span> : null}
+                {item.topicKey ? <span>{communityTopicLabel(item.topicKey)}</span> : null}
+                {isDemoThread(item) ? <span>Dữ liệu demo phát triển</span> : null}
                 <span>•</span>
                 <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('vi-VN')}</time>
                 <span>•</span>

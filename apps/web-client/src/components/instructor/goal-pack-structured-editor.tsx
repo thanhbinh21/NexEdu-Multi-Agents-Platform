@@ -483,8 +483,8 @@ function SourceReferenceFields({ value, onChange, onRemove, disabled }: { value:
       </div>
       <Input disabled={disabled} value={value.locator ?? ''} onChange={(event) => onChange({ ...value, locator: event.target.value })} placeholder="Mục hoặc đoạn đối chiếu" aria-label="Vị trí đối chiếu trong nguồn" />
       <div className="grid gap-2 md:grid-cols-[0.75fr_1fr]">
-        <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở sử dụng</span><select disabled={disabled} value={value.useBasis ?? ''} onChange={(event) => onChange({ ...value, useBasis: (event.target.value || undefined) as SourceReferenceForm['useBasis'] })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn cơ sở sử dụng</option><option value="REFERENCE_LINK_ONLY">Chỉ dẫn liên kết</option><option value="LICENSED_REUSE">Được cấp phép tái sử dụng</option><option value="WRITTEN_PERMISSION">Có chấp thuận bằng văn bản</option><option value="ORIGINAL_CREATOR_CONTENT">Nội dung nguyên gốc do Creator tạo</option><option value="ORIGINAL_PLATFORM_CONTENT">Nội dung NexEdu tự biên soạn</option><option value="UNKNOWN">Chưa xác minh</option></select></label>
-        <label className="space-y-1 text-xs"><span className="font-semibold">Ghi nhận nguồn/quyền dùng</span><Input disabled={disabled} value={value.attribution ?? ''} onChange={(event) => onChange({ ...value, attribution: event.target.value })} placeholder="Ví dụ: NexEdu tự biên soạn; nguồn ngoài chỉ được liên kết." aria-label="Ghi nhận nguồn và cơ sở sử dụng" /></label>
+        <label className="space-y-1 text-xs"><span className="font-semibold">Cơ sở sử dụng</span><select disabled={disabled} value={value.useBasis ?? ''} onChange={(event) => onChange({ ...value, useBasis: (event.target.value || undefined) as SourceReferenceForm['useBasis'] })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Chọn cơ sở sử dụng</option><option value="REFERENCE_LINK_ONLY">Chỉ dẫn liên kết</option><option value="LICENSED_REUSE">Được cấp phép tái sử dụng</option><option value="WRITTEN_PERMISSION">Có chấp thuận bằng văn bản</option><option value="ORIGINAL_CREATOR_CONTENT">Nội dung nguyên gốc do Creator tạo</option><option value="ORIGINAL_PLATFORM_CONTENT">Nội dung NEXT Edu tự biên soạn</option><option value="UNKNOWN">Chưa xác minh</option></select></label>
+        <label className="space-y-1 text-xs"><span className="font-semibold">Ghi nhận nguồn/quyền dùng</span><Input disabled={disabled} value={value.attribution ?? ''} onChange={(event) => onChange({ ...value, attribution: event.target.value })} placeholder="Ví dụ: NEXT Edu tự biên soạn; nguồn ngoài chỉ được liên kết." aria-label="Ghi nhận nguồn và cơ sở sử dụng" /></label>
       </div>
     </div>
   );
@@ -506,8 +506,8 @@ function ContributionMetadataFields({ value, onChange, disabled, authorKind, can
     updateMetadata({ rights: { ...value.rights, ...patch } });
   };
   const authorDescription = authorKind === 'PLATFORM'
-    ? 'NexEdu là tác giả nền tảng; hệ thống dùng danh tính nền tảng hiện có.'
-    : 'Tác giả là tài khoản Creator đang đăng nhập. NexEdu gắn ID và tên hiển thị khi lưu.';
+    ? 'NEXT Edu là tác giả nền tảng; hệ thống dùng danh tính nền tảng hiện có.'
+    : 'Tác giả là tài khoản Creator đang đăng nhập. NEXT Edu gắn ID và tên hiển thị khi lưu.';
 
   return (
     <section className="space-y-3 rounded-xl border border-border/60 bg-white/40 p-4" aria-labelledby="contribution-metadata-title">
@@ -524,7 +524,7 @@ function ContributionMetadataFields({ value, onChange, disabled, authorKind, can
       </div>
       {!value ? <p className="text-xs text-muted-foreground">Version này chưa có metadata đóng góp. Khi thêm, tên và ID tác giả được lấy từ danh tính hiện có, không nhập thủ công.</p> : (
         <div className="space-y-4 border-t border-border/50 pt-4">
-          <div className="rounded-lg bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="font-semibold text-foreground">Tác giả:</span> {authorKind === 'PLATFORM' ? 'NexEdu' : 'Creator'} · {authorDescription}</div>
+          <div className="rounded-lg bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="font-semibold text-foreground">Tác giả:</span> {authorKind === 'PLATFORM' ? 'NEXT Edu' : 'Creator'} · {authorDescription}</div>
           <div className="space-y-1.5">
             <Label htmlFor="contribution-scope-summary" className="text-xs">Phạm vi đóng góp</Label>
             <Textarea id="contribution-scope-summary" disabled={disabled} value={value.scopeSummary} onChange={(event) => updateMetadata({ scopeSummary: event.target.value })} placeholder="Nêu phần nội dung do tác giả đóng góp và giới hạn của nó." />
@@ -536,7 +536,7 @@ function ContributionMetadataFields({ value, onChange, disabled, authorKind, can
               <div className="space-y-1"><Label htmlFor="contribution-rights-reference" className="text-xs">Tham chiếu bằng chứng quyền (không chứa bí mật)</Label><Input id="contribution-rights-reference" disabled={disabled} value={value.rights.evidenceReference} onChange={(event) => updateRights({ evidenceReference: event.target.value })} placeholder="URL công khai hoặc mã hồ sơ" /></div>
             </div>
             <div className="grid gap-2 md:grid-cols-3">
-              <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.hostingGranted} onChange={(event) => updateRights({ hostingGranted: event.target.checked })} /><span>Cho phép NexEdu lưu trữ và đăng nội dung này.</span></label>
+              <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.hostingGranted} onChange={(event) => updateRights({ hostingGranted: event.target.checked })} /><span>Cho phép NEXT Edu lưu trữ và đăng nội dung này.</span></label>
               <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.retainPublishedVersions} onChange={(event) => updateRights({ retainPublishedVersions: event.target.checked })} /><span>Cho phép lưu các version đã xuất bản.</span></label>
               <label className="flex items-start gap-2 rounded-md border border-border/50 px-3 py-2 text-xs"><input type="checkbox" disabled={disabled} checked={value.rights.maintenanceAllowed} onChange={(event) => updateRights({ maintenanceAllowed: event.target.checked })} /><span>Cho phép bảo trì hoặc sửa lỗi nội dung.</span></label>
             </div>

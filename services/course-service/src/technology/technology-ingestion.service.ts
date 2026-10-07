@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
   CanonicalItemCandidate,
@@ -14,6 +14,7 @@ import { cleanCanonicalUrl, computeContentHash } from './pipeline/deduplicator.j
 import { slugify } from './pipeline/normalizer.js';
 import { calculateRankScore } from './pipeline/ranking.js';
 import { enrichCandidate } from './pipeline/enricher.js';
+import { admitCandidate, isSourceDue, TECHNOLOGY_ADMISSION_DAYS, TECHNOLOGY_GLOBAL_INGESTED_LIMIT, TECHNOLOGY_REPOSITORY_RECENCY_DAYS, TECHNOLOGY_SOURCE_INGESTED_LIMIT } from './feed-policy.js';
 
 const ALLOWED_HOSTS = new Set([
   'api.github.com',
@@ -27,7 +28,14 @@ const ALLOWED_HOSTS = new Set([
   'feeds.feedburner.com',
 ]);
 
-const LOCK_KEY = 'nexedu:technology-ingestion:v2';
+const LOCK_KEY = 'technology-feed-v1';
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_SOURCE_CANDIDATES = 50;
+
+interface AdmissionBudget {
+  total: number;
+  bySource: Map<string, number>;
+}
 
 const SEED_SOURCES = [
   {
@@ -36,6 +44,7 @@ const SEED_SOURCES = [
     kind: 'GITHUB_RELEASE',
     endpoint: 'https://api.github.com/repos/nodejs/node/releases?per_page=10',
     trustLevel: 'PRIMARY',
+    refreshIntervalMinutes: 90,
     config: { repository: 'nodejs/node', vendor: 'Node.js', technologyKeys: ['Node.js', 'JavaScript', 'Backend'] },
   },
   {
@@ -44,6 +53,7 @@ const SEED_SOURCES = [
     kind: 'GITHUB_RELEASE',
     endpoint: 'https://api.github.com/repos/vercel/next.js/releases?per_page=10',
     trustLevel: 'PRIMARY',
+    refreshIntervalMinutes: 90,
     config: { repository: 'vercel/next.js', vendor: 'Vercel', technologyKeys: ['Next.js', 'React', 'Frontend'] },
   },
   {
@@ -52,15 +62,17 @@ const SEED_SOURCES = [
     kind: 'GITHUB_RELEASE',
     endpoint: 'https://api.github.com/repos/microsoft/TypeScript/releases?per_page=10',
     trustLevel: 'PRIMARY',
+    refreshIntervalMinutes: 90,
     config: { repository: 'microsoft/TypeScript', vendor: 'Microsoft', technologyKeys: ['TypeScript', 'JavaScript'] },
   },
   {
     key: 'github-trending',
-    name: 'GitHub Trending Repositories',
+    name: 'Recently Updated GitHub Repositories',
     kind: 'GITHUB_TRENDING',
-    endpoint: 'https://api.github.com/search/repositories?q=stars:>500+pushed:>2026-09-01&sort=stars&order=desc&per_page=15',
+    endpoint: 'https://api.github.com/search/repositories?q=stars:>100&sort=updated&order=desc&per_page=30',
     trustLevel: 'SECONDARY',
-    config: { technologyKeys: ['Open Source', 'Trending'] },
+    refreshIntervalMinutes: 720,
+    config: { technologyKeys: ['Open Source', 'GitHub'] },
   },
   {
     key: 'openai-blog',
@@ -68,6 +80,7 @@ const SEED_SOURCES = [
     kind: 'AI_OFFICIAL',
     endpoint: 'https://openai.com/news/rss.xml',
     trustLevel: 'PRIMARY',
+    refreshIntervalMinutes: 240,
     config: { vendor: 'OpenAI', technologyKeys: ['OpenAI', 'AI', 'Models'] },
   },
   {
@@ -76,6 +89,7 @@ const SEED_SOURCES = [
     kind: 'AI_OFFICIAL',
     endpoint: 'https://www.anthropic.com/feed.xml',
     trustLevel: 'PRIMARY',
+    refreshIntervalMinutes: 240,
     config: { vendor: 'Anthropic', technologyKeys: ['Anthropic', 'Claude', 'AI'] },
   },
   {
@@ -84,6 +98,7 @@ const SEED_SOURCES = [
     kind: 'RSS',
     endpoint: 'https://huggingface.co/blog/feed.xml',
     trustLevel: 'SECONDARY',
+    refreshIntervalMinutes: 240,
     config: { technologyKeys: ['Hugging Face', 'AI', 'Machine Learning'] },
   },
   {
@@ -92,6 +107,7 @@ const SEED_SOURCES = [
     kind: 'ARXIV',
     endpoint: 'https://export.arxiv.org/api/query?search_query=cat:cs.AI&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending',
     trustLevel: 'SECONDARY',
+    refreshIntervalMinutes: 360,
     config: { technologyKeys: ['arXiv', 'AI', 'Research'] },
   },
 ];
@@ -116,6 +132,7 @@ export class TechnologyIngestionService implements OnModuleInit {
             endpoint: def.endpoint,
             trustLevel: def.trustLevel,
             config: def.config,
+            refreshIntervalMinutes: def.refreshIntervalMinutes,
             enabled: true,
           },
           update: {
@@ -123,6 +140,7 @@ export class TechnologyIngestionService implements OnModuleInit {
             kind: def.kind,
             endpoint: def.endpoint,
             trustLevel: def.trustLevel,
+            refreshIntervalMinutes: def.refreshIntervalMinutes,
           },
         });
       }
@@ -138,7 +156,7 @@ export class TechnologyIngestionService implements OnModuleInit {
     await this.refresh();
   }
 
-  async refresh(targetSourceKey?: string): Promise<{
+  async refresh(targetSourceKey?: string, force = false): Promise<{
     sources: number;
     items: number;
     failedSources: string[];
@@ -149,14 +167,10 @@ export class TechnologyIngestionService implements OnModuleInit {
     }
     this.running = true;
 
-    let locked = false;
+    let leaseToken: string | null = null;
     try {
-      // Concurrency protection via Postgres advisory lock
-      const lockRows = await this.prisma.$queryRaw<Array<{ locked: boolean }>>`
-        SELECT pg_try_advisory_lock(hashtext(${LOCK_KEY})) AS locked
-      `;
-      locked = Boolean(lockRows[0]?.locked);
-      if (!locked) {
+      leaseToken = await this.claimLease();
+      if (!leaseToken) {
         return { sources: 0, items: 0, failedSources: [], skipped: true };
       }
 
@@ -164,18 +178,24 @@ export class TechnologyIngestionService implements OnModuleInit {
         ? { key: targetSourceKey, enabled: true }
         : { enabled: true };
 
-      const sources = await this.prisma.technologySource.findMany({
+      const eligibleSources = await this.prisma.technologySource.findMany({
         where: whereClause,
         orderBy: { key: 'asc' },
       });
+      const now = new Date();
+      const budget = await this.loadAdmissionBudget(now);
+      const sources = eligibleSources.filter((source) => force || Boolean(targetSourceKey) || isSourceDue({
+        now,
+        lastFetchedAt: source.lastFetchedAt,
+        refreshIntervalMinutes: source.refreshIntervalMinutes,
+        consecutiveFailures: source.consecutiveFailures,
+      }));
 
       let totalIngested = 0;
       const failedSources: string[] = [];
-      const now = new Date();
-
       // Sequential bounded execution (concurrency = 1) per repository rules
       for (const source of sources) {
-        const result = await this.processSingleSource(source as TechnologySourceRecord, now);
+        const result = await this.processSingleSource(source as TechnologySourceRecord, now, leaseToken, budget);
         totalIngested += result.itemCount;
         if (result.failed) {
           failedSources.push(source.key);
@@ -196,16 +216,54 @@ export class TechnologyIngestionService implements OnModuleInit {
       this.logger.error(`Technology radar ingestion error: ${error instanceof Error ? error.message : 'unknown error'}`);
       return { sources: 0, items: 0, failedSources: [], skipped: true };
     } finally {
-      if (locked) {
-        await this.prisma.$queryRaw`SELECT pg_advisory_unlock(hashtext(${LOCK_KEY}))`;
-      }
+      if (leaseToken) await this.releaseLease(leaseToken);
       this.running = false;
+    }
+  }
+
+  private async claimLease(): Promise<string | null> {
+    const token = randomUUID();
+    const rows = await this.prisma.$queryRaw<Array<{ key: string }>>`
+      INSERT INTO "technology_ingestion_leases" ("key", "owner_token", "lease_until", "created_at", "updated_at")
+      VALUES (${LOCK_KEY}, ${token}, NOW() + INTERVAL '10 minutes', NOW(), NOW())
+      ON CONFLICT ("key") DO UPDATE
+        SET "owner_token" = EXCLUDED."owner_token",
+            "lease_until" = NOW() + INTERVAL '10 minutes',
+            "updated_at" = NOW()
+      WHERE "technology_ingestion_leases"."lease_until" <= NOW()
+      RETURNING "key"
+    `;
+    return rows[0]?.key ? token : null;
+  }
+
+  private async assertLease(token: string): Promise<void> {
+    const rows = await this.prisma.$queryRaw<Array<{ key: string }>>`
+      UPDATE "technology_ingestion_leases"
+      SET "lease_until" = NOW() + INTERVAL '10 minutes', "updated_at" = NOW()
+      WHERE "key" = ${LOCK_KEY}
+        AND "owner_token" = ${token}
+        AND "lease_until" > NOW()
+      RETURNING "key"
+    `;
+    if (!rows[0]?.key) throw new Error('Technology ingestion lease ownership was lost');
+  }
+
+  private async releaseLease(token: string): Promise<void> {
+    try {
+      await this.prisma.$executeRaw`
+        DELETE FROM "technology_ingestion_leases"
+        WHERE "key" = ${LOCK_KEY} AND "owner_token" = ${token}
+      `;
+    } catch (error) {
+      this.logger.warn(`Technology ingestion lease release failed: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
   }
 
   private async processSingleSource(
     source: TechnologySourceRecord,
     now: Date,
+    leaseToken: string,
+    budget: AdmissionBudget,
   ): Promise<{ itemCount: number; failed: boolean }> {
     const adapter = this.adapters.find((a) => a.supports(source.kind));
     if (!adapter) {
@@ -213,21 +271,27 @@ export class TechnologyIngestionService implements OnModuleInit {
       return { itemCount: 0, failed: false };
     }
 
-    const context: FetchContext = {
-      fetchAllowed: (endpoint, config) => this.fetchAllowed(endpoint, config),
-      now,
-    };
-
+    let fetchMetadata: FetchResult | null = null;
     try {
-      const candidates = await adapter.fetch(source, context);
+      const context: FetchContext = {
+        fetchAllowed: async (endpoint, config) => {
+          const response = await this.fetchAllowed(endpoint, config);
+          fetchMetadata = response;
+          return response;
+        },
+        now,
+      };
+      const candidates = (await adapter.fetch(source, context)).slice(0, MAX_SOURCE_CANDIDATES);
+      if (fetchMetadata) await this.persistValidators(source, fetchMetadata, leaseToken);
       let ingestedCount = 0;
 
       for (const candidate of candidates) {
-        await this.upsertCanonicalCandidate(source, candidate, now);
-        ingestedCount += 1;
+        const result = await this.upsertCanonicalCandidate(source, candidate, now, leaseToken, budget);
+        if (result) ingestedCount += 1;
       }
 
       // Record source success
+      await this.assertLease(leaseToken);
       await this.prisma.technologySource.update({
         where: { id: source.id },
         data: {
@@ -241,9 +305,11 @@ export class TechnologyIngestionService implements OnModuleInit {
 
       return { itemCount: ingestedCount, failed: false };
     } catch (error) {
+      if (error instanceof Error && error.message === 'Technology ingestion lease ownership was lost') throw error;
       const errorMessage = error instanceof Error ? error.message.slice(0, 500) : 'Ingestion failed';
       this.logger.warn(`Source ${source.key} failed: ${errorMessage}`);
 
+      await this.assertLease(leaseToken);
       await this.prisma.technologySource.update({
         where: { id: source.id },
         data: {
@@ -262,7 +328,10 @@ export class TechnologyIngestionService implements OnModuleInit {
     source: TechnologySourceRecord,
     candidate: CanonicalItemCandidate,
     now: Date,
-  ): Promise<void> {
+    leaseToken: string,
+    budget: AdmissionBudget,
+  ): Promise<boolean> {
+    if (!admitCandidate(candidate, now).admitted) return false;
     const canonicalUrl = cleanCanonicalUrl(candidate.canonicalUrl);
     const contentHash = computeContentHash(canonicalUrl, candidate.title, candidate.summary);
 
@@ -291,15 +360,23 @@ export class TechnologyIngestionService implements OnModuleInit {
     });
 
     if (existing) {
+      if (existing.contentType !== 'INGESTED' || existing.status !== 'PUBLISHED' || existing.ownerId || existing.isHidden) return false;
       // Check if both contentHash and readmeHash (for repositories) are unchanged
       const isReadmeUnchanged = !candidate.readmeHash || (existing.readmeHash === candidate.readmeHash);
       const isContentUnchanged = existing.contentHash === contentHash;
 
       if (isContentUnchanged && isReadmeUnchanged) {
         // Only update current metrics, lastSeenAt, and rankScore. No history row or re-summarize!
+        await this.assertLease(leaseToken);
         await this.prisma.technologyOpportunity.update({
           where: { id: existing.id },
           data: {
+            status: 'PUBLISHED',
+            isHidden: false,
+            title: candidate.displayTitle || candidate.title,
+            displayTitle: candidate.displayTitle || candidate.title,
+            summary: candidate.displaySummary || candidate.whatItDoes || candidate.summary,
+            displaySummary: candidate.displaySummary || candidate.whatItDoes || candidate.summary,
             lastSeenAt: now,
             stars: candidate.stars ?? existing.stars,
             starsDelta24h: candidate.starsDelta24h ?? existing.starsDelta24h,
@@ -308,7 +385,7 @@ export class TechnologyIngestionService implements OnModuleInit {
             rankScore,
           },
         });
-        return;
+        return true;
       }
 
       // Content or README changed: update row in-place, keeping canonical id
@@ -316,9 +393,12 @@ export class TechnologyIngestionService implements OnModuleInit {
       const displayTitle = candidate.displayTitle || candidate.title;
       const displaySummary = candidate.displaySummary || candidate.whatItDoes || enriched.summary;
 
+      await this.assertLease(leaseToken);
       await this.prisma.technologyOpportunity.update({
         where: { id: existing.id },
         data: {
+          status: 'PUBLISHED',
+          isHidden: false,
           title: displayTitle.slice(0, 180),
           displayTitle: displayTitle.slice(0, 180),
           sourceTitle: candidate.sourceTitle || existing.sourceTitle,
@@ -326,19 +406,19 @@ export class TechnologyIngestionService implements OnModuleInit {
           displaySummary,
           sourceSummary: candidate.sourceSummary || existing.sourceSummary,
           whatItDoes: candidate.whatItDoes || existing.whatItDoes || enriched.summary,
-          whyTrending: candidate.whyTrending || existing.whyTrending,
-          keyFeatures: (candidate.keyFeatures && candidate.keyFeatures.length > 0 ? candidate.keyFeatures : existing.keyFeatures) as any,
+          whyTrending: candidate.whyTrending || null,
+          keyFeatures: (candidate.keyFeatures || []) as any,
           releaseType: candidate.releaseType || existing.releaseType,
           releaseChannel: candidate.releaseChannel || existing.releaseChannel,
           significance: candidate.significance || existing.significance,
-          affectedAreas: (candidate.affectedAreas && candidate.affectedAreas.length > 0 ? candidate.affectedAreas : existing.affectedAreas) as any,
+          affectedAreas: (candidate.affectedAreas || []) as any,
           releaseGroupKey: candidate.releaseGroupKey || existing.releaseGroupKey,
-          aggregatedVersions: (candidate.aggregatedVersions && candidate.aggregatedVersions.length > 0 ? candidate.aggregatedVersions : existing.aggregatedVersions) as any,
-          notableChanges: (candidate.notableChanges && candidate.notableChanges.length > 0 ? candidate.notableChanges : existing.notableChanges) as any,
-          primaryFinding: candidate.primaryFinding || existing.primaryFinding,
-          readmeHash: candidate.readmeHash || existing.readmeHash,
-          impactSummary: existing.impactSummary || candidate.whyTrending || enriched.whyItMatters,
-          useCases: (candidate.useCases && candidate.useCases.length > 0 ? candidate.useCases : enriched.useCases) as any,
+          aggregatedVersions: (candidate.aggregatedVersions || []) as any,
+          notableChanges: (candidate.notableChanges || []) as any,
+          primaryFinding: candidate.primaryFinding || null,
+          readmeHash: candidate.readmeHash || null,
+          impactSummary: candidate.whyTrending || candidate.primaryFinding || null,
+          useCases: (candidate.useCases || []) as any,
           limitations: enriched.limitations as any,
           canonicalUrl,
           contentHash,
@@ -352,7 +432,7 @@ export class TechnologyIngestionService implements OnModuleInit {
           lastFetchedAt: now,
         },
       });
-      return;
+      return true;
     }
 
     // Coalesce consecutive releases from same project/channel/bucket if not HIGH significance
@@ -361,6 +441,10 @@ export class TechnologyIngestionService implements OnModuleInit {
         where: {
           releaseGroupKey: candidate.releaseGroupKey,
           status: 'PUBLISHED',
+          contentType: 'INGESTED',
+          ownerId: null,
+          isHidden: false,
+          moderationActions: { none: {} },
         },
       });
 
@@ -378,8 +462,9 @@ export class TechnologyIngestionService implements OnModuleInit {
 
         const projectName = candidate.repository?.split('/')[1] || candidate.vendor || 'Dự án';
         const channelLabel = candidate.releaseChannel === 'CANARY' ? 'Canary' : candidate.releaseChannel === 'LTS' ? 'LTS' : 'Release';
-        const groupTitle = `${projectName} ${channelLabel} — ${mergedVersions.length} cập nhật mới trong 24 giờ`;
+        const groupTitle = `${projectName} ${channelLabel} — ${mergedVersions.length} phiên bản cập nhật`;
 
+        await this.assertLease(leaseToken);
         await this.prisma.technologyOpportunity.update({
           where: { id: existingGroup.id },
           data: {
@@ -391,9 +476,12 @@ export class TechnologyIngestionService implements OnModuleInit {
             rankScore,
           },
         });
-        return;
+        return true;
       }
     }
+
+    if (budget.total >= TECHNOLOGY_GLOBAL_INGESTED_LIMIT
+      || (budget.bySource.get(source.key) ?? 0) >= TECHNOLOGY_SOURCE_INGESTED_LIMIT) return false;
 
     // New canonical item
     const enriched = await enrichCandidate(candidate);
@@ -404,6 +492,7 @@ export class TechnologyIngestionService implements OnModuleInit {
     const displayTitle = candidate.displayTitle || candidate.title;
     const displaySummary = candidate.displaySummary || candidate.whatItDoes || enriched.summary;
 
+    await this.assertLease(leaseToken);
     await this.prisma.technologyOpportunity.create({
       data: {
         slug,
@@ -425,7 +514,7 @@ export class TechnologyIngestionService implements OnModuleInit {
         notableChanges: (candidate.notableChanges || []) as any,
         primaryFinding: candidate.primaryFinding,
         readmeHash: candidate.readmeHash,
-        impactSummary: candidate.whyTrending || enriched.whyItMatters,
+        impactSummary: candidate.whyTrending || candidate.primaryFinding || null,
         useCases: (candidate.useCases && candidate.useCases.length > 0 ? candidate.useCases : enriched.useCases) as any,
         limitations: enriched.limitations as any,
         sourceName: source.name,
@@ -459,6 +548,58 @@ export class TechnologyIngestionService implements OnModuleInit {
         lastFetchedAt: now,
       },
     });
+    budget.total += 1;
+    budget.bySource.set(source.key, (budget.bySource.get(source.key) ?? 0) + 1);
+    return true;
+  }
+
+  private async loadAdmissionBudget(now: Date): Promise<AdmissionBudget> {
+    const eventCutoff = new Date(now.getTime() - TECHNOLOGY_ADMISSION_DAYS * 86_400_000);
+    const repositoryCutoff = new Date(now.getTime() - TECHNOLOGY_REPOSITORY_RECENCY_DAYS * 86_400_000);
+    const recentRows = await this.prisma.technologyOpportunity.findMany({
+      where: {
+        contentType: 'INGESTED',
+        status: 'PUBLISHED',
+        ownerId: null,
+        isHidden: false,
+        OR: [
+          { itemType: { in: ['REPOSITORY', 'TOOL'] }, lastSeenAt: { gte: repositoryCutoff, lte: now } },
+          { itemType: { notIn: ['REPOSITORY', 'TOOL'] }, publishedAt: { gte: eventCutoff, lte: now } },
+        ],
+      },
+      select: { provenance: true },
+      take: TECHNOLOGY_GLOBAL_INGESTED_LIMIT + 1,
+    });
+    const bySource = new Map<string, number>();
+    for (const row of recentRows) {
+      const provenance = row.provenance && typeof row.provenance === 'object' ? row.provenance as Record<string, unknown> : {};
+      const sourceKey = typeof provenance.sourceKey === 'string' ? provenance.sourceKey : '';
+      if (sourceKey) bySource.set(sourceKey, (bySource.get(sourceKey) ?? 0) + 1);
+    }
+    return { total: recentRows.length, bySource };
+  }
+
+  private async persistValidators(source: TechnologySourceRecord, result: FetchResult, leaseToken: string): Promise<void> {
+    const config = source.config && typeof source.config === 'object' && !Array.isArray(source.config)
+      ? source.config as Record<string, unknown>
+      : {};
+    const existingValidators = config._feedValidators && typeof config._feedValidators === 'object'
+      ? config._feedValidators as Record<string, unknown>
+      : {};
+    const etag = typeof result.etag === 'string'
+      ? result.etag
+      : typeof existingValidators.etag === 'string' ? existingValidators.etag : null;
+    const lastModified = typeof result.lastModified === 'string'
+      ? result.lastModified
+      : typeof existingValidators.lastModified === 'string' ? existingValidators.lastModified : null;
+    const validators: Record<string, string> = {
+      ...(etag ? { etag } : {}),
+      ...(lastModified ? { lastModified } : {}),
+    };
+    await this.assertLease(leaseToken);
+    const nextConfig = { ...config, _feedValidators: validators };
+    await this.prisma.technologySource.update({ where: { id: source.id }, data: { config: nextConfig } });
+    source.config = nextConfig;
   }
 
   private async fetchAllowed(endpoint: string, config: unknown, redirectCount = 0): Promise<FetchResult> {
@@ -468,15 +609,25 @@ export class TechnologyIngestionService implements OnModuleInit {
     if (!ALLOWED_HOSTS.has(initial.hostname)) throw new Error(`Source host is not allowlisted: ${initial.hostname}`);
 
     const stored = config && typeof config === 'object' ? (config as Record<string, unknown>) : {};
+    const storedValidators = stored._feedValidators && typeof stored._feedValidators === 'object'
+      ? stored._feedValidators as Record<string, unknown>
+      : {};
     const headers: Record<string, string> = {
       accept: 'application/json, application/atom+xml, application/rss+xml, application/xml, text/xml',
       'user-agent': 'NexEdu-TechRadar/1.0',
     };
-    if (typeof stored.etag === 'string') headers['if-none-match'] = stored.etag;
-    if (typeof stored.lastModified === 'string') headers['if-modified-since'] = stored.lastModified;
+    if (typeof storedValidators.etag === 'string') headers['if-none-match'] = storedValidators.etag;
+    if (typeof storedValidators.lastModified === 'string') headers['if-modified-since'] = storedValidators.lastModified;
 
     const response = await fetch(initial, { headers, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-    if (response.status === 304) return { body: '', notModified: true };
+    if (response.status === 304) {
+      return {
+        body: '',
+        notModified: true,
+        etag: response.headers.get('etag') || undefined,
+        lastModified: response.headers.get('last-modified') || undefined,
+      };
+    }
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
@@ -485,7 +636,34 @@ export class TechnologyIngestionService implements OnModuleInit {
     }
 
     if (!response.ok) throw new Error(`HTTP error ${response.status}`);
-    const body = await response.text();
+    const declaredLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+      throw new Error(`Source response exceeds ${MAX_RESPONSE_BYTES} bytes`);
+    }
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The size error remains the source failure even if cancellation races.
+        }
+        throw new Error(`Source response exceeds ${MAX_RESPONSE_BYTES} bytes`);
+      }
+      chunks.push(value);
+    }
+    const bodyBytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bodyBytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const body = new TextDecoder().decode(bodyBytes);
 
     return {
       body,
