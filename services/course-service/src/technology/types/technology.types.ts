@@ -63,6 +63,7 @@ export interface FetchResult {
 
 export interface FetchContext {
   fetchAllowed: (endpoint: string, config?: unknown) => Promise<FetchResult>;
+  persistValidators?: (source: TechnologySourceRecord, result: FetchResult) => Promise<void>;
   now: Date;
 }
 

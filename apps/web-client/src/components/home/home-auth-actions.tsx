@@ -31,7 +31,7 @@ export function HomeAuthActions({ context }: HomeAuthActionsProps) {
         <Button asChild size="lg" variant="outline" className="gap-2 rounded-xl bg-white/70 font-semibold">
           <Link href={context === 'hero' ? '/courses' : '/support'}>
             <PlayCircle className="size-4" />
-            {context === 'hero' ? 'Khám phá khóa học' : 'Nhận tư vấn'}
+            {context === 'hero' ? 'Khám phá khóa học' : 'Xem trợ giúp'}
           </Link>
         </Button>
       </>

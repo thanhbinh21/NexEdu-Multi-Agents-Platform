@@ -1,0 +1,88 @@
+import { readFileSync } from 'node:fs';
+import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
+test('demo learner consumes a free content-first Course with exact published pin', async ({ page }) => {
+  test.setTimeout(150_000);
+  const manifest = JSON.parse(readFileSync('scripts/fixtures/pre-m6-demo-manifest.json', 'utf8'));
+  const course = manifest.courses['api-ui'];
+  const learner = manifest.identities['khanh-linh'];
+  const destination = `/courses/${course.slug}`;
+  await page.goto(destination);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Đọc API và xử lý trạng thái giao diện');
+  await expect(page.getByText('6 bài học', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Đăng ký miễn phí', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/login');
+  expect(new URL(page.url()).searchParams.get('returnTo')).toBe(destination);
+  await page.getByLabel('Email', { exact: true }).fill(learner.email);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(url => url.pathname === destination, { timeout: 60_000 });
+  await page.getByRole('button', { name: /^(Đăng ký miễn phí|Vào học ngay)$/ }).click();
+  await page.waitForURL(url => url.pathname.includes(`/learn/${course.id}/lesson/`), { timeout: 60_000 });
+  await expect(page.getByRole('button', { name: /^(Xong|Đã xong)$/ })).toBeVisible();
+  await expect(page.locator('main a[href^="https://developer.mozilla.org/"]').first()).toBeVisible();
+  const token = (await page.context().cookies()).find(cookie => cookie.name === 'accessToken')!.value;
+  const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
+  const headers = { Authorization: `Bearer ${token}` };
+  const access = await page.request.get(`${gateway}/learning/api/learn/${course.id}`, { headers });
+  expect(access.status()).toBe(200);
+  const data = (await access.json()).data;
+  expect(data.course.courseVersionId).toBe(course.versionId);
+  const complete = page.getByRole('button', { name: 'Xong', exact: true });
+  if (await complete.count()) await complete.click();
+  await expect(page.getByRole('button', { name: 'Đã xong', exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Đã xong', exact: true })).toBeVisible({ timeout: 30_000 });
+  const scan = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  expect(scan.violations.filter(item => item.impact === 'critical' || item.impact === 'serious').map(item => item.id)).toEqual([]);
+  await page.goto('/dashboard/overview');
+  await expect(page.getByRole('heading', { name: `Xin chào, ${learner.name}`, exact: true })).toBeVisible();
+  await page.goto(destination);
+  await expect(page.getByRole('contentinfo')).toBeAttached();
+});
+
+test('Creator application and Admin review retain the published development identity', async ({ page }) => {
+  test.setTimeout(90_000);
+  const manifest = JSON.parse(readFileSync('scripts/fixtures/pre-m6-demo-manifest.json', 'utf8'));
+  const creator = manifest.identities['mai-phuong'];
+  await page.goto('/login?returnTo=%2Fcreator%2Fapply');
+  await page.getByLabel('Email', { exact: true }).fill(creator.email);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/creator/apply', { timeout: 60_000 });
+  await expect(page.getByText('Hồ sơ Creator đã được duyệt.', { exact: false })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('contentinfo')).toBeAttached();
+  await page.getByRole('button', { name: 'Vào Creator Studio', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/instructor');
+  await expect(page.getByText('Đọc API và xử lý trạng thái giao diện', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await page.context().clearCookies();
+  const application = manifest.applications[creator.email];
+  await page.goto(`/login?returnTo=${encodeURIComponent(`/admin/instructor-requests/${application.id}`)}`);
+  await page.getByLabel('Email', { exact: true }).fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(url => url.pathname.endsWith(application.id), { timeout: 60_000 });
+  await expect(page.getByText('Đơn đã được duyệt;', { exact: false })).toBeVisible({ timeout: 30_000 });
+  expect(application.userId).toBe(creator.id);
+  expect(manifest.courses['api-ui'].instructorId).toBe(creator.id);
+});
+
+test('populated Creator and Community are readable demo surfaces', async ({ page, request }) => {
+  const gateway = process.env.GATEWAY_URL || 'http://localhost:8000';
+  const creators = await request.get(`${gateway}/course/api/instructors`);
+  expect(creators.status()).toBe(200);
+  const names = (await creators.json()).data.items.map((item: { displayName: string }) => item.displayName);
+  for (const name of ['Mai Phương', 'Trần Minh', 'Lê An', 'Vũ Huy']) expect(names).toContain(name);
+  await page.goto('/instructors/mai-phuong-web');
+  await expect(page.getByRole('heading', { name: 'Mai Phương', exact: true })).toBeVisible();
+  await expect(page.getByText('Hồ sơ demo phát triển;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Đọc Network trace theo từng lớp', { exact: true })).toBeVisible();
+  await page.goto('/community?topic=http-api');
+  await page.getByRole('link', { name: 'POST timeout: gửi lại có tạo hai bản ghi?', exact: true }).click();
+  await expect(page.getByText('Timeout chỉ nói transport', { exact: false })).toBeVisible();
+  await expect(page.getByText('Dữ liệu demo phát triển; không phải xác nhận từ người học thật.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('contentinfo')).toBeAttached();
+});

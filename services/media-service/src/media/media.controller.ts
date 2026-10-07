@@ -278,7 +278,7 @@ export class MediaController {
 
     const assets = await this.prisma.mediaAsset.findMany({
       where: { id: { in: [...new Set(parsed.data.mediaAssetIds)] } },
-      select: { id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true },
+      select: { id: true, type: true, status: true, courseId: true, lessonId: true, uploaderId: true, accessClass: true },
     });
     const response: ApiResponse<typeof assets> = {
       success: true, code: 200, message: 'Media readiness fetched', data: assets, trace_id: traceId,

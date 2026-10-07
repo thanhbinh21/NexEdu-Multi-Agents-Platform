@@ -1,6 +1,20 @@
 export type PublicDiscoveryKind = 'COURSE' | 'PACK' | 'UNIT' | 'CREATOR';
 export type PublicDiscoveryAvailableKind = PublicDiscoveryKind;
 
+/** Additive catalog discovery; v1 clients retain their original kinds and envelope. */
+export type PublicDiscoveryV2Kind = PublicDiscoveryKind | 'PATH' | 'TECHNOLOGY';
+export interface PublicDiscoveryV2Page {
+  sourceVersion: 'course-public-discovery.catalog.v2';
+  query: string;
+  page: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+  items: Array<Omit<PublicDiscoveryHit, 'kind'> & { kind: PublicDiscoveryV2Kind }>;
+  unavailableKinds: PublicDiscoveryV2Kind[];
+  capped: boolean;
+}
+
 export interface PublicDiscoveryHit {
   kind: PublicDiscoveryAvailableKind;
   id: string;

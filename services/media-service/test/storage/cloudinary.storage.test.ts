@@ -4,12 +4,14 @@ const {
   cloudinary,
   apiResource,
   rename,
+  privateDownloadUrl,
   sourceSecureUrl,
   setTargetExists,
 } = vi.hoisted(() => {
   let targetExists = false;
   const sourceSecureUrl = 'https://res.cloudinary.com/test-cloud/video/authenticated/s--provider-token--/v41/courses/c1/lesson.mp4';
   const targetSecureUrl = 'https://res.cloudinary.com/test-cloud/video/authenticated/s--target-token--/v41/nexedu-private/media-1';
+  const privateDownloadUrl = vi.fn(() => 'https://api.cloudinary.test/private-download');
   const apiResource = vi.fn(async (publicId: string, options: { resource_type: string; type: string }) => {
     if (publicId === 'nexedu-private/media-1' && options.type === 'authenticated' && targetExists) {
       return { public_id: publicId, resource_type: options.resource_type, type: options.type, version: 41, secure_url: targetSecureUrl };
@@ -37,11 +39,12 @@ const {
       config: vi.fn(),
       api: { resource: apiResource },
       uploader: { rename },
-      utils: { api_sign_request: vi.fn(() => 'upload-signature') },
+      utils: { api_sign_request: vi.fn(() => 'upload-signature'), private_download_url: privateDownloadUrl },
       url,
     },
     apiResource,
     rename,
+    privateDownloadUrl,
   };
 });
 
@@ -185,5 +188,53 @@ describe('CloudinaryStorageProvider private upload finalization', () => {
       uploadSignatureExpiryBasis: 'OPERATOR_RETAINED_EVIDENCE',
     })).rejects.toThrow('Legacy Cloudinary URL origin is not verified');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('uses the authenticated private-download API for raw files and preserves byte ranges', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(Buffer.from('data'), {
+      status: 206,
+      headers: {
+        'content-length': '4',
+        'content-type': 'application/pdf',
+        'content-range': 'bytes 2-5/10',
+      },
+    })));
+    const provider = new CloudinaryStorageProvider();
+
+    const response = await provider.getPrivateFile('cloudinary/raw/authenticated/nexedu-private/media-pdf.pdf', 'bytes=2-5');
+    const chunks: Buffer[] = [];
+    for await (const chunk of response.body) chunks.push(Buffer.from(chunk));
+
+    expect(privateDownloadUrl).toHaveBeenCalledWith(
+      'nexedu-private/media-pdf.pdf',
+      'pdf',
+      expect.objectContaining({ resource_type: 'raw', type: 'authenticated', expires_at: expect.any(Number) }),
+    );
+    expect(fetch).toHaveBeenCalledWith('https://api.cloudinary.test/private-download', expect.objectContaining({
+      headers: { Range: 'bytes=2-5' },
+    }));
+    expect(cloudinary.url).not.toHaveBeenCalled();
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from('data'));
+    expect(response).toMatchObject({ statusCode: 206, contentLength: 4, contentType: 'application/pdf', contentRange: 'bytes 2-5/10' });
+  });
+
+  it('fails closed when raw authenticated download is unavailable without falling back to a CDN URL', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
+    const provider = new CloudinaryStorageProvider();
+
+    await expect(provider.getPrivateFile('cloudinary/raw/authenticated/nexedu-private/media-pdf.pdf'))
+      .rejects.toThrow('Private Cloudinary delivery returned HTTP 401');
+
+    expect(privateDownloadUrl).toHaveBeenCalledWith('nexedu-private/media-pdf.pdf', 'pdf', expect.any(Object));
+    expect(cloudinary.url).not.toHaveBeenCalled();
+  });
+
+  it('rejects raw private IDs without a provider download format', async () => {
+    const provider = new CloudinaryStorageProvider();
+
+    await expect(provider.getPrivateFile('cloudinary/raw/authenticated/nexedu-private/media-without-extension'))
+      .rejects.toThrow('Raw Cloudinary asset extension is missing');
+
+    expect(privateDownloadUrl).not.toHaveBeenCalled();
   });
 });

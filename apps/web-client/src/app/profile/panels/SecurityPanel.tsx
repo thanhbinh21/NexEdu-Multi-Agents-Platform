@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Card,
   CardContent,
@@ -22,9 +23,15 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { GoogleOAuthButton } from '@/components/auth/google-oauth-button';
+import { StatusMessage } from '@/components/ui/status-message';
+import { googleOAuthErrorMessage, googleOAuthSuccessMessage } from '@/lib/google-auth-ui';
 
 export function SecurityPanel() {
   const { user } = useAppSelector((state) => state.auth);
+  const searchParams = useSearchParams();
+  const googleMessage = googleOAuthErrorMessage(searchParams.get('oauthError'));
+  const googleSuccessMessage = googleOAuthSuccessMessage(searchParams.get('oauthStatus'));
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -222,6 +229,27 @@ export function SecurityPanel() {
             </Button>
           </CardFooter>
         </form>
+      </Card>
+
+      <Card className="glass-panel rounded-2xl border-white/60">
+        <CardHeader className="p-6 pb-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ShieldCheck className="size-5" />
+            </div>
+            <div>
+              <CardTitle className="text-lg font-bold">Liên kết tài khoản Google</CardTitle>
+              <CardDescription className="text-sm">
+                Xác thực Google được liên kết với tài khoản NEXT Edu hiện tại; lịch sử và quyền truy cập vẫn thuộc tài khoản này.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 px-6 pb-6 pt-2">
+          {googleMessage && <StatusMessage type="error" message={googleMessage} />}
+          {googleSuccessMessage && <StatusMessage type="success" message={googleSuccessMessage} />}
+          <GoogleOAuthButton mode="link" returnTo="/profile?tab=security" />
+        </CardContent>
       </Card>
 
       <Card className="glass-panel rounded-2xl border-white/60">

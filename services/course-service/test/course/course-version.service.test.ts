@@ -38,6 +38,118 @@ function prismaMock() {
 }
 
 describe('Course publish preflight', () => {
+  it('allows an explicit free content-first policy and keeps paid assessment authority', () => {
+    const contentOnly = { ...input, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [{ outcome: input.promise.outcomes[0], lessonKeys: ['lesson:lesson-1'], assessmentVersionIds: [], assessmentEvidence: [] }] };
+    expect(buildPublishedSnapshot(course as any, contentOnly).completionPolicy).toMatchObject({ completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [] });
+    expect(() => buildPublishedSnapshot(course as any, {
+      ...contentOnly,
+      outcomeMappings: [{ ...contentOnly.outcomeMappings[0], assessmentEvidence: [{ assessmentVersionId: 'unlisted-assessment', itemKeys: ['Q1'] }] }],
+    })).toThrow('Content-first policy cannot declare required assessment evidence');
+    expect(() => buildPublishedSnapshot({ ...course, price: 100000 } as any, contentOnly)).toThrow('Content-first completion is only available for free courses');
+    expect(() => buildPublishedSnapshot(course as any, { ...contentOnly, completionMode: 'ASSESSED' })).toThrow('Every outcome requires');
+  });
+
+  it('allows paid content-only only for an explicit single-video draft and binds its bundle', () => {
+    const singleVideo = {
+      ...course,
+      price: 0,
+      draftPrice: 100000,
+      chapters: [{ ...course.chapters[0], lessons: [{
+        ...course.chapters[0].lessons[0], content: null, mediaAssetId: 'asset-1',
+        transcripts: [{ id: 'transcript-1', sourceType: 'MANUAL', contentKind: 'VERBATIM_TRANSCRIPT', provider: null,
+          language: 'vi', status: 'READY', reviewStatus: 'APPROVED', reviewedBy: 'creator-1', reviewedAt: new Date(),
+          fullText: 'Approved transcript.', segments: null, durationSec: 30, fileSizeMb: null, confidence: null,
+          contentHash: null, videoHash: null, jobId: null, generatedAt: null }],
+      }] }],
+      authoringDraft: {
+        creatorContent: {
+          schemaVersion: 1,
+          format: 'SINGLE_VIDEO',
+          primaryLessonKey: 'lesson:lesson-1',
+          tips: ['Check the retry budget before increasing it.'],
+          resources: [{ key: 'code-sample', title: 'Example', kind: 'CODE', uri: 'https://example.test/retry' }],
+          sources: [{ title: 'Retry guide', uri: 'https://example.test/source', owner: 'Example' }],
+          support: { mode: 'NONE' },
+        },
+      },
+    };
+    const paidContentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+
+    const snapshot = buildPublishedSnapshot(singleVideo as any, paidContentOnly);
+
+    expect(snapshot.completionPolicy).toMatchObject({
+      schemaVersion: 2,
+      completionMode: 'CONTENT_ONLY',
+      certificateEligible: false,
+      requiredAssessmentKeys: [],
+    });
+    expect(snapshot.creatorContent).toMatchObject({
+      format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', support: { mode: 'NONE' },
+    });
+    expect(snapshot.sections.flatMap((section) => section.lessons)).toHaveLength(1);
+    expect(snapshot.sections.flatMap((section) => section.lessons)[0]).toMatchObject({ isFree: false });
+
+    const freeSnapshot = buildPublishedSnapshot({ ...singleVideo, price: 100000, draftPrice: 0 } as any, paidContentOnly);
+    expect(freeSnapshot.sections.flatMap((section) => section.lessons)[0]).toMatchObject({ isFree: true });
+
+    const changedBundle = {
+      ...singleVideo,
+      authoringDraft: {
+        creatorContent: {
+          ...singleVideo.authoringDraft.creatorContent,
+          tips: ['Use a bounded retry budget.'],
+        },
+      },
+    };
+    expect(buildPublishedSnapshot(changedBundle as any, paidContentOnly).sourceFingerprint).not.toBe(snapshot.sourceFingerprint);
+  });
+
+  it('does not infer the new policy for a legacy one-lesson paid course', () => {
+    const paidContentOnly = { ...input, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+    expect(() => buildPublishedSnapshot({ ...course, price: 100000 } as any, paidContentOnly))
+      .toThrow('Content-first completion is only available for free courses');
+  });
+
+  it('keeps a legacy one-lesson paid course on its assessed policy and assessment binding', () => {
+    const snapshot = buildPublishedSnapshot({ ...course, price: 100000 } as any, input);
+    expect(snapshot.completionPolicy).toMatchObject({ schemaVersion: 1, requiredAssessmentKeys: ['assessment-1'] });
+    expect(snapshot.completionPolicy).not.toHaveProperty('certificateEligible');
+    expect(snapshot).not.toHaveProperty('creatorContent');
+    expect(snapshot.sections.flatMap((section) => section.lessons)[0]).toMatchObject({ isFree: true });
+  });
+
+  it('rejects a single-video draft whose primary key does not bind its sole video lesson', () => {
+    const singleVideo = {
+      ...course,
+      chapters: [{ ...course.chapters[0], lessons: [{
+        ...course.chapters[0].lessons[0], content: null, mediaAssetId: 'asset-1',
+      }] }],
+      authoringDraft: {
+        creatorContent: {
+          schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:foreign', tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+        },
+      },
+    };
+    const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+    expect(() => buildPublishedSnapshot(singleVideo as any, contentOnly)).toThrow('primary video lesson');
+  });
+
+  it('rejects a single-video draft with additional article or video lessons', () => {
+    const singleVideo = {
+      ...course,
+      chapters: [{ ...course.chapters[0], lessons: [
+        { ...course.chapters[0].lessons[0], content: null, mediaAssetId: 'asset-1' },
+        { ...course.chapters[0].lessons[0], id: 'lesson-2', title: 'Extra lesson' },
+      ] }],
+      authoringDraft: {
+        creatorContent: {
+          schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+        },
+      },
+    };
+    const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+    expect(() => buildPublishedSnapshot(singleVideo as any, contentOnly)).toThrow('exactly one primary VIDEO');
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.fetchInternalMediaReadiness.mockResolvedValue(new Map());

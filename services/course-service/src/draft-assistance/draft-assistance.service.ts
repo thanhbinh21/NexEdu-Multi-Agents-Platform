@@ -159,15 +159,18 @@ export class DraftAssistanceService {
 
   getConfig() {
     const provider = process.env.DRAFT_ASSISTANCE_PROVIDER?.trim() || 'disabled';
+    const enabled = process.env.NODE_ENV !== 'production' && envFlag('DRAFT_ASSISTANCE_ENABLED') && provider !== 'disabled';
     return {
-      enabled: process.env.NODE_ENV !== 'production' && envFlag('DRAFT_ASSISTANCE_ENABLED') && provider !== 'disabled',
+      enabled,
       provider,
       model: provider === 'groq'
         ? process.env.DRAFT_ASSISTANCE_GROQ_MODEL?.trim() || 'openai/gpt-oss-120b'
         : process.env.DRAFT_ASSISTANCE_GEMINI_MODEL?.trim() || DEFAULT_MODEL,
       schemaVersion: M5_S2_SCHEMA_VERSION,
       promptVersion: M5_S2_PROMPT_VERSION,
-      operations: ['draft', 'rewrite', 'summary', 'source_digest'],
+      operations: ['rewrite'],
+      supportedOperations: ['rewrite'],
+      operationDisposition: { rewrite: enabled ? 'ON' : 'SAFE_OFF', draft: 'SAFE_OFF', summary: 'REJECT', source_digest: 'REJECT' },
       applyRequiresExplicitAction: true,
       publishRemainsSeparate: true,
     };
@@ -178,6 +181,12 @@ export class DraftAssistanceService {
     const parsed = s2DraftAssistanceRequestSchema.safeParse(rawInput);
     if (!parsed.success) throw new DraftAssistanceError(400,'INVALID_REQUEST','Invalid draft assistance request');
     const input = parsed.data;
+    if (input.operation !== 'rewrite') {
+      throw new DraftAssistanceError(409, 'S2_OPERATION_UNAVAILABLE', 'Only selected-field rewrite is enabled; manual authoring remains available', {
+        disposition: input.operation === 'draft' ? 'SAFE_OFF' : 'REJECT',
+        operation: input.operation,
+      });
+    }
     if (process.env.NODE_ENV === 'production' || !envFlag('DRAFT_ASSISTANCE_ENABLED')) throw new DraftAssistanceError(409,'FEATURE_DISABLED','Draft assistance is off; manual authoring remains available');
     const configuredProvider = process.env.DRAFT_ASSISTANCE_PROVIDER?.trim().toLowerCase();
     if (configuredProvider !== 'gemini' && configuredProvider !== 'groq') throw new DraftAssistanceError(503,'PROVIDER_DISABLED','No approved development provider configured');
@@ -277,6 +286,7 @@ export class DraftAssistanceService {
           dataClassification:approved.dataClass,
           candidate:winner,
           timeoutMs:remainingMs,
+          allowRateLimitRetry:true,
         });
         providerLedger.push(verification);
       } catch(error) {
@@ -311,7 +321,7 @@ export class DraftAssistanceService {
           if(input.operation==='rewrite' && (!rewriteAllowed(input.selectedField!,liveFields,current,input.allowSelectedFieldProcessing===true) || !sameFieldValue(fieldText(input.selectedField!,liveFields),selectedText))) throw new DraftAssistanceError(409,'STALE_DRAFT','Selected field changed during generation');
         }
         const attempts=providerLedger.flatMap(item=>item.attempts);
-        const usage={requestFingerprint:fingerprint,operation:input.operation,dataClass:approved.dataClass,...generation.usage,attemptCount:providerLedger.reduce((sum,item)=>sum+item.attemptCount,0),attempts,s2:{claimCount:validated.claims.length,verifier:'same_provider_model_all_supported',reviewRequired:true,...(validated.uncoveredSourceIds?.length?{uncoveredSourceIds:validated.uncoveredSourceIds}:{})},...(input.operation==='rewrite'?{selectedFieldConsent:true,selectedFieldHash:crypto.createHash('sha256').update(JSON.stringify([input.selectedField,selectedText])).digest('hex')}:{})};
+        const usage={requestFingerprint:fingerprint,operation:input.operation,dataClass:approved.dataClass,...generation.usage,attemptCount:providerLedger.reduce((sum,item)=>sum+item.attemptCount,0),attempts,s2:{claimCount:validated.claims.length,verifier:'same_provider_model_all_supported',reviewRequired:true,...(validated.uncoveredSourceIds?.length?{uncoveredSourceIds:validated.uncoveredSourceIds}:{})},...(input.operation==='rewrite'?{selectedField:input.selectedField,selectedFieldConsent:true,selectedFieldHash:crypto.createHash('sha256').update(JSON.stringify([input.selectedField,selectedText])).digest('hex')}:{})};
         const updated=await tx.draftAssistanceProposal.updateMany({where:{id:row.id,status:'GENERATING'},data:{status:'PROPOSED',fields:asJson(proposal.fields),citations:asJson(proposal.citations),provider:generation.provider,model:generation.model,usage:asJson(usage)}});
         if(updated.count!==1) throw new DraftAssistanceError(409,'REQUEST_EXPIRED','Reservation no longer active');
         return tx.draftAssistanceProposal.findUniqueOrThrow({where:{id:row.id}});
@@ -449,11 +459,24 @@ export class DraftAssistanceService {
     if (proposal.ownerId !== actor.userId) throw new DraftAssistanceError(403, 'PROPOSAL_OWNER_MISMATCH', 'Review the current owned draft before continuing');
     if (proposal.status === 'APPLIED') return this.toDto(proposal);
     if (proposal.status !== 'PROPOSED') throw new DraftAssistanceError(409, 'PROPOSAL_NOT_APPLICABLE', 'Review the current owned draft before continuing');
+    const usage = proposal.usage as Record<string, unknown>;
+    if (usage.operation !== 'rewrite') throw new DraftAssistanceError(409, 'S2_OPERATION_UNAVAILABLE', 'Only selected-field rewrite proposals can be applied', { operation: usage.operation, disposition: usage.operation === 'draft' ? 'SAFE_OFF' : 'REJECT' });
     if (proposal.packVersion.status !== 'DRAFT') throw new DraftAssistanceError(409, 'DRAFT_IMMUTABLE', 'Published goal pack version is immutable');
     if (new Date(parsed.data.expectedUpdatedAt).getTime() !== proposal.baseDraftUpdatedAt.getTime()) throw new DraftAssistanceError(409, 'STALE_PROPOSAL', 'Review the current owned draft before continuing');
 
-    const storedFields = proposal.fields as unknown;
-    const fields = parsed.data.fields || (storedFields as DraftAssistanceFields);
+    const storedFields = proposal.fields as DraftAssistanceFields;
+    const selectedField = usage.selectedField;
+    if (typeof selectedField !== 'string' || !S2_FIELD_NAMES.includes(selectedField as S2FieldName)) {
+      throw new DraftAssistanceError(409, 'S2_PROPOSAL_INVALID', 'Selected-field proposal metadata is missing; manual authoring remains available');
+    }
+    const selectedFieldName = selectedField as S2FieldName;
+    const submittedFields = parsed.data.fields || storedFields;
+    for (const field of S2_FIELD_NAMES) {
+      if (field !== selectedFieldName && !sameFieldValue(submittedFields[field], storedFields[field])) {
+        throw new DraftAssistanceError(409, 'S2_UNSELECTED_FIELD_CHANGED', 'A selected-field rewrite cannot change other Unit fields');
+      }
+    }
+    const fields = { ...storedFields, [selectedFieldName]: submittedFields[selectedFieldName] } as DraftAssistanceFields;
     const validated = normalizeAndValidateProposal({ fields, citations: reviewCitations(proposal.citations) });
     const now = new Date();
     const applied = await this.prisma.$transaction(async tx => {
@@ -486,7 +509,8 @@ export class DraftAssistanceService {
       if(claimed.count!==1) throw new DraftAssistanceError(409,'STALE_PROPOSAL','Draft changed; create a new proposal');
       const won=await tx.draftAssistanceProposal.updateMany({where:{id:proposal.id,status:'PROPOSED'},data:{fields:asJson(validated.fields),status:'APPLIED',appliedAt:now,appliedUpdatedAt:now}});
       if(won.count!==1) throw new DraftAssistanceError(409,'PROPOSAL_NOT_APPLICABLE','Proposal status changed');
-      await tx.learningUnit.update({where:{id:proposal.unitId},data:{...validated.fields,examples:asJson(validated.fields.examples),counterexamples:asJson(validated.fields.counterexamples),misconceptions:asJson(validated.fields.misconceptions),tradeoffs:asJson(validated.fields.tradeoffs),verificationCues:asJson(validated.fields.verificationCues)}});
+      const selectedValue = validated.fields[selectedFieldName];
+      await tx.learningUnit.update({where:{id:proposal.unitId},data:{[selectedFieldName]:Array.isArray(selectedValue)?asJson(selectedValue):selectedValue}});
       return tx.draftAssistanceProposal.findUniqueOrThrow({where:{id:proposal.id}});
     });
     return this.toDto(applied);

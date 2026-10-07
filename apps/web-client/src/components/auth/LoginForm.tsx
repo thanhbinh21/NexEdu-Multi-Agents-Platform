@@ -25,6 +25,8 @@ import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
+import { GoogleOAuthButton } from './google-oauth-button';
 
 const AUTH_RETURN_INTENT_KEY = 'nexedu.auth.return-intent.v1';
 
@@ -64,6 +66,7 @@ export default function LoginForm() {
   const onSubmit = async (data: LoginInput) => {
     setIsLoading(true);
     setError('');
+    let navigationStarted = false;
 
     try {
       const result = await loginAction(data);
@@ -80,7 +83,8 @@ export default function LoginForm() {
           // A blocked storage API must not prevent a completed login.
         }
 
-        setTimeout(() => router.push(redirectPath), 800);
+        navigationStarted = true;
+        router.replace(redirectPath);
       } else {
         const msg = mapUiErrorMessage(result.message, 'Tài khoản hoặc mật khẩu không chính xác.');
         setError(msg);
@@ -91,23 +95,11 @@ export default function LoginForm() {
       setError(msg);
       toast('error', 'Lỗi đăng nhập', msg);
     } finally {
-      setIsLoading(false);
+      if (!navigationStarted) setIsLoading(false);
     }
   };
 
-  const startGoogleLogin = () => {
-    const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000';
-    if (returnTo) {
-      try {
-        sessionStorage.setItem(AUTH_RETURN_INTENT_KEY, returnTo);
-      } catch {
-        setError('Trình duyệt không thể lưu đường dẫn quay lại. Bạn vẫn có thể tiếp tục đăng nhập với Google.');
-      }
-    }
-    const url = new URL('/auth/google', gateway);
-    if (returnTo) url.searchParams.set('returnTo', returnTo);
-    window.location.assign(url.toString());
-  };
+  const oauthMessage = googleOAuthErrorMessage(oauthError);
 
   return (
     <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl overflow-hidden relative">
@@ -121,7 +113,7 @@ export default function LoginForm() {
       </CardHeader>
 
       <CardContent className="px-8 flex flex-col gap-6">
-        {oauthError ? <StatusMessage type="error" message={oauthError === 'cancelled' ? 'Bạn đã hủy đăng nhập Google. Nội dung đang viết vẫn được giữ trong tab này.' : 'Không thể hoàn tất đăng nhập Google. Bạn có thể thử lại hoặc dùng email.'} /> : null}
+        {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
             <FormField
@@ -224,9 +216,7 @@ export default function LoginForm() {
           </div>
         </div>
 
-        <Button type="button" variant="outline" className="w-full rounded-xl font-semibold" disabled={isLoading} onClick={startGoogleLogin}>
-          Tiếp tục với Google
-        </Button>
+        <GoogleOAuthButton mode="login" returnTo={returnTo} disabled={isLoading} className="w-full rounded-xl font-semibold" />
 
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">

@@ -60,7 +60,6 @@ export function extractStructuredReadme(
 
   let whatItDoes = fallbackWhatItDoes;
   const keyFeatures: string[] = [];
-  const useCases: string[] = [];
 
   if (rawReadme) {
     const cleaned = cleanMarkdown(rawReadme);
@@ -90,35 +89,21 @@ export function extractStructuredReadme(
     }
   }
 
-  // Derive use cases from topics and primary language
-  if (repoMetadata.primaryLanguage) {
-    useCases.push(`Phát triển và tích hợp với hệ sinh thái ${repoMetadata.primaryLanguage}`);
-  }
-  if (repoMetadata.topics && repoMetadata.topics.length > 0) {
-    const relevantTopics = repoMetadata.topics.slice(0, 2).join(', ');
-    useCases.push(`Ứng dụng trong các giải pháp liên quan đến ${relevantTopics}`);
-  }
-  if (useCases.length === 0) {
-    useCases.push('Nghiên cứu kiến trúc mã nguồn mở và tái sử dụng công cụ');
-  }
-
-  // Why trending synthesis
+  // Popularity wording is allowed only when the source supplies a measured delta.
   const delta7d = repoMetadata.starsDelta7d ?? 0;
   const delta24h = repoMetadata.starsDelta24h ?? 0;
   let whyTrending = '';
   if (delta7d > 1000) {
-    whyTrending = `Đang tăng trưởng vượt bậc với +${delta7d.toLocaleString('vi-VN')} stars trong tuần qua.`;
+    whyTrending = `Nguồn ghi nhận +${delta7d.toLocaleString('vi-VN')} stars trong 7 ngày.`;
   } else if (delta24h > 100) {
-    whyTrending = `Đang thu hút sự chú ý của cộng đồng với +${delta24h.toLocaleString('vi-VN')} stars trong 24 giờ qua.`;
-  } else {
-    whyTrending = 'Kho lưu trữ đang nhận được nhiều quan tâm từ cộng đồng developer.';
+    whyTrending = `Nguồn ghi nhận +${delta24h.toLocaleString('vi-VN')} stars trong 24 giờ.`;
   }
 
   return {
     readmeHash,
     whatItDoes,
     keyFeatures: keyFeatures.slice(0, 4),
-    useCases: useCases.slice(0, 3),
+    useCases: [],
     whyTrending,
   };
 }

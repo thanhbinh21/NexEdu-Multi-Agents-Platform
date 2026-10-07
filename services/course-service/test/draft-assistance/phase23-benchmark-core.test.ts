@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { CANONICAL_GOAL_PACKS } from '../../../../scripts/seed/canonical-content.js';
 import {
   P23_BUDGET,
@@ -7,21 +8,31 @@ import {
   median,
   renderReviewTemplate,
   summarizeRuns,
+  type BenchmarkCase,
 } from '../../../../scripts/phase23-benchmark-core.js';
 
 describe('Phase 23 benchmark protocol core', () => {
-  const cases = buildBenchmarkCases(CANONICAL_GOAL_PACKS);
+  // Historical protocol assertions use the frozen corpus, not the evolving
+  // development seed. Adding current Foundation units cannot rewrite P23.
+  const cases = JSON.parse(readFileSync(new URL('../../../../docs/evidence/phase-23/p23-03-2026-09-20/cases.json', import.meta.url), 'utf8')) as BenchmarkCase[];
 
   it('freezes 24 cases with an even development/held-out split per pack', () => {
     expect(cases).toHaveLength(24);
     expect(cases.filter((item) => item.split === 'development')).toHaveLength(16);
     expect(cases.filter((item) => item.split === 'held-out')).toHaveLength(8);
-    for (const pack of CANONICAL_GOAL_PACKS) {
-      const packCases = cases.filter((item) => item.packKey === pack.key);
+    for (const packKey of new Set(cases.map((item) => item.packKey))) {
+      const packCases = cases.filter((item) => item.packKey === packKey);
       expect(packCases).toHaveLength(6);
       expect(packCases.filter((item) => item.split === 'development')).toHaveLength(4);
       expect(packCases.filter((item) => item.split === 'held-out')).toHaveLength(2);
     }
+  });
+
+  it('generates two scenarios per current unit without changing the frozen corpus', () => {
+    const current = buildBenchmarkCases(CANONICAL_GOAL_PACKS);
+    expect(current).toHaveLength(CANONICAL_GOAL_PACKS.reduce((count, pack) => count + pack.units.length * 2, 0));
+    expect(new Set(current.map((item) => item.caseId)).size).toBe(current.length);
+    expect(cases).toHaveLength(24);
   });
 
   it('keeps corpus identity stable and source IDs aligned with the production contract', () => {

@@ -3,6 +3,7 @@ import type { PublicDiscoveryKind, PublicDiscoveryPage } from '@lms/types';
 import { isDevelopmentOnlyGoalPackKey } from '../goal-pack/goal-pack-visibility.js';
 import { fetchPublicCreators, type PublicCreatorProjection } from '../lib/auth-client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { publicCourseCatalogWhere, isPublicCourseVisible } from '../course/public-course-visibility.js';
 import {
   rankPublicDiscoveryRecords,
   type PublicDiscoveryKind as SearchKind,
@@ -16,6 +17,7 @@ const DEVELOPMENT_ONLY_PACK_KEYS = [
   'nexedu-canonical-pack-interview',
   'nexedu-canonical-pack-technology-update',
   'P2_CREATOR_PUBLIC_HTTP_RETRY',
+  'CREATOR_MUTATION_OUTCOME_COMPANION',
   'M3_LIFECYCLE_ACCEPTANCE',
   'M5_AI_ACCEPTANCE',
 ] as const;
@@ -83,11 +85,7 @@ function publicCourseWhere() {
     discoveryStatus: 'VISIBLE',
     saleStatus: 'OPEN',
     servingStatus: 'AVAILABLE',
-    AND: [
-      { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
-      { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
-      { NOT: { slug: 'foundation-runtime-publish-verification' } },
-    ],
+    ...publicCourseCatalogWhere(),
     versions: { some: { status: 'PUBLISHED' as const } },
   };
 }
@@ -119,13 +117,7 @@ function jsonStrings(value: unknown): string[] {
 
 function isPublicCourse(candidate: CourseSearchCandidate): boolean {
   const activeVersion = candidate.versions[0];
-  return candidate.status === 'PUBLISHED'
-    && candidate.discoveryStatus === 'VISIBLE'
-    && candidate.saleStatus === 'OPEN'
-    && candidate.servingStatus === 'AVAILABLE'
-    && !candidate.slug.startsWith('p2-published-price-acceptance-')
-    && !candidate.slug.startsWith('m3-media-delivery-acceptance-')
-    && candidate.slug !== 'foundation-runtime-publish-verification'
+  return isPublicCourseVisible(candidate)
     && activeVersion?.status === 'PUBLISHED';
 }
 
@@ -228,7 +220,7 @@ export class PublicDiscoveryService {
     const total = ranked.length;
     const offset = (input.page - 1) * input.limit;
     const items = ranked.slice(offset, offset + input.limit).map(({ record, score }) => ({
-      kind: record.kind as SearchableKind,
+      kind: record.kind as PublicDiscoveryKind,
       id: record.id,
       versionId: record.versionId,
       title: record.title,

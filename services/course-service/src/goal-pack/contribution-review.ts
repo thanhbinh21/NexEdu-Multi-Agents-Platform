@@ -107,6 +107,7 @@ export function creatorContributionContentHash(version: ContributionContentVersi
       assessmentBlueprint: unit.assessmentBlueprint,
       workedExample: unit.workedExample,
       practiceItems: unit.practiceItems,
+      ...(unit.studyGuide ? { studyGuide: unit.studyGuide } : {}),
       sourceReferences: unit.sourceReferences,
       freshnessAt: unit.freshnessAt,
       estimatedMinutes: unit.estimatedMinutes,

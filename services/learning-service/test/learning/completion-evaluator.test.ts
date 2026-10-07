@@ -52,10 +52,20 @@ describe('Completion Evaluator & Reconciler (P2-08)', () => {
     expect(decisionA.outcome).toBe('COMPLETED');
     expect(decisionB.outcome).toBe('COMPLETED');
     expect(decisionA.decisionFingerprint).toBe(decisionB.decisionFingerprint);
+    expect(decisionA.decisionFingerprint).toBe('6ed204ba7484ac0eed6000c020375f8526ff539d56a9dd80b05b424a5611611a');
   });
 
   it('should generate valid certificate numbers', () => {
     const certNumber = generateCertificateNumber('course-1', 'user-1');
     expect(certNumber).toMatch(/^CERT-\d{4}-[A-F0-9]{8}$/);
+  });
+
+  it('completes a declared content-only version from required reading while retaining old assessment requirements', () => {
+    const input = { enrollmentId: 'new-enrollment', courseId: 'free-course', courseVersionId: 'content-version', completedLessonKeys: samplePolicy.requiredLessonKeys, passedAssessmentKeys: [] };
+    const contentPolicy: CompletionPolicySnapshot = { ...samplePolicy, completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [] };
+    expect(evaluateCourseCompletion({ ...input, policy: contentPolicy }).outcome).toBe('COMPLETED');
+    const historical = evaluateCourseCompletion({ ...input, courseVersionId: 'historical-version', policy: samplePolicy });
+    expect(historical.outcome).toBe('INELIGIBLE');
+    expect(historical.missingRequirements).toContain('MISSING_ASSESSMENT:final-quiz');
   });
 });

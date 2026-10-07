@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { CompletionPolicySnapshot } from '@lms/types';
+import { isCertificateEligible } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseVersionById } from '../lib/course-client.js';
@@ -103,6 +104,9 @@ export class CompletionService {
         decision_fingerprint: decision.decisionFingerprint,
         evaluated_at: decision.evaluatedAt.toISOString(),
       }, traceId);
+
+      // Consumption-only policies never issue or alter historical certificates.
+      if (!isCertificateEligible(policy)) return { decision, certificate: null };
 
       if (decision.outcome !== 'COMPLETED') {
         await tx.certificate.updateMany({

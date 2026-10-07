@@ -27,10 +27,11 @@ import { useObservationHeartbeat } from '@/hooks/use-observation-heartbeat';
 import { AssessmentPanel } from './assessment-panel';
 import { GoalResourceDiscovery } from './goal-resource-discovery';
 import { buildLearningUnitHref, getGoalJourneyContextKey, getJourneyStatusCopy } from '@/lib/goal-journey';
+import { catalogPathHref } from '@/lib/learning-path-catalog-ui';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
 
-export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { userId: string; goalId?: LearningGoalId; refreshKey?: number }) {
+export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compact = false }: { userId: string; goalId?: LearningGoalId; refreshKey?: number; compact?: boolean }) {
   const [paths, setPaths] = useState<LearningPathDto[]>([]);
   const [tasks, setTasks] = useState<PracticalTaskDto[]>([]);
   const [reviews, setReviews] = useState<SpacedReviewItemDto[]>([]);
@@ -92,6 +93,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
       setSupportingLoading(false);
 
       if (!journey || journey.status !== 'READY') return;
+      if (journey.mode === 'CATALOG_SELECTION') return;
       if (journey.progression) {
         setKnowledgeState({ goalPlanId: journey.goalPlanId, status: 'READY', revision: journey.knowledgeStateRevision ?? null, projections: journey.claims ?? [] });
         return;
@@ -287,6 +289,90 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
     }
   };
 
+  if (journey?.mode === 'CATALOG_SELECTION' && journey.catalogSelection) {
+    const selection = journey.catalogSelection;
+    const detailHref = catalogPathHref(selection.catalogKey, selection.catalogVersion, '/learning-packs', selection);
+    const modules = journey.modules ?? [];
+    const nextModule = journey.nextAction.action === 'START_MODULE' || journey.nextAction.action === 'RESUME_MODULE'
+      ? modules.find((module) => module.key === journey.nextAction.targetId)
+      : undefined;
+    const nextReference = nextModule?.references[0];
+    const nextUnitHref = nextReference ? buildLearningUnitHref(nextReference.unitId, detailHref, journey.goalPlanId) : null;
+    const progress = journey.catalogProgression;
+    const pathCopy = journey.status === 'CATALOG_UNAVAILABLE'
+      ? journey.catalogNotice || 'Phiên bản lộ trình hiện không khả dụng. Lịch sử và lượt tự luyện cũ vẫn được giữ.'
+      : nextModule
+        ? nextModule.progression === 'IN_PROGRESS' ? 'Tiếp tục mô-đun còn dang dở.' : nextModule.progression === 'NEEDS_REVISIT' ? 'Xem lại lượt tự kiểm tra gần nhất rồi thử lại.' : 'Bắt đầu mô-đun có nội dung phù hợp tiếp theo.'
+        : progress?.total ? 'Đã ghi nhận tự luyện cho các mô-đun hiện khả dụng; kết quả không xác nhận mastery.' : 'Lộ trình chưa có mô-đun khả dụng để tự luyện.';
+    const chooseHref = (() => {
+      const params = new URLSearchParams({ mode: selection.mode, returnTo: '/learning-packs' });
+      if (selection.topicKey) params.set('topic', selection.topicKey);
+      if (selection.roleKey) params.set('role', selection.roleKey);
+      if (selection.focus) params.set('focus', selection.focus);
+      return `/learning-packs?${params.toString()}`;
+    })();
+    const moduleList = <div className="space-y-2">{modules.map((module) => {
+      const reference = module.references[0];
+      const unitHref = reference ? buildLearningUnitHref(reference.unitId, detailHref, journey.goalPlanId) : null;
+      const status = module.status === 'PLANNED' ? 'Đang lên nội dung' : module.status === 'UNAVAILABLE' ? 'Hiện không khả dụng' : module.progression === 'SELF_CHECK_RECORDED' ? 'Đã tự kiểm tra' : module.progression === 'NEEDS_REVISIT' ? 'Cần xem lại' : module.progression === 'IN_PROGRESS' ? 'Đang học' : 'Chưa bắt đầu';
+      return <div key={module.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div><p className="text-sm font-semibold text-slate-800">{module.title}</p><p className="mt-1 text-xs text-slate-600">{status}{module.totalAttempts > 0 ? ` · ${module.attempted}/${module.totalAttempts} câu tự luyện` : ''}</p></div>
+        {unitHref && module.canStart && <Button asChild size="sm" variant="outline"><Link href={unitHref}>{module.key === journey.nextAction.targetId ? 'Mở bước tiếp theo' : 'Mở mô-đun'}</Link></Button>}
+      </div>;
+    })}</div>;
+    if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+      <h2 id="next-action-title" className="text-lg font-semibold">Đang học</h2>
+      <p className="text-sm font-semibold text-slate-800">{selection.title} · {selection.mode === 'INTERVIEW' ? 'Luyện phỏng vấn' : 'Học và ôn'}</p>
+      <h3 className="text-sm font-semibold text-slate-700">Tiếp theo</h3>
+      <p className="text-sm leading-relaxed">{pathCopy}</p>
+      {progress && <p className="text-sm text-muted-foreground">Đã tự kiểm tra {progress.recorded}/{progress.total} mô-đun có nội dung.{progress.planned ? ` ${progress.planned} mô-đun đang lên nội dung.` : ''} Tự luyện không xác nhận mastery.</p>}
+      <div className="flex flex-wrap gap-2">{nextUnitHref && <Button asChild><Link href={nextUnitHref}>Tiếp tục học</Link></Button>}<Button asChild variant="outline"><Link href={detailHref}>Xem lộ trình</Link></Button>{journey.status === 'CATALOG_UNAVAILABLE' && <Button asChild variant="outline"><Link href={chooseHref}>Chọn lộ trình khác</Link></Button>}</div>
+      {journey.catalogNotice && <p role="status" className="text-xs text-amber-800">{journey.catalogNotice}</p>}
+      <div className="border-t border-border pt-3">
+        <h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div>
+      </div>
+    </section>;
+
+    return <Card className="rounded-3xl border-slate-200 bg-white shadow-sm">
+      <CardHeader className="pb-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-primary"><Sparkles className="size-5" /><CardTitle className="text-lg">Lộ trình đang học</CardTitle></div><CardDescription className="mt-1">{selection.title} · {selection.mode === 'INTERVIEW' ? 'Luyện phỏng vấn' : 'Học và ôn'}</CardDescription></div><Button asChild variant="outline"><Link href={detailHref}>Xem lộ trình</Link></Button></div></CardHeader>
+      <CardContent className="space-y-4">
+        <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4"><p className="text-sm font-semibold text-slate-800">{pathCopy}</p>{progress && <p className="mt-2 text-sm text-slate-600">Đã tự kiểm tra {progress.recorded}/{progress.total} mô-đun có nội dung.{progress.planned ? ` ${progress.planned} mô-đun đang lên nội dung.` : ''} Tự luyện không xác nhận mastery.</p>}{journey.catalogNotice && <p role="status" className="mt-2 text-sm text-amber-800">{journey.catalogNotice}</p>}<div className="mt-3 flex flex-wrap gap-2">{nextUnitHref && <Button asChild><Link href={nextUnitHref}>Mở bước tiếp theo <ArrowRight className="size-4" /></Link></Button>}{journey.status === 'CATALOG_UNAVAILABLE' && <Button asChild variant="outline"><Link href={chooseHref}>Chọn lộ trình khác</Link></Button>}</div></div>
+        {modules.length > 0 ? moduleList : <p className="text-sm text-muted-foreground">Chưa có mô-đun nào được công bố cho lựa chọn này.</p>}
+      </CardContent>
+    </Card>;
+  }
+
+  if (journey && journey.mode !== 'CATALOG_SELECTION') {
+    const legacyUnitId = journey.mode === 'GUIDED_GOAL' && journey.nextAction.action === 'LEARN_UNIT' ? journey.nextAction.targetId : null;
+    const legacyUnitHref = legacyUnitId ? buildLearningUnitHref(legacyUnitId, '/dashboard', journey.goalPlanId) : null;
+    const copy = journey.mode === 'GUIDED_GOAL'
+      ? 'Lộ trình đã lưu từ trải nghiệm trước vẫn giữ phiên bản, tiến trình và lượt tự luyện. Mở lại bước còn dang dở hoặc xem lịch sử; lựa chọn mới bắt đầu trên catalog lộ trình.'
+      : 'Chọn một lộ trình để lưu nhu cầu và tiếp tục tự luyện theo đúng phiên bản.';
+    if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+      <h2 id="next-action-title" className="text-lg font-semibold">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình trước đây' : 'Chọn lộ trình học'}</h2>
+      <p className="text-sm leading-relaxed">{copy}</p>
+      <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình</Link></Button></div>
+      <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
+    </section>;
+    return <Card className="rounded-2xl border-slate-200 bg-white">
+      <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
+      <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình học</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
+    </Card>;
+  }
+
+  if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+    <h2 id="next-action-title" className="text-lg font-semibold">Bước tiếp theo</h2>
+    {journeyError ? <><p role="status">{journeyError}</p><Button variant="outline" onClick={() => setJourneyReloadKey(key => key + 1)}>Tải lại hành trình</Button></> : !journey ? <p role="status">Đang tải hành trình học…</p> : <>
+      <p className="text-base leading-relaxed">{journeyStateCopy}</p>
+      {journey.nextAction.action === 'LEARN_UNIT' && journey.nextAction.targetId
+        ? <Button asChild><Link href={buildLearningUnitHref(journey.nextAction.targetId, '/dashboard', journey.goalPlanId)}>Tiếp tục bài học</Link></Button>
+        : <Button asChild><Link href={journey.status === 'READY' ? '/dashboard/activity' : '/learning-packs'}>{journey.status === 'READY' ? 'Xem lộ trình và hoạt động' : 'Tìm lộ trình phù hợp'}</Link></Button>}
+      <p className="text-sm text-muted-foreground">Tự luyện ghi nhận quá trình học; không tự xác nhận thành thạo.</p>
+    </>}
+    <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
+  </section>;
+
   return (
     <Card className="rounded-3xl border-slate-200 bg-white shadow-sm">
       <CardHeader className="pb-3">
@@ -335,7 +421,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0 }: { us
                 : ` Ước tính cần khoảng ${placement.schedule.requiredWeeklyBudgetMinutes} phút đọc mỗi tuần cho kế hoạch ${placement.schedule.timeframeWeeks} tuần.`)}
             </p>
             {placement.focus.status === 'OUTSIDE_COVERAGE' && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs leading-relaxed text-amber-900" role="status">
-              Chủ đề “{placement.focus.requestedKey}” chưa được nối với Unit/concept trong gói “{placement.focus.currentPackTitle}”. Các Unit hiện có: {supportedTopicTitles || 'chưa có Unit khả dụng'}. NexEdu không suy ra coverage từ từ khóa. Bạn có thể đổi trọng tâm sang Unit được liệt kê; việc đó chỉ theo dõi claim của Unit ấy, không xác nhận outcome tự nhập.
+              Chủ đề “{placement.focus.requestedKey}” chưa được nối với phần học trong nội dung “{placement.focus.currentPackTitle}”. Các phần học hiện có: {supportedTopicTitles || 'chưa có phần học khả dụng'}. NEXT Edu không suy ra phạm vi hỗ trợ từ từ khóa. Bạn có thể chọn trọng tâm trong các phần đã liệt kê; lựa chọn này không tự xác nhận năng lực.
             </p>}
             {placement.focus.status === 'SUPPORTED' && <p className="mt-1 text-xs text-slate-600">Trọng tâm đã chọn: {journey.path?.units.find((unit) => unit.key === placement.focus.matchedUnitKey)?.title ?? placement.focus.requestedKey}.</p>}
           </div>}

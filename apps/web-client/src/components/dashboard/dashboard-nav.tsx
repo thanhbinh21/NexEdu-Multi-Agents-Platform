@@ -7,7 +7,7 @@ import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageC
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-type TabId = 'overview' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
+type TabId = 'overview' | 'paths' | 'activity' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
 
 interface NavItem {
   id: TabId;
@@ -26,13 +26,15 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Tổng quan',
     items: [
-      { id: 'overview', label: 'Bảng điều khiển', description: 'Tiến độ và việc học gần đây', href: '/dashboard', icon: LayoutDashboard },
+      { id: 'overview', label: 'Tổng quan học tập', description: 'Bước tiếp theo và việc học gần đây', href: '/dashboard', icon: LayoutDashboard },
     ],
   },
   {
     title: 'Học tập',
     items: [
+      { id: 'paths', label: 'Lộ trình học', description: 'Chọn hoặc tiếp tục mục tiêu đã lưu', href: '/learning-packs', icon: BookOpen },
       { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: BookOpen },
+      { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: LayoutDashboard },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
       { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
     ],
@@ -75,7 +77,7 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
   return (
     <>
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-        <Link href="/dashboard" className="text-sm font-bold text-foreground">NexEdu Dashboard</Link>
+        <Link href="/dashboard" className="text-sm font-bold text-foreground">NEXT Edu Dashboard</Link>
         <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>

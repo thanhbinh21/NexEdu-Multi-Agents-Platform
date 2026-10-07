@@ -24,9 +24,14 @@ const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localh
 
 const sourceReferenceSchema = z.object({
   title: z.string().trim().min(2).max(240),
-  uri: z.string().url().max(2000),
+  uri: z.string().url().max(2000).refine((value) => {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  }, 'Source references require safe HTTP(S) URLs'),
   version: z.string().trim().min(1).max(120),
   reviewedAt: z.string().datetime(),
+  owner: z.string().trim().min(1).max(240).optional(),
+  accessedAt: z.string().datetime().optional(),
   locator: z.string().trim().min(3).max(800).optional(),
   useBasis: z.enum(['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_CREATOR_CONTENT', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN']).optional(),
   attribution: z.string().trim().max(1000).optional(),
@@ -79,12 +84,22 @@ const unitSchema = z.object({
   }).default({ claims: [], rubric: [] }),
   workedExample: workedExampleSchema.nullable().optional(),
   practiceItems: z.array(practiceItemSchema).max(100).default([]),
+  studyGuide: z.object({
+    schemaVersion: z.literal(1),
+    coreIdeas: z.array(z.string().trim().min(3).max(2000)).min(4).max(7),
+    deepStudyPrompts: z.array(z.string().trim().min(10).max(4000)).min(1).max(5),
+    quizCountReason: z.string().trim().min(20).max(1000).optional(),
+  }).strict().nullable().optional(),
   sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
   freshnessAt: z.string().datetime(),
   estimatedMinutes: z.number().int().min(1).max(1440).default(15),
   courseId: z.string().uuid().nullable().optional(),
   courseVersionId: z.string().trim().min(1).max(160).nullable().optional(),
   lessonVersionId: z.string().trim().min(1).max(160).nullable().optional(),
+}).superRefine((unit, context) => {
+  if (unit.studyGuide && (unit.practiceItems.length < 5 || unit.practiceItems.length > 10) && !unit.studyGuide.quizCountReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['studyGuide', 'quizCountReason'], message: 'A concise module needs 5–10 quiz items or an explicit reason for its count' });
+  }
 });
 
 const requirementSchema = z.object({
@@ -227,6 +242,7 @@ function draftUnitData(unit: DraftPackInput['units'][number]) {
     assessmentBlueprint: unit.assessmentBlueprint,
     workedExample: unit.workedExample ?? undefined,
     practiceItems: unit.practiceItems,
+    studyGuide: unit.studyGuide ?? undefined,
     sourceReferences: unit.sourceReferences,
     freshnessAt: new Date(unit.freshnessAt),
     estimatedMinutes: unit.estimatedMinutes,
@@ -363,6 +379,7 @@ function foundationContentHash(version: {
       assessmentBlueprint: unit.assessmentBlueprint,
       workedExample: unit.workedExample,
       practiceItems: unit.practiceItems,
+      ...(unit.studyGuide ? { studyGuide: unit.studyGuide } : {}),
       sourceReferences: unit.sourceReferences,
       freshnessAt: unit.freshnessAt,
       estimatedMinutes: unit.estimatedMinutes,
@@ -950,6 +967,9 @@ export class GoalPackController {
                 verificationCues: unit.verificationCues,
                 prerequisiteKeys: unit.prerequisiteKeys,
                 assessmentBlueprint: unit.assessmentBlueprint,
+                workedExample: unit.workedExample ?? undefined,
+                practiceItems: unit.practiceItems,
+                studyGuide: unit.studyGuide ?? undefined,
                 sourceReferences: unit.sourceReferences,
                 freshnessAt: new Date(unit.freshnessAt),
                 estimatedMinutes: unit.estimatedMinutes,
@@ -2020,6 +2040,7 @@ export class GoalPackController {
         tradeoffs: unit.tradeoffs, verificationCues: unit.verificationCues, prerequisiteKeys: strings(unit.prerequisiteKeys),
         workedExample: unit.workedExample,
         practiceItems: publicPracticeItems(unit.practiceItems),
+        studyGuide: unit.studyGuide ?? null,
         outcomes: publicUnitOutcomeLabels(unit.packVersion.requirements, unit.key, strings(unit.packVersion.targetClaims)),
         sourceReferences: publicSourceReferences(unit.sourceReferences),
         freshnessAt: unit.freshnessAt, estimatedMinutes: unit.estimatedMinutes, courseId: null, courseVersionId: null, lessonVersionId: null, packVersionId: unit.packVersionId,
@@ -2204,6 +2225,7 @@ export class GoalPackController {
         assessmentBlueprint: unit.assessmentBlueprint,
         workedExample: unit.workedExample,
         practiceItems: publicPracticeItems(unit.practiceItems),
+        studyGuide: unit.studyGuide ?? null,
         sourceReferences: publicSourceReferences(unit.sourceReferences),
         freshnessAt: unit.freshnessAt,
         estimatedMinutes: unit.estimatedMinutes,

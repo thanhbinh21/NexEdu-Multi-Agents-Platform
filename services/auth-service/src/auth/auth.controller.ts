@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard, TraceId } from '@lms/nestjs-common';
+import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin } from '@lms/types';
 import { AuthService } from './auth.service';
 
 @Controller()
@@ -56,12 +57,18 @@ export class AuthController {
   @Get('google')
   async startGoogleLogin(
     @Query('returnTo') returnTo: string | undefined,
+    @Query('origin') origin: unknown,
     @Res() res: Response,
     @TraceId() traceId: string,
   ): Promise<void> {
-    const start = await this.authService.startGoogleAuthorization({ intent: 'LOGIN', returnTo, traceId });
-    this.setGooglePkceCookie(res, start.codeVerifier);
+    const start = await this.authService.startGoogleAuthorization({ intent: 'LOGIN', origin: normalizeGoogleOAuthOrigin(origin), returnTo, traceId });
+    this.setGooglePkceCookie(res, start.pkceCookieName, start.codeVerifier);
     res.redirect(302, start.authorizationUrl);
+  }
+
+  @Get('google/capabilities')
+  googleCapabilities(@TraceId() traceId: string) {
+    return this.authService.googleOAuthCapabilities(traceId);
   }
 
   @Get('google/link')
@@ -74,7 +81,7 @@ export class AuthController {
   ): Promise<void> {
     const userId = (req as Request & { userId?: string }).userId;
     const start = await this.authService.startGoogleAuthorization({ intent: 'LINK', userId, returnTo, traceId });
-    this.setGooglePkceCookie(res, start.codeVerifier);
+    this.setGooglePkceCookie(res, start.pkceCookieName, start.codeVerifier);
     res.redirect(302, start.authorizationUrl);
   }
 
@@ -87,10 +94,11 @@ export class AuthController {
     @Res() res: Response,
     @TraceId() traceId: string,
   ): Promise<void> {
-    const codeVerifier = this.readCookie(req, 'oauth_google_pkce');
-    this.clearGooglePkceCookie(res);
+    const pkceCookieName = googleOAuthPkceCookieName(state);
+    const codeVerifier = pkceCookieName ? this.readCookie(req, pkceCookieName) : null;
+    this.clearGooglePkceCookie(res, pkceCookieName);
     if (error || !code || !state || !codeVerifier) {
-      res.redirect(302, this.authService.googleFailureRedirect(error ? 'cancelled' : 'callback_failed'));
+      res.redirect(302, await this.authService.googleCallbackFailureRedirect(error ? 'cancelled' : 'callback_failed', state));
       return;
     }
 
@@ -99,7 +107,7 @@ export class AuthController {
       res.redirect(302, result.redirectUrl);
     } catch {
       // Do not forward provider details or tokens through the browser redirect.
-      res.redirect(302, this.authService.googleFailureRedirect('callback_failed'));
+      res.redirect(302, await this.authService.googleCallbackFailureRedirect('callback_failed', state));
     }
   }
 
@@ -109,23 +117,33 @@ export class AuthController {
     return this.authService.exchangeGoogleHandoff({ handoff: body?.handoff || '', traceId });
   }
 
-  private setGooglePkceCookie(res: Response, codeVerifier: string): void {
-    res.cookie('oauth_google_pkce', codeVerifier, {
+  private setGooglePkceCookie(res: Response, name: string, codeVerifier: string): void {
+    const sharedDomain = process.env.AUTH_COOKIE_DOMAIN;
+    res.cookie(name, codeVerifier, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/auth/google',
       maxAge: 10 * 60 * 1000,
+      ...(sharedDomain ? { domain: sharedDomain } : {}),
     });
   }
 
-  private clearGooglePkceCookie(res: Response): void {
-    res.clearCookie('oauth_google_pkce', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/auth/google',
-    });
+  private clearGooglePkceCookie(res: Response, name: string | null): void {
+    if (!name) return;
+    const sharedDomain = process.env.AUTH_COOKIE_DOMAIN;
+    const scopes = [undefined, ...(sharedDomain ? [sharedDomain] : [])];
+    for (const path of ['/auth/google', '/']) {
+      for (const domain of scopes) {
+        res.clearCookie(name, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          path,
+          ...(domain ? { domain } : {}),
+        });
+      }
+    }
   }
 
   private readCookie(req: Request, name: string): string | null {

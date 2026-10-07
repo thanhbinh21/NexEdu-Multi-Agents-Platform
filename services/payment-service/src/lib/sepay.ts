@@ -93,6 +93,11 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   } else if (apiHost === 'userapi-sandbox.sepay.vn') {
     throw new Error('The SePay sandbox API host cannot be used outside development');
   }
+  const webhookSecret = required('SEPAY_WEBHOOK_SECRET');
+  if (/^(replace-with|change-this)/i.test(webhookSecret)) {
+    throw new Error('SEPAY_WEBHOOK_SECRET must be configured with a non-placeholder value');
+  }
+
   return {
     accountNumber,
     bankAccount,
@@ -100,7 +105,7 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     accountName: required('SEPAY_ACCOUNT_NAME'),
     qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
     currency: 'VND',
-    webhookSecret: required('SEPAY_WEBHOOK_SECRET'),
+    webhookSecret,
     verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
     apiUrl,
     apiToken: required('SEPAY_API_TOKEN'),

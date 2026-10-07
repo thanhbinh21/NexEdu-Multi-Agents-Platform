@@ -132,6 +132,21 @@ describe('M5 S2 operation contract v5', () => {
     });
   });
 
+  it('rejects client-server relations when the cited quote does not support the named roles', () => {
+    const response = JSON.stringify({
+      claims: [supportedClaim('summary', 'The client sends a request and the server replies.', 'The server stores each request reservation before it contacts Gemini.')],
+      digest: { status: 'NONE', missingTopics: [], conflicts: [] },
+    });
+
+    expect(() => validateS2Output(response, s2DraftAssistanceRequestSchema.parse({
+      ...baseRequest,
+      operation: 'rewrite',
+      selectedField: 'summary',
+      editIntent: 'CLARIFY',
+      allowSelectedFieldProcessing: true,
+    }), [pinned], existingFields)).toThrow('S2_UNSUPPORTED_RELATION');
+  });
+
   it('rejects paraphrase claims whose numbers are absent from their evidence quote', () => {
     const response = JSON.stringify({
       claims: [supportedClaim('summary', 'The server waits 30 seconds before it contacts Gemini.', 'The server stores each request reservation before it contacts Gemini.')],

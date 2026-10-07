@@ -48,6 +48,18 @@ export class CourseExceptionFilter implements ExceptionFilter {
       }
     }
 
+    if (isPayloadTooLargeError(exception)) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: HttpStatus.PAYLOAD_TOO_LARGE,
+        message: 'Request body exceeds the Course service limit',
+        data: null,
+        trace_id: traceId,
+      };
+      this.adapterHost.httpAdapter.reply(res, response, HttpStatus.PAYLOAD_TOO_LARGE);
+      return;
+    }
+
     logger.error({ err: exception, url: req.url, method: req.method }, 'Unhandled error');
     const response: ApiResponse<null> = {
       success: false,
@@ -62,4 +74,10 @@ export class CourseExceptionFilter implements ExceptionFilter {
     };
     this.adapterHost.httpAdapter.reply(res, response, 500);
   }
+}
+
+function isPayloadTooLargeError(exception: unknown): boolean {
+  return typeof exception === 'object' && exception !== null
+    && 'status' in exception && exception.status === HttpStatus.PAYLOAD_TOO_LARGE
+    && 'type' in exception && exception.type === 'entity.too.large';
 }

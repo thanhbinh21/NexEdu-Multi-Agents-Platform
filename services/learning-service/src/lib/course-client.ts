@@ -1,7 +1,7 @@
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { GoalPackLifecycleDto } from '@lms/types';
+import type { CatalogSelectionSnapshot, CreatorContentSnapshot, GoalPackLifecycleDto } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -24,6 +24,10 @@ export interface CourseBasicInfo {
 }
 
 export interface CourseLookupOptions {
+  throwOnUnavailable?: boolean;
+}
+
+export interface CatalogSnapshotLookupOptions {
   throwOnUnavailable?: boolean;
 }
 
@@ -64,6 +68,9 @@ export interface TechnologyOpportunityInfo {
   title: string;
   sourceUrl: string;
   contentType: string;
+  status: string;
+  archived: boolean;
+  availableForNewContext: boolean;
 }
 
 export interface LessonBasicInfo {
@@ -104,7 +111,9 @@ export interface CourseVersionInfo {
     requiredLessonKeys: string[];
     requiredAssessmentKeys: string[];
     minPassScore?: number;
+    certificateEligible?: boolean;
   };
+  creatorContent?: CreatorContentSnapshot | null;
   sections: Array<{
     id: string;
     stableSectionKey: string;
@@ -366,6 +375,45 @@ export async function getGoalLearningPackVersionSnapshot(versionId: string): Pro
     logger.warn({ err, versionId }, '[learning-service] getGoalLearningPackVersionSnapshot failed');
     throw new ServiceUnavailableException('Course dependency unavailable; retry the current version');
   }
+}
+
+/** Exact owner resolution. A 404 is a missing pin; outages remain dependency failures. */
+export async function getCatalogSelectionSnapshot(
+  versionId: string,
+  options: CatalogSnapshotLookupOptions = {},
+): Promise<CatalogSelectionSnapshot | null> {
+  try {
+    const res = await fetch(`${COURSE_SERVICE_URL}/internal/learning-path-catalog/versions/${encodeURIComponent(versionId)}/snapshot`, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: internalHeaders('learning-service'),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error('Owner unavailable');
+    const json = await res.json() as { success?: boolean; data?: unknown };
+    if (!json.success || !isCatalogSelectionSnapshot(json.data, versionId)) throw new Error('Invalid catalog snapshot');
+    return json.data;
+  } catch (error) {
+    logger.warn({ err: error, versionId }, '[learning-service] getCatalogSelectionSnapshot failed');
+    if (options.throwOnUnavailable) throw new ServiceUnavailableException('Catalog dependency unavailable; retry without changing the saved selection');
+    return null;
+  }
+}
+
+function isCatalogSelectionSnapshot(value: unknown, versionId: string): value is CatalogSelectionSnapshot {
+  if (!isRecord(value) || value.schemaVersion !== 1 || value.catalogVersionId !== versionId
+    || typeof value.catalogKey !== 'string' || typeof value.catalogVersion !== 'number'
+    || typeof value.title !== 'string' || !['KNOWLEDGE', 'INTERVIEW'].includes(String(value.mode))
+    || typeof value.compositionHash !== 'string' || !value.compositionHash
+    || !['PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(String(value.status))
+    || !(value.notice === null || value.notice === undefined || typeof value.notice === 'string')
+    || !Array.isArray(value.modules)) return false;
+  return value.modules.every((module) => isRecord(module)
+    && typeof module.key === 'string' && typeof module.title === 'string'
+    && typeof module.order === 'number' && Array.isArray(module.prerequisites)
+    && module.prerequisites.every((item) => typeof item === 'string')
+    && typeof module.canStart === 'boolean' && Array.isArray(module.references)
+    && module.references.every((reference) => isRecord(reference)
+      && typeof reference.packVersionId === 'string' && typeof reference.unitId === 'string' && typeof reference.unitKey === 'string'));
 }
 
 /** A withdrawn version remains traceable without exposing its withdrawn content. */

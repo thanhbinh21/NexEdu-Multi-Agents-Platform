@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
+import { creatorAllowsDedicatedQa } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseVersionById } from '../lib/course-client.js';
@@ -270,6 +271,7 @@ export class LearningController {
           courseVersionId: version.id,
           courseVersionNumber: version.versionNumber,
           completionPolicy: version.completionPolicy,
+          creatorContent: version.creatorContent ?? null,
         },
         enrolled: !!enrollment,
         chapters,
@@ -1981,7 +1983,7 @@ export class LearningController {
       const isAdmin = userRole === 'ADMIN';
       const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
       let isCourseOwner = false;
-      if (!isEnrolled && !isAdmin && hasCreatorRole) {
+      if (!isAdmin && hasCreatorRole) {
         let course;
         try {
           course = await getCourseById(courseId, { throwOnUnavailable: true });
@@ -2002,11 +2004,34 @@ export class LearningController {
         });
       }
 
+      if (isEnrolled && !isAdmin && !isCourseOwner && !enrollment?.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
+
+      let includesLegacyThreads = false;
+      if (isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId) {
+        let pinnedVersion;
+        try {
+          pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this Q&A list', data: null, trace_id: traceId });
+        }
+        if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+        }
+        includesLegacyThreads = pinnedVersion.creatorContent === null || pinnedVersion.creatorContent === undefined;
+      }
+
       const questions = await this.prisma.question.findMany({
         where: {
           courseId,
           visibility: 'COURSE',
           deletedAt: null,
+          ...(isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId
+            ? includesLegacyThreads
+              ? { OR: [{ courseVersionId: enrollment.courseVersionId }, { courseVersionId: null }] }
+              : { courseVersionId: enrollment.courseVersionId }
+            : {}),
           ...(lessonId ? { lessonId } : {}),
           isHidden: false,
           ...(req.query.unanswered === 'true' ? { answers: { none: { isHidden: false, deletedAt: null } } } : {}),
@@ -2075,11 +2100,22 @@ export class LearningController {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên ghi danh mới được đặt câu hỏi', data: null, trace_id: traceId });
       }
 
+      if (!enrollment.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
+      let version;
+      try {
+        version = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+      } catch {
+        return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this question', data: null, trace_id: traceId });
+      }
+      if (!version || version.courseId !== courseId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+      }
+      if (!creatorAllowsDedicatedQa(version.creatorContent)) {
+        return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
+      }
       if (lessonId) {
-        if (!enrollment.courseVersionId) {
-          return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
-        }
-        const version = await getCourseVersionById(enrollment.courseVersionId);
         const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
           lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
         );
@@ -2094,6 +2130,11 @@ export class LearningController {
       }
 
       const question = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+        const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
+        if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
+          throw new RestoreEnrollmentConflictError('Enrollment changed; reload before asking a question');
+        }
         const created = await tx.question.create({
           data: {
             courseId,
@@ -2127,6 +2168,9 @@ export class LearningController {
         trace_id: traceId,
       });
     } catch (err) {
+      if (err instanceof RestoreEnrollmentConflictError) {
+        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }
@@ -2192,7 +2236,50 @@ export class LearningController {
         }
       }
 
+      if (
+        question.courseVersionId &&
+        !isInstructor &&
+        enrollment?.courseVersionId !== question.courseVersionId
+      ) {
+        return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A này thuộc phiên bản khóa học khác', data: null, trace_id: traceId });
+      }
+
+      // Explicit threads are checked against their pinned version. Null-version
+      // threads keep their legacy reply path only for legacy enrollments.
+      if (question.courseVersionId) {
+        let threadVersion;
+        try { threadVersion = await getCourseVersionById(question.courseVersionId, { throwOnUnavailable: true }); }
+        catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!threadVersion || threadVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Thread course version is unavailable', data: null, trace_id: traceId });
+        }
+        if (!creatorAllowsDedicatedQa(threadVersion.creatorContent)) {
+          return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
+        }
+      } else if (!isInstructor && enrollment?.courseVersionId) {
+        let pinnedVersion;
+        try {
+          pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+        }
+        if (pinnedVersion.creatorContent !== null && pinnedVersion.creatorContent !== undefined) {
+          return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A is only available to legacy enrollments', data: null, trace_id: traceId });
+        }
+      }
       const answer = await this.prisma.$transaction(async (tx) => {
+        if (!isInstructor && enrollment) {
+          await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+          const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
+          if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
+            throw new RestoreEnrollmentConflictError('Enrollment changed; reload before answering this question');
+          }
+        }
         const created = await tx.answer.create({
           data: {
             questionId,
@@ -2233,6 +2320,9 @@ export class LearningController {
         trace_id: traceId,
       });
     } catch (err) {
+      if (err instanceof RestoreEnrollmentConflictError) {
+        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }

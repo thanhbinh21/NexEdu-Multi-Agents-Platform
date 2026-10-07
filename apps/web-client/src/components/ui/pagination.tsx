@@ -68,7 +68,7 @@ export function Pagination({
   return (
     <nav
       role="navigation"
-      aria-label="Pagination Navigation"
+      aria-label="Điều hướng phân trang"
       className={cn('flex items-center justify-center gap-1.5 pt-6', className)}
       {...props}
     >
@@ -97,6 +97,7 @@ export function Pagination({
             type="button"
             onClick={() => goTo(p)}
             aria-current={p === page ? 'page' : undefined}
+            aria-label={`Trang ${p}`}
             className={cn(
               'min-w-10 h-10 rounded-xl px-2.5 text-sm font-bold transition-all duration-fast active:scale-[0.98]',
               p === page

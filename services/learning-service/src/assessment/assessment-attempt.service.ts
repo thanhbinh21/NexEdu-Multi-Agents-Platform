@@ -237,7 +237,7 @@ export class AssessmentAttemptService {
     return saved;
   }
 
-  async publishAssessment(userId: string, userRole: string, assessmentId: string) {
+  async publishAssessment(userId: string, userRole: string, assessmentId: string, expectedUpdatedAt?: string) {
     const assessment = await this.prisma.assessment.findUnique({
       where: { id: assessmentId },
       include: { versions: { where: { status: { in: ['DRAFT', 'PUBLISHED'] } }, orderBy: { versionNumber: 'desc' }, take: 1, include: { items: true } } },
@@ -250,6 +250,9 @@ export class AssessmentAttemptService {
     }
     const version = assessment.versions[0];
     if (!version) throw new ConflictException('No assessment version is available');
+    if (expectedUpdatedAt && new Date(expectedUpdatedAt).getTime() !== version.updatedAt.getTime()) {
+      throw new ConflictException('Assessment draft changed since it was reviewed. Reload before publishing.');
+    }
     if (version.status === 'PUBLISHED') return version;
     if (version.items.length === 0) throw new ConflictException('Assessment must contain at least one item');
     if (version.purpose === 'KNOWLEDGE_CHECK') {
@@ -261,15 +264,17 @@ export class AssessmentAttemptService {
       }
     }
     const published = await this.prisma.assessmentVersion.updateMany({
-      where: { id: version.id, status: 'DRAFT', updatedAt: version.updatedAt },
-      data: { status: 'PUBLISHED' },
+      where: { id: version.id, status: 'DRAFT', updatedAt: expectedUpdatedAt ? new Date(expectedUpdatedAt) : version.updatedAt },
+      // Keep the reviewed revision timestamp stable so a repeat of this pinned
+      // publish command remains idempotent after the status transition.
+      data: { status: 'PUBLISHED', updatedAt: version.updatedAt },
     });
     if (published.count !== 1) {
       const current = await this.prisma.assessmentVersion.findUnique({
         where: { id: version.id },
         include: { items: true },
       });
-      if (current?.status === 'PUBLISHED') return current;
+      if (current?.status === 'PUBLISHED' && current.updatedAt.getTime() === version.updatedAt.getTime()) return current;
       throw new ConflictException('Assessment draft changed before publish. Reload readiness and try again.');
     }
     return this.prisma.assessmentVersion.findUnique({ where: { id: version.id }, include: { items: true } });

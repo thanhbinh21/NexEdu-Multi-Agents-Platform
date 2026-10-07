@@ -1,4 +1,5 @@
 'use client';
+import { scheduleTask } from '@/lib/schedule-task';
 
 import { useEffect, useState } from 'react';
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
@@ -53,6 +54,7 @@ export function AssessmentAuthorPanel({
 
   useEffect(() => {
     let active = true;
+    const cancel = scheduleTask(() => {
     setLoadingDrafts(true);
     setDraftLoadFailed(false);
     void listAssessmentDraftsAction(courseId).then((response) => {
@@ -79,7 +81,8 @@ export function AssessmentAuthorPanel({
       setMessage('Không tải được bản nháp đánh giá. Hãy thử tải lại trang.');
       setLoadingDrafts(false);
     });
-    return () => { active = false; };
+    });
+    return () => { active = false; cancel(); };
   }, [courseId, reloadDraftsKey]);
 
   const updateItem = (index: number, update: Partial<AssessmentItemInput>) => {
@@ -206,7 +209,17 @@ export function AssessmentAuthorPanel({
     try {
       const saved = await saveDraft();
       if (!saved) return;
-      const published = await publishAssessmentAction(saved.id);
+      const reviewedUpdatedAt = saved.version?.updatedAt ?? expectedUpdatedAt;
+      if (!reviewedUpdatedAt) {
+        setMessage('Thiếu phiên bản bản nháp. Tải lại trang để đồng bộ trước khi publish.');
+        return;
+      }
+      const published = await publishAssessmentAction(saved.id, reviewedUpdatedAt);
+      if (!published.success && published.code === 409) {
+        setRevisionConflict(true);
+        setMessage(published.message || 'Bản nháp đã đổi ở nơi khác. Hãy nạp bản mới nhất trước khi publish.');
+        return;
+      }
       setMessage(published.message || (published.success ? 'Đã publish bài đánh giá.' : 'Publish chưa thành công; bản nháp vẫn được giữ.'));
       if (published.success && published.data) {
         setDrafts((current) => current.filter((draft) => draft.id !== saved.id));

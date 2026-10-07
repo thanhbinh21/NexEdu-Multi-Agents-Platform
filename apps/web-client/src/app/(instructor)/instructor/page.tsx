@@ -1,4 +1,5 @@
 'use client';
+import { scheduleTask } from '@/lib/schedule-task';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -121,7 +122,7 @@ export default function InstructorStudioHomePage() {
   }, []);
 
   useEffect(() => {
-    void loadCreatorPacks();
+    return scheduleTask(() => void loadCreatorPacks());
   }, [loadCreatorPacks]);
 
   const overviewStats = useMemo(() => {

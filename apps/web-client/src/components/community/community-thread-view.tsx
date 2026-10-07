@@ -12,6 +12,7 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { communityTopicLabel, isDemoThread } from '@/lib/community-labels';
 
 const REPLY_DRAFT_KEY = 'nexedu.community.reply-draft.v1';
 
@@ -72,7 +73,8 @@ export function CommunityThreadView({ thread, topicLabel, learningBridge, return
         <CardHeader className="space-y-3 p-6 md:p-8">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
             <span className="rounded-full bg-primary/10 px-2.5 py-1 text-primary">{thread.kind === 'QUESTION' ? 'Câu hỏi' : 'Thảo luận'}</span>
-            {thread.topicKey ? <span>{topicLabel || thread.topicKey}</span> : null}
+            {thread.topicKey ? <span>{topicLabel || communityTopicLabel(thread.topicKey)}</span> : null}
+            {isDemoThread(thread) ? <span>Dữ liệu demo phát triển; không phải xác nhận từ người học thật.</span> : null}
             {thread.isLocked ? <span className="inline-flex items-center gap-1 text-amber-700"><Lock className="size-3.5" />Đã khóa</span> : null}
           </div>
           <CardTitle className="text-2xl leading-tight md:text-3xl">{thread.title}</CardTitle>

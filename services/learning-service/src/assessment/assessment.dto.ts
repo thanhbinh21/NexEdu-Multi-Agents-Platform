@@ -162,6 +162,13 @@ export const UpdateAssessmentDraftSchema = z.object({
   });
 });
 
+// Optional for older clients; when supplied, publish is pinned to the revision
+// the author reviewed. The service still uses its loaded timestamp as a CAS for
+// compatibility with clients that have not sent this field yet.
+export const PublishAssessmentSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
+});
+
 const GoalPackPracticalReferenceSchema = z.object({
   definitionId: z.string().trim().min(1).max(160),
   rubricKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
@@ -183,4 +190,5 @@ export type GoalPackProducerPreflightDto = z.infer<typeof GoalPackProducerPrefli
 
 export type CreateAssessmentDto = z.infer<typeof CreateAssessmentSchema>;
 export type UpdateAssessmentDraftDto = z.infer<typeof UpdateAssessmentDraftSchema>;
+export type PublishAssessmentDto = z.infer<typeof PublishAssessmentSchema>;
 export type SaveAssessmentAnswerDto = z.infer<typeof SaveAssessmentAnswerSchema>;

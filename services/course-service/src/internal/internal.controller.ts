@@ -19,6 +19,7 @@ import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
 import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
+import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -207,11 +208,27 @@ export class InternalController {
   async getTechnologyOpportunityInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const row = await this.prisma.technologyOpportunity.findFirst({
-      where: { id: req.params.id, status: 'PUBLISHED', isHidden: false },
-      select: { id: true, slug: true, title: true, sourceUrl: true, contentType: true },
+      where: {
+        id: req.params.id,
+        OR: [
+          { status: 'PUBLISHED', isHidden: false },
+          { status: 'ARCHIVED', contentType: 'INGESTED', ownerId: null },
+        ],
+      },
+      select: { id: true, slug: true, title: true, sourceUrl: true, contentType: true, status: true, isHidden: true },
     });
     if (!row) return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
-    return res.status(200).json({ success: true, code: 200, message: 'OK', data: row, trace_id: traceId });
+    const archived = row.status === 'ARCHIVED';
+    if (!archived && (row.status !== 'PUBLISHED' || row.isHidden)) {
+      return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
+    }
+    return res.status(200).json({
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { id: row.id, slug: row.slug, title: row.title, sourceUrl: row.sourceUrl, contentType: row.contentType, status: row.status, archived, availableForNewContext: !archived },
+      trace_id: traceId,
+    });
   }
 
   @Get('internal/course-versions/:id')
@@ -271,6 +288,19 @@ export class InternalController {
       const version = sectionVersion.courseVersion;
       return [version.id, { courseId: version.courseId, courseVersionId: version.id }] as const;
     }));
+    const resourceVersions = await this.prisma.courseVersion.findMany({
+      where: {
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
+      },
+      select: { id: true, courseId: true, creatorContent: true },
+    });
+    for (const version of resourceVersions) {
+      const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
+      if (manifest.success && manifest.data.resources.some((resource) => resource.mediaAssetId === req.params.id)) {
+        byVersionId.set(version.id, { courseId: version.courseId, courseVersionId: version.id });
+      }
+    }
     return res.status(200).json({
       success: true, code: 200, message: 'Media course versions fetched',
       data: { versions: [...byVersionId.values()] }, trace_id: traceId,

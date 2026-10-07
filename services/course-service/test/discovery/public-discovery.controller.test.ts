@@ -40,4 +40,30 @@ describe('PublicDiscoveryController', () => {
     expect(res.body).toMatchObject({ success: false, code: 400, data: null });
     expect(service.search).not.toHaveBeenCalled();
   });
+
+  it('validates and forwards catalog selection filters on v2 without changing v1', async () => {
+    const discoveryV2 = { search: vi.fn().mockResolvedValue({ items: [], total: 0 }) };
+    controller = new PublicDiscoveryController(service as any, discoveryV2 as any);
+    const res = response();
+
+    await controller.searchV2({
+      headers: { 'x-trace-id': 'trace-discovery-v2' },
+      query: { q: 'Java backend', mode: 'INTERVIEW', roleKey: 'java-backend', page: '2', limit: '7' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(discoveryV2.search).toHaveBeenCalledWith({ query: 'Java backend', mode: 'INTERVIEW', roleKey: 'java-backend', page: 2, limit: 7, traceId: 'trace-discovery-v2' });
+  });
+
+  it('rejects malformed v2 taxonomy filters before owner reads', async () => {
+    const discoveryV2 = { search: vi.fn() };
+    controller = new PublicDiscoveryController(service as any, discoveryV2 as any);
+    const res = response();
+
+    await controller.searchV2({ headers: {}, query: { mode: 'INTERVIEW', roleKey: ' ' } } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ success: false, code: 400, data: null });
+    expect(discoveryV2.search).not.toHaveBeenCalled();
+  });
 });

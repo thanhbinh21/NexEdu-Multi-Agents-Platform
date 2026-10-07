@@ -4,7 +4,7 @@ import { TechnologyRetentionService } from '../../src/technology/technology-rete
 describe('TechnologyRetentionService', () => {
   let service: TechnologyRetentionService;
   let prisma: any;
-  const fixedNow = new Date('2026-09-24T12:00:00.000Z');
+  const fixedNow = new Date('2026-10-07T12:00:00.000Z');
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -12,58 +12,82 @@ describe('TechnologyRetentionService', () => {
       technologyOpportunity: {
         count: vi.fn(),
         findMany: vi.fn(),
+        updateMany: vi.fn(),
         deleteMany: vi.fn(),
       },
     };
     service = new TechnologyRetentionService(prisma);
   });
 
-  it('reports counts without executing deletions when dryRun is true', async () => {
+  it('counts eligible event and stale repository tombstones without mutating rows', async () => {
     prisma.technologyOpportunity.count
-      .mockResolvedValueOnce(3) // rejected
-      .mockResolvedValueOnce(1) // failure
-      .mockResolvedValueOnce(5) // events
-      .mockResolvedValueOnce(2); // stale repos
+      .mockResolvedValueOnce(3)
+      .mockResolvedValueOnce(2);
 
     const result = await service.cleanup({ dryRun: true, now: fixedNow });
 
-    expect(result.dryRun).toBe(true);
-    expect(result.deletedRejected).toBe(3);
-    expect(result.deletedEvents).toBe(5);
-    expect(result.deletedStaleRepos).toBe(2);
-    expect(result.totalDeleted).toBe(11);
+    expect(result).toMatchObject({
+      dryRun: true,
+      applied: false,
+      wouldArchiveEvents: 3,
+      wouldArchiveStaleRepos: 2,
+      archivedEvents: 0,
+      archivedStaleRepos: 0,
+      totalWouldArchive: 5,
+    });
+    expect(prisma.technologyOpportunity.updateMany).not.toHaveBeenCalled();
     expect(prisma.technologyOpportunity.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('deletes expired events and stale repos in bounded batches', async () => {
-    // Return items to delete in first batch, empty in second batch
-    prisma.technologyOpportunity.findMany
-      .mockResolvedValueOnce([{ id: 'rejected-1' }])
-      .mockResolvedValueOnce([]) // failures
-      .mockResolvedValueOnce([{ id: 'old-event-1' }, { id: 'old-event-2' }])
-      .mockResolvedValueOnce([{ id: 'stale-repo-1' }]);
-
-    prisma.technologyOpportunity.deleteMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 2 })
-      .mockResolvedValueOnce({ count: 1 });
-
-    const result = await service.cleanup({ dryRun: false, now: fixedNow });
-
-    expect(result.dryRun).toBe(false);
-    expect(result.deletedRejected).toBe(1);
-    expect(result.deletedEvents).toBe(2);
-    expect(result.deletedStaleRepos).toBe(1);
-    expect(result.totalDeleted).toBe(4);
-    expect(prisma.technologyOpportunity.deleteMany).toHaveBeenCalledTimes(3);
+  it('keeps cleanup non-mutating until the explicit retention gate is enabled', async () => {
+    const previous = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
+    delete process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
+    try {
+      prisma.technologyOpportunity.count.mockResolvedValue(0);
+      const result = await service.cleanup({ dryRun: false, now: fixedNow });
+      expect(result).toMatchObject({ applied: false, dryRun: true, reason: 'RETENTION_GATE_DISABLED' });
+      expect(prisma.technologyOpportunity.updateMany).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
+      else process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED = previous;
+    }
   });
 
-  it('runs idempotently when no records exceed retention', async () => {
-    prisma.technologyOpportunity.findMany.mockResolvedValue([]);
+  it('archives bounded batches as reference-preserving tombstones when the gate is enabled', async () => {
+    const previous = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
+    process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED = 'true';
+    try {
+      prisma.technologyOpportunity.findMany
+        .mockResolvedValueOnce([{ id: 'old-event-1' }, { id: 'old-event-2' }])
+        .mockResolvedValueOnce([]);
+      prisma.technologyOpportunity.updateMany.mockResolvedValue({ count: 2 });
 
-    const result = await service.cleanup({ dryRun: false, now: fixedNow });
+      const result = await service.cleanup({ dryRun: false, now: fixedNow });
 
-    expect(result.totalDeleted).toBe(0);
-    expect(prisma.technologyOpportunity.deleteMany).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ applied: true, dryRun: false, archivedEvents: 2, totalArchived: 2 });
+      expect(prisma.technologyOpportunity.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: { in: ['old-event-1', 'old-event-2'] },
+          ownerId: null,
+          isHidden: false,
+          goalKeys: { equals: [] },
+          conceptKeys: { equals: [] },
+          learningUnitIds: { equals: [] },
+          moderationActions: { none: {} },
+        }),
+        data: expect.objectContaining({ status: 'ARCHIVED', isHidden: true }),
+      }));
+      const mutation = prisma.technologyOpportunity.updateMany.mock.calls[0][0];
+      expect(mutation.data).not.toHaveProperty('id');
+      expect(mutation.data).not.toHaveProperty('slug');
+      expect(mutation.data).not.toHaveProperty('externalKey');
+      expect(mutation.data).not.toHaveProperty('sourceKind');
+      expect(mutation.data).not.toHaveProperty('provenance');
+      expect(mutation.data).not.toHaveProperty('publishedAt');
+      expect(prisma.technologyOpportunity.deleteMany).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED;
+      else process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED = previous;
+    }
   });
 });

@@ -29,10 +29,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const result = await getTechnologyOpportunityAction(slug);
   if (!result.success || !result.data) {
-    return { title: 'Cập nhật công nghệ | NexEdu' };
+    return { title: 'Cập nhật công nghệ | NEXT Edu' };
   }
   return {
-    title: `${result.data.title} | NexEdu Technology Radar`,
+    title: `${result.data.title} | NEXT Edu`,
     description: result.data.summary.slice(0, 160),
   };
 }
@@ -71,7 +71,8 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
   const item = result.data;
   const badge = getItemBadge(item.itemType, item.contentType);
   const BadgeIcon = badge.icon;
-  const publishedDate = new Date(item.publishedAt).toLocaleDateString('vi-VN', {
+  const isObservedResource = item.itemType === 'REPOSITORY' || item.itemType === 'TOOL';
+  const eventDate = new Date(isObservedResource ? item.lastSeenAt || item.publishedAt : item.publishedAt).toLocaleDateString('vi-VN', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -85,7 +86,7 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
         <Button asChild variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
           <Link href={returnTo || technologyListHref}>
             <ArrowLeft className="size-4" />
-            {returnTo ? 'Quay lại nhu cầu trước' : 'Quay lại Technology Radar'}
+            {returnTo ? 'Quay lại nhu cầu trước' : 'Quay lại cập nhật công nghệ'}
           </Link>
         </Button>
       </div>
@@ -112,7 +113,7 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
           </div>
           <span className="inline-flex items-center gap-1.5">
             <CalendarDays className="size-4" />
-            {publishedDate}
+            {isObservedResource ? 'Được quan sát gần nhất: ' : 'Ngày công bố: '}{eventDate}
           </span>
         </div>
 
@@ -156,7 +157,7 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
           <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4 text-sm leading-relaxed">
             <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
               <Flame className="size-4 fill-amber-500" />
-              Tín hiệu tăng trưởng / Why Trending
+              Tín hiệu được nguồn ghi nhận
             </p>
             <p className="mt-1 text-foreground font-medium">{item.whyTrending}</p>
           </div>

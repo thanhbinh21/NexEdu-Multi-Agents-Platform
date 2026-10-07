@@ -717,7 +717,7 @@ export default function CreatorLearningPacksPage() {
       <PageHeader
         eyebrow="Public knowledge"
         title="Chia sẻ kiến thức"
-        description="Đóng góp cách giải thích, ví dụ hoặc practice miễn phí để bổ sung cho Foundation. Không cần Course; đóng góp không tạo claim, mastery hay evidence. Foundation claims và assessment formal thuộc NexEdu; field lịch sử vẫn giữ trong draft."
+        description="Đóng góp cách giải thích, ví dụ hoặc câu tự luyện miễn phí để bổ sung nội dung nền. Đóng góp không tự xác nhận năng lực; NEXT Edu vẫn duy trì nội dung và quy tắc đánh giá nền tảng."
         variant="workspace"
         actions={
           <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={startNewDraft}>
@@ -957,7 +957,7 @@ export default function CreatorLearningPacksPage() {
               <DialogDescription id="creator-lifecycle-description" className="mt-2">
                 {lifecycleActionToConfirm === 'WITHDRAW'
                   ? 'Nội dung sẽ không còn được phục vụ mới. Lịch sử Goal và learner đã dùng nội dung vẫn được giữ.'
-                  : 'NexEdu tạo một draft version mới để kiểm tra và chỉnh sửa. Source version hiện tại vẫn bất biến.'}
+                  : 'NEXT Edu tạo phiên bản nháp mới để kiểm tra và chỉnh sửa. Phiên bản hiện tại vẫn được giữ nguyên.'}
               </DialogDescription>
               <div className="mt-5 space-y-2">
                 <Label htmlFor="creator-lifecycle-reason">Lý do (tối thiểu 10 ký tự)</Label>

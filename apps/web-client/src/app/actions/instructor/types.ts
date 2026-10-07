@@ -65,6 +65,7 @@ export interface InstructorRequestStatsDto {
 }
 
 export interface CourseDto {
+  creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
   slug: string;
@@ -84,8 +85,9 @@ export interface CourseDto {
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
   promise?: CourseCurriculumDto['promise'] | null;
-  completionPolicy?: { requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
+  completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
+    creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
     promise: import('@lms/types').CoursePromise;
     completionPolicy: { requiredAssessmentKeys: string[]; outcomeMappings: import('@lms/types').CourseOutcomeMapping[] };
   } | null;
@@ -148,6 +150,7 @@ export interface MediaUploadRequestInput {
 }
 
 export interface CourseCurriculumDto {
+  creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
@@ -184,6 +187,10 @@ export interface CourseCurriculumDto {
     id: string;
     slug: string;
     title: string;
+    description?: string | null;
+    level?: string;
+    totalLessons?: number;
+    totalDuration?: number;
     thumbnail?: string | null;
     price: number;
     averageRating?: number;
@@ -273,6 +280,7 @@ export interface CertificateTemplateDto {
 }
 
 export interface CoursePublishInput {
+  completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
   thumbnail?: string;
   expectedSourceFingerprint?: string;
   requiredAssessmentKeys?: string[];

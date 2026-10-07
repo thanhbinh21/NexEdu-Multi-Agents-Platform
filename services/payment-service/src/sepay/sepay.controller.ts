@@ -48,10 +48,6 @@ function buildPaymentCompletedEvent(order: Order, transactionId: string): Paymen
   };
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-}
-
 @Controller()
 export class SePayController {
   constructor(private readonly prisma: PrismaService) {}
@@ -158,19 +154,30 @@ export class SePayController {
         return { status: 'AMOUNT_INVALID' };
       }
 
-      try {
-        await tx.paymentProviderTransaction.create({
-          data: {
-            provider: 'sepay',
-            providerTransactionId: webhook.transactionId,
-            orderId: current.id,
-            amount: webhook.amount,
-            accountNumber: webhook.accountNumber,
-          },
-        });
-      } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
+      // Use ON CONFLICT DO NOTHING semantics so a duplicate provider receipt
+      // does not abort the PostgreSQL transaction before its audit can persist.
+      const receipt = await tx.paymentProviderTransaction.createMany({
+        data: [{
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          amount: webhook.amount,
+          accountNumber: webhook.accountNumber,
+        }],
+        skipDuplicates: true,
+      });
+      if (receipt.count !== 1) {
         await audit('DUPLICATE_PROVIDER_TRANSACTION');
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: 'DUPLICATE_PROVIDER_TRANSACTION',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
         return { status: 'ALREADY_CONFIRMED' };
       }
 

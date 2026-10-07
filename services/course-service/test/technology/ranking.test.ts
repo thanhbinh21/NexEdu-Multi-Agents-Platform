@@ -54,6 +54,14 @@ describe('Technology Ranking Engine', () => {
     expect(highVelocityScore).toBeGreaterThan(stagnantScore);
   });
 
+  it('does not manufacture a seven-day signal by multiplying the last-day value', () => {
+    expect(computeVelocityScore({
+      itemType: 'REPOSITORY',
+      publishedAt: new Date('2026-09-23T12:00:00.000Z'),
+      starsDelta24h: 10,
+    }, fixedNow)).toBe(8);
+  });
+
   it('calculates deterministic composite rankScore', () => {
     const score1 = calculateRankScore(
       {

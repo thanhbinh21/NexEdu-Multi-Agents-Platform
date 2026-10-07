@@ -235,21 +235,21 @@ export default function AdminLearningFoundationPage() {
         <CardHeader className="border-b border-slate-200">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <CardTitle className="text-base">NexEdu Foundation</CardTitle>
-              <CardDescription className="mt-1 max-w-3xl text-sm leading-6">Nội dung nền tảng do NexEdu duy trì độc lập với Creator và Course. Admin có thể soạn draft, review nội bộ theo đúng revision, publish, sửa, rút và khôi phục.</CardDescription>
+              <CardTitle className="text-base">NEXT Edu Foundation</CardTitle>
+              <CardDescription className="mt-1 max-w-3xl text-sm leading-6">Nội dung nền tảng do NEXT Edu duy trì độc lập với Creator và Course. Admin có thể soạn draft, review nội bộ theo đúng revision, publish, sửa, rút và khôi phục.</CardDescription>
             </div>
             <Button type="button" onClick={beginNewPack}><FilePlus2 className="mr-2 size-4" />Tạo nội dung Foundation</Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-4 pt-5">
-          {packs.filter((pack) => pack.isFoundation).length === 0 && <p className="text-sm text-slate-600">Chưa có NexEdu Foundation pack. Tạo nội dung đầu tiên tại đây.</p>}
+          {packs.filter((pack) => pack.isFoundation).length === 0 && <p className="text-sm text-slate-600">Chưa có NEXT Edu Foundation pack. Tạo nội dung đầu tiên tại đây.</p>}
           {packs.filter((pack) => pack.isFoundation).map((pack) => {
             const latest = [...pack.versions].sort((a, b) => b.version - a.version)[0];
             const hasDraft = pack.versions.some((version) => version.status === 'DRAFT');
             const revisionSource = pack.versions.find((version) => version.status === 'PUBLISHED') ?? latest;
             return <section key={pack.id} className="space-y-3 border-b border-slate-200 pb-4 last:border-0 last:pb-0">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><h2 className="font-semibold text-slate-900">{pack.title}</h2><p className="mt-1 text-xs text-slate-600">{pack.key} · {pack.versions.length} phiên bản · Owner NexEdu Foundation</p></div>
+                <div><h2 className="font-semibold text-slate-900">{pack.title}</h2><p className="mt-1 text-xs text-slate-600">{pack.key} · {pack.versions.length} phiên bản · Owner NEXT Edu Foundation</p></div>
                 <div className="flex flex-wrap gap-2">
                   {revisionSource && !hasDraft && <Button type="button" variant="outline" size="sm" disabled={editorBusy} onClick={() => void beginRevision(revisionSource.id)}>Tạo revision</Button>}
                   <Button type="button" variant="outline" size="sm" disabled={editorBusy} onClick={() => void exportHistory(pack.key)}><Download className="mr-1.5 size-3.5" />Xuất canonical history</Button>

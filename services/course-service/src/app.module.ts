@@ -1,4 +1,4 @@
-import {PublicDiscoveryModule} from './discovery/public-discovery.module.js';
+import { PublicDiscoveryModule } from './discovery/public-discovery.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { LoggingMiddleware } from '@lms/nestjs-common';
 import { AdminModule } from './admin/admin.module.js';
@@ -17,6 +17,7 @@ import { FoundationModule } from './foundation/foundation.module.js';
 import { GoalPackModule } from './goal-pack/goal-pack.module.js';
 import { TechnologyModule } from './technology/technology.module.js';
 import { DraftAssistanceModule } from './draft-assistance/draft-assistance.module.js';
+import { CatalogModule } from './catalog/catalog.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
@@ -36,6 +37,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     TechnologyModule,
     DraftAssistanceModule,
     PublicDiscoveryModule,
+    CatalogModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [HealthController],

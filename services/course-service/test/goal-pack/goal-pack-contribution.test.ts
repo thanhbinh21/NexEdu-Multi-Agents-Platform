@@ -4,6 +4,7 @@ const authMock = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
   fetchInternalUsersBatch: vi.fn(async () => ({ 'creator-1': { name: 'Creator One', username: 'creator-one' } })),
   fetchInternalInstructors: vi.fn(async () => []),
+  fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: ['creator-1'], candidateCount: 1, truncated: false })),
 }));
 vi.mock('../../src/lib/auth-client.js', () => authMock);
 

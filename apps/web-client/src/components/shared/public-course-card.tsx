@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { BookOpen, CheckCircle2, Clock3, Star, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { withNestedReturnIntent } from '@/lib/return-intent';
+import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 
 export interface PublicCourseCardData {
   id: string;
@@ -54,15 +56,17 @@ interface PublicCourseCardProps {
   isEnrolled?: boolean;
   action?: ReactNode;
   className?: string;
+  returnTo?: string;
 }
 
-export function PublicCourseCard({ course, isEnrolled = false, action, className }: PublicCourseCardProps) {
+export function PublicCourseCard({ course, isEnrolled = false, action, className, returnTo }: PublicCourseCardProps) {
   const levelLabel = LEVEL_LABELS[String(course.level || '').toUpperCase()] || course.level || 'Cập nhật';
   const rating = Number(course.averageRating || 0);
   const price = Number(course.price || 0);
+  const isDemo = isDevelopmentDemoCourse(course.slug, course.description);
 
   return (
-    <Link href={`/courses/${course.slug}`} className={cn('group block h-full', className)}>
+    <Link href={withNestedReturnIntent(`/courses/${course.slug}`, returnTo)} className={cn('group block h-full', className)}>
       <article className="glass-panel glass-card-hover flex h-full flex-col overflow-hidden rounded-2xl border-white/70">
         <div className="relative aspect-video overflow-hidden border-b border-white/60 bg-primary/10">
           {course.thumbnail ? (
@@ -76,6 +80,7 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
           )}
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/45 to-transparent" />
           <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+            {isDemo ? <Badge variant="secondary">Dữ liệu demo</Badge> : null}
             <Badge className="border-none bg-white/90 text-primary hover:bg-white">{levelLabel}</Badge>
             {course.category?.name ? (
               <Badge variant="secondary" className="bg-white/80 text-foreground hover:bg-white">
@@ -118,7 +123,7 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
               </span>
               <span className="inline-flex items-center gap-1">
                 <Users className="size-3.5" />
-                {course.enrollmentCount || 0}
+                {isDemo ? 'Demo' : course.enrollmentCount || 0}
               </span>
             </div>
 
@@ -129,7 +134,7 @@ export function PublicCourseCard({ course, isEnrolled = false, action, className
                 </p>
                 <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
                   <Star className="size-3.5 fill-current" />
-                  {rating > 0 ? rating.toFixed(1) : 'Mới'} {course.ratingCount ? `(${course.ratingCount})` : ''}
+                  {isDemo ? 'Khóa học minh họa' : <>{rating > 0 ? rating.toFixed(1) : 'Mới'} {course.ratingCount ? `(${course.ratingCount})` : ''}</>}
                 </p>
               </div>
               {action ? <div onClick={(event) => event.preventDefault()}>{action}</div> : null}

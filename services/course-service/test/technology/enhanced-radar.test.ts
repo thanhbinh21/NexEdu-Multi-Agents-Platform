@@ -150,8 +150,8 @@ describe('Enhanced Technology Radar Ingestion & Presentation Requirements', () =
     const candidate = candidates[0];
     expect(candidate.itemType).toBe('MODEL_RELEASE');
     expect(candidate.vendor).toBe('Anthropic');
-    expect(candidate.keyFeatures?.length).toBeGreaterThan(0);
-    expect(candidate.useCases?.length).toBeGreaterThan(0);
+    expect(candidate.keyFeatures).toEqual([]);
+    expect(candidate.useCases).toEqual([]);
   });
 
   // 7. Research article extraction
@@ -200,7 +200,7 @@ describe('Enhanced Technology Radar Ingestion & Presentation Requirements', () =
 
     expect(summary.readmeHash).toBeDefined();
     expect(summary.whatItDoes).toContain('monitoring ports');
-    expect(summary.useCases).toContain('Phát triển và tích hợp với hệ sinh thái Go');
+    expect(summary.useCases).toEqual([]);
   });
 
   // 9. Missing stars velocity handling
@@ -240,8 +240,8 @@ describe('Enhanced Technology Radar Ingestion & Presentation Requirements', () =
 
     const enriched = await enrichCandidate(candidate);
     expect(enriched.summary).toBe('Fast Python package manager');
-    expect(enriched.whyItMatters).toContain('mã nguồn mở');
-    expect(enriched.useCases).toContain('Ứng dụng trong các dự án dùng Rust');
+    expect(enriched.whyItMatters).toBeNull();
+    expect(enriched.useCases).toEqual([]);
 
     process.env.TECH_RADAR_AI_ENRICHMENT_ENABLED = previousEnv;
   });

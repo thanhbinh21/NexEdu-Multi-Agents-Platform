@@ -54,6 +54,9 @@ export interface CourseOutcomeMapping {
 }
 
 export interface CompletionPolicySnapshot {
+  /** New versioned consumption policy; absent keeps historical issuance semantics. */
+  certificateEligible?: boolean;
+  completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
   schemaVersion: number;
   evaluatorVersion: string;
   requiredLessonKeys: string[];
@@ -87,6 +90,7 @@ export interface SectionVersionSnapshot {
 }
 
 export interface CourseVersionDto {
+  creatorContent?: import('./product-simplification.js').CreatorContentSnapshot | null;
   id: string;
   courseId: string;
   versionNumber: number;

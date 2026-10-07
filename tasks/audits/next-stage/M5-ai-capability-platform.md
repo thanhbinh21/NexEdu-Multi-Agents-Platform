@@ -714,3 +714,52 @@ Security incident: a form-fill tool echoed the reusable development password in 
 Auth/key and paced Free Tier calls worked; no evidence establishes that the tier is insufficient for this bounded load. Summary generation and S5 generation/verifier quality remain inadequate for accepted scope; paid-tier benefit is unproven. **Stop affected tuning and escalate to PO:** retain rejected capabilities SAFE-OFF, or authorize a separate bounded source/role-support verification work item with explicit qualification criteria. Do not assume paid/provider replacement solves the defect. No billing, new provider, benchmark competition, production operation, M6/M7 or commit.
 
 Remaining blockers are S5 defensible relational citation enforcement plus accepted API/UI task evidence, summary/draft/digest if retained, S7 independent reliability/quota/latency/review/net-benefit evidence, and persistent budget only if S5 later becomes a production candidate. Human usefulness remains HUMAN VALIDATION PENDING, not a technical participant requirement. **M5 OPEN; insufficient evidence to propose closure.**
+
+## 21. Final M5 bounded disposition and closure — 2026-10-06
+
+### 21.1 New PO authority and acceptance emphasis
+
+PO explicitly authorized completing all M5 from its current state, retaining usable selected-field rewrite where feasible, one bounded S5 completion pass, and closing M5 when selected capabilities either PASS or have clear REJECT/SAFE-OFF dispositions. S7 now focuses technical usability, provider reliability, latency/quota and basic fallback; prolonged wording/quality tuning and human-quality benchmarking are not closure prerequisites. This authorization supersedes the remaining retention/closure blockers in §20.4 **only for this bounded development disposition**. Historical §§14–20, failed outputs and human/production limits remain unchanged. No M6/M7, billing, production operation, human study or Agent authorization.
+
+### 21.2 Provider discovery and bounded decisions
+
+[Provider qualification](../../../scripts/fixtures/m5-v7-provider-qualification.jsonl) and [supplement](../../../scripts/fixtures/m5-v7-provider-qualification-supplement.jsonl) preserve actual model lists and calls, billing OFF. Existing Gemini/CM2 key: listed gemini-3.6-flash returned429/RetryAfter30 (~490ms), gemini-3.7-flash returned503/RetryAfter30 (~2359ms); model28/2.8 and1.5Pro were not listed, so no unsupported-model call was made. Groq listed openai/gpt-oss-120b and qwen/qwen3.8-27b both returned valid structured smoke output (~257/249ms). Original display-name projection mistake remains in the first ledger; canonical IDs are corrected additively in the supplement. Smoke success does not imply task qualification.
+
+S2 was reduced to selected-field rewrite. Draft/summary/digest generation and Apply of non-rewrite proposed rows are rejected before provider work. Existing APPLIED replay is retained. Explicit consent, reviewed field hash, source grant/current policy, owner/role/CAS checks remain. Apply rejects changes to unselected fields and writes only the selected field; Publish is separate. Targeted client/server relation guard rejects the observed unsupported request actor relation; it is not a general entailment proof.
+
+[Main review](../../../scripts/fixtures/m5-v7-main-review.json) rejected the initial GPTOSS proposal despite HTTP200 because request/response shape quotes did not support its added server relation. It was normally REJECTED, never Applied. [Corrective attempt](../../../scripts/fixtures/m5-v7-corrective-runtime.jsonl) returned422/S2_UNSUPPORTED_RELATION after one provider200 call. Qwen UI attempt then failed verifier429 after generation200; full attempts are preserved in [persistence review](../../../scripts/fixtures/m5-v7-final-persistence-review.json).
+
+One final bounded quota-plumbing correction, frozen in [protocol](../../../scripts/fixtures/m5-v7-quota-corrective-protocol.json), allows at most one same-model verifier429 retry only for finite nonnegative Retry-After fitting remaining deadline. It does not retry unsupported/schema/grounding failures or switch provider; S5 does not opt in. The final UI generation **FAILED**, no proposal review/Apply available: generation2004188ms, verifier429165ms, RetryAfter29 did not fit remaining deadline. [Final persistence](../../../scripts/fixtures/m5-v7-quota-persistence-review.json) retains proposal ad2eea99-10ac-446c-bb3a-01e5ef6164f0 FAILED/PROVIDER_RATE_LIMIT, zero Apply/Publish and unchanged DRAFT. No further tuning/calls were made. **Selected rewrite serving SAFE-OFF; no current generative model retained.** Prior §20 bounded success remains historical, not current-code PASS.
+
+S5 bounded source-support assessment retains the relational false-PASS rejection from §20. No defensible general support gate was accepted in this pass. Owner hard gate returns DISABLED/SOURCE_SUPPORT_NOT_ACCEPTED, exact READ_UNIT, empty claims and0 attempts even if ENV is enabled. UI removes generative controls and offers normal Unit reading. **S5 REJECT/SAFE-OFF**, not development-complete AI and not a fake citation success.
+
+### 21.3 Final integrated acceptance and preservation
+
+[Final disposition](../../../scripts/fixtures/m5-v7-final-disposition.json) and [Kong ledger](../../../scripts/fixtures/m5-v7-final-acceptance.jsonl) record final effective config enabledfalse, rewrite SAFE_OFF, draft SAFE_OFF, summary/digest REJECT; S5 SUMMARY/EXPLAIN/QA_MEANING200/DISABLED/READ_UNIT/attemptCount0, Creator403, Guest401. Consent/role/review-hash boundaries were400/403/409 with zero provider/proposal work. All generative/fallback/dev-fixture flags and rejected-output diagnostics are false in ignored development ENV. Credentials were read locally, never embedded in artifacts.
+
+Final scoped suite **170/170 PASS,21 files**: current owner/provider/grounding/S2/S5/discovery, tooling benchmark/recovery and presentation architecture. Frozen legacy draft-assistance.service and P23 benchmark expectations remain excluded; no full-suite-green claim. Course/Web TypeScript, scoped changed Web lint and Course build PASS. Build initially hit sandbox EPERM, then authorized development build succeeded; root ESLint invocation had no config, corrected Web-directory invocation PASS. Ordinary existing Playwright regression verified Creator SAFE-OFF/manual authoring and Learner exact-Unit reading **2PASS**, historical consumed generation1SKIPPED. Earlier last-generation UI test failed and stays failed evidence, not folded into the final fallback PASS.
+
+All scenarios are synthetic technical/development evidence, not authentic external-source availability, human review usefulness/capacity, learning effectiveness or WTP. S7 bounded qualification/disposition is COMPLETE because both successful smoke and failed actual tasks/quota behavior were assessed and serving was disabled; **provider reliability is not PASS, production qualification NOT QUALIFIED**, production primary/fallback null. Automatic provider fallback OFF; deterministic/manual fallback ON. Persistent S5 production budget is not accepted scope because no candidate is retained.
+
+History manifest preserves95 files and the exact entire original register prefix through §20. Normal development runtime/Kong/Neon used; no new stack/harness. Owned Course fixture deleted after persistence capture; [Learning cleanup](../../../scripts/fixtures/m5-v7-learning-cleanup.json) removed1 task-only reading telemetry row by exact fixture IDs, unrelated histories untouched. Runtime fixture file was removed deliberately after cleanup. Public browser MCP checks and normal local Playwright path were used; automatic approval review rejected passing bearer tokens to MCP, so that action was not executed and ENV-based local regression completed the affected checks. No secret committed, no commit created.
+
+### 21.4 Final capability disposition and closure
+
+| Slice/capability | Final accepted disposition |
+|---|---|
+| S0/S1 | DEV READY / safety and permission guards ON |
+| S2 selected-field rewrite | SAFE-OFF; final provider reliability/quota acceptance failed, no model retained |
+| S2 draft | SAFE-OFF |
+| S2 summary/source digest | REJECT / serving OFF |
+| S3 public search | ON / KEEP_DETERMINISTIC |
+| S4 semantic/hybrid search | DEFER / OFF |
+| S5 learner answer/explanation/Q&A | REJECT / owner hard SAFE-OFF |
+| S6 private Admin AI | REJECT / OFF |
+| S7 | BOUNDED_TECHNICAL_QUALIFICATION_DISPOSITION_COMPLETE; no generative retention/production PASS |
+| Manual authoring, exact Unit reading | ON |
+
+**M5 CLOSED in bounded DEVELOPMENT disposition under the explicit PO completion authorization.** No blocker remains in that accepted scope; rejected capability success, human quality study and production/provider qualification are not silently treated as PASS. HUMAN VALIDATION PENDING; production NOT QUALIFIED. [M1–M5 persona checklist](../../../docs/testing/M1-M5-UI-CHECKLIST.md) includes only implemented/accepted flows. **STOP. M6/M7 NOT OPENED; no stage transition work starts.**
+
+Final provenance follow-up: frozen final-generation Playwright source is preserved byte-for-byte at [quota UI source](../../../scripts/fixtures/m5-v7-quota-ui-source.ts), SHA2569378097285364f3f1acf771b97f3f0003996e33052dec281ec6509353072f793 matching its frozen protocol. Current regression disposition differs deliberately; no new generation PASS is claimed. [Final secret scan](../../../scripts/fixtures/m5-v7-final-secret-scan.json):1259 files,0 matches.
+
+[Independent final review](../../../scripts/fixtures/m5-v7-independent-final-review.json): no blocker to bounded closure; source, guards, preserved failures, cleanup, checklist and roadmap dispositions agree. Main integrated this review and stopped at M5.

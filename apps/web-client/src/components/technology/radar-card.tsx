@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Code2,
-  Flame,
   Newspaper,
   ShieldCheck,
   Sparkles,
@@ -74,10 +73,10 @@ function RepositoryCard({ item, featured, returnTo }: TechnologyCardProps) {
       }`}
     >
       <div className="flex items-center justify-between gap-3 text-xs font-semibold">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-3 py-1 text-amber-600 dark:text-amber-400">
-          <Flame className="size-3.5 fill-amber-500 text-amber-500" /> Trending Repository
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-primary">
+          <Code2 className="size-3.5" /> Repository gần đây
         </span>
-        <span className="text-muted-foreground">{formatRelativeTime(item.publishedAt)}</span>
+        <span className="text-muted-foreground">{formatRelativeTime(item.lastSeenAt || item.publishedAt)}</span>
       </div>
 
       <div className="mt-3">
@@ -118,10 +117,10 @@ function RepositoryCard({ item, featured, returnTo }: TechnologyCardProps) {
         </p>
       </div>
 
-      {/* Why Trending Box */}
+      {/* Measured source signal */}
       {item.whyTrending ? (
         <div className="mt-3.5 rounded-2xl border border-primary/20 bg-primary/5 p-3 text-xs leading-relaxed text-foreground">
-          <p className="font-bold text-primary">Vì sao đang hot?</p>
+          <p className="font-bold text-primary">Tín hiệu theo nguồn</p>
           <p className="mt-0.5 text-muted-foreground">{item.whyTrending}</p>
         </div>
       ) : null}
@@ -247,7 +246,7 @@ function ReleaseCard({ item, featured, returnTo }: TechnologyCardProps) {
         </Button>
         <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs">
           <a href={item.sourceUrl} target="_blank" rel="noreferrer">
-            Release notes
+            Ghi chú phát hành
             <ArrowUpRight className="size-3" />
           </a>
         </Button>
@@ -287,7 +286,7 @@ function ModelReleaseCard({ item, featured, returnTo }: TechnologyCardProps) {
           </Link>
         </h3>
         <p className="mt-1 text-xs text-muted-foreground font-medium">
-          {item.vendor || 'AI Provider'} · Model Release · {formatRelativeTime(item.publishedAt)}
+          {item.vendor || 'Nhà cung cấp AI'} · Phát hành mô hình · {formatRelativeTime(item.publishedAt)}
         </p>
         <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
           {item.whatItDoes || item.displaySummary || item.summary}

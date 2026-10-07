@@ -11,9 +11,10 @@ import {
   type GoalJourneyClaimInput,
   type GoalJourneyRequirementInput,
   type GoalJourneyUnitInput,
+  type CatalogSelectionSnapshot,
 } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../lib/course-client.js';
+import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../lib/course-client.js';
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
 
 export const GOAL_PATH_POLICY_VERSION = 'goal-path-v1';
@@ -27,6 +28,50 @@ function record(value: unknown): JsonRecord {
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function parseCatalogSelection(value: unknown): CatalogSelectionSnapshot | null {
+  const candidate = record(value);
+  if (candidate.schemaVersion !== 1 || typeof candidate.catalogVersionId !== 'string'
+    || typeof candidate.catalogKey !== 'string' || typeof candidate.catalogVersion !== 'number'
+    || typeof candidate.title !== 'string' || !['KNOWLEDGE', 'INTERVIEW'].includes(String(candidate.mode))
+    || typeof candidate.compositionHash !== 'string' || !Array.isArray(candidate.modules)) return null;
+  const modules = candidate.modules.flatMap((value) => {
+    const module = record(value);
+    if (typeof module.key !== 'string' || typeof module.title !== 'string' || typeof module.order !== 'number'
+      || typeof module.canStart !== 'boolean' || !Array.isArray(module.prerequisites) || !Array.isArray(module.references)) return [];
+    const references = module.references.flatMap((value) => {
+      const reference = record(value);
+      return typeof reference.packVersionId === 'string' && typeof reference.unitId === 'string' && typeof reference.unitKey === 'string'
+        ? [{ packVersionId: reference.packVersionId, unitId: reference.unitId, unitKey: reference.unitKey }]
+        : [];
+    });
+    if (references.length !== module.references.length) return [];
+    return [{
+      key: module.key,
+      title: module.title,
+      order: module.order,
+      prerequisites: strings(module.prerequisites),
+      references,
+      canStart: module.canStart,
+    }];
+  });
+  if (modules.length !== candidate.modules.length) return null;
+  return {
+    schemaVersion: 1,
+    catalogVersionId: candidate.catalogVersionId,
+    catalogKey: candidate.catalogKey,
+    catalogVersion: candidate.catalogVersion,
+    title: candidate.title,
+    mode: candidate.mode as CatalogSelectionSnapshot['mode'],
+    ...(typeof candidate.topicKey === 'string' ? { topicKey: candidate.topicKey } : {}),
+    ...(typeof candidate.roleKey === 'string' ? { roleKey: candidate.roleKey } : {}),
+    ...(typeof candidate.focus === 'string' ? { focus: candidate.focus } : {}),
+    compositionHash: candidate.compositionHash,
+    ...(candidate.status === 'PUBLISHED' || candidate.status === 'RETIRED' || candidate.status === 'WITHDRAWN' ? { status: candidate.status } : {}),
+    ...(typeof candidate.notice === 'string' || candidate.notice === null ? { notice: candidate.notice } : {}),
+    modules,
+  };
 }
 
 function hash(value: unknown): string {
@@ -166,6 +211,7 @@ export class GoalJourneyService {
   private async getGoalCurrent(userId: string) {
     const plan = await this.prisma.goalPlan.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
     if (!plan) return { status: 'NO_ACTIVE_GOAL' as const, goalPlanId: null, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL', targetId: null, reasonCode: 'GOAL_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
+    if (plan.catalogSelection) return this.catalogJourney(userId, plan);
     if (!plan.packVersionId) return { status: 'NEEDS_PUBLISHED_PACK' as const, availability: 'MISSING' as const, goalPlanId: plan.id, packVersionId: null, packLifecycle: null, resumeAllowed: false, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'PACK_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
 
     const pack = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
@@ -425,6 +471,125 @@ export class GoalJourneyService {
       nextAction,
       goalAchievement: nextAction.action === 'GOAL_ACHIEVED' ? { achieved: true, claimKeys: requirements.map((item) => item.claimKey) } : { achieved: false, claimKeys: [] },
       generatedAt: new Date().toISOString(),
+    };
+  }
+
+  private async catalogJourney(userId: string, plan: { id: string; goalId: string; catalogSelection: unknown }) {
+    const saved = parseCatalogSelection(plan.catalogSelection);
+    const generatedAt = new Date().toISOString();
+    const unavailable = (availability: 'MISSING' | 'WITHDRAWN', reasonCode: string, notice: string | null = null) => ({
+      status: 'CATALOG_UNAVAILABLE' as const,
+      mode: 'CATALOG_SELECTION' as const,
+      availability,
+      goalPlanId: plan.id,
+      catalogSelection: saved,
+      catalogNotice: notice,
+      resumeAllowed: false,
+      catalogProgression: { recorded: 0, total: 0, completedSelfPractice: false, planned: 0 },
+      modules: saved?.modules.map((module) => ({ ...module, status: 'UNAVAILABLE' as const, progression: 'NOT_STARTED' as const, attempted: 0, totalAttempts: 0 })) ?? [],
+      nextAction: { action: 'RESELECT_CATALOG' as const, targetType: 'CATALOG_SELECTION' as const, targetId: saved?.catalogVersionId ?? null, reasonCode, estimatedMinutes: 0, blockingClaimKeys: [], generatedAt },
+    });
+    if (!saved || saved.schemaVersion !== 1) return unavailable('MISSING', 'CATALOG_SELECTION_INVALID');
+
+    const owner = await getCatalogSelectionSnapshot(saved.catalogVersionId, { throwOnUnavailable: true });
+    if (!owner) return unavailable('MISSING', 'CATALOG_VERSION_MISSING');
+    if (owner.catalogVersionId !== saved.catalogVersionId || owner.compositionHash !== saved.compositionHash
+      || owner.catalogKey !== saved.catalogKey || owner.catalogVersion !== saved.catalogVersion
+      || owner.mode !== saved.mode || owner.mode !== (plan.goalId === 'INTERVIEW' ? 'INTERVIEW' : 'KNOWLEDGE')) {
+      throw new Error('Pinned catalog snapshot no longer matches its owner version');
+    }
+    if (owner.status === 'WITHDRAWN') return unavailable('WITHDRAWN', 'CATALOG_VERSION_WITHDRAWN', owner.notice ?? null);
+
+    const actionableModules = owner.modules.filter((module) => module.canStart && module.references.length > 0);
+    const packVersionIds = [...new Set(actionableModules.flatMap((module) => module.references.map((reference) => reference.packVersionId)))];
+    const packSnapshots = await Promise.all(packVersionIds.map((id) => getGoalLearningPackVersionSnapshot(id)));
+    const packById = new Map(packSnapshots.filter((pack): pack is NonNullable<typeof pack> => Boolean(pack)).map((pack) => [pack.id, pack]));
+    const packStatusAllowsContinuation = (status: string) => ['PUBLISHED', 'RETIRED'].includes(status);
+    const resolved = owner.modules.map((module) => {
+      const units = module.references.map((reference) => {
+        const pack = packById.get(reference.packVersionId);
+        const unit = pack?.units.find((candidate) => candidate.id === reference.unitId && candidate.key === reference.unitKey
+          && candidate.courseId === null && candidate.courseVersionId === null && candidate.lessonVersionId === null);
+        const practiceItems = Array.isArray(unit?.practiceItems) ? unit.practiceItems.flatMap((item) => {
+          const key = record(item).key;
+          return typeof key === 'string' && key ? [key] : [];
+        }) : [];
+        return { reference, pack, unit, practiceItems };
+      });
+      const hasContent = module.canStart && units.length > 0
+        && units.every(({ pack, unit }) => Boolean(pack && packStatusAllowsContinuation(pack.status) && unit));
+      return { ...module, units, hasContent };
+    });
+    const selectedPackIds = [...new Set(resolved.filter((module) => module.hasContent).flatMap((module) => module.units.map(({ reference }) => reference.packVersionId)))];
+    const attempts = selectedPackIds.length > 0 ? await this.prisma.foundationPracticeAttempt.findMany({
+      where: { userId, goalPlanId: plan.id, packVersionId: { in: selectedPackIds } },
+      orderBy: [{ attemptedAt: 'desc' }, { id: 'desc' }],
+    }) : [];
+    const latestAttempts = new Map<string, boolean>();
+    for (const attempt of attempts) {
+      const key = `${attempt.packVersionId}\u0000${attempt.unitId}\u0000${attempt.practiceKey}`;
+      if (!latestAttempts.has(key)) latestAttempts.set(key, attempt.isCorrect);
+    }
+    const completedModules = new Set<string>();
+    const projectedModules = resolved.map((module) => {
+      const moduleItems = module.units.flatMap(({ reference, practiceItems }) => practiceItems.map((practiceKey) => ({ reference, practiceKey })));
+      const attempted = moduleItems.filter(({ reference, practiceKey }) => latestAttempts.has(`${reference.packVersionId}\u0000${reference.unitId}\u0000${practiceKey}`)).length;
+      const needsRevisit = moduleItems.some(({ reference, practiceKey }) => latestAttempts.get(`${reference.packVersionId}\u0000${reference.unitId}\u0000${practiceKey}`) === false);
+      const completed = module.hasContent && moduleItems.length > 0 && attempted === moduleItems.length && !needsRevisit;
+      if (completed) completedModules.add(module.key);
+      const status = module.hasContent ? 'AVAILABLE' as const : module.references.length === 0 ? 'PLANNED' as const : 'UNAVAILABLE' as const;
+      return {
+        key: module.key,
+        title: module.title,
+        order: module.order,
+        prerequisites: module.prerequisites,
+        references: module.references,
+        canStart: module.hasContent,
+        status,
+        progression: completed ? 'SELF_CHECK_RECORDED' as const : needsRevisit ? 'NEEDS_REVISIT' as const : attempted > 0 ? 'IN_PROGRESS' as const : 'NOT_STARTED' as const,
+        attempted,
+        totalAttempts: moduleItems.length,
+      };
+    });
+    const remaining = projectedModules.filter((module) => module.status === 'AVAILABLE' && module.progression !== 'SELF_CHECK_RECORDED');
+    const unfinished = remaining.find((module) => module.progression === 'IN_PROGRESS' || module.progression === 'NEEDS_REVISIT');
+    const focus = saved.focus?.trim().toLowerCase();
+    const focused = focus ? remaining.find((module) => module.key.toLowerCase() === focus) : undefined;
+    const prerequisiteReady = remaining.find((module) => module.prerequisites.every((key) => completedModules.has(key)));
+    const next = unfinished ?? focused ?? prerequisiteReady ?? remaining[0];
+    const hasPrerequisiteGap = next ? next.prerequisites.some((key) => !completedModules.has(key)) : false;
+    const nextAction = next ? {
+      action: unfinished ? 'RESUME_MODULE' : 'START_MODULE',
+      targetType: 'CATALOG_MODULE',
+      targetId: next.key,
+      reasonCode: unfinished ? 'RESUME_UNFINISHED_MODULE' : focused === next ? 'SELF_REPORTED_FOCUS' : hasPrerequisiteGap ? 'PREREQUISITE_RECOMMENDED' : 'NEXT_ACTIONABLE_MODULE',
+      estimatedMinutes: 0,
+      blockingClaimKeys: [],
+      generatedAt,
+    } : {
+      action: 'NO_ACTION', targetType: 'CATALOG_SELECTION', targetId: saved.catalogVersionId,
+      reasonCode: projectedModules.some((module) => module.status === 'AVAILABLE') ? 'SELF_PRACTICE_RECORDED_NOT_MASTERY' : 'NO_ACTIONABLE_MODULE',
+      estimatedMinutes: 0, blockingClaimKeys: [], generatedAt,
+    };
+    const recorded = projectedModules.filter((module) => module.progression === 'SELF_CHECK_RECORDED').length;
+    const total = projectedModules.filter((module) => module.status === 'AVAILABLE').length;
+    return {
+      status: 'READY' as const,
+      mode: 'CATALOG_SELECTION' as const,
+      availability: 'AVAILABLE' as const,
+      goalPlanId: plan.id,
+      catalogSelection: saved,
+      catalogNotice: owner.notice ?? null,
+      resumeAllowed: true,
+      catalogProgression: { recorded, total, completedSelfPractice: total > 0 && recorded === total, planned: projectedModules.filter((module) => module.status === 'PLANNED').length },
+      modules: projectedModules,
+      nextAction,
+      goalAchievement: { achieved: false, claimKeys: [] },
+      pathRevision: hash({ catalogVersionId: saved.catalogVersionId, compositionHash: saved.compositionHash, attempts: [...latestAttempts.entries()].sort(([left], [right]) => left.localeCompare(right)) }),
+      pathPolicyVersion: 'catalog-practice-v1',
+      actionPolicyVersion: 'catalog-next-v1',
+      claims: [],
+      generatedAt,
     };
   }
 }

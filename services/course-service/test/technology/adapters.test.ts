@@ -156,6 +156,37 @@ describe('Technology Source Adapters', () => {
       expect(item.canonicalUrl).toBe('https://openai.com/news/introducing-gpt-4-5');
       expect(item.tags).toContain('Model Release');
     });
+
+    it('does not classify generic announcing language as a model release or invent model benefits', async () => {
+      const source: TechnologySourceRecord = {
+        id: 's-generic', key: 'openai-blog', name: 'OpenAI News', kind: 'AI_OFFICIAL',
+        endpoint: 'https://openai.com/news/rss.xml', enabled: true, config: { vendor: 'OpenAI' },
+      };
+      const context: FetchContext = {
+        fetchAllowed: async () => ({ body: '<rss><channel><item><title>Introducing a new robotics research program</title><link>https://openai.com/news/robotics</link><guid>robotics</guid><description>Details from the official announcement.</description><pubDate>Thu, 24 Sep 2026 09:00:00 GMT</pubDate></item></channel></rss>' }),
+        now: fixedNow,
+      };
+
+      const [item] = await adapter.fetch(source, context);
+
+      expect(item.itemType).toBe('ARTICLE');
+      expect(item.whatItDoes).toBe('Details from the official announcement.');
+      expect(item.keyFeatures).toEqual([]);
+      expect(item.useCases).toEqual([]);
+    });
+
+    it('drops entries with missing or future publication dates instead of dating them as now', async () => {
+      const source: TechnologySourceRecord = {
+        id: 's-date', key: 'openai-blog', name: 'OpenAI News', kind: 'AI_OFFICIAL',
+        endpoint: 'https://openai.com/news/rss.xml', enabled: true, config: { vendor: 'OpenAI' },
+      };
+      const context: FetchContext = {
+        fetchAllowed: async () => ({ body: '<rss><channel><item><title>Undated announcement</title><link>https://openai.com/news/undated</link><guid>undated</guid></item><item><title>Future announcement</title><link>https://openai.com/news/future</link><guid>future</guid><pubDate>Mon, 01 Jan 2035 00:00:00 GMT</pubDate></item></channel></rss>' }),
+        now: fixedNow,
+      };
+
+      expect(await adapter.fetch(source, context)).toEqual([]);
+    });
   });
 
   describe('GenericRssAdapter', () => {

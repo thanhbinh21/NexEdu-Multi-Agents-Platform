@@ -3,53 +3,72 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { ArrowLeft, BookOpen, CheckCircle2, Loader2 } from 'lucide-react';
+import { ArrowLeft, Loader2, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
-import { createCourseAction } from '@/app/actions/instructor';
+import { createSingleVideoCourseAction } from '@/app/actions/creator-course';
 
-const formSchema = z.object({
-  title: z.string().trim().min(3, { message: 'Tiêu đề phải có ít nhất 3 ký tự.' }).max(120, { message: 'Tiêu đề tối đa 120 ký tự.' }),
-});
+const REQUEST_KEY = 'nexedu-single-video-create-request';
 
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Đã có lỗi hệ thống khi tạo khóa học. Vui lòng thử lại.';
+function idempotencyKeyFor(title: string, description: string): string {
+  const saved = window.localStorage.getItem(REQUEST_KEY);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved) as { key?: string; title?: string; description?: string };
+      if (parsed.key && parsed.title === title && parsed.description === description) return parsed.key;
+    } catch {
+      window.localStorage.removeItem(REQUEST_KEY);
+    }
+  }
+  const key = crypto.randomUUID();
+  window.localStorage.setItem(REQUEST_KEY, JSON.stringify({ key, title, description }));
+  return key;
 }
 
 export default function CreateCoursePage() {
   const router = useRouter();
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: { title: '' },
-  });
+  const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanTitle = title.trim();
+    const cleanDescription = description.trim();
+    if (cleanTitle.length < 3 || cleanTitle.length > 120) {
+      setSubmitError('Chủ đề cần từ 3 đến 120 ký tự.');
+      return;
+    }
+    if (cleanDescription.length < 10) {
+      setSubmitError('Tóm tắt cần ít nhất 10 ký tự.');
+      return;
+    }
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
     setIsLoading(true);
     setSubmitError('');
     try {
-      const result = await createCourseAction(values.title.trim());
-      if (result.success && result.courseId) {
-        toast('success', 'Đã tạo bản nháp khóa học');
-        router.push(`/instructor/courses/${result.courseId}?step=1`);
+      const result = await createSingleVideoCourseAction({
+        idempotencyKey: idempotencyKeyFor(cleanTitle, cleanDescription),
+        title: cleanTitle,
+        description: cleanDescription,
+      });
+      if (result.success && result.data?.id) {
+        window.localStorage.removeItem(REQUEST_KEY);
+        toast('success', 'Đã tạo nội dung nháp');
+        router.push(`/instructor/courses/${result.data.id}/single-video`);
         return;
       }
-
-      const message = result.message || 'Không thể tạo khóa học. Vui lòng thử lại.';
+      const message = result.message || 'Không thể tạo nội dung. Vui lòng thử lại.';
       setSubmitError(message);
-      toast('error', 'Tạo khóa học thất bại', message);
+      toast('error', 'Tạo nội dung thất bại', message);
     } catch (error) {
-      const message = getErrorMessage(error);
+      const message = error instanceof Error ? error.message : 'Đã có lỗi hệ thống. Vui lòng thử lại.';
       setSubmitError(message);
-      toast('error', 'Tạo khóa học thất bại', message);
+      toast('error', 'Tạo nội dung thất bại', message);
     } finally {
       setIsLoading(false);
     }
@@ -61,66 +80,60 @@ export default function CreateCoursePage() {
         <ArrowLeft className="mr-2 size-4" /> Quay lại danh sách
       </Link>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-        <Card className="rounded-2xl border-white/60 bg-white/60 shadow-xl backdrop-blur-xl">
-          <CardHeader className="p-8">
-            <div className="mb-2 inline-flex w-fit items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-              <BookOpen className="size-3.5" />
-              Bước 1
+      <Card className="mx-auto max-w-3xl rounded-2xl border-white/60 bg-white/70 shadow-xl backdrop-blur-xl">
+        <CardHeader className="p-6 md:p-8">
+          <div className="mb-2 inline-flex w-fit items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
+            <Video className="size-3.5" /> Nội dung video
+          </div>
+          <CardTitle className="text-2xl font-bold md:text-3xl">Tạo nội dung mới</CardTitle>
+          <CardDescription className="text-base">
+            Bắt đầu bằng một chủ đề và phần tóm tắt. Bạn sẽ thêm video chính, kinh nghiệm, tài liệu và công bố rõ quyền truy cập cùng hỗ trợ.
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="p-6 pt-0 md:p-8 md:pt-0">
+          <form id="create-single-video-form" onSubmit={onSubmit} className="space-y-5">
+            <div className="space-y-2">
+              <label htmlFor="creator-topic" className="text-sm font-bold text-foreground">Chủ đề <span className="text-destructive">*</span></label>
+              <Input
+                id="creator-topic"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder="Ví dụ: Thiết kế retry an toàn cho API"
+                className="h-12 rounded-xl bg-white/80 text-base"
+                maxLength={120}
+                disabled={isLoading}
+                required
+              />
             </div>
-            <CardTitle className="text-3xl font-bold">Tạo bản nháp khóa học</CardTitle>
-            <CardDescription className="text-base font-medium">
-              Đặt tên khóa học trước, sau đó hệ thống sẽ đưa bạn vào wizard để bổ sung danh mục, level, giá, thumbnail, chapter, lesson và nội dung.
-            </CardDescription>
-          </CardHeader>
+            <div className="space-y-2">
+              <label htmlFor="creator-summary" className="text-sm font-bold text-foreground">Tóm tắt nội dung <span className="text-destructive">*</span></label>
+              <textarea
+                id="creator-summary"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="Nêu vấn đề nội dung giúp giải quyết và người xem sẽ nhận được gì."
+                className="min-h-32 w-full rounded-xl border border-input bg-white/80 p-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
+                maxLength={4_000}
+                disabled={isLoading}
+                required
+              />
+              <p className="text-xs text-muted-foreground">Không cần tạo chương hay danh mục để bắt đầu.</p>
+            </div>
+            {submitError && <StatusMessage type="error" message={submitError} />}
+          </form>
+        </CardContent>
 
-          <CardContent className="p-8 pt-0">
-            <form id="create-course-form" onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-              <div className="space-y-3">
-                <label className="text-sm font-bold text-foreground">Tiêu đề khóa học <span className="text-destructive">*</span></label>
-                <Input
-                  placeholder="VD: Lập trình Node.js thực chiến"
-                  className="h-12 rounded-xl border-border bg-white/80 px-4 text-base shadow-sm backdrop-blur-sm focus-visible:border-primary focus-visible:ring-primary/40"
-                  disabled={isLoading}
-                  {...form.register('title')}
-                />
-                {form.formState.errors.title && <p className="text-sm font-bold text-destructive">{form.formState.errors.title.message}</p>}
-                {submitError && <StatusMessage type="error" message={submitError} />}
-              </div>
-            </form>
-          </CardContent>
-
-          <CardFooter className="mt-4 flex justify-end gap-3 border-t border-white/40 bg-black/5 p-8">
-            <Button variant="ghost" onClick={() => router.push('/instructor/courses')} className="rounded-xl font-bold" disabled={isLoading}>
-              Hủy bỏ
-            </Button>
-            <Button type="submit" form="create-course-form" className="h-12 rounded-xl px-8 text-base font-bold shadow-md" disabled={isLoading}>
-              {isLoading && <Loader2 className="mr-2 size-5 animate-spin" />}
-              Tiếp tục vào wizard
-            </Button>
-          </CardFooter>
-        </Card>
-
-        <Card className="h-fit rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className="text-base">Flow sau khi tạo</CardTitle>
-            <CardDescription className="text-xs">Các bước tiếp theo nằm trong course wizard.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {[
-              'Thông tin cơ bản, danh mục, level và giá.',
-              'Upload thumbnail để khóa học dễ nhận diện.',
-              'Tạo chapter, lesson và thêm video/text content.',
-              'Preview toàn bộ khóa học trước khi publish.',
-            ].map((item) => (
-              <div key={item} className="flex items-start gap-2 text-sm">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
-                <span className="leading-relaxed">{item}</span>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+        <CardFooter className="flex justify-end gap-3 border-t border-white/40 bg-black/5 p-6 md:p-8">
+          <Button type="button" variant="ghost" onClick={() => router.push('/instructor/courses')} className="rounded-xl font-bold" disabled={isLoading}>
+            Hủy
+          </Button>
+          <Button type="submit" form="create-single-video-form" className="h-11 rounded-xl px-6 font-bold shadow-md" disabled={isLoading}>
+            {isLoading && <Loader2 className="mr-2 size-4 animate-spin" />}
+            Tiếp tục thêm video
+          </Button>
+        </CardFooter>
+      </Card>
     </div>
   );
 }

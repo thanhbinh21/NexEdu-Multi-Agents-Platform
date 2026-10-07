@@ -39,6 +39,7 @@ describe('SePay payment and webhook boundary', () => {
     expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_ACCOUNT: 'different-account' })).toThrow(/sandbox account/);
     expect(() => loadSePayConfig({ ...env, SEPAY_API_URL: 'https://userapi.sepay.vn/v2' })).toThrow(/sandbox API host/);
     expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_CONFIRMED: 'false' })).toThrow(/sandbox account/);
+    expect(() => loadSePayConfig({ ...env, SEPAY_WEBHOOK_SECRET: 'replace-with-sepay-webhook-secret' })).toThrow(/non-placeholder/);
     expect(() => loadSePayConfig({ ...env, NODE_ENV: 'production' })).toThrow(/cannot be used outside development/);
   });
 

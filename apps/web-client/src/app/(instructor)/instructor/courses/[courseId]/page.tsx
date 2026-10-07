@@ -8,7 +8,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft, Check, ChevronRight, Image as ImageIcon, UploadCloud,
   Plus, Pencil, Trash2, Award, X, Loader2, AlertCircle, CheckCircle2,
-  ExternalLink, BookOpen, Eye, EyeOff, Save,
+  ExternalLink, BookOpen, Eye, Save,
   ChevronUp, ChevronDown,
 } from 'lucide-react';
 import { FocusTrap } from 'focus-trap-react';
@@ -21,7 +21,7 @@ import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
 import { AssessmentAuthorPanel } from '@/components/instructor/assessment-author-panel';
 import { CourseOutcomeMappingEditor } from '@/components/instructor/course-outcome-mapping';
-import type { CourseOutcomeMapping } from '@lms/types';
+import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
 import {
   confirmLessonUploadAction,
   createCourseCategoryAction,
@@ -456,6 +456,7 @@ export default function CourseWizardPage() {
     const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
     const outcomes = toLines(outcomesText);
     return {
+      completionMode: Number(price) === 0 && !requiredAssessmentKeys.length && (!course?.activeVersionId || course?.completionPolicy?.completionMode === 'CONTENT_ONLY') ? 'CONTENT_ONLY' : undefined,
       thumbnail: thumbnail.trim() || undefined,
       requiredAssessmentKeys,
       outcomeMappings: outcomeMappings.filter((mapping) => outcomes.includes(mapping.outcome)),
@@ -483,7 +484,7 @@ export default function CourseWizardPage() {
     };
   }, [thumbnail, requiredAssessmentKeys, outcomeMappings, outcomesText, targetLearnersText, prerequisitesText,
     workload, guidedLearningMinutes, optionalPracticeMinutes, language, completionSummary, accessibilitySummary,
-    hasDirectSupport, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement]);
+    hasDirectSupport, expectedResponseWindowHours, supportTermsSummary, instructorRelevanceStatement, price, course?.activeVersionId, course?.completionPolicy?.completionMode]);
   const authoringDraft = useMemo<NonNullable<CourseDto['authoringDraft']>>(() => ({
     promise: publishInput.promise,
     completionPolicy: {
@@ -539,8 +540,9 @@ export default function CourseWizardPage() {
     setCurriculum(curriculumResult.data);
     const savedPromise = c.authoringDraft?.promise ?? c.promise;
     const savedCompletionPolicy = c.authoringDraft?.completionPolicy ?? c.completionPolicy;
-    const savedSupportPromise = savedPromise?.supportPromise ?? (savedCompletionPolicy as any)?.supportPromise ?? null;
-    const savedRelevance = savedPromise?.instructorRelevanceStatement ?? (savedCompletionPolicy as any)?.instructorRelevanceStatement ?? '';
+    const savedPolicySupport = savedCompletionPolicy as { supportPromise?: CourseSupportPromise | null; instructorRelevanceStatement?: string | null } | null | undefined;
+    const savedSupportPromise = savedPromise?.supportPromise ?? savedPolicySupport?.supportPromise ?? null;
+    const savedRelevance = savedPromise?.instructorRelevanceStatement ?? savedPolicySupport?.instructorRelevanceStatement ?? '';
     const savedGuidedLearningMinutes = c.authoringDraft
       ? c.authoringDraft.promise.guidedLearningMinutes ?? null
       : c.promise?.workloadBreakdown?.guidedLearningMinutes ?? null;
@@ -1955,6 +1957,7 @@ export default function CourseWizardPage() {
                     <p className="mt-1 text-xs text-muted-foreground">Thông tin này được công khai trên trang chi tiết khóa học để học viên đối chiếu với outcomes.</p>
                   </div>
                   <CourseOutcomeMappingEditor
+                    contentOnly={publishInput.completionMode === 'CONTENT_ONLY'}
                     courseId={course.id}
                     outcomes={outcomesText.split('\n').map((item) => item.trim()).filter(Boolean)}
                     lessons={flatLessons.map(({ lesson }) => ({ id: lesson.id, title: lesson.title }))}

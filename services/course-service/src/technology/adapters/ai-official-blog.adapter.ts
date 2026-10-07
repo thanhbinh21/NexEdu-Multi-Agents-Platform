@@ -6,7 +6,7 @@ import type {
   TechnologySourceRecord,
 } from '../types/technology.types.js';
 import { cleanCanonicalUrl, generateExternalKey } from '../pipeline/deduplicator.js';
-import { parseSafeDate, stripHtml, truncateSummary } from '../pipeline/normalizer.js';
+import { parseSourceDate, stripHtml, truncateSummary } from '../pipeline/normalizer.js';
 
 export class AiOfficialBlogAdapter implements TechnologySourceAdapter {
   private readonly parser = new XMLParser({
@@ -51,11 +51,12 @@ export class AiOfficialBlogAdapter implements TechnologySourceAdapter {
       const canonicalUrl = cleanCanonicalUrl(rawLink || rawId, source.baseUrl || source.endpoint);
       const rawSummary = String(raw.description || raw.summary || raw['content:encoded'] || rawTitle);
       const summary = truncateSummary(rawSummary, 600);
-      const publishedAt = parseSafeDate(raw.pubDate || raw.published || raw.updated, context.now);
+      const publishedAt = parseSourceDate(raw.pubDate || raw.published || raw.updated);
+      if (!publishedAt || publishedAt.getTime() > context.now.getTime()) continue;
 
       // Detect if model release or article
       const lowerTitle = rawTitle.toLowerCase();
-      const isModelRelease = /model|gpt|claude|gemini|llama|release|announcing|introducing|o1|o3/i.test(lowerTitle);
+      const isModelRelease = /\b(?:gpt|claude|gemini|llama|deepseek|mistral|qwen|o[1-9](?:[-. ]\d+)*)\b/i.test(lowerTitle);
       const itemType = isModelRelease ? 'MODEL_RELEASE' : 'ARTICLE';
 
       const externalKey = generateExternalKey(
@@ -73,9 +74,9 @@ export class AiOfficialBlogAdapter implements TechnologySourceAdapter {
         canonicalUrl,
         publishedAt,
         vendor,
-        whatItDoes: isModelRelease ? `${vendor} phát hành/cập nhật mô hình AI: ${rawTitle}` : summary,
-        keyFeatures: isModelRelease ? ['Cải tiến năng lực suy luận', 'Cập nhật API và benchmark hiệu năng'] : [],
-        useCases: isModelRelease ? ['Tích hợp LLM vào ứng dụng', 'Tối ưu chi phí và tốc độ xử lý'] : [],
+        whatItDoes: summary || rawTitle,
+        keyFeatures: [],
+        useCases: [],
         tags,
         provenance: {
           sourceKey: source.key,

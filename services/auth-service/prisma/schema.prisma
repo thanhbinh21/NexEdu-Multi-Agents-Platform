@@ -55,6 +55,7 @@ model GoogleOAuthState {
   nonceHash       String      @map("nonce_hash")
   codeVerifierHash String     @map("code_verifier_hash")
   intent          OAuthIntent
+  origin          OAuthOrigin @default(LOGIN)
   userId          String?     @map("user_id")
   returnTo        String?     @map("return_to")
   expiresAt       DateTime    @map("expires_at")
@@ -335,6 +336,11 @@ enum OAuthProvider {
 enum OAuthIntent {
   LOGIN
   LINK
+}
+
+enum OAuthOrigin {
+  LOGIN
+  REGISTER
 }
 
 enum SupportTicketStatus {

@@ -12,6 +12,8 @@ describe('service database boundary', () => {
       .map((entry) => entry.name);
 
     for (const service of services) {
+      const foreignPrismaImports = services.filter(other => other !== service)
+        .map(other => new RegExp('from.*services/' + other + '/.*prisma'));
       const srcDir = path.join(servicesDir, service, 'src');
       if (!fs.existsSync(srcDir)) continue;
 
@@ -19,12 +21,11 @@ describe('service database boundary', () => {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
           const fullPath = path.join(directory, entry.name);
           if (entry.isDirectory()) {
-            visit(fullPath);
+            // Generated Prisma code belongs to its owner and is not authored imports.
+            if (entry.name !== 'generated') visit(fullPath);
           } else if (entry.name.endsWith('.ts')) {
             const contents = fs.readFileSync(fullPath, 'utf8');
-            for (const otherService of services) {
-              if (otherService === service) continue;
-              const foreignPrismaImport = new RegExp('from.*services/' + otherService + '/.*prisma');
+            for (const foreignPrismaImport of foreignPrismaImports) {
               expect(contents).not.toMatch(foreignPrismaImport);
             }
           }

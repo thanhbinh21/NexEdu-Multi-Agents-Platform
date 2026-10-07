@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 function response(status: number, data?: unknown) {
   return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {
@@ -11,6 +11,24 @@ function response(status: number, data?: unknown) {
 
 describe('Course client availability semantics', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('loads one exact catalog version and keeps missing distinct from owner outage', async () => {
+    const snapshot = {
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'INTERVIEW', roleKey: 'java-backend', compositionHash: 'a'.repeat(64),
+      status: 'PUBLISHED', notice: null, modules: [],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(200, snapshot))
+      .mockResolvedValueOnce(response(404, null))
+      .mockResolvedValueOnce(response(503, null));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getCatalogSelectionSnapshot('catalog-v1', { throwOnUnavailable: true })).resolves.toEqual(snapshot);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/learning-path-catalog/versions/catalog-v1/snapshot');
+    await expect(getCatalogSelectionSnapshot('missing')).resolves.toBeNull();
+    await expect(getCatalogSelectionSnapshot('catalog-v1', { throwOnUnavailable: true })).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
 
   it('keeps lifecycle missing distinct from an owner outage or a foreign version', async () => {
     vi.stubGlobal('fetch', vi.fn()

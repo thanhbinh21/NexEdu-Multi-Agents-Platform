@@ -6,8 +6,9 @@ import type { Prisma } from '../generated/prisma/index.js';
 import type { ApiResponse, PublicCreatorContributionSummary } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators } from '../lib/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { publicCourseCatalogWhere } from '../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { isDevelopmentOnlyGoalPack } from '../goal-pack/goal-pack-visibility.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
@@ -310,7 +311,10 @@ export class InstructorController {
     try {
       const { q, sortBy, page, limit } = parsedQuery.data;
 
-      const instructors = await fetchInternalInstructors(traceId);
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      const publicIds = new Set(projection.creatorIds);
+      const instructors = (await fetchInternalInstructors(traceId)).filter(instructor => publicIds.has(instructor.id));
       const sourceInstructorIds = instructors.map((instructor) => instructor.id);
       const existingProfiles = sourceInstructorIds.length > 0
         ? await this.prisma.instructorProfile.findMany({
@@ -373,7 +377,7 @@ export class InstructorController {
       const courseStats = instructorIds.length > 0
         ? await this.prisma.course.groupBy({
             by: ['instructorId'],
-            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED' },
+            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
             _count: { _all: true },
             _avg: { averageRating: true },
           })
@@ -484,9 +488,13 @@ export class InstructorController {
       }
 
       const { q, sortBy, page, limit, level, minPrice, maxPrice } = parsedQuery.data;
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
       const where: Prisma.CourseWhereInput = {
         instructorId: profile.instructorId,
         status: 'PUBLISHED',
+        ...publicCourseCatalogWhere(),
       };
 
       if (q) {
@@ -600,17 +608,20 @@ export class InstructorController {
         return res.status(404).json(response);
       }
 
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
       const creator = (await fetchInternalInstructors(traceId)).find((item) => item.id === profile.instructorId);
       const enrichedProfile = { ...profile, creatorCredibility: creator?.creatorCredibility ?? null };
 
       const [courseStats, courses] = await this.prisma.$transaction([
         this.prisma.course.aggregate({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
           _avg: { averageRating: true },
           _count: { id: true },
         }),
         this.prisma.course.findMany({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
           orderBy: { createdAt: 'desc' },
           take: 6,
           select: {

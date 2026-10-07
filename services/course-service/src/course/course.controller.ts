@@ -3,7 +3,7 @@ import { Controller, Get, Post, Put, Delete, Req, Res, UseGuards, HttpException 
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
-import type { ApiResponse } from '@lms/types';
+import type { ApiResponse, CreatorContentSnapshot } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
@@ -12,9 +12,9 @@ import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { fetchWithTimeout } from '../lib/http.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
-import { CoursePromiseSchema, CourseOutcomeMappingSchema, hasUsableLessonContent } from './course-version.validator.js';
+import { CoursePromiseSchema, CourseOutcomeMappingSchema, CreatorContentSnapshotSchema, hasUsableLessonContent } from './course-version.validator.js';
 import { CourseVersionService } from './course-version.service.js';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchPublicCreators } from '../lib/auth-client.js';
 
 // Schema tao khoa hoc
 const createCourseSchema = z.object({
@@ -23,6 +23,15 @@ const createCourseSchema = z.object({
   price: z.number().min(0, 'Gia phai >= 0').default(0),
   level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).default('BEGINNER'),
   categoryId: z.string().min(1, 'Category khong hop le').optional(),
+  format: z.literal('SINGLE_VIDEO').optional(),
+  idempotencyKey: z.string().uuid().optional(),
+}).strict().superRefine((value, context) => {
+  if (value.format === 'SINGLE_VIDEO' && !value.idempotencyKey) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'Single-video creation requires an idempotency key' });
+  }
+  if (value.format !== 'SINGLE_VIDEO' && value.idempotencyKey) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['format'], message: 'Idempotency keys are only supported for explicit single-video creation' });
+  }
 });
 
 // Schema cap nhat khoa hoc
@@ -58,6 +67,7 @@ const courseAuthoringDraftSchema = z.object({
       }).strict()).max(100),
     }).strict()).max(100),
   }).strict(),
+  creatorContent: CreatorContentSnapshotSchema.optional(),
 }).strict();
 
 const updateCourseSchema = z.object({
@@ -81,6 +91,7 @@ const updateCourseSchema = z.object({
 });
 
 const publishCourseSchema = z.object({
+  completionMode: z.enum(['CONTENT_ONLY', 'ASSESSED']).optional(),
   thumbnail: z.string().url().optional(),
   promise: CoursePromiseSchema,
   requiredAssessmentKeys: z.array(z.string().min(1)).default([]),
@@ -143,15 +154,7 @@ function buildCacheKey(prefix: string, params: Record<string, unknown>): string 
   return `${prefix}:${hash}`;
 }
 
-function publicCourseCatalogWhere(): Prisma.CourseWhereInput {
-  return {
-    AND: [
-      { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
-      { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
-      { NOT: { slug: 'foundation-runtime-publish-verification' } },
-    ],
-  };
-}
+import { publicCourseCatalogWhere } from './public-course-visibility.js';
 
 function generateSlug(title: string): string {
   return title
@@ -319,7 +322,7 @@ export class CourseController {
           chapter: { courseId },
           OR: [{ videoUrl: null }, { videoUrl: '' }],
         },
-        select: { title: true, content: true },
+        select: { title: true, content: true, sourceType: true, mediaAssetId: true },
       }),
     ]);
 
@@ -333,7 +336,9 @@ export class CourseController {
       priceValidForPaidCourse,
       lessonCount,
       paidLessonCount,
-      emptyArticleLessonTitles: articleLessons.filter((lesson) => !hasUsableLessonContent(lesson.content)).map((lesson) => lesson.title),
+      emptyArticleLessonTitles: articleLessons.filter((lesson) =>
+        !(lesson.sourceType === 'UPLOAD' && lesson.mediaAssetId) && !hasUsableLessonContent(lesson.content),
+      ).map((lesson) => lesson.title),
     };
   }
 
@@ -936,6 +941,7 @@ export class CourseController {
               completionSummary: true,
               accessibilitySummary: true,
               completionPolicy: true,
+              creatorContent: true,
               sections: {
                 orderBy: { order: 'asc' },
                 select: {
@@ -979,6 +985,16 @@ export class CourseController {
       if (!activeVersion) {
         return res.status(409).json({ success: false, code: 409, message: 'Published course version is unavailable', data: null, trace_id: traceId });
       }
+      const creatorContent = activeVersion.creatorContent as CreatorContentSnapshot | null;
+      const publicCreatorContent = creatorContent ? {
+        ...creatorContent,
+        tips: Number(activeVersion.price) > 0 ? [] : creatorContent.tips,
+        resources: creatorContent.resources.map(({ mediaAssetId: _mediaAssetId, ...resource }) => (
+          Number(activeVersion.price) > 0
+            ? { key: resource.key, title: resource.title, kind: resource.kind }
+            : resource
+        )),
+      } : null;
       // A public course detail must be an explicit projection.  `course.versions`
       // contains authoring-only lesson fields (content, video URLs and media ids),
       // so never spread the Prisma record into this response.
@@ -1016,6 +1032,7 @@ export class CourseController {
           instructorRelevanceStatement: (activeVersion.completionPolicy as any)?.instructorRelevanceStatement ?? null,
         },
         completionPolicy: activeVersion.completionPolicy,
+        creatorContent: publicCreatorContent,
         instructor: instructorProfile
           ? {
               id: course.instructorId,
@@ -1045,9 +1062,14 @@ export class CourseController {
         })),
       };
 
-      const relatedCoursesRaw = await this.prisma.course.findMany({
+      const relatedCreators = await fetchPublicCreators(traceId);
+      const relatedCoursesRaw = relatedCreators.available && relatedCreators.creatorIds.length > 0 ? await this.prisma.course.findMany({
         where: {
           status: 'PUBLISHED',
+          discoveryStatus: 'VISIBLE',
+          saleStatus: 'OPEN',
+          servingStatus: 'AVAILABLE',
+          instructorId: { in: relatedCreators.creatorIds },
           ...publicCourseCatalogWhere(),
           id: { not: course.id },
           categoryId: course.categoryId ?? undefined,
@@ -1062,8 +1084,12 @@ export class CourseController {
           price: true,
           averageRating: true,
           ratingCount: true,
+          description: true,
+          level: true,
+          totalLessons: true,
+          totalDuration: true,
         },
-      });
+      }) : [];
 
       const response: ApiResponse<unknown> = {
         success: true, code: 200, message: 'Course fetched successfully',
@@ -1644,6 +1670,7 @@ export class CourseController {
 
       const result = await this.courseVersionService.preflight(course.id, {
         promise: payload.promise,
+        completionMode: payload.completionMode,
         requiredAssessmentKeys: payload.requiredAssessmentKeys,
         minPassScore: payload.minPassScore,
         outcomeMappings: payload.outcomeMappings,
@@ -1746,6 +1773,114 @@ export class CourseController {
     if (blocked) return blocked;
     try {
       const validated = createCourseSchema.parse(req.body);
+      if (validated.format === 'SINGLE_VIDEO') {
+        const idempotencyKey = validated.idempotencyKey!;
+        const existing = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+        if (existing) {
+          const authoringDraft = existing.authoringDraft as Record<string, any> | null;
+          const isSameRequest = existing.instructorId === instructorId
+            && existing.title === validated.title
+            && existing.description === (validated.description ?? null)
+            && Number(existing.draftPrice ?? existing.price) === validated.price
+            && authoringDraft?.creatorContent?.format === 'SINGLE_VIDEO'
+            && authoringDraft.creatorContent.primaryLessonKey?.startsWith('lesson:');
+          if (!isSameRequest) {
+            const conflict: ApiResponse<null> = {
+              success: false, code: 409, message: 'Single-video creation key is already used by another draft.',
+              data: null, trace_id: traceId,
+            };
+            return res.status(409).json(conflict);
+          }
+          const response: ApiResponse<unknown> = {
+            success: true, code: 200, message: 'Single-video draft already exists',
+            data: serializeCourse(existing), trace_id: traceId,
+          };
+          return res.status(200).json(response);
+        }
+
+        const slug = await this.generateUniqueSlug(validated.title);
+        let course;
+        try {
+          course = await this.prisma.$transaction(async (tx) => {
+            const created = await tx.course.create({
+              data: {
+                id: idempotencyKey,
+                title: validated.title,
+                slug,
+                description: validated.description,
+                price: validated.price,
+                level: validated.level,
+                categoryId: validated.categoryId,
+                instructorId,
+              },
+            });
+            const chapter = await tx.chapter.create({
+              data: { courseId: created.id, title: 'Primary video', order: 0 },
+            });
+            const lesson = await tx.lesson.create({
+              data: {
+                chapterId: chapter.id,
+                title: validated.title,
+                order: 0,
+                sourceType: 'UPLOAD',
+                isFree: validated.price === 0,
+              },
+            });
+            const creatorContent = {
+              schemaVersion: 1,
+              format: 'SINGLE_VIDEO',
+              primaryLessonKey: `lesson:${lesson.id}`,
+              tips: [],
+              resources: [],
+              sources: [],
+              support: { mode: 'NONE' },
+            };
+            const authoringDraft = {
+              promise: {
+                outcomes: [], targetLearners: [], prerequisites: [], workload: '',
+                guidedLearningMinutes: null, optionalPracticeMinutes: null,
+                language: 'vi', completionSummary: '',
+              },
+              completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+              creatorContent,
+            };
+            return tx.course.update({
+              where: { id: created.id },
+              data: { totalLessons: 1, authoringDraft: authoringDraft as Prisma.InputJsonValue },
+            });
+          });
+        } catch (error) {
+          // Two requests can race after both observe the key as unused. Re-read the
+          // committed row so a retry of the same command receives the same draft.
+          const replay = await this.prisma.course.findUnique({ where: { id: idempotencyKey } });
+          const authoringDraft = replay?.authoringDraft as Record<string, any> | null;
+          if (replay?.instructorId === instructorId && replay.title === validated.title
+            && replay.description === (validated.description ?? null)
+            && Number(replay.draftPrice ?? replay.price) === validated.price
+            && authoringDraft?.creatorContent?.format === 'SINGLE_VIDEO'
+            && authoringDraft.creatorContent.primaryLessonKey?.startsWith('lesson:')) {
+            const response: ApiResponse<unknown> = {
+              success: true, code: 200, message: 'Single-video draft already exists',
+              data: serializeCourse(replay), trace_id: traceId,
+            };
+            return res.status(200).json(response);
+          }
+          if (replay) {
+            return res.status(409).json({ success: false, code: 409,
+              message: 'Single-video creation key is already used by another draft.',
+              data: null, trace_id: traceId } satisfies ApiResponse<null>);
+          }
+          throw error;
+        }
+
+        await invalidateCourseDiscoveryCaches();
+        const response: ApiResponse<unknown> = {
+          success: true, code: 201, message: 'Single-video draft created successfully',
+          data: serializeCourse(course), trace_id: traceId,
+        };
+        return res.status(201).json(response);
+      }
+
       const slug = await this.generateUniqueSlug(validated.title);
 
       const course = await this.prisma.course.create({
@@ -1830,6 +1965,17 @@ export class CourseController {
           trace_id: traceId,
         };
         return res.status(409).json(conflict);
+      }
+
+      const currentCreatorContent = (course.authoringDraft as Record<string, any> | null)?.creatorContent;
+      if (validated.authoringDraft && currentCreatorContent
+        && !validated.authoringDraft.creatorContent) {
+        const bad: ApiResponse<null> = {
+          success: false, code: 400,
+          message: 'Single-video format metadata must remain in every saved Creator draft.',
+          data: null, trace_id: traceId,
+        };
+        return res.status(400).json(bad);
       }
 
       const { price: requestedPrice, ...nonPriceChanges } = validatedChanges;
@@ -1952,6 +2098,7 @@ export class CourseController {
 
       const publishedVersion = await this.courseVersionService.publish(course.id, {
         promise: payload.promise,
+        completionMode: payload.completionMode,
         requiredAssessmentKeys: payload.requiredAssessmentKeys,
         minPassScore: payload.minPassScore,
         outcomeMappings: payload.outcomeMappings,

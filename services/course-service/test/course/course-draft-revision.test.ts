@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../../src/lib/auth-client.js', () => ({
+  checkCreatorMutationEligibility: vi.fn(async () => ({ allowed: true })),
+  fetchPublicCreators: vi.fn(async () => ({ available: true, creatorIds: [] })),
+}));
 
 const cacheMocks = vi.hoisted(() => ({
   cacheInvalidate: vi.fn(),

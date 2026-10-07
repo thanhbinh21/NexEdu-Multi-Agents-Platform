@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { internalHeaders } from '@lms/nestjs-common';
+import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
 type AttachmentDecision = {
   allowed: boolean;
@@ -206,9 +206,9 @@ export class CourseAttachmentAuthorizationService {
   }
 
   async authorizePrivateCreatorUpload(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
-    const normalizedRole = actorRole.toUpperCase();
-    if (normalizedRole === 'ADMIN') return { allowed: true };
-    if (normalizedRole !== 'CREATOR') {
+    const normalizedRole = canonicalRole(actorRole);
+    if (normalizedRole === 'admin') return { allowed: true };
+    if (normalizedRole !== 'creator') {
       return { allowed: false, status: 403, message: 'Private media upload requires an eligible Creator account' };
     }
     return this.authorizeCreatorPreview(actorId, traceId);

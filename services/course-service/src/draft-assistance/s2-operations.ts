@@ -270,6 +270,19 @@ function quoteWords(text: string): Set<string> {
   return new Set((text.match(/[A-Za-z][A-Za-z0-9.-]{2,}/g) || []).map(normalizeEntityTerm));
 }
 
+function hasUnsupportedRequestActorRelation(claim: string, supports: readonly S2Support[]): boolean {
+  const actors = new Set((claim.match(/\b(?:servers?|clients?)\b/gi) || []).map(normalizeEntityTerm));
+  if (actors.size === 0) return false;
+  const relation = /\b(?:send|sends|sent|receive|receives|received|reply|replies|replied|respond|responds|responded|return|returns|returned|include|includes|included)\b/i;
+  if (!relation.test(claim)) return false;
+  return !supports.some(({ quote }) => {
+    const citedActors = new Set((quote.match(/\b(?:servers?|clients?)\b/gi) || []).map(normalizeEntityTerm));
+    return [...actors].every((actor) => citedActors.has(actor))
+      && relation.test(quote)
+      && /\b(?:request|response)\b/i.test(quote);
+  });
+}
+
 function assertClaimShape(claim: S2Claim): void {
   const sentenceEndings = claim.text.match(/[.!?](?=\s|$)/g) || [];
   if (sentenceEndings.length > 1 || /[\r\n]/.test(claim.text)) failS2('S2_CLAIM_NOT_ATOMIC', 'CLAIM_SHAPE');
@@ -279,6 +292,7 @@ function assertClaimShape(claim: S2Claim): void {
   if (hasNegation(claim.text) !== hasNegation(quotes)) failS2('S2_NEGATION_MISMATCH', 'CLAIM_SHAPE');
   const quoteTerms = quoteWords(quotes);
   if ([...capitalizedTerms(claim.text)].some((term) => !quoteTerms.has(term))) failS2('S2_UNSUPPORTED_ENTITY', 'CLAIM_SUPPORT');
+  if (hasUnsupportedRequestActorRelation(claim.text, claim.supports)) failS2('S2_UNSUPPORTED_RELATION', 'CLAIM_SUPPORT');
 }
 
 function validateSupport(support: S2Support, sourcesById: Map<string, DraftAssistanceTrustedSource>): void {

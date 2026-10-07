@@ -1,14 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { TECHNOLOGY_ADMISSION_DAYS, TECHNOLOGY_REPOSITORY_RECENCY_DAYS } from './feed-policy.js';
+
+const DAY_MS = 86_400_000;
+const CLEANUP_BATCH_SIZE = 100;
+const MAX_CLEANUP_BATCHES = 10;
 
 export interface CleanupResult {
-  deletedRejected: number;
-  deletedEvents: number;
-  deletedStaleRepos: number;
-  deletedFailures: number;
-  totalDeleted: number;
+  wouldArchiveEvents: number;
+  wouldArchiveStaleRepos: number;
+  archivedEvents: number;
+  archivedStaleRepos: number;
+  totalWouldArchive: number;
+  totalArchived: number;
   dryRun: boolean;
+  applied: boolean;
+  reason?: 'RETENTION_GATE_DISABLED';
 }
 
 @Injectable()
@@ -19,117 +27,129 @@ export class TechnologyRetentionService {
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async scheduledCleanup(): Promise<void> {
-    const isEnabled = process.env.TECH_RADAR_ENABLED !== 'false';
-    if (!isEnabled) return;
+    const mutationEnabled = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED === 'true';
     try {
-      const result = await this.cleanup({ dryRun: false });
-      this.logger.log(`Scheduled technology retention cleanup completed: ${JSON.stringify(result)}`);
+      const result = await this.cleanup({ dryRun: !mutationEnabled });
+      this.logger.log(`Technology retention assessment completed: ${JSON.stringify(result)}`);
     } catch (error) {
-      this.logger.warn(`Scheduled retention cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Scheduled technology retention assessment failed: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
   }
 
   async cleanup(options: { dryRun?: boolean; now?: Date } = {}): Promise<CleanupResult> {
-    const dryRun = Boolean(options.dryRun);
     const now = options.now ?? new Date();
-
-    const itemRetentionDays = Number(process.env.TECH_RADAR_ITEM_RETENTION_DAYS || 30);
-    const rejectedRetentionDays = Number(process.env.TECH_RADAR_REJECTED_RETENTION_DAYS || 7);
-    const failureRetentionDays = Number(process.env.TECH_RADAR_FAILURE_RETENTION_DAYS || 7);
-    const repoStaleRetentionDays = Number(process.env.TECH_RADAR_REPO_STALE_RETENTION_DAYS || 14);
-    const batchSize = Number(process.env.TECH_RADAR_CLEANUP_BATCH_SIZE || 200);
-
-    const eventThreshold = new Date(now.getTime() - itemRetentionDays * 86_400_000);
-    const rejectedThreshold = new Date(now.getTime() - rejectedRetentionDays * 86_400_000);
-    const failureThreshold = new Date(now.getTime() - failureRetentionDays * 86_400_000);
-    const repoStaleThreshold = new Date(now.getTime() - repoStaleRetentionDays * 86_400_000);
-
-    // 1. Rejected items beyond retention
-    const rejectedFilter = {
-      status: 'REJECTED',
-      updatedAt: { lt: rejectedThreshold },
-    };
-
-    // 2. Failed temporary ingestion items
-    const failureFilter = {
-      status: 'DRAFT',
-      ingestionError: { not: null },
-      updatedAt: { lt: failureThreshold },
-    };
-
-    // 3. Expired events (ARTICLE, MODEL_RELEASE, LIBRARY_RELEASE, PAPER) by publishedAt
-    // Excludes EDITORIAL items, items mapped to learning units, or items with an owner
-    const eventFilter = {
+    const mutationRequested = options.dryRun === false;
+    const mutationEnabled = process.env.TECH_RADAR_RETENTION_MUTATION_ENABLED === 'true';
+    const dryRun = !mutationRequested || !mutationEnabled;
+    const eventThreshold = new Date(now.getTime() - TECHNOLOGY_ADMISSION_DAYS * DAY_MS);
+    const repoThreshold = new Date(now.getTime() - TECHNOLOGY_REPOSITORY_RECENCY_DAYS * DAY_MS);
+    const safeBase = {
+      status: 'PUBLISHED',
       contentType: 'INGESTED',
       ownerId: null,
+      isHidden: false,
+      goalKeys: { equals: [] },
+      conceptKeys: { equals: [] },
+      learningUnitIds: { equals: [] },
+      moderationActions: { none: {} },
+    };
+    const eventFilter = {
+      ...safeBase,
       itemType: { in: ['ARTICLE', 'MODEL_RELEASE', 'LIBRARY_RELEASE', 'PAPER'] },
       publishedAt: { lt: eventThreshold },
-      learningUnitIds: { equals: [] },
     };
-
-    // 4. Stale repositories/tools by lastSeenAt (NOT publishedAt!)
     const staleRepoFilter = {
-      contentType: 'INGESTED',
-      ownerId: null,
+      ...safeBase,
       itemType: { in: ['REPOSITORY', 'TOOL'] },
-      lastSeenAt: { lt: repoStaleThreshold },
-      learningUnitIds: { equals: [] },
+      lastSeenAt: { lt: repoThreshold },
     };
 
-    if (dryRun) {
-      const [deletedRejected, deletedFailures, deletedEvents, deletedStaleRepos] = await Promise.all([
-        this.prisma.technologyOpportunity.count({ where: rejectedFilter as any }),
-        this.prisma.technologyOpportunity.count({ where: failureFilter as any }),
-        this.prisma.technologyOpportunity.count({ where: eventFilter as any }),
-        this.prisma.technologyOpportunity.count({ where: staleRepoFilter as any }),
-      ]);
-      return {
-        deletedRejected,
-        deletedFailures,
-        deletedEvents,
-        deletedStaleRepos,
-        totalDeleted: deletedRejected + deletedFailures + deletedEvents + deletedStaleRepos,
-        dryRun: true,
-      };
-    }
-
-    // Execute batch deletions to avoid locking database
-    const deletedRejected = await this.batchDelete(rejectedFilter, batchSize);
-    const deletedFailures = await this.batchDelete(failureFilter, batchSize);
-    const deletedEvents = await this.batchDelete(eventFilter, batchSize);
-    const deletedStaleRepos = await this.batchDelete(staleRepoFilter, batchSize);
-
-    const totalDeleted = deletedRejected + deletedFailures + deletedEvents + deletedStaleRepos;
-    this.logger.log(`Technology retention cleanup: deleted ${totalDeleted} records`);
-
-    return {
-      deletedRejected,
-      deletedFailures,
-      deletedEvents,
-      deletedStaleRepos,
-      totalDeleted,
-      dryRun: false,
+    const [wouldArchiveEvents, wouldArchiveStaleRepos] = await Promise.all([
+      this.prisma.technologyOpportunity.count({ where: eventFilter as any }),
+      this.prisma.technologyOpportunity.count({ where: staleRepoFilter as any }),
+    ]);
+    const result: CleanupResult = {
+      wouldArchiveEvents,
+      wouldArchiveStaleRepos,
+      archivedEvents: 0,
+      archivedStaleRepos: 0,
+      totalWouldArchive: wouldArchiveEvents + wouldArchiveStaleRepos,
+      totalArchived: 0,
+      dryRun,
+      applied: false,
+      ...(mutationRequested && !mutationEnabled ? { reason: 'RETENTION_GATE_DISABLED' as const } : {}),
     };
+
+    if (dryRun) return result;
+
+    result.archivedEvents = await this.archiveBatches(eventFilter);
+    result.archivedStaleRepos = await this.archiveBatches(staleRepoFilter);
+    result.totalArchived = result.archivedEvents + result.archivedStaleRepos;
+    result.applied = true;
+    this.logger.log(`Technology retention archived ${result.totalArchived} unreferenced feed rows as tombstones`);
+    return result;
   }
 
-  private async batchDelete(where: Record<string, unknown>, batchSize: number): Promise<number> {
-    let total = 0;
-    const maxLoops = 50; // Safety cap
-    for (let loop = 0; loop < maxLoops; loop += 1) {
-      const items = await this.prisma.technologyOpportunity.findMany({
+  private async archiveBatches(where: Record<string, unknown>): Promise<number> {
+    let archived = 0;
+    for (let batch = 0; batch < MAX_CLEANUP_BATCHES; batch += 1) {
+      const candidates = await this.prisma.technologyOpportunity.findMany({
         where: where as any,
+        orderBy: { publishedAt: 'asc' },
         select: { id: true },
-        take: batchSize,
+        take: CLEANUP_BATCH_SIZE,
       });
-      if (items.length === 0) break;
+      if (candidates.length === 0) break;
 
-      const ids = items.map((item) => item.id);
-      const deleted = await this.prisma.technologyOpportunity.deleteMany({
-        where: { id: { in: ids } },
+      const ids = candidates.map((candidate) => candidate.id);
+      const result = await this.prisma.technologyOpportunity.updateMany({
+        where: { ...where, id: { in: ids } } as any,
+        data: {
+          status: 'ARCHIVED',
+          title: 'Cập nhật công nghệ đã được lưu trữ',
+          summary: 'Mục này đã hết thời hạn hiển thị công khai.',
+          displayTitle: null,
+          displaySummary: null,
+          sourceTitle: null,
+          sourceSummary: null,
+          whatItDoes: null,
+          whyTrending: null,
+          keyFeatures: [],
+          useCases: [],
+          limitations: [],
+          affectedAreas: [],
+          notableChanges: [],
+          primaryFinding: null,
+          readmeHash: null,
+          aggregatedVersions: [],
+          stars: null,
+          starsDelta24h: null,
+          starsDelta7d: null,
+          forks: null,
+          primaryLanguage: null,
+          rankScore: 0,
+          relevanceScore: 0,
+          trendScore: 0,
+          impactSummary: null,
+          affectedAudience: null,
+          learningNeed: null,
+          actionLabel: null,
+          actionUrl: null,
+          technologyKeys: [],
+          goalKeys: [],
+          conceptKeys: [],
+          learningUnitIds: [],
+          vendor: null,
+          repository: null,
+          releaseType: null,
+          releaseChannel: null,
+          releaseGroupKey: null,
+          isHidden: true,
+        },
       });
-      total += deleted.count;
-      if (items.length < batchSize) break;
+      archived += result.count;
+      if (candidates.length < CLEANUP_BATCH_SIZE) break;
     }
-    return total;
+    return archived;
   }
 }

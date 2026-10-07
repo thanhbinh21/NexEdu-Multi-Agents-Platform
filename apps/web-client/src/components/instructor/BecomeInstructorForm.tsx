@@ -30,6 +30,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
+import { withReturnIntent } from '@lms/types';
 
 type InstructorRequestForm = {
   fullName: string;
@@ -222,7 +223,7 @@ export default function BecomeInstructorForm() {
       return;
     }
     toast('error', 'Cần đăng nhập lại', refreshed.message || 'Phiên hiện tại chưa nhận account Creator.');
-    router.push('/login');
+    router.push(withReturnIntent('/login', '/creator/apply'));
   };
 
   const requestStatus = normalizeStatus(existingRequest?.status);
@@ -248,8 +249,8 @@ export default function BecomeInstructorForm() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
-          <Button asChild><Link href="/login?returnTo=%2Fcreator%2Fapply">Đăng nhập</Link></Button>
-          <Button asChild variant="outline"><Link href="/register">Tạo tài khoản</Link></Button>
+          <Button asChild><Link href={withReturnIntent('/login', '/creator/apply')}>Đăng nhập</Link></Button>
+          <Button asChild variant="outline"><Link href={withReturnIntent('/register', '/creator/apply')}>Tạo tài khoản</Link></Button>
         </CardContent>
       </Card>
     );

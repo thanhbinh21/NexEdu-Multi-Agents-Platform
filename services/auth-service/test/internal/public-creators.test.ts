@@ -44,6 +44,21 @@ describe('public Creator projection', () => {
     expect(result.data).toEqual({ creators: [], candidateCount: 0, truncated: false });
   });
 
+  it('excludes historical technical acceptance identities from the public Creator directory', async () => {
+    const prisma = { $queryRaw: vi.fn().mockResolvedValue([]) };
+
+    await new InternalService(prisma as any).getPublicCreators('trace-public-creators-fixtures');
+
+    const query = prisma.$queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(query.sql).toContain('u.id NOT IN');
+    expect(query.values).toEqual(expect.arrayContaining([
+      '9edd9ba1-ed80-4457-98e7-51cad06eaf2f',
+      '3753beef-308f-4c58-9761-9006a6ffd3d0',
+      '0fe5d5d1-1925-4000-875f-423648cd87f5',
+      '25354009-e755-4027-9040-d1a8cacb8e33',
+    ]));
+  });
+
   it('protects the bulk projection with the Creator read scope', async () => {
     const scopes = Reflect.getMetadata(INTERNAL_SCOPES_METADATA_KEY, InternalController.prototype.getPublicCreators);
     expect(scopes).toEqual(['auth:creator:read']);

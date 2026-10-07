@@ -1,4 +1,4 @@
-export type PublicDiscoveryKind = 'COURSE' | 'PACK' | 'UNIT' | 'CREATOR';
+export type PublicDiscoveryKind = 'COURSE' | 'PACK' | 'UNIT' | 'CREATOR' | 'PATH' | 'TECHNOLOGY';
 
 export interface PublicDiscoverySearchRecord {
   kind: PublicDiscoveryKind;
@@ -20,6 +20,8 @@ const MAX_FUZZY_TITLE_TOKENS = 64;
 const FUZZY_TITLE_SCORE = 3_500;
 
 const TYPE_ALIASES: Record<PublicDiscoveryKind, readonly string[]> = {
+  PATH: ['lo trinh', 'lo trinh hoc', 'learning path'],
+  TECHNOLOGY: ['cong nghe', 'cap nhat cong nghe', 'tech news'],
   COURSE: ['khoa hoc', 'course', 'courses'],
   PACK: ['goi kien thuc', 'knowledge pack', 'learning pack', 'foundation pack'],
   UNIT: ['phan hoc', 'bai hoc', 'learning unit', 'unit'],
@@ -27,6 +29,9 @@ const TYPE_ALIASES: Record<PublicDiscoveryKind, readonly string[]> = {
 };
 
 const QUERY_ALIASES = [
+  { canonical: 'java', variants: ['jvm', 'spring', 'spring boot'] },
+  { canonical: 'sql', variants: ['database', 'co so du lieu'] },
+  { canonical: 'http', variants: ['api', 'rest'] },
   { canonical: 'lap trinh', variants: ['programming', 'coding', 'code'] },
   { canonical: 'tri tue nhan tao', variants: ['artificial intelligence', 'ai'] },
   { canonical: 'khoa hoc du lieu', variants: ['data science'] },
@@ -112,8 +117,13 @@ export function rankPublicDiscoveryRecords<T extends PublicDiscoverySearchRecord
   rawQuery: string,
   kinds?: readonly PublicDiscoveryKind[],
 ): RankedPublicDiscoveryRecord<T>[] {
-  const query = normalizeDiscoveryText(rawQuery);
-  if (!query) return [];
+  const normalized = normalizeDiscoveryText(rawQuery);
+  const query = /\bjava\b/.test(normalized) && /\b(phong van|toi muon|hoc)\b/.test(normalized)
+    ? 'java' : normalized;
+  if (!query) return records.filter(record => !kinds || kinds.includes(record.kind))
+    .map(record => ({ record, score: 0 }))
+    .sort((left, right) => Number(right.record.kind === 'PATH') - Number(left.record.kind === 'PATH')
+      || left.record.kind.localeCompare(right.record.kind) || left.record.id.localeCompare(right.record.id));
 
   const typeQuery = typeForQuery(query);
   const variants = queryVariants(query);
@@ -155,7 +165,8 @@ export function rankPublicDiscoveryRecords<T extends PublicDiscoverySearchRecord
   }
 
   return ranked.sort((left, right) =>
-    right.score - left.score
+    Number(right.record.kind === 'PATH') - Number(left.record.kind === 'PATH')
+    || right.score - left.score
     || left.record.kind.localeCompare(right.record.kind)
     || left.record.id.localeCompare(right.record.id)
     || (left.record.versionId ?? '').localeCompare(right.record.versionId ?? ''));

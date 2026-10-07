@@ -7,6 +7,9 @@ import {
   projectSkillGap,
   selectJourneyScope,
   type ApiResponse,
+  type CatalogSelectionInput,
+  type CatalogSelectionSnapshot,
+  type LearningMode,
   type ProficiencyLevel,
   type SkillEvidenceInput,
   type SkillGapProjection,
@@ -14,7 +17,7 @@ import {
 import { AuthGuard, InstructorGuard, hashEvidence, internalHeaders } from '@lms/nestjs-common';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../lib/course-client.js';
+import { getCatalogSelectionSnapshot, getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../lib/course-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import {
   classifyRetrievalPurpose,
@@ -26,10 +29,21 @@ import {
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
 import { GoalJourneyService } from './goal-journey.service.js';
 
+const catalogSelectionInputSchema = z.object({
+  catalogVersionId: z.string().trim().min(1).max(160),
+  mode: z.enum(['KNOWLEDGE', 'INTERVIEW']),
+  topicKey: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
+  roleKey: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
+  focus: z.string().trim().min(1).max(300).optional(),
+}).strict().superRefine((selection, context) => {
+  if (selection.mode === 'KNOWLEDGE' && selection.roleKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['roleKey'], message: 'Knowledge selection cannot include a role key' });
+  if (selection.mode === 'INTERVIEW' && selection.topicKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['topicKey'], message: 'Interview selection must use a role key' });
+  if (selection.mode === 'INTERVIEW' && !selection.roleKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['roleKey'], message: 'Interview selection requires a role key' });
+});
 const goalSchema = z.object({
-  goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
-  timeframe: z.enum(['FLEXIBLE', 'ONE_MONTH', 'THREE_MONTHS']),
-  experience: z.enum(['BEGINNER', 'SOME_EXPERIENCE', 'WORKING_DEVELOPER']),
+  goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']).optional(),
+  timeframe: z.enum(['FLEXIBLE', 'ONE_MONTH', 'THREE_MONTHS']).optional(),
+  experience: z.enum(['BEGINNER', 'SOME_EXPERIENCE', 'WORKING_DEVELOPER']).optional(),
   topicKey: z.string().trim().min(1).max(100).optional(),
   targetOutcome: z.string().trim().min(3).max(2000).optional(),
   weeklyBudgetMinutes: z.number().int().min(15).max(10080).optional(),
@@ -39,8 +53,20 @@ const goalSchema = z.object({
   }).optional(),
   pathVersionId: z.string().trim().min(1).max(160).optional(),
   packVersionId: z.string().trim().min(1).max(160).optional(),
+  catalogSelection: catalogSelectionInputSchema.optional(),
   expectedActivePlanId: z.string().max(160).nullable().optional(),
   idempotencyKey: z.string().trim().min(8).max(160).optional(),
+}).superRefine((value, context) => {
+  if (!value.catalogSelection) {
+    if (!value.goalId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['goalId'], message: 'Goal ID is required for a legacy goal plan' });
+    if (!value.timeframe) context.addIssue({ code: z.ZodIssueCode.custom, path: ['timeframe'], message: 'Timeframe is required for a legacy goal plan' });
+    if (!value.experience) context.addIssue({ code: z.ZodIssueCode.custom, path: ['experience'], message: 'Experience is required for a legacy goal plan' });
+    return;
+  }
+  if (value.packVersionId || value.pathVersionId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['catalogSelection'], message: 'Catalog selection cannot be mixed with legacy pack or path pins' });
+  if (value.topicKey !== undefined && value.topicKey !== value.catalogSelection.topicKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['topicKey'], message: 'Catalog topic must be supplied inside catalogSelection' });
+  if (value.expectedActivePlanId === undefined) context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedActivePlanId'], message: 'Expected active context is required for a catalog selection' });
+  if (!value.idempotencyKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyKey'], message: 'A logical idempotency key is required for a catalog selection' });
 });
 const skillGapSchema = z.object({
   goalPlanId: z.string().trim().min(1).max(160).optional(),
@@ -153,6 +179,14 @@ function fail(res: Response, trace: string, code: number, message: string): Resp
 
 function jsonStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function readSavedCatalogSelection(value: unknown): CatalogSelectionSnapshot | null {
+  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.catalogVersionId !== 'string'
+    || typeof value.catalogKey !== 'string' || typeof value.catalogVersion !== 'number'
+    || typeof value.title !== 'string' || !['KNOWLEDGE', 'INTERVIEW'].includes(String(value.mode))
+    || typeof value.compositionHash !== 'string' || !Array.isArray(value.modules)) return null;
+  return value as unknown as CatalogSelectionSnapshot;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -351,11 +385,26 @@ export class FoundationController {
     if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Goal plan không hợp lệ');
     const id = userId(req);
     try {
+      const selectionInput = parsed.data.catalogSelection as CatalogSelectionInput | undefined;
+      const goalId = selectionInput ? (selectionInput.mode === 'INTERVIEW' ? 'INTERVIEW' : 'FOUNDATION') : parsed.data.goalId!;
+      const timeframe = parsed.data.timeframe ?? 'FLEXIBLE';
+      const experience = parsed.data.experience ?? 'BEGINNER';
+      const catalogDedupeKey = selectionInput && parsed.data.idempotencyKey ? `${id}:M3_GOAL:${parsed.data.idempotencyKey}` : null;
+      if (catalogDedupeKey) {
+        const prior = await this.prisma.learningJourneyEvent.findUnique({ where: { dedupeKey: catalogDedupeKey } });
+        if (prior) {
+          const payloadHash = crypto.createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex');
+          if ((prior.metadata as any)?.payloadHash !== payloadHash) return fail(res, trace, 409, 'Goal context changed or idempotency payload conflict; reload before confirming');
+          const priorPlan = await this.prisma.goalPlan.findFirst({ where: { id: prior.goalPlanId!, userId: id } });
+          return priorPlan ? ok(res, trace, priorPlan, 'Catalog selection already saved') : fail(res, trace, 409, 'Saved catalog selection is unavailable; reload history before retrying');
+        }
+      }
       let packSnapshot: Awaited<ReturnType<typeof getGoalLearningPackVersionSnapshot>> = null;
+      let catalogSnapshot: CatalogSelectionSnapshot | null = null;
       let requirementHash: string | null = null;
       if (parsed.data.packVersionId) {
         packSnapshot = await getGoalLearningPackVersionSnapshot(parsed.data.packVersionId);
-        if (!packSnapshot || packSnapshot.goalId !== parsed.data.goalId || !['PUBLISHED', 'RETIRED'].includes(packSnapshot.status)) return fail(res, trace, 400, 'Goal plan phải pin published pack cùng goal');
+        if (!packSnapshot || packSnapshot.goalId !== goalId || !['PUBLISHED', 'RETIRED'].includes(packSnapshot.status)) return fail(res, trace, 400, 'Goal plan phải pin published pack cùng goal');
         if (packSnapshot.requirements.length === 0) return fail(res, trace, 409, 'Published pack chưa có structured requirements');
         if (packSnapshot.isFoundation) {
           const units = packSnapshot.units.map(unit => ({ key: String(unit.key), conceptKey: typeof unit.conceptKey === 'string' ? unit.conceptKey : null, prerequisiteKeys: jsonStrings(unit.prerequisiteKeys) }));
@@ -364,9 +413,21 @@ export class FoundationController {
         }
         requirementHash = crypto.createHash('sha256').update(JSON.stringify(packSnapshot.requirements)).digest('hex');
       }
+      if (selectionInput) {
+        const ownerSnapshot = await getCatalogSelectionSnapshot(selectionInput.catalogVersionId, { throwOnUnavailable: true });
+        if (!ownerSnapshot || ownerSnapshot.catalogVersionId !== selectionInput.catalogVersionId) return fail(res, trace, 404, 'Catalog version does not exist; latest versions are never substituted');
+        if (ownerSnapshot.mode !== selectionInput.mode
+          || (selectionInput.topicKey !== undefined && ownerSnapshot.topicKey !== selectionInput.topicKey)
+          || (selectionInput.mode === 'INTERVIEW' && ownerSnapshot.roleKey !== selectionInput.roleKey)) {
+          return fail(res, trace, 400, 'Catalog selection mode or role does not match the owner version');
+        }
+        if (ownerSnapshot.status !== 'PUBLISHED') return fail(res, trace, 409, `Catalog version is ${String(ownerSnapshot.status).toLowerCase()}; select a currently published version`);
+        if (!ownerSnapshot.modules.some((module) => module.canStart && module.references.length > 0)) return fail(res, trace, 409, 'Catalog selection has no actionable NextEdu module yet');
+        catalogSnapshot = { ...ownerSnapshot, ...(selectionInput.focus ? { focus: selectionInput.focus } : {}) };
+      }
       if (parsed.data.pathVersionId) {
         const path = await getLearningPathVersionSnapshot(parsed.data.pathVersionId);
-        if (!path || path.status !== 'PUBLISHED' || path.goalId !== parsed.data.goalId) return fail(res, trace, 400, 'Goal plan phải pin published path cùng goal');
+        if (!path || path.status !== 'PUBLISHED' || path.goalId !== goalId) return fail(res, trace, 400, 'Goal plan phải pin published path cùng goal');
       }
       const plan = await this.prisma.$transaction(async (tx) => {
         if (typeof (tx as any).$executeRawUnsafe === 'function') {
@@ -383,9 +444,11 @@ export class FoundationController {
           }
         }
         if (parsed.data.expectedActivePlanId !== undefined && (current?.id ?? null) !== parsed.data.expectedActivePlanId) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+        if (catalogSnapshot?.status === 'WITHDRAWN') throw new Error('CATALOG_VERSION_WITHDRAWN');
+        if (catalogSnapshot?.status === 'RETIRED') throw new Error('CATALOG_VERSION_RETIRED');
         if (packSnapshot?.status === 'RETIRED') {
           const previouslyPinnedPlan = await tx.goalPlan.findFirst({
-            where: { userId: id, goalId: parsed.data.goalId, packVersionId: parsed.data.packVersionId },
+            where: { userId: id, goalId, packVersionId: parsed.data.packVersionId },
             select: { id: true },
           });
           if (!previouslyPinnedPlan) throw new Error('RETIRED_PACK_NOT_PREVIOUSLY_PINNED');
@@ -393,21 +456,23 @@ export class FoundationController {
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
         const next = await tx.goalPlan.create({ data: {
           userId: id,
-          goalId: parsed.data.goalId,
-          timeframe: parsed.data.timeframe,
-          experience: parsed.data.experience,
-          topicKey: parsed.data.topicKey,
+          goalId,
+          timeframe,
+          experience,
+          topicKey: catalogSnapshot?.topicKey ?? parsed.data.topicKey,
           targetOutcome: parsed.data.targetOutcome,
           weeklyBudgetMinutes: parsed.data.weeklyBudgetMinutes,
           implementationObstacle: parsed.data.implementationIntention?.obstacle,
           implementationAction: parsed.data.implementationIntention?.action,
-          pathVersionId: parsed.data.pathVersionId,
-          packVersionId: parsed.data.packVersionId,
-          requirementVersion: packSnapshot ? `pack:${packSnapshot.id}:v${packSnapshot.version}` : undefined,
-          requirementHash: requirementHash ?? undefined,
-          requirementSnapshot: (packSnapshot?.requirements ?? []) as any,
-          knowledgeStatePolicyVersion: packSnapshot ? KNOWLEDGE_STATE_POLICY_VERSION : undefined,
-          policyVersion: GAP_POLICY_VERSION,
+          ...(catalogSnapshot ? { catalogSelection: catalogSnapshot as any } : {
+            pathVersionId: parsed.data.pathVersionId,
+            packVersionId: parsed.data.packVersionId,
+            requirementVersion: packSnapshot ? `pack:${packSnapshot.id}:v${packSnapshot.version}` : undefined,
+            requirementHash: requirementHash ?? undefined,
+            requirementSnapshot: (packSnapshot?.requirements ?? []) as any,
+            knowledgeStatePolicyVersion: packSnapshot ? KNOWLEDGE_STATE_POLICY_VERSION : undefined,
+            policyVersion: GAP_POLICY_VERSION,
+          }),
         } });
         await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: next.id, eventType: 'GOAL_SELECTED', dedupeKey: dedupeKey ?? `${next.id}:GOAL_SELECTED`, metadata: { ...parsed.data, payloadHash, predecessorPlanId: current?.id ?? null, explicitTransition: true } } });
         const retrievalDefinitionIds = [...new Set((packSnapshot?.requirements ?? []).flatMap((requirement) => requirement.criteria.filter((criterion) => criterion.source === 'RETRIEVAL' && criterion.producerVersionId).map((criterion) => criterion.producerVersionId!)))];
@@ -428,6 +493,8 @@ export class FoundationController {
       return created(res, trace, plan, 'Goal plan đã được lưu');
     } catch (error) {
       if (error instanceof Error && error.message === 'JOURNEY_CONTEXT_CONFLICT') return fail(res, trace, 409, 'Goal context changed or idempotency payload conflict; reload before confirming');
+      if (error instanceof Error && error.message === 'CATALOG_VERSION_WITHDRAWN') return fail(res, trace, 409, 'Catalog version withdrawn; history is preserved and replacement requires a new explicit selection');
+      if (error instanceof Error && error.message === 'CATALOG_VERSION_RETIRED') return fail(res, trace, 409, 'Catalog version retired; resume it from history if the owner still serves it');
       if (error instanceof Error && error.message === 'RETIRED_PACK_NOT_PREVIOUSLY_PINNED') return fail(res, trace, 400, 'A retired pack can only be selected by a learner who previously pinned that goal version');
       if (error instanceof Error && error.message === 'RETRIEVAL_DEFINITION_NOT_READY') return fail(res, trace, 409, 'Published pack retrieval definition is unavailable; learner state was not provisioned');
       if (error instanceof ServiceUnavailableException) return fail(res, trace, 503, 'Dịch vụ nội dung tạm gián đoạn; giữ lựa chọn và thử lại cùng lượt');
@@ -631,7 +698,31 @@ export class FoundationController {
       const versionIds = [...new Set(plans.map((plan) => plan.packVersionId).filter((id): id is string => Boolean(id)))];
       const lifecycleEntries = await Promise.all(versionIds.map(async (id) => [id, await getGoalPackVersionLifecycle(id)] as const));
       const lifecycleByVersionId = new Map(lifecycleEntries);
+      const catalogVersionIds = [...new Set(plans.flatMap((plan) => {
+        const selection = readSavedCatalogSelection(plan.catalogSelection);
+        return selection ? [selection.catalogVersionId] : [];
+      }))];
+      const catalogEntries = await Promise.all(catalogVersionIds.map(async (id) => [id, await getCatalogSelectionSnapshot(id, { throwOnUnavailable: true })] as const));
+      const catalogByVersionId = new Map(catalogEntries);
       const history = plans.map((plan) => {
+        const selection = readSavedCatalogSelection(plan.catalogSelection);
+        if (plan.catalogSelection && !selection) {
+          return { ...plan, catalogLifecycle: { status: 'UNAVAILABLE' as const, notice: 'Saved catalog snapshot is malformed.' }, resumeAllowed: false };
+        }
+        if (selection) {
+          const owner = catalogByVersionId.get(selection.catalogVersionId) ?? null;
+          const sameComposition = owner?.catalogVersionId === selection.catalogVersionId && owner.compositionHash === selection.compositionHash;
+          const catalogLifecycle = !owner
+            ? { status: 'MISSING' as const, notice: null }
+            : sameComposition
+              ? { status: owner.status, notice: owner.notice ?? null }
+              : { status: 'UNAVAILABLE' as const, notice: 'Pinned catalog composition no longer matches its saved snapshot.' };
+          return {
+            ...plan,
+            catalogLifecycle,
+            resumeAllowed: Boolean(sameComposition && owner && ['PUBLISHED', 'RETIRED'].includes(owner.status ?? '')),
+          };
+        }
         if (!plan.packVersionId) return { ...plan, packLifecycle: null, resumeAllowed: true };
         const packLifecycle = lifecycleByVersionId.get(plan.packVersionId) ?? null;
         return {
@@ -657,6 +748,12 @@ export class FoundationController {
       if (!target) return fail(res, traceId(req), 404, 'Owner goal not found');
       const result = await this.prisma.$transaction(async tx => {
         await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        const dedupeKey = `${id}:M3_RESUME:${command.data.idempotencyKey}`;
+        const previous = await tx.learningJourneyEvent.findUnique({ where: { dedupeKey } });
+        if (previous) {
+          if (previous.goalPlanId !== target.id || JSON.stringify((previous.metadata as any)?.command) !== JSON.stringify(command.data)) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+          return target;
+        }
         if (target.packVersionId) {
           // Recheck owner state after the actor lock so a withdrawal that
           // lands while this command waits cannot be resumed or replayed.
@@ -683,17 +780,29 @@ export class FoundationController {
             throw new Error(ownerDenial.current.code);
           }
         }
-        const dedupeKey = `${id}:M3_RESUME:${command.data.idempotencyKey}`;
-        const previous = await tx.learningJourneyEvent.findUnique({ where: { dedupeKey } });
-        if (previous) {
-          if (previous.goalPlanId !== target.id || JSON.stringify((previous.metadata as any)?.command) !== JSON.stringify(command.data)) throw new Error('JOURNEY_CONTEXT_CONFLICT');
-          return target;
+        if (target.catalogSelection) {
+          const selection = readSavedCatalogSelection(target.catalogSelection);
+          const catalog = selection
+            ? await getCatalogSelectionSnapshot(selection.catalogVersionId, { throwOnUnavailable: true })
+            : null;
+          if (!selection || !catalog || catalog.catalogVersionId !== selection.catalogVersionId || catalog.compositionHash !== selection.compositionHash) {
+            ownerDenial.current = { code: 'CATALOG_VERSION_MISSING', message: 'Pinned catalog version missing or changed; history retained' };
+            throw new Error(ownerDenial.current.code);
+          }
+          if (catalog.status === 'WITHDRAWN') {
+            ownerDenial.current = { code: 'CATALOG_VERSION_WITHDRAWN', message: `Catalog version withdrawn${catalog.notice ? `: ${catalog.notice}` : '.'} History is preserved.` };
+            throw new Error(ownerDenial.current.code);
+          }
+          if (!['PUBLISHED', 'RETIRED'].includes(catalog.status ?? '')) {
+            ownerDenial.current = { code: 'CATALOG_VERSION_UNAVAILABLE', message: 'Pinned catalog version unavailable; history retained' };
+            throw new Error(ownerDenial.current.code);
+          }
         }
         const active = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' } });
         if ((active?.id ?? null) !== command.data.expectedActivePlanId) throw new Error('JOURNEY_CONTEXT_CONFLICT');
         await tx.goalPlan.updateMany({ where: { userId: id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
         const resumed = await tx.goalPlan.update({ where: { id: target.id }, data: { status: 'ACTIVE' } });
-        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: target.id, eventType: 'GOAL_RESUMED', dedupeKey, metadata: { command: command.data, predecessorPlanId: active?.id ?? null, packVersionId: target.packVersionId } } });
+        await tx.learningJourneyEvent.create({ data: { userId: id, goalPlanId: target.id, eventType: 'GOAL_RESUMED', dedupeKey, metadata: { command: command.data, predecessorPlanId: active?.id ?? null, packVersionId: target.packVersionId, catalogVersionId: readSavedCatalogSelection(target.catalogSelection)?.catalogVersionId ?? null } } });
         return resumed;
       });
       return ok(res, traceId(req), result);
@@ -768,8 +877,15 @@ export class FoundationController {
     try {
       const versionId = typeof req.query.packVersionId === 'string' ? req.query.packVersionId : null;
       if (typeof req.query.goalPlanId === 'string') {
-        const current = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE', id: req.query.goalPlanId, ...(versionId ? { packVersionId: versionId } : {}) } });
+        const current = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE', id: req.query.goalPlanId } });
         if (!current) return fail(res, trace, 409, 'Goal context changed; return to the current journey');
+        if (versionId && current.catalogSelection) {
+          const selection = readSavedCatalogSelection(current.catalogSelection);
+          const containsPack = selection?.modules.some((module) => module.references.some((reference) => reference.packVersionId === versionId));
+          if (!containsPack) return fail(res, trace, 409, 'Pack is outside the active catalog selection; return to the current journey');
+        } else if (versionId && current.packVersionId !== versionId) {
+          return fail(res, trace, 409, 'Pack does not match the active goal; return to the current journey');
+        }
         const journey = await this.goalJourney.getCurrent(userId(req));
         if (journey.goalPlanId !== current.id || (versionId && 'packVersionId' in journey && journey.packVersionId !== versionId)) return fail(res, trace, 409, 'Goal context changed while loading; return to the current journey');
         return ok(res, trace, journey);
@@ -1118,6 +1234,30 @@ export class FoundationController {
         }
         return ok(res, trace, { ...prior, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Practice attempt already recorded');
       }
+      const requestedPlan = input.goalPlanId
+        ? await this.prisma.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id }, select: { id: true, catalogSelection: true } })
+        : null;
+      let savedCatalogSelection: CatalogSelectionSnapshot | null = null;
+      let currentCatalog: CatalogSelectionSnapshot | null = null;
+      if (requestedPlan?.catalogSelection) {
+        savedCatalogSelection = readSavedCatalogSelection(requestedPlan.catalogSelection);
+        if (!savedCatalogSelection) return fail(res, trace, 409, 'Saved catalog selection is unavailable; reload before saving');
+        currentCatalog = await getCatalogSelectionSnapshot(savedCatalogSelection.catalogVersionId, { throwOnUnavailable: true });
+        if (!currentCatalog || currentCatalog.catalogVersionId !== savedCatalogSelection.catalogVersionId
+          || currentCatalog.catalogKey !== savedCatalogSelection.catalogKey
+          || currentCatalog.catalogVersion !== savedCatalogSelection.catalogVersion
+          || currentCatalog.compositionHash !== savedCatalogSelection.compositionHash
+          || currentCatalog.mode !== savedCatalogSelection.mode
+          || currentCatalog.topicKey !== savedCatalogSelection.topicKey
+          || currentCatalog.roleKey !== savedCatalogSelection.roleKey
+          || !['PUBLISHED', 'RETIRED'].includes(currentCatalog.status ?? '')) {
+          return fail(res, trace, 409, 'Pinned catalog version is unavailable or changed; reload before saving');
+        }
+        const referencedUnit = currentCatalog.modules.some((module) => module.canStart
+          && module.references.some((reference) => reference.packVersionId === input.packVersionId
+            && reference.unitId === input.unitId && reference.unitKey === input.unitKey));
+        if (!referencedUnit) return fail(res, trace, 400, 'Practice attempt must match a Unit reference in the active catalog composition');
+      }
       const pack = await getGoalLearningPackVersionSnapshot(input.packVersionId);
       if (!pack) return fail(res, trace, 409, 'Foundation version không còn được phục vụ; lịch sử được giữ nguyên');
       if (pack.id !== input.packVersionId || pack.isFoundation !== true) return fail(res, trace, 404, 'Foundation practice không tồn tại');
@@ -1133,7 +1273,7 @@ export class FoundationController {
       if (!unit || !hasPracticeItem) return fail(res, trace, 400, 'Practice attempt phải khớp unit và item trong Foundation version đã pin');
 
       let goalPlanId: string | null = null;
-      if (pack.status === 'RETIRED') {
+      if (pack.status === 'RETIRED' && !savedCatalogSelection) {
         const priorPin = await this.prisma.goalPlan.findFirst({
           where: { userId: id, goalId: pack.goalId, packVersionId: pack.id },
           orderBy: { updatedAt: 'desc' },
@@ -1142,12 +1282,30 @@ export class FoundationController {
         if (!priorPin) return fail(res, trace, 409, 'A retired pack only accepts attempts from a learner who pinned that version');
         goalPlanId = priorPin.id;
       }
-      if (input.goalPlanId !== undefined) goalPlanId = input.goalPlanId;
+      if (savedCatalogSelection) goalPlanId = input.goalPlanId ?? null;
+      else if (input.goalPlanId !== undefined) goalPlanId = input.goalPlanId;
       const attempt = await this.prisma.$transaction(async tx => {
         if (typeof (tx as any).$executeRawUnsafe === 'function') await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
         if (input.goalPlanId) {
-          const expectedPlan = await tx.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id, status: 'ACTIVE', packVersionId: pack.id }, select: { id: true } });
+          const expectedPlan = await tx.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id, status: 'ACTIVE' }, select: { id: true, packVersionId: true, catalogSelection: true } });
           if (!expectedPlan) throw new Error('JOURNEY_CONTEXT_CONFLICT');
+          if (savedCatalogSelection) {
+            const lockedSelection = readSavedCatalogSelection(expectedPlan.catalogSelection);
+            if (!lockedSelection || lockedSelection.catalogVersionId !== savedCatalogSelection.catalogVersionId
+              || lockedSelection.compositionHash !== savedCatalogSelection.compositionHash
+              || lockedSelection.catalogKey !== savedCatalogSelection.catalogKey
+              || lockedSelection.catalogVersion !== savedCatalogSelection.catalogVersion
+              || !currentCatalog?.modules.some((module) => module.canStart
+                && module.references.some((reference) => reference.packVersionId === pack.id
+                  && reference.unitId === unit.id && reference.unitKey === input.unitKey))) {
+              throw new Error('JOURNEY_CONTEXT_CONFLICT');
+            }
+            goalPlanId = expectedPlan.id;
+          } else if (expectedPlan.catalogSelection || expectedPlan.packVersionId !== pack.id) {
+            throw new Error('JOURNEY_CONTEXT_CONFLICT');
+          } else {
+            goalPlanId = expectedPlan.id;
+          }
         } else if (input.goalPlanId === undefined && pack.status !== 'RETIRED') {
           const activePlan = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE', packVersionId: pack.id }, orderBy: { updatedAt: 'desc' }, select: { id: true } });
           goalPlanId = activePlan?.id ?? null;
