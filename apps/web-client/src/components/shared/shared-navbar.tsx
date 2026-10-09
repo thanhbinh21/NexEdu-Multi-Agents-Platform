@@ -119,17 +119,17 @@ export function SharedNavbar() {
       <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
         <Link href="/" className="flex items-center gap-2" aria-label="Về trang chủ NEXEDU">
           <Image src="/nexedu-logo.svg" alt="" width={40} height={40} priority className="h-10 w-10 shrink-0" />
-          <span className="text-xl font-bold tracking-tight">NEXEDU</span>
+          <span className="text-xl font-black tracking-tight text-foreground">NEXEDU</span>
         </Link>
 
-        <nav className="hidden items-center gap-3 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">
+        <nav className="hidden items-center gap-2 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">
           {primaryNavItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                'rounded-md px-1 py-2 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                isActive(pathname, item.href) && 'text-primary',
+                'rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
               )}
               aria-current={isActive(pathname, item.href) ? 'page' : undefined}
             >

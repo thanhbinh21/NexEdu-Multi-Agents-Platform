@@ -48,6 +48,13 @@ test('A09/A19 Creator default single-video authoring preserves draft and Paid se
     await expect(page.getByLabel('Quyền truy cập', { exact: true })).toHaveValue('PAID');
     await expect(page.getByLabel('Giá nội dung', { exact: true })).toHaveValue('120000');
     await expect(page.getByLabel('Mẹo và kinh nghiệm', { exact: true })).toHaveValue('Reconcile an operation before retrying.');
+    await page.getByRole('button', { name: 'Kiểm tra và xuất bản', exact: true }).click();
+    await expect(page.getByRole('alert').getByText(/Bản nháp cần đúng một video chính/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByLabel('Chủ đề', { exact: false })).toHaveValue(title);
+    await expect(page.getByLabel('Mẹo và kinh nghiệm', { exact: true })).toHaveValue('Reconcile an operation before retrying.');
+    const blockedDraftResponse = await page.request.get(`${gateway}/course/api/instructor/courses/${courseId}`, { headers });
+    expect(blockedDraftResponse.status()).toBe(200);
+    expect((await blockedDraftResponse.json()).data.status).toBe('DRAFT');
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     const scan = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa']).analyze();

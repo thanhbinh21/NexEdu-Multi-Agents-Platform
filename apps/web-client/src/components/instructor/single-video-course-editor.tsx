@@ -28,6 +28,19 @@ function parseLines(value: string): string[] {
   return value.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
+function preflightBlockerMessage(blocker: { code: string; message: string }): string {
+  if ((blocker.code === 'COURSE_CONTENT_NOT_READY' && blocker.message.includes('bài học chưa có nội dung'))
+    || (blocker.code === 'PUBLISH_CONTRACT_INVALID'
+      && blocker.message === 'Single-video content must contain exactly one primary VIDEO lesson')) {
+    return 'Bản nháp cần đúng một video chính. Chọn video ở mục “Video chính”, rồi kiểm tra lại.';
+  }
+  if (blocker.code === 'PUBLISH_CONTRACT_INVALID'
+    && blocker.message.includes('requires an approved verbatim transcript before publish')) {
+    return 'Video chính cần bản chép lời nguyên văn đã được duyệt trước khi xuất bản. Hoàn tất và duyệt bản chép lời trong mục “Video chính”, rồi kiểm tra lại.';
+  }
+  return blocker.message;
+}
+
 function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<string, string>, onProgress?: (value: number) => void) {
   return new Promise<boolean>((resolve) => {
     const xhr = new XMLHttpRequest();
@@ -329,9 +342,20 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
       thumbnail: thumbnail.trim(),
     };
     const readiness = await preflightSingleVideoCourseAction(course.id, publishInput);
-    if (!readiness.success || !readiness.data?.ready || !readiness.data.sourceFingerprint) {
+    if (!readiness.success) {
       setPublishing(false);
-      setStatus('error', readiness.message || readiness.data?.blockers?.map((blocker) => blocker.message).join(' ') || 'Preflight chưa đạt. Kiểm tra video, transcript, tài liệu và ảnh bìa.');
+      setStatus('error', readiness.message || 'Không kiểm tra được điều kiện xuất bản. Thử lại sau.');
+      return;
+    }
+    if (!readiness.data?.ready) {
+      setPublishing(false);
+      const blockerMessage = readiness.data?.blockers?.map(preflightBlockerMessage).filter(Boolean).join(' ');
+      setStatus('error', blockerMessage || 'Preflight chưa đạt. Kiểm tra video, bản chép lời, tài liệu và ảnh bìa trước khi xuất bản.');
+      return;
+    }
+    if (!readiness.data.sourceFingerprint) {
+      setPublishing(false);
+      setStatus('error', 'Preflight chưa trả về dấu xác nhận nội dung. Thử kiểm tra lại bản nháp.');
       return;
     }
     setPreflightFingerprint(readiness.data.sourceFingerprint);

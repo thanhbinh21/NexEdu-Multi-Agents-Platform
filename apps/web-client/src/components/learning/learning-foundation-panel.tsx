@@ -28,6 +28,7 @@ import { AssessmentPanel } from './assessment-panel';
 import { GoalResourceDiscovery } from './goal-resource-discovery';
 import { buildLearningUnitHref, getGoalJourneyContextKey, getJourneyStatusCopy } from '@/lib/goal-journey';
 import { catalogPathHref } from '@/lib/learning-path-catalog-ui';
+import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
 
 const LEARNING_FOUNDATION_ENABLED = process.env.NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED !== 'false';
 
@@ -252,13 +253,16 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     const nextHref = nextItem?.kind === 'KNOWLEDGE' && nextItem.availability === 'AVAILABLE'
       ? buildLearningUnitHref(nextItem.unitId, '/dashboard?resume=goal', journey.goalPlanId, journey.personalPathRevision)
       : nextItem?.kind === 'CREATOR' && nextItem.availability === 'AVAILABLE'
-        ? nextItem.access === 'AVAILABLE' ? nextItem.resourceHref : nextItem.access === 'LOCKED' ? nextItem.publicCourseHref : undefined
+        ? withCreatorResourceReturnIntent(
+          nextItem.access === 'AVAILABLE' ? nextItem.resourceHref : nextItem.access === 'LOCKED' ? nextItem.publicCourseHref : undefined,
+          '/dashboard?resume=goal',
+        ) ?? undefined
         : undefined;
     const nextActionLabel = nextItem?.kind === 'CREATOR'
       ? nextItem.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên Creator'
       : 'Tiếp tục bài học';
     const modeCopy = journey.personalPath.mode === 'INTERVIEW' ? 'Ôn theo vai trò đã chọn' : 'Học và ôn kiến thức';
-    return <section className="flex flex-col gap-4 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+    return <section className="glass-panel flex flex-col gap-4 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-xs font-bold uppercase tracking-wide text-primary">Lộ trình đang học · bản {journey.personalPathRevision ?? 0}</p><h2 id="next-action-title" className="mt-1 text-lg font-semibold">{journey.personalPath.title}</h2><p className="mt-1 text-sm text-muted-foreground">{modeCopy} · mẫu gốc: {journey.originalTemplate?.title ?? 'đã lưu'}</p></div>
         <div className="flex flex-wrap gap-2">{nextHref && <Button asChild><Link href={nextHref}>{nextActionLabel}</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs">Chỉnh sửa lộ trình</Link></Button></div>
@@ -271,7 +275,10 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
           const href = item.kind === 'KNOWLEDGE' && item.availability === 'AVAILABLE'
             ? buildLearningUnitHref(item.unitId, '/dashboard?resume=goal', journey.goalPlanId, journey.personalPathRevision)
             : item.kind === 'CREATOR' && item.availability === 'AVAILABLE'
-              ? item.access === 'AVAILABLE' ? item.resourceHref : item.access === 'LOCKED' ? item.publicCourseHref : undefined
+              ? withCreatorResourceReturnIntent(
+                item.access === 'AVAILABLE' ? item.resourceHref : item.access === 'LOCKED' ? item.publicCourseHref : undefined,
+                '/dashboard?resume=goal',
+              ) ?? undefined
               : undefined;
           const status = item.kind === 'CREATOR'
             ? item.availability === 'UNKNOWN' ? 'Chưa kiểm tra được'
@@ -373,7 +380,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
         {unitHref && module.canStart && <Button asChild size="sm" variant="outline"><Link href={unitHref}>{module.key === journey.nextAction.targetId ? 'Mở bước tiếp theo' : 'Mở mô-đun'}</Link></Button>}
       </div>;
     })}</div>;
-    if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+    if (compact) return <section className="glass-panel space-y-3 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
       <h2 id="next-action-title" className="text-lg font-semibold">Đang học</h2>
       <p className="text-sm font-semibold text-slate-800">{selection.title} · {selection.mode === 'INTERVIEW' ? 'Luyện phỏng vấn' : 'Học và ôn'}</p>
       <h3 className="text-sm font-semibold text-slate-700">Tiếp theo</h3>
@@ -387,7 +394,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       </div>
     </section>;
 
-    return <Card className="rounded-3xl border-slate-200 bg-white shadow-sm">
+    return <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
       <CardHeader className="pb-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-primary"><Sparkles className="size-5" /><CardTitle className="text-lg">Lộ trình đang học</CardTitle></div><CardDescription className="mt-1">{selection.title} · {selection.mode === 'INTERVIEW' ? 'Luyện phỏng vấn' : 'Học và ôn'}</CardDescription></div><Button asChild variant="outline"><Link href={detailHref}>Xem lộ trình</Link></Button></div></CardHeader>
       <CardContent className="space-y-4">
         <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-4"><p className="text-sm font-semibold text-slate-800">{pathCopy}</p>{progress && <p className="mt-2 text-sm text-slate-600">Đã tự kiểm tra {progress.recorded}/{progress.total} mô-đun có nội dung.{progress.planned ? ` ${progress.planned} mô-đun đang lên nội dung.` : ''} Tự luyện không xác nhận mastery.</p>}{journey.catalogNotice && <p role="status" className="mt-2 text-sm text-amber-800">{journey.catalogNotice}</p>}<div className="mt-3 flex flex-wrap gap-2">{nextUnitHref && <Button asChild><Link href={nextUnitHref}>Mở bước tiếp theo <ArrowRight className="size-4" /></Link></Button>}{journey.status === 'CATALOG_UNAVAILABLE' && <Button asChild variant="outline"><Link href={chooseHref}>Chọn lộ trình khác</Link></Button>}</div></div>
@@ -402,19 +409,19 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     const copy = journey.mode === 'GUIDED_GOAL'
       ? 'Lộ trình đã lưu từ trải nghiệm trước vẫn giữ phiên bản, tiến trình và lượt tự luyện. Mở lại bước còn dang dở hoặc xem lịch sử; lựa chọn mới bắt đầu trên catalog lộ trình.'
       : 'Chọn một lộ trình để lưu nhu cầu và tiếp tục tự luyện theo đúng phiên bản.';
-    if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
-      <h2 id="next-action-title" className="text-lg font-semibold">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình trước đây' : 'Chọn lộ trình học'}</h2>
+    if (compact) return <section className="glass-panel space-y-3 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
+      <h2 id="next-action-title" className="text-lg font-semibold">Lộ trình trước đây</h2>
       <p className="text-sm leading-relaxed">{copy}</p>
       <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình</Link></Button></div>
       <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
     </section>;
-    return <Card className="rounded-2xl border-slate-200 bg-white">
+    return <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
       <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
       <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình học</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
     </Card>;
   }
 
-  if (compact) return <section className="space-y-3 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+  if (compact) return <section className="glass-panel space-y-3 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
     <h2 id="next-action-title" className="text-lg font-semibold">Bước tiếp theo</h2>
     {journeyError ? <><p role="status">{journeyError}</p><Button variant="outline" onClick={() => setJourneyReloadKey(key => key + 1)}>Tải lại hành trình</Button></> : !journey ? <p role="status">Đang tải hành trình học…</p> : <>
       <p className="text-base leading-relaxed">{journeyStateCopy}</p>
@@ -427,7 +434,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
   </section>;
 
   return (
-    <Card className="rounded-3xl border-slate-200 bg-white shadow-sm">
+    <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

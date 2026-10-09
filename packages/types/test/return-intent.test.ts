@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loginDestination, normalizeReturnIntent } from '../src/return-intent.js';
+import { loginDestination, normalizeReturnIntent, withNestedReturnIntent } from '../src/return-intent.js';
 
 describe('return intent policy', () => {
   it.each([
@@ -17,6 +17,10 @@ describe('return intent policy', () => {
     '/learn/unit/123e4567-e89b-12d3-a456-426614174000?goalPlanId=goal-1&personalPathRevision=4&returnTo=%2Flearning-packs%2Fjava-backend%3FcatalogVersion%3D3%26focusModuleKey%3Drequest-recovery',
     '/learn/unit/123e4567-e89b-12d3-a456-426614174000?goalPlanId=goal-1&versionId=foundation-v6',
     '/courses/free-api?resourceVersionId=course-v3',
+    '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
+    '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource%2Ffile%20%E2%9C%93',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
     '/dashboard/courses?tab=active',
     '/dashboard/support?courseId=course-1',
     '/dashboard/qa?ticketId=ticket-1',
@@ -65,8 +69,33 @@ describe('return intent policy', () => {
     '/learn/unit/123e4567-e89b-12d3-a456-426614174000?personalPathRevision=-1',
     '/profile?tab=security&oauthStatus=provider-secret',
     '/creator/apply?returnTo=https%3A%2F%2Fevil.example',
+    '/courses/free-api?resourceVersionId=course-v3&resourceKey=%20',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=bad%2Fversion',
+    '/learn/123e4567-e89b-12d3-a456-426614174000?creatorVersionId=course-v3&extra=unexpected',
   ])('rejects unsafe or unsupported destinations: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBeNull();
+  });
+
+  it('preserves exact Creator resource context when adding a validated return target', () => {
+    const learnHref = withNestedReturnIntent(
+      '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
+      '/learning-packs',
+    );
+    const learnUrl = new URL(learnHref, 'https://nexedu.test');
+    expect(learnUrl.pathname).toBe('/learn/123e4567-e89b-12d3-a456-426614174000');
+    expect(learnUrl.searchParams.get('creatorResourceKey')).toBe('resource-file-1');
+    expect(learnUrl.searchParams.get('creatorVersionId')).toBe('course-v3');
+    expect(learnUrl.searchParams.get('returnTo')).toBe('/learning-packs');
+
+    const courseHref = withNestedReturnIntent(
+      '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
+      '/learning-packs',
+    );
+    const courseUrl = new URL(courseHref, 'https://nexedu.test');
+    expect(courseUrl.pathname).toBe('/courses/free-api');
+    expect(courseUrl.searchParams.get('resourceVersionId')).toBe('course-v3');
+    expect(courseUrl.searchParams.get('resourceKey')).toBe('resource-file-1');
+    expect(courseUrl.searchParams.get('returnTo')).toBe('/learning-packs');
   });
 
   it('bounds free-text focus without weakening path or nested return validation', () => {
@@ -76,6 +105,7 @@ describe('return intent policy', () => {
     expect(normalizeReturnIntent('/search?focus=API%2Fdesign')).toBeNull();
     expect(normalizeReturnIntent('/learning-packs/java-backend?focus=API%2Fdesign&returnTo=%2F%2Fevil.example')).toBeNull();
     expect(normalizeReturnIntent('/learning-packs/%2e%2e/admin?focus=API%2Fdesign')).toBeNull();
+    expect(normalizeReturnIntent(`/courses/free-api?resourceKey=${'a'.repeat(121)}`)).toBeNull();
   });
 });
 

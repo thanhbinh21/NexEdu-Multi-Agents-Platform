@@ -68,7 +68,7 @@ function LearningPathCard({ path }: { path: LearningPathCatalogDto }) {
   const mode = pathModeLabel(path);
 
   return (
-    <Card className="flex h-full flex-col border-border/80 bg-card/80 shadow-xs">
+    <Card className="glass-panel glass-card-hover flex h-full flex-col rounded-2xl border-white/70 shadow-xs transition-all">
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {mode ? <Badge variant="secondary">{mode}</Badge> : null}
@@ -115,7 +115,7 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
   const targetLearner = detail?.promise?.targetLearners?.[0];
 
   return (
-    <Card className="flex h-full flex-col border-border/80 bg-card/80 shadow-xs">
+    <Card className="glass-panel glass-card-hover flex h-full flex-col rounded-2xl border-white/70 shadow-xs transition-all">
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={isFree ? 'secondary' : 'outline'}>{isFree ? 'Miễn phí' : 'Trả phí'}</Badge>

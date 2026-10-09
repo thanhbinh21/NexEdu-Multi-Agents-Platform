@@ -6,6 +6,7 @@ export type { ApiResponse };
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
 const REQUEST_TIMEOUT_MS = 12_000;
+const SERVICE_UNAVAILABLE_MESSAGE = 'Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại.';
 class AuthDependencyUnavailable extends Error {}
 
 interface AccessTokenPayload {
@@ -78,6 +79,26 @@ function mutationRetryUncertain<T>(): ApiResponse<T> {
     success: false,
     code: 409,
     message: 'Authentication was refreshed. The request was not replayed; reload the owner state before retrying.',
+    data: null,
+    trace_id: '',
+  };
+}
+
+function isApiResponse<T>(value: unknown): value is ApiResponse<T> {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.success === 'boolean'
+    && typeof candidate.code === 'number'
+    && typeof candidate.message === 'string'
+    && 'data' in candidate
+    && typeof candidate.trace_id === 'string';
+}
+
+function serviceUnavailableResponse<T>(code: number): ApiResponse<T> {
+  return {
+    success: false,
+    code,
+    message: SERVICE_UNAVAILABLE_MESSAGE,
     data: null,
     trace_id: '',
   };
@@ -236,13 +257,7 @@ export async function callApi<T>(
   try {
     response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch {
-    return {
-      success: false,
-      code: 503,
-      message: 'Service temporarily unavailable. Please try again.',
-      data: null,
-      trace_id: '',
-    };
+    return serviceUnavailableResponse<T>(503);
   }
 
   if (requireAuth && response.status === 401) {
@@ -264,21 +279,16 @@ export async function callApi<T>(
       try {
         response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch {
-        return {
-          success: false,
-          code: 503,
-          message: 'Service temporarily unavailable. Please try again.',
-          data: null,
-          trace_id: '',
-        };
+        return serviceUnavailableResponse<T>(503);
       }
     }
   }
 
   const text = await response.text();
   try {
-    return JSON.parse(text) as ApiResponse<T>;
+    const payload: unknown = JSON.parse(text);
+    return isApiResponse<T>(payload) ? payload : serviceUnavailableResponse<T>(response.status);
   } catch {
-    return { success: false, code: response.status, message: text.slice(0, 200) || 'Invalid response from server', data: null, trace_id: '' };
+    return serviceUnavailableResponse<T>(response.status);
   }
 }
