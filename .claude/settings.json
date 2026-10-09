@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Get-ChildItem *\\)\rPowerShell\\(git status *\\)\rPowerShell\\(npm test\\)\rPowerShell\\(npm run build\\)\rEdit\\(./src/**\\)\rEdit\\(./tests/**)"
+    ]
+  }
+}

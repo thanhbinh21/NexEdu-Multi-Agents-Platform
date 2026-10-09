@@ -17,12 +17,28 @@ import type { CourseDto } from '@/app/actions/instructor/types';
 import { Button } from '@/components/ui/button';
 import { buildLearningUnitHref } from '@/lib/goal-journey';
 import { getMissingModuleCandidates, groupContiguousPathItems, insertCreatorPathItem, movePathItem, movePathModule, normalizeAttachedCreatorOrder, removePathModule, type PathModuleIdentity } from '@/lib/personal-path-modules';
+import { withCreatorResourceReturnIntent } from '@/lib/return-intent';
 
 type Candidate = Extract<PersonalPathItem, { kind: 'KNOWLEDGE' }> & { title: string; sourceTitle: string; sourceModuleTitle: string };
 type ModuleCandidate = PathModuleIdentity & { title: string; sourceTitle: string; candidates: Candidate[] };
 type CreatorCourseCandidate = { courseId: string; courseVersionId: string; manifest: CreatorResourceManifest; access: 'AVAILABLE' | 'LOCKED'; accessReason: string | null };
 type DraftItem = PersonalPathProjectionDto['items'][number];
 type PersonalPathHistory = NonNullable<Awaited<ReturnType<typeof getPersonalPathHistoryAction>>['data']>;
+
+const PERSONAL_PATH_REASON_COPY: Record<string, string> = {
+  'An active enrollment pinned to this exact Course version is required.': 'Để mở tài nguyên, hãy ghi danh vào đúng phiên bản Course này. Ghi danh cần còn hiệu lực.',
+  'Creator resource status could not be checked. Retry to confirm this saved reference.': 'Chưa kiểm tra được trạng thái tài nguyên Creator. Hãy thử lại để xác nhận mục đã lưu.',
+  'This exact Course version does not publish supported Creator resources; the saved reference is retained.': 'Phiên bản Course này không cung cấp loại tài nguyên Creator được hỗ trợ. Mục đã lưu vẫn được giữ.',
+  'This exact Creator version is unavailable; the saved reference is retained.': 'Phiên bản Creator đã lưu hiện không khả dụng. Mục đã lưu vẫn được giữ.',
+  'This exact resource is no longer present; the saved reference is retained.': 'Tài nguyên này không còn trong Course. Mục đã lưu vẫn được giữ.',
+  'This Course version is no longer serving Creator resources; the saved reference is retained.': 'Phiên bản Course này không còn cung cấp tài nguyên Creator. Mục đã lưu vẫn được giữ.',
+  'Exact knowledge version is unavailable; saved history is retained.': 'Phiên bản kiến thức đã lưu hiện không khả dụng. Lịch sử lộ trình vẫn được giữ.',
+};
+
+function personalPathReasonCopy(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return Object.hasOwn(PERSONAL_PATH_REASON_COPY, reason) ? PERSONAL_PATH_REASON_COPY[reason]! : reason;
+}
 
 function exactKey(item: PersonalPathItem): string {
   return item.kind === 'KNOWLEDGE'
@@ -663,7 +679,8 @@ export function PersonalPathEditor({
     const parent = item.kind === 'CREATOR' && item.attachedToItemId
       ? draftItems.find((candidate) => candidate.itemId === item.attachedToItemId)
       : null;
-    const href = item.kind === 'CREATOR' ? item.resourceHref || item.publicCourseHref : null;
+    const href = item.kind === 'CREATOR' ? withCreatorResourceReturnIntent(item.resourceHref || item.publicCourseHref, '/learning-packs') : null;
+    const reason = personalPathReasonCopy(item.reason);
     return <li key={item.itemId} className={`flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 ${parent ? 'ml-5 border-l-4 border-l-primary/30 sm:ml-8' : ''}`}>
       <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span>
       <div className="min-w-0 flex-1">
@@ -671,7 +688,7 @@ export function PersonalPathEditor({
         <p className="text-xs text-slate-500">{item.kind === 'KNOWLEDGE'
           ? `${item.sourceTitle || 'Bài học'} · ${item.availability === 'AVAILABLE' ? 'Có thể mở' : item.availability === 'UNKNOWN' ? 'Chưa kiểm tra được' : 'Chưa khả dụng'}`
           : `Tài nguyên Creator${parent ? ` · gắn với ${parent.title}` : ' · mục độc lập'} · ${item.availability === 'UNKNOWN' ? 'chưa kiểm tra được' : item.availability === 'AVAILABLE' ? item.access === 'LOCKED' ? 'cần ghi danh đúng phiên bản' : 'có thể mở' : 'chưa khả dụng'}`}</p>
-        {item.reason && (item.availability !== 'AVAILABLE' || (item.kind === 'CREATOR' && item.access === 'LOCKED')) && <p className="mt-1 text-xs text-amber-800">{item.reason}</p>}
+        {reason && (item.availability !== 'AVAILABLE' || (item.kind === 'CREATOR' && item.access === 'LOCKED')) && <p className="mt-1 text-xs text-amber-800">{reason}</p>}
         {item.kind === 'KNOWLEDGE' && item.selfPractice && <p className="mt-1 text-xs text-slate-500">{item.selfPractice.historyCount} lượt tự kiểm tra trong lộ trình này{item.selfPractice.needsRevisit ? ' · nên xem lại' : ''}</p>}
         {item.kind === 'CREATOR' && item.creator && <p className="mt-1 text-xs text-slate-500">{item.creator.courseTitle} · phiên bản {item.creator.courseVersionNumber}{item.creator.resourceSummary ? ` · ${item.creator.resourceSummary}` : ''}</p>}
         {href && <Link href={href} onClick={navigateToUnit} className="mt-1 inline-flex text-sm font-semibold text-primary underline-offset-4 hover:underline">{item.kind === 'CREATOR' && item.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên'}</Link>}
@@ -744,7 +761,7 @@ export function PersonalPathEditor({
           </select>
         </label>
         <Button type="button" variant="outline" onClick={addCreatorSelected} disabled={!editable || !creatorItemKey || draftItems.length >= 200}><Plus data-icon="inline-start" />Thêm Creator</Button>
-        <p className="w-full text-xs text-slate-600">{creatorCandidate.access === 'AVAILABLE' ? 'Đã có quyền với đúng phiên bản Course.' : `Mục có thể lưu khi khóa; ${creatorCandidate.accessReason || 'hãy ghi danh để mở nội dung.'}`}</p>
+        <p className="w-full text-xs text-slate-600">{creatorCandidate.access === 'AVAILABLE' ? 'Đã có quyền với đúng phiên bản Course.' : `Mục có thể lưu khi khóa; ${personalPathReasonCopy(creatorCandidate.accessReason) || 'hãy ghi danh để mở nội dung.'}`}</p>
       </>}
       {creatorCourses.length > 0 && <p className="w-full text-xs text-slate-500">Hiển thị {creatorCourses.length} trong {creatorCourseTotal} Course công khai phù hợp.</p>}
     </div>

@@ -48,7 +48,8 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   const resourceVersionId = typeof requestedResourceVersionId === 'string' && requestedResourceVersionId.length <= 160
     ? requestedResourceVersionId
     : null;
-  const resourceKey = typeof requestedResourceKey === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(requestedResourceKey)
+  const resourceKey = typeof requestedResourceKey === 'string' && requestedResourceKey.trim() === requestedResourceKey
+    && requestedResourceKey.length >= 1 && requestedResourceKey.length <= 120
     ? requestedResourceKey
     : null;
   const courseRequestPath = withNestedReturnIntent(

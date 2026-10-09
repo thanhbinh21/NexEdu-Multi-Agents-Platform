@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { catalogPathHref, learningPathCoverageLabel } from '@/lib/learning-path-catalog-ui';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 function isLearningMode(value: string | null): value is LearningMode {
   return value === 'KNOWLEDGE' || value === 'INTERVIEW';
@@ -38,6 +39,8 @@ function readableTerm(value: string): string {
 export default function LearningPacksPage() {
   const searchParams = useSearchParams();
   const user = useAppSelector((state) => state.auth.user);
+  const mounted = useHydrated();
+  const hydratedUserId = mounted ? user?.id : null;
   const rawOrigin = normalizeReturnIntent(searchParams.get('returnTo'));
   const modeParam = searchParams.get('mode');
   const topicParam = searchParams.get('topic');
@@ -93,9 +96,9 @@ export default function LearningPacksPage() {
     if (role && metadata?.roleKey !== role) return false;
     return path.version.status === 'PUBLISHED';
   });
-  const selectionContext = user?.id ? <GoalOnboarding
-    key={user.id}
-    userId={user.id}
+  const selectionContext = hydratedUserId ? <GoalOnboarding
+    key={hydratedUserId}
+    userId={hydratedUserId}
     catalogPaths={paths ?? undefined}
     returnTo={routeReturnTo}
     initialCatalogSelection={(() => {
@@ -135,7 +138,7 @@ export default function LearningPacksPage() {
           {(mode || topic || role || focus) && <Button asChild variant="ghost"><Link href={rawOrigin ? `/learning-packs?returnTo=${encodeURIComponent(rawOrigin)}` : '/learning-packs'}>Xóa bộ lọc</Link></Button>}
         </form>
 
-        {user?.id ? selectionContext : <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/[0.04] p-5">
+        {hydratedUserId ? selectionContext : <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/[0.04] p-5">
           <div><p className="font-semibold text-slate-900">Lưu và tiếp tục lộ trình của bạn</p><p className="mt-1 text-sm text-slate-600">Đăng nhập để lưu lựa chọn, theo dõi tự luyện và tiếp tục phiên bản đã chọn.</p></div>
           <Button asChild><Link href={withReturnIntent('/login', currentHref)}>Đăng nhập để lưu lộ trình</Link></Button>
         </div>}
@@ -148,7 +151,7 @@ export default function LearningPacksPage() {
             </div>
             {rawOrigin && <Button asChild variant="outline"><Link href={rawOrigin}>Quay lại kết quả trước</Link></Button>}
           </div>
-          {paths === null && !pathsError ? <ListState loading label="lộ trình học" /> : pathsError ? <ListState message={pathsError} onRetry={() => setRetryKey((value) => value + 1)} /> : visiblePaths.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-sm text-slate-600">{supportedPaths.length === 0 ? 'Chưa có lộ trình được phát hành.' : 'Chưa có lộ trình phù hợp với bộ lọc hiện tại.'}<div className="mt-3 flex flex-wrap gap-2">{(mode || topic || role || focus) && <Button asChild variant="outline"><Link href="/learning-packs">Xóa bộ lọc</Link></Button>}{!user?.id && <Button asChild><Link href={withReturnIntent('/login', currentHref)}>Đăng nhập để lưu lộ trình</Link></Button>}</div></div> : (
+          {paths === null && !pathsError ? <ListState loading label="lộ trình học" /> : pathsError ? <ListState message={pathsError} onRetry={() => setRetryKey((value) => value + 1)} /> : visiblePaths.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-sm text-slate-600">{supportedPaths.length === 0 ? 'Chưa có lộ trình được phát hành.' : 'Chưa có lộ trình phù hợp với bộ lọc hiện tại.'}<div className="mt-3 flex flex-wrap gap-2">{(mode || topic || role || focus) && <Button asChild variant="outline"><Link href="/learning-packs">Xóa bộ lọc</Link></Button>}{!hydratedUserId && <Button asChild><Link href={withReturnIntent('/login', currentHref)}>Đăng nhập để lưu lộ trình</Link></Button>}</div></div> : (
             <div className="grid gap-4 md:grid-cols-2">
               {visiblePaths.map((path) => {
                 const version = path.version;

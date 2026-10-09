@@ -5,10 +5,10 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/$/, query: new Set() },
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
-  { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'returnTo']) },
+  { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
   { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
-  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo']) },
+  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId']) },
   { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'personalPathRevision', 'returnTo']) },
   { path: /^\/technology$/, query: new Set(['page', 'tab', 'topic', 'type', 'window', 'returnTo']) },
   { path: /^\/technology\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
@@ -64,13 +64,15 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
       return null;
     }
     const rawValue = separator < 0 ? '' : segment.slice(separator + 1);
-    if (rawKey !== 'returnTo' && rawKey !== 'focus' && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
+    const isCreatorResourceKey = rawKey === 'resourceKey' || rawKey === 'creatorResourceKey';
+    if (rawKey !== 'returnTo' && rawKey !== 'focus' && !isCreatorResourceKey && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
   }
 
   const counts = new Map<string, number>();
   for (const [key, queryValue] of parsed.searchParams) {
     if (!rule.query.has(key) || queryValue.length > MAX_RETURN_INTENT_LENGTH || /[\u0000-\u001f\u007f]/.test(queryValue)) return null;
-    if (key !== 'focus' && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
+    const isCreatorResourceKey = key === 'resourceKey' || key === 'creatorResourceKey';
+    if (key !== 'focus' && !isCreatorResourceKey && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
     if (key !== 'ticketId' && count > 1) return null;
@@ -87,6 +89,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'role' && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'focus' && (!parsed.pathname.startsWith('/learning-packs') || queryValue.trim().length === 0 || queryValue.trim().length > 300)) return null;
     if (key === 'focusModuleKey' && (!parsed.pathname.startsWith('/learning-packs') || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue))) return null;
+    if (isCreatorResourceKey && (queryValue.trim() !== queryValue || queryValue.length < 1 || queryValue.length > 120)) return null;
+    if (key === 'creatorVersionId' && !/^[A-Za-z0-9._:-]{1,160}$/.test(queryValue)) return null;
     if (key === 'personalPathRevision' && (!/^\/learn\/unit\//i.test(parsed.pathname) || !/^(0|[1-9]\d{0,8})$/.test(queryValue))) return null;
     if (key === 'topic' && (parsed.pathname === '/search' || parsed.pathname.startsWith('/learning-packs')) && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'oauthStatus' && (parsed.pathname !== '/profile' || queryValue !== 'google_linked')) return null;

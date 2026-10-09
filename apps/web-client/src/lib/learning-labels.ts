@@ -3,5 +3,5 @@ export function learningGoalLabel(goal: string): string {
 }
 
 export function learningLifecycleLabel(status: string): string {
-  return ({ ACTIVE: 'Đang học', COMPLETED: 'Đã hoàn thành', ARCHIVED: 'Đã lưu trữ', PAUSED: 'Tạm dừng', SUPERSEDED: 'Đã thay thế', PUBLISHED: 'Đã phát hành', RETIRED: 'Ngừng nhận người học mới', WITHDRAWN: 'Đã rút', UNAVAILABLE: 'Không khả dụng' } as Record<string, string>)[status] ?? 'Chưa xác định trạng thái';
+  return ({ ACTIVE: 'Đang học', COMPLETED: 'Đã hoàn thành', ARCHIVED: 'Đã lưu trữ', PAUSED: 'Tạm dừng', SUPERSEDED: 'Đã thay thế', PUBLISHED: 'Đã phát hành', RETIRED: 'Ngừng nhận người học mới', WITHDRAWN: 'Đã rút', UNAVAILABLE: 'Không khả dụng', PERSONALIZED: 'Mẫu gốc chỉ là tham chiếu' } as Record<string, string>)[status] ?? 'Chưa xác định trạng thái';
 }
