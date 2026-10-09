@@ -1,0 +1,413 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "core-product-journeys.spec.ts",
+      "--grep",
+      "A1 admin|A2 admin|N1 anonymous|critical login surface|student Q&A surface|login surface remains|I1 instructor|I2 instructor",
+      "--trace=off",
+      "--reporter=json",
+      "--output=tasks/audits/next-stage/core-audit/e2e-admin-readonly-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-admin-readonly-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "core-product-journeys.spec.ts",
+      "file": "core-product-journeys.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "Core product journeys",
+          "file": "core-product-journeys.spec.ts",
+          "line": 22,
+          "column": 6,
+          "specs": [
+            {
+              "title": "I1 instructor sees canonical publish workflow",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 12131,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByText(/điều kiện xuất bản|publish/i).first()\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByText(/điều kiện xuất bản|publish/i).first()\u001b[22m\n",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByText(/điều kiện xuất bản|publish/i).first()\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByText(/điều kiện xuất bản|publish/i).first()\u001b[22m\n\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts:167:73",
+                        "location": {
+                          "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                          "column": 73,
+                          "line": 167
+                        },
+                        "snippet": "  165 |     await login(page, instructor, '/instructor');\n  166 |     await page.goto(`/instructor/courses/${freeCourseSlug}`);\n> 167 |     await expect(page.getByText(/điều kiện xuất bản|publish/i).first()).toBeVisible();\n      |                                                                         ^\n  168 |   });\n  169 |\n  170 |   test('I2 instructor learner report exposes server-side filters and export', async ({ page }) => {"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                            "column": 73,
+                            "line": 167
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByText(/điều kiện xuất bản|publish/i).first()\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByText(/điều kiện xuất bản|publish/i).first()\u001b[22m\n\n\n  165 |     await login(page, instructor, '/instructor');\n  166 |     await page.goto(`/instructor/courses/${freeCourseSlug}`);\n> 167 |     await expect(page.getByText(/điều kiện xuất bản|publish/i).first()).toBeVisible();\n      |                                                                         ^\n  168 |   });\n  169 |\n  170 |   test('I2 instructor learner report exposes server-side filters and export', async ({ page }) => {\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts:167:73"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:44.773Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "screenshot",
+                          "contentType": "image/png",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-readonly-artifacts\\core-product-journeys-Core-00b2c--canonical-publish-workflow\\test-failed-1.png"
+                        },
+                        {
+                          "name": "video",
+                          "contentType": "video/webm",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-readonly-artifacts\\core-product-journeys-Core-00b2c--canonical-publish-workflow\\video.webm"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-readonly-artifacts\\core-product-journeys-Core-00b2c--canonical-publish-workflow\\error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                        "column": 73,
+                        "line": 167
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-ab028e6dd7ae02682c7a",
+              "file": "core-product-journeys.spec.ts",
+              "line": 164,
+              "column": 7
+            },
+            {
+              "title": "I2 instructor learner report exposes server-side filters and export",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-f9e515fba31f32ec24e9",
+              "file": "core-product-journeys.spec.ts",
+              "line": 170,
+              "column": 7
+            },
+            {
+              "title": "A1 admin can inspect order/refund work queue and status evidence",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-f558c50aa4cfb63de48e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 178,
+              "column": 7
+            },
+            {
+              "title": "A2 admin moderation view exposes reason and immutable history workflow",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-608ce1ddd93fbf9c873e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 185,
+              "column": 7
+            },
+            {
+              "title": "N1 anonymous protected navigation redirects to login",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-8aed9312f6825191a9e3",
+              "file": "core-product-journeys.spec.ts",
+              "line": 196,
+              "column": 7
+            },
+            {
+              "title": "critical login surface has no serious or critical axe violations @a11y",
+              "ok": true,
+              "tags": [
+                "a11y"
+              ],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-bba822bdcb906d34e56e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 201,
+              "column": 7
+            },
+            {
+              "title": "student Q&A surface has no serious or critical axe violations @a11y",
+              "ok": true,
+              "tags": [
+                "a11y"
+              ],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-e221acf3e82b93a8a47c",
+              "file": "core-product-journeys.spec.ts",
+              "line": 207,
+              "column": 7
+            },
+            {
+              "title": "login surface remains usable across supported viewports",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:36:57.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-7668fb3c71b1bcfc0418",
+              "file": "core-product-journeys.spec.ts",
+              "line": 214,
+              "column": 7
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:36:39.329Z",
+    "duration": 17829.735999999997,
+    "expected": 0,
+    "skipped": 7,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

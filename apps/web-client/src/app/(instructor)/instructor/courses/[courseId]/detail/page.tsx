@@ -311,7 +311,7 @@ export default function InstructorCourseDetailPage() {
             {course.thumbnail ? (
               <div className="pt-2">
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">Thumbnail</p>
-                <Image src={course.thumbnail} alt="thumbnail" width={1280} height={720} className="w-full max-h-85 rounded-xl object-cover border border-white/70 shadow-xs" />
+                <Image src={course.thumbnail} alt="thumbnail" width={1280} height={720} unoptimized className="w-full max-h-85 rounded-xl object-cover border border-white/70 shadow-xs" />
               </div>
             ) : null}
           </CardContent>

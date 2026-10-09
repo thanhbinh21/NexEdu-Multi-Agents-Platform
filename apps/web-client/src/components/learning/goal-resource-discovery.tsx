@@ -189,7 +189,7 @@ function unavailableUnitReason(unit: NonNullable<GoalJourneyDto['path']>['units'
   if (unit.reasonCodes.includes('NOT_ENTITLED')) return 'Phần này thuộc khóa học; xem thông tin truy cập trên trang khóa học.';
   if (unit.reasonCodes.includes('FRESHNESS_BLOCKED')) return 'Phần này đang chờ nội dung được rà soát lại.';
   if (unit.reasonCodes.some((code) => code.startsWith('PREREQUISITE_BLOCKED'))) return 'Cần xử lý phần kiến thức tiên quyết trước.';
-  return 'Phần này hiện chưa khả dụng; NEXT Edu giữ nguyên tài nguyên đã liên kết để bạn có thể kiểm tra phiên bản và thử lại.';
+  return 'Phần này hiện chưa khả dụng; NEXEDU giữ nguyên tài nguyên đã liên kết để bạn có thể kiểm tra phiên bản và thử lại.';
 }
 
 function resultData<T>(result: PromiseSettledResult<{ success: boolean; data: T | null }>): T | null {
@@ -593,8 +593,8 @@ export function GoalResourceDiscovery({
         {visibleLoad.failedSources > 0
           ? 'Không thể tải đầy đủ tài nguyên lúc này. Bước học đang đề xuất vẫn dùng được; hãy thử tải lại.'
           : journey.nextAction.action === 'BLOCKED'
-            ? 'Chưa có tài nguyên thay thế được nối chính xác. Các phần đang bị chặn đã được giải thích phía trên; NEXT Edu không suy ra mức phù hợp chỉ từ từ khóa.'
-            : 'Chưa có tài nguyên khác được nối chính xác với phần kiến thức còn thiếu. NEXT Edu không suy ra mức phù hợp chỉ từ từ khóa; bạn vẫn có thể tiếp tục bước học đang đề xuất phía trên.'}
+            ? 'Chưa có tài nguyên thay thế được nối chính xác. Các phần đang bị chặn đã được giải thích phía trên; NEXEDU không suy ra mức phù hợp chỉ từ từ khóa.'
+            : 'Chưa có tài nguyên khác được nối chính xác với phần kiến thức còn thiếu. NEXEDU không suy ra mức phù hợp chỉ từ từ khóa; bạn vẫn có thể tiếp tục bước học đang đề xuất phía trên.'}
       </p>}
 
     {visibleLoad.failedSources > 0 && visibleLoad.resources.length > 0 && <p className="mt-3 text-xs text-amber-800" role="status">Một số nguồn tài nguyên chưa tải được; các gợi ý đang hiển thị dựa trên mapping đã xác minh.</p>}

@@ -235,7 +235,7 @@ describe('UploadController', () => {
 
       await uploadController.requestPresignedUpload(req, res);
 
-      expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('learner-1', 'trace-public-avatar');
+      expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('learner-1', 'LEARNER', 'trace-public-avatar');
       expect(courseAuthorizationMock.authorizePrivateCreatorUpload).not.toHaveBeenCalled();
       expect(storageProviderMock.generateUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ accessIntent: 'PUBLIC' }));
       expect(prismaMock.mediaAsset.create).toHaveBeenCalledWith(expect.objectContaining({

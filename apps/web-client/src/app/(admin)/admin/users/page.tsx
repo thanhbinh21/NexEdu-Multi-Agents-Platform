@@ -43,7 +43,7 @@ export default function AdminUsersPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void | Promise<void>;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
     confirmLabel?: string;
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
@@ -109,14 +109,18 @@ export default function AdminUsersPage() {
       confirmLabel: 'Đổi vai trò',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await updateAdminUserRole(userId, nextRole);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', 'Đã cập nhật vai trò người dùng', 'Thao tác đã được ghi audit log.');
-          await fetchUsers();
-          return;
+        try {
+          const result = await updateAdminUserRole(userId, nextRole);
+          if (result.success) {
+            toast('success', 'Đã cập nhật vai trò người dùng', 'Thao tác đã được ghi audit log.');
+            await fetchUsers();
+            return true;
+          }
+          toast('error', 'Cập nhật vai trò thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật vai trò thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -132,14 +136,18 @@ export default function AdminUsersPage() {
       confirmLabel: label,
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await updateAdminUserStatus(userId, nextStatus);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', 'Đã cập nhật trạng thái người dùng', 'Thao tác đã được ghi audit log.');
-          await fetchUsers();
-          return;
+        try {
+          const result = await updateAdminUserStatus(userId, nextStatus);
+          if (result.success) {
+            toast('success', 'Đã cập nhật trạng thái người dùng', 'Thao tác đã được ghi audit log.');
+            await fetchUsers();
+            return true;
+          }
+          toast('error', 'Cập nhật trạng thái thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật trạng thái thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }

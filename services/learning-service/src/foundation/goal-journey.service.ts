@@ -16,6 +16,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCatalogSelectionSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle } from '../lib/course-client.js';
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
+import { PersonalPathService } from './personal-path.service.js';
 
 export const GOAL_PATH_POLICY_VERSION = 'goal-path-v1';
 export const GOAL_ACTION_POLICY_VERSION = 'goal-action-v1';
@@ -67,6 +68,7 @@ function parseCatalogSelection(value: unknown): CatalogSelectionSnapshot | null 
     ...(typeof candidate.topicKey === 'string' ? { topicKey: candidate.topicKey } : {}),
     ...(typeof candidate.roleKey === 'string' ? { roleKey: candidate.roleKey } : {}),
     ...(typeof candidate.focus === 'string' ? { focus: candidate.focus } : {}),
+    ...(typeof candidate.focusModuleKey === 'string' ? { focusModuleKey: candidate.focusModuleKey } : {}),
     compositionHash: candidate.compositionHash,
     ...(candidate.status === 'PUBLISHED' || candidate.status === 'RETIRED' || candidate.status === 'WITHDRAWN' ? { status: candidate.status } : {}),
     ...(typeof candidate.notice === 'string' || candidate.notice === null ? { notice: candidate.notice } : {}),
@@ -167,6 +169,7 @@ export class GoalJourneyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly knowledgeState: KnowledgeStateService,
+    private readonly personalPaths?: PersonalPathService,
   ) {}
 
   private async foundationJourney(userId: string | null, pack: NonNullable<Awaited<ReturnType<typeof getGoalLearningPackVersionSnapshot>>>, plan?: { id: string; topicKey?: string | null; experience?: string; timeframe?: string; weeklyBudgetMinutes?: number | null }) {
@@ -211,7 +214,10 @@ export class GoalJourneyService {
   private async getGoalCurrent(userId: string) {
     const plan = await this.prisma.goalPlan.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
     if (!plan) return { status: 'NO_ACTIVE_GOAL' as const, goalPlanId: null, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL', targetId: null, reasonCode: 'GOAL_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
-    if (plan.catalogSelection) return this.catalogJourney(userId, plan);
+    if (plan.catalogSelection) {
+      if (plan.personalPath !== null && this.personalPaths) return this.personalPaths.getJourneyForPlan(userId, plan);
+      return this.catalogJourney(userId, plan);
+    }
     if (!plan.packVersionId) return { status: 'NEEDS_PUBLISHED_PACK' as const, availability: 'MISSING' as const, goalPlanId: plan.id, packVersionId: null, packLifecycle: null, resumeAllowed: false, path: null, nextAction: { action: 'RESELECT_PACK', targetType: 'GOAL_PACK', targetId: null, reasonCode: 'PACK_REQUIRED', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt: new Date().toISOString() } };
 
     const pack = await getGoalLearningPackVersionSnapshot(plan.packVersionId);
@@ -553,7 +559,7 @@ export class GoalJourneyService {
     });
     const remaining = projectedModules.filter((module) => module.status === 'AVAILABLE' && module.progression !== 'SELF_CHECK_RECORDED');
     const unfinished = remaining.find((module) => module.progression === 'IN_PROGRESS' || module.progression === 'NEEDS_REVISIT');
-    const focus = saved.focus?.trim().toLowerCase();
+    const focus = (saved.focusModuleKey ?? saved.focus)?.trim().toLowerCase();
     const focused = focus ? remaining.find((module) => module.key.toLowerCase() === focus) : undefined;
     const prerequisiteReady = remaining.find((module) => module.prerequisites.every((key) => completedModules.has(key)));
     const next = unfinished ?? focused ?? prerequisiteReady ?? remaining[0];

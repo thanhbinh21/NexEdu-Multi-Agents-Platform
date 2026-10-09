@@ -11,7 +11,7 @@ const relationLabels: Record<ContributionFoundationRelationKind, string> = {
 };
 const rightsLabels: Record<ContributionRightsBasis, string> = {
   ORIGINAL_CREATOR_CONTENT: 'Nội dung nguyên gốc của Creator',
-  ORIGINAL_PLATFORM_CONTENT: 'Nội dung thuộc NEXT Edu',
+  ORIGINAL_PLATFORM_CONTENT: 'Nội dung thuộc NEXEDU',
   LICENSED_REUSE: 'Tái sử dụng theo giấy phép',
   WRITTEN_PERMISSION: 'Chấp thuận bằng văn bản',
   UNKNOWN: 'Quyền sử dụng chưa xác minh',
@@ -35,7 +35,7 @@ export function ContributionProvenance({ metadata, review, version, versionId, r
     <section aria-label="Tác giả và phạm vi đóng góp" className="rounded-2xl border border-border bg-card p-5 text-sm text-foreground">
       <h2 className="font-bold">Đóng góp của {metadata.author.displayName} · bản {version}</h2>
       <p className="mt-2 whitespace-pre-wrap leading-6 text-muted-foreground">{metadata.scopeSummary}</p>
-      <p className="mt-2 text-muted-foreground">Đây là nội dung bổ sung. Foundation được hỗ trợ vẫn do NEXT Edu chịu trách nhiệm và miễn phí; đọc đóng góp không tự tạo mastery, evidence hoặc đổi Goal.</p>
+      <p className="mt-2 text-muted-foreground">Đây là nội dung bổ sung. Foundation được hỗ trợ vẫn do NEXEDU chịu trách nhiệm và miễn phí; đọc đóng góp không tự tạo mastery, evidence hoặc đổi Goal.</p>
       <p className="mt-3 font-medium">{review ? 'Đã ghi nhận editorial review cho revision này.' : 'Chưa có editorial review được xác minh cho revision này.'}</p>
       <p className="mt-1 text-xs text-muted-foreground">Editorial review không xác nhận chuyên môn mọi lĩnh vực hoặc independent review.</p>
       {!metadata.relations.some((relation, index) => ['ALTERNATIVE_EXPLANATION', 'ADDITIONAL_PRACTICE', 'DEEPER_SCOPE'].includes(relation.kind) && review?.relationDecisions.some((decision) => decision.relationIndex === index && decision.status === 'ACCEPTED')) && <p className="mt-2 text-muted-foreground">Chưa có quan hệ phù hợp được chấp nhận để gợi ý nội dung này trong Goal.</p>}

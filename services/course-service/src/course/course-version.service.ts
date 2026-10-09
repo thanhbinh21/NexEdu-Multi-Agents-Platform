@@ -350,6 +350,7 @@ export class CourseVersionService {
       const mediaAssetId = uploadMediaAssetId(lesson);
       const media = mediaReadiness.get(mediaAssetId!);
       if (!media || media.type !== 'VIDEO' || !['UPLOADED', 'PROCESSED'].includes(media.status)
+        || media.accessClass !== 'COURSE_CONTENT'
         || media.courseId !== course.id || media.lessonId !== lesson.id || media.uploaderId !== course.instructorId) {
         throw new UnprocessableEntityException(`Uploaded video for lesson ${lesson.id} is not ready for this course`);
       }
@@ -424,6 +425,9 @@ export class CourseVersionService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const lockedCourse = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM courses WHERE id = ${courseId} FOR UPDATE`;
+      if (lockedCourse.length !== 1) throw new NotFoundException('Course not found');
+
       let existing = await tx.courseVersion.findFirst({
         where: { courseId, sourceFingerprint: snapshot.sourceFingerprint },
         include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },

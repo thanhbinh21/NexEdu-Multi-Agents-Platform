@@ -118,7 +118,6 @@ function isTrustedCloudinaryPrivateUpload(media: {
   const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
   if (!provenance) return false;
   if (!provenance.deliveryVerifiedAt) return false;
-  if (!provenance.deliveryVerifiedAt) return false;
   if (provenance.sourceStorageKey === media.storageKey && provenance.urls.length === 0) {
     return Boolean(
       provenance.contentSha256
@@ -259,7 +258,7 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
-      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, traceId);
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
       if (!account.allowed) {
         return res.status(account.status!).json({
           success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
@@ -402,7 +401,7 @@ export class UploadController {
     if (!media.presignedExp || media.presignedExp < new Date()) {
       return respondAndCloseUnreadRequest(req, res, 410, 'Private upload URL has expired');
     }
-    const account = await this.courseAuthorization.authorizeActiveAccount(actorId, traceId);
+    const account = await this.courseAuthorization.authorizeActiveAccount(actorId, actorRole, traceId);
     if (!account.allowed) {
       return respondAndCloseUnreadRequest(req, res, account.status!, account.message!);
     }
@@ -538,7 +537,7 @@ export class UploadController {
         return res.status(400).json(bad);
       }
 
-      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, traceId);
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
       if (!account.allowed) {
         return res.status(account.status!).json({
           success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
@@ -637,7 +636,8 @@ export class UploadController {
         return res.status(403).json(forbidden);
       }
 
-      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, traceId);
+      const uploaderRole = String(res.locals.userRole || '');
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
       if (!account.allowed) {
         return res.status(account.status!).json({
           success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
@@ -645,7 +645,7 @@ export class UploadController {
       }
       if (media.accessClass !== 'PUBLIC_CATALOG') {
         const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(
-          uploaderId, String(res.locals.userRole || ''), traceId,
+          uploaderId, uploaderRole, traceId,
         );
         if (!creator.allowed) {
           return res.status(creator.status!).json({

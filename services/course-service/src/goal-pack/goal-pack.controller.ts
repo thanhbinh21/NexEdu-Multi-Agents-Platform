@@ -43,6 +43,22 @@ const workedExampleSchema = z.object({
   explanation: z.string().trim().min(20).max(12000),
 });
 
+type JsonCompatible = string | number | boolean | null | JsonCompatible[] | { [key: string]: JsonCompatible };
+
+function isJsonValue(value: unknown): value is JsonCompatible {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJsonValue);
+}
+
+function studyGuideJson(value: unknown): Prisma.InputJsonValue {
+  if (!isJsonValue(value) || value === null) throw new TypeError('StudyGuide metadata must be JSON compatible');
+  return value as Prisma.InputJsonValue;
+}
+
 const practiceItemSchema = z.object({
   key: z.string().trim().regex(/^[A-Z0-9_:-]{2,120}$/),
   type: z.enum(['MULTIPLE_CHOICE', 'TRUE_FALSE', 'TEXT']),
@@ -89,7 +105,11 @@ const unitSchema = z.object({
     coreIdeas: z.array(z.string().trim().min(3).max(2000)).min(4).max(7),
     deepStudyPrompts: z.array(z.string().trim().min(10).max(4000)).min(1).max(5),
     quizCountReason: z.string().trim().min(20).max(1000).optional(),
-  }).strict().nullable().optional(),
+  }).passthrough().superRefine((guide, context) => {
+    for (const [key, value] of Object.entries(guide)) {
+      if (!isJsonValue(value)) context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'StudyGuide metadata must be JSON compatible' });
+    }
+  }).nullable().optional(),
   sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
   freshnessAt: z.string().datetime(),
   estimatedMinutes: z.number().int().min(1).max(1440).default(15),
@@ -242,7 +262,7 @@ function draftUnitData(unit: DraftPackInput['units'][number]) {
     assessmentBlueprint: unit.assessmentBlueprint,
     workedExample: unit.workedExample ?? undefined,
     practiceItems: unit.practiceItems,
-    studyGuide: unit.studyGuide ?? undefined,
+    studyGuide: unit.studyGuide == null ? undefined : studyGuideJson(unit.studyGuide),
     sourceReferences: unit.sourceReferences,
     freshnessAt: new Date(unit.freshnessAt),
     estimatedMinutes: unit.estimatedMinutes,
@@ -877,7 +897,7 @@ export class GoalPackController {
     const input = parsed.data;
     const ownerId = actorId(req);
     if (!ownerId) return fail(res, trace, 401, 'Authentication required');
-    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace, { allowDraftPreparation: true });
+    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace);
     if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
     // A Creator may prepare drafts before approval, but publishing eligibility
     // is checked at the publish boundary. Legacy INSTRUCTOR tokens remain
@@ -969,7 +989,7 @@ export class GoalPackController {
                 assessmentBlueprint: unit.assessmentBlueprint,
                 workedExample: unit.workedExample ?? undefined,
                 practiceItems: unit.practiceItems,
-                studyGuide: unit.studyGuide ?? undefined,
+                studyGuide: unit.studyGuide == null ? undefined : studyGuideJson(unit.studyGuide),
                 sourceReferences: unit.sourceReferences,
                 freshnessAt: new Date(unit.freshnessAt),
                 estimatedMinutes: unit.estimatedMinutes,
@@ -1071,7 +1091,7 @@ export class GoalPackController {
     const ownerId = actorId(req);
     if (!ownerId) return fail(res, trace, 401, 'Authentication required');
     if (input.foundationOwned && role(req) !== 'ADMIN') return fail(res, trace, 403, 'Chỉ Admin được tạo NexEdu Foundation');
-    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace, { allowDraftPreparation: true });
+    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace);
     if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
     try {
       if (input.foundationOwned && input.contributionMetadata) {
@@ -1191,7 +1211,7 @@ export class GoalPackController {
     const input = parsed.data;
     const ownerId = actorId(req);
     if (!ownerId) return fail(res, trace, 401, 'Authentication required');
-    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace, { allowDraftPreparation: true });
+    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace);
     if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
     try {
       const version = await this.prisma.$transaction(async (tx) => {

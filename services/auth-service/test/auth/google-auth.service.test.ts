@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../src/auth/auth.service.js';
 import { hashOAuthSecret } from '../../src/auth/google-oauth.js';
 
@@ -36,6 +36,7 @@ function createPrismaMock() {
     googleOAuthState: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     googleOAuthIdentity: { findUnique: vi.fn(), create: vi.fn() },
     googleOAuthHandoff: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    $executeRawUnsafe: vi.fn(),
     $transaction: vi.fn(),
   };
 }
@@ -43,8 +44,10 @@ function createPrismaMock() {
 describe('AuthService Google OAuth boundary', () => {
   let prisma: ReturnType<typeof createPrismaMock>;
   let service: AuthService;
+  let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
+    originalFetch = globalThis.fetch;
     vi.clearAllMocks();
     prisma = createPrismaMock();
     service = new AuthService(prisma as never);
@@ -55,6 +58,11 @@ describe('AuthService Google OAuth boundary', () => {
     });
     mocks.generateTokenPair.mockReturnValue({ accessToken: 'access-token', refreshToken: 'refresh-token' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id_token: 'signed-google-token' }) }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    expect(globalThis.fetch === originalFetch).toBe(true);
   });
 
   it('rejects an already consumed state before exchanging a provider code or writing identity', async () => {
@@ -302,5 +310,26 @@ describe('AuthService Google OAuth boundary', () => {
     await expect(service.exchangeGoogleHandoff({ handoff: 'raw-handoff', traceId: 'trace-google-3' }))
       .rejects.toMatchObject({ status: 403 });
     expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('serializes OAuth handoff token issuance with password reset and uses the current account role', async () => {
+    prisma.googleOAuthHandoff.findUnique.mockResolvedValue({
+      id: 'handoff-1', codeHash: 'hash', userId: 'user-1', returnTo: '/dashboard',
+      expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+    });
+    prisma.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', name: 'Learner', username: 'learner', avatar: null,
+      role: 'LEARNER', status: 'ACTIVE',
+    });
+
+    await service.exchangeGoogleHandoff({ handoff: 'raw-handoff', traceId: 'trace-google-lock' });
+
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+    expect(mocks.generateTokenPair).toHaveBeenCalledWith(
+      { userId: 'user-1', email: 'learner@example.test', role: 'LEARNER' }, 'test-secret',
+    );
   });
 });

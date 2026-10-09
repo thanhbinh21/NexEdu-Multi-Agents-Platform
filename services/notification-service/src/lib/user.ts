@@ -1,6 +1,6 @@
 import { logger } from '@lms/logger';
 import { fetchWithTimeout } from './http.js';
-import { internalHeaders } from '@lms/nestjs-common';
+import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
 export interface UserInternalData {
   id: string;
@@ -11,7 +11,7 @@ export interface UserInternalData {
 }
 
 export type UserStatusLookup =
-  | { ok: true; status: string }
+  | { ok: true; id: string; role: string; status: string }
   | { ok: false; reason: 'not-found' | 'unavailable' };
 
 export async function getUserStatus(userId: string, traceId = ''): Promise<UserStatusLookup> {
@@ -28,12 +28,23 @@ export async function getUserStatus(userId: string, traceId = ''): Promise<UserS
       return { ok: false, reason: 'unavailable' };
     }
 
-    const payload = await res.json() as { success?: boolean; data?: { status?: unknown } };
-    if (!payload.success || typeof payload.data?.status !== 'string' || !payload.data.status) {
+    const payload: unknown = await res.json();
+    const envelope = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? payload as { success?: unknown; code?: unknown; data?: unknown }
+      : null;
+    const data = envelope?.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data)
+      ? envelope.data as { id?: unknown; role?: unknown; status?: unknown }
+      : null;
+    const validRoles = ['learner', 'creator', 'admin'];
+    const validStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+    if (envelope?.success !== true || envelope.code !== res.status
+      || data?.id !== userId
+      || typeof data.role !== 'string' || !validRoles.includes(canonicalRole(data.role))
+      || typeof data.status !== 'string' || !validStatuses.includes(data.status)) {
       logger.warn({ userId }, 'Internal account status response was incomplete');
       return { ok: false, reason: 'unavailable' };
     }
-    return { ok: true, status: payload.data.status };
+    return { ok: true, id: data.id, role: data.role, status: data.status };
   } catch (err) {
     logger.warn({ err, userId }, 'Error fetching internal account status');
     return { ok: false, reason: 'unavailable' };

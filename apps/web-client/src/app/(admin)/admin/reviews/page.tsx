@@ -49,7 +49,7 @@ export default function AdminReviewsPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
 
@@ -94,14 +94,18 @@ export default function AdminReviewsPage() {
       variant: nextFlagged ? 'danger' : 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const res = await flagAdminReview(reviewId, nextFlagged, reason, `admin-review:${reviewId}:${nextFlagged ? 'HIDE' : 'REINSTATE'}:${Date.now()}`);
-        setActionLoading(false);
-        if (res.success) {
-          toast('success', nextFlagged ? 'Đã gắn cờ đánh giá' : 'Đã bỏ cờ đánh giá');
-          fetchReviews();
-          return;
+        try {
+          const res = await flagAdminReview(reviewId, nextFlagged, reason, `admin-review:${reviewId}:${nextFlagged ? 'HIDE' : 'REINSTATE'}:${Date.now()}`);
+          if (res.success) {
+            toast('success', nextFlagged ? 'Đã gắn cờ đánh giá' : 'Đã bỏ cờ đánh giá');
+            fetchReviews();
+            return true;
+          }
+          toast('error', 'Cập nhật đánh giá thất bại', res.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật đánh giá thất bại', res.message || 'Vui lòng thử lại.');
       },
     });
   };

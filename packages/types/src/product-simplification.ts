@@ -7,6 +7,7 @@ export interface CatalogSelectionInput {
   topicKey?: string;
   roleKey?: string;
   focus?: string;
+  focusModuleKey?: string;
 }
 
 export interface CatalogSelectionMetadata {
@@ -66,6 +67,30 @@ export interface CreatorContentSnapshot {
   resources: CreatorResource[];
   sources: ContentSourceReference[];
   support: { mode: 'NONE' | 'INCLUDED'; types?: Array<'QA_QUESTION'>; termsSummary?: string };
+}
+
+/** Sanitized exact-version metadata; it does not grant access to resource bodies. */
+export interface CreatorResourceManifest {
+  courseId: string;
+  slug: string;
+  title: string;
+  courseVersionId: string;
+  versionNumber: number;
+  publicationStatus: 'PUBLISHED' | 'RETIRED';
+  saleStatus: 'OPEN' | 'STOPPED';
+  servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
+  discoveryStatus: 'VISIBLE' | 'REMOVED';
+  price: number;
+  access: 'FREE' | 'ENROLLMENT_REQUIRED';
+  newSelectable: boolean;
+  retainedDeliverable: boolean;
+  selectionReason: string | null;
+  resources: Array<{
+    resourceKey: string;
+    kind: CreatorResource['kind'];
+    title: string;
+    summary: string | null;
+  }>;
 }
 
 export function isSingleVideoContent(value: unknown): value is CreatorContentSnapshot {

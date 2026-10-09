@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
 import { SupportService } from '../../src/support/support.service';
 import { AdminService } from '../../src/admin/admin.service';
+import { SupportController } from '../../src/support/support.controller';
+import { AdminController } from '../../src/admin/admin.controller';
 
 const prismaMock = {
   supportTicket: {
@@ -15,6 +17,7 @@ const prismaMock = {
   },
   supportTicketReply: {
     create: vi.fn(),
+    findUnique: vi.fn(),
   },
   supportCaseEvent: {
     create: vi.fn(),
@@ -26,6 +29,8 @@ const prismaMock = {
   auditLog: {
     create: vi.fn(),
   },
+  $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
   $transaction: vi.fn(),
 };
 
@@ -59,8 +64,10 @@ describe('support Nest services', () => {
       { id: 'user-1', name: 'Hoc vien', email: 'student@example.com', role: 'STUDENT' },
       { id: 'admin-1', name: 'Admin', email: 'admin@example.com', role: 'ADMIN' },
     ]);
-    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', status: 'ACTIVE' });
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'STUDENT', status: 'ACTIVE' });
     prismaMock.auditLog.create.mockResolvedValue({ id: 'audit-1' });
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.$executeRaw.mockResolvedValue(1);
     prismaMock.$transaction.mockImplementation(async (operation: any) => {
       if (typeof operation === 'function') return operation(prismaMock);
       return Promise.all(operation);
@@ -82,6 +89,18 @@ describe('support Nest services', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('sets reply HTTP status from ApiResponse code for new replies and replays', async () => {
+    const supportResponse = { status: vi.fn().mockReturnThis() };
+    const supportController = new SupportController({ reply: vi.fn().mockResolvedValue({ code: 200 }) } as any);
+    await supportController.reply('ticket-1', {}, 'user-1', 'STUDENT', 'trace-1', supportResponse as any);
+    expect(supportResponse.status).toHaveBeenCalledWith(200);
+
+    const adminResponse = { status: vi.fn().mockReturnThis() };
+    const adminController = new AdminController({ replySupportTicket: vi.fn().mockResolvedValue({ code: 201 }) } as any);
+    await adminController.replySupportTicket('ticket-1', {}, 'admin-1', 'trace-2', adminResponse as any);
+    expect(adminResponse.status).toHaveBeenCalledWith(201);
   });
 
   it('user tao va xem ticket cua minh', async () => {
@@ -137,11 +156,26 @@ describe('support Nest services', () => {
     expect(prismaMock.supportTicket.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
 
-    prismaMock.user.findUnique.mockResolvedValue({ id: 'admin-1', status: 'ACTIVE' });
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'ADMIN', status: 'ACTIVE' });
     prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ userId: 'user-1' }));
     const adminRead = await supportService.get('ticket-1', 'admin-1', 'ADMIN', 'trace-admin-get');
     expect(adminRead.code).toBe(200);
     expect(adminRead.data.id).toBe('ticket-1');
+  });
+
+  it('does not trust a stale Admin role claim after the account is demoted', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'LEARNER', status: 'ACTIVE' });
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ userId: 'user-1' }));
+
+    await expect(supportService.get('ticket-1', 'admin-1', 'ADMIN', 'trace-demoted-admin-get')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+    await expect(supportService.reply(
+      'ticket-1', { message: 'Stale Admin reply' }, 'admin-1', 'ADMIN', 'trace-demoted-admin-reply',
+    )).rejects.toSatisfy((error) => error instanceof HttpException && error.getStatus() === 403);
+
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicket.updateMany).not.toHaveBeenCalled();
   });
 
   it('stores bounded learning/order context for an auditable support handoff', async () => {
@@ -215,6 +249,70 @@ describe('support Nest services', () => {
         data: expect.objectContaining({ actorId: 'admin-1', action: 'SUPPORT_TICKET_REPLIED' }),
       }),
     );
+  });
+
+  it('replays the same support reply command once and rejects a changed payload', async () => {
+    const commandId = 'f641886c-cb07-48ce-83e8-562a7bc67a56';
+    const existingReply = {
+      id: commandId,
+      ticketId: 'ticket-1',
+      authorId: 'user-1',
+      authorRole: 'STUDENT',
+      message: 'Can ho tro thanh toan',
+      createdAt: new Date(),
+    };
+    prismaMock.supportTicket.findUnique.mockResolvedValue(ticket({ status: 'IN_PROGRESS' }));
+    prismaMock.supportTicketReply.findUnique.mockResolvedValue(existingReply);
+    prismaMock.supportTicket.findUniqueOrThrow.mockResolvedValue(ticket({ status: 'IN_PROGRESS', replies: [existingReply] }));
+
+    const replay = await supportService.reply(
+      'ticket-1',
+      { commandId, message: 'Can ho tro thanh toan' },
+      'user-1',
+      'STUDENT',
+      'trace-replay',
+    );
+
+    expect(replay.code).toBe(200);
+    expect(replay.data.replies).toEqual([expect.objectContaining({ id: commandId })]);
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prismaMock.supportTicket.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
+    expect(prismaMock.supportCaseEvent.create).not.toHaveBeenCalled();
+
+    await expect(supportService.reply(
+      'ticket-1',
+      { commandId, message: 'A different reply body' },
+      'user-1',
+      'STUDENT',
+      'trace-replay-conflict',
+    )).rejects.toSatisfy((error) => error instanceof HttpException && error.getStatus() === 409);
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
+
+    const adminReply = { ...existingReply, authorId: 'admin-1', authorRole: 'ADMIN' };
+    prismaMock.supportTicketReply.findUnique.mockResolvedValue(adminReply);
+    prismaMock.supportTicket.findUniqueOrThrow.mockResolvedValue(ticket({ status: 'IN_PROGRESS', replies: [adminReply] }));
+    const adminReplay = await adminService.replySupportTicket(
+      'ticket-1',
+      { commandId, message: 'Can ho tro thanh toan' },
+      'admin-1',
+      'trace-admin-replay',
+    );
+
+    expect(adminReplay.code).toBe(200);
+    expect(adminReplay.data.replies).toEqual([expect.objectContaining({ id: commandId })]);
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(prismaMock.supportTicket.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    await expect(adminService.replySupportTicket(
+      'ticket-1',
+      { commandId, message: 'A different admin reply body' },
+      'admin-1',
+      'trace-admin-replay-conflict',
+    )).rejects.toSatisfy((error) => error instanceof HttpException && error.getStatus() === 409);
+    expect(prismaMock.supportTicketReply.create).not.toHaveBeenCalled();
   });
 
   it('returns support incident counts and explicit rate unavailability without crossing into learning DB', async () => {

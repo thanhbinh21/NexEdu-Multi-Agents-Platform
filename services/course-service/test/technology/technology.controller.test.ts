@@ -89,7 +89,7 @@ describe('TechnologyController', () => {
 
     expect(createResponse.statusCode).toBe(201);
     expect(updateResponse.statusCode).toBe(200);
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String), { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String));
     expect(checkCreatorMutationEligibility).toHaveBeenCalledTimes(2);
   });
 
@@ -306,7 +306,7 @@ describe('TechnologyController', () => {
     const res = response();
     await controller.create({ body: payload, user: { userId: 'creator-1', userRole: 'CREATOR' }, headers: {}, query: {} } as any, res);
     expect(res.statusCode).toBe(201);
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String), { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', expect.any(String));
   });
 
   it('loads separate bounded event and repository projections and returns source freshness', async () => {

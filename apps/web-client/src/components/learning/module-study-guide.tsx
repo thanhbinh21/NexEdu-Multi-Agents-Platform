@@ -21,7 +21,7 @@ export function ModuleStudyGuide({ guide, title, summary, part }: { guide?: Stud
     </section> : null}
     {part === 'PROMPTS' && <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" aria-labelledby="study-prompts-title">
       <h2 id="study-prompts-title" className="text-base font-bold">Prompt để tự học sâu với ChatGPT</h2>
-      <p className="text-sm leading-6 text-slate-600">Sao chép thủ công vào công cụ bạn chọn. Không gửi tài khoản, câu trả lời hay lịch sử học từ NEXT Edu.</p>
+      <p className="text-sm leading-6 text-slate-600">Sao chép thủ công vào công cụ bạn chọn. Không gửi tài khoản, câu trả lời hay lịch sử học từ NEXEDU.</p>
       {prompts.map((prompt, index) => <div key={index} className="space-y-2">
         <p className="select-text whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-6">{prompt}</p>
         <Button variant="outline" onClick={() => void copy(prompt)} aria-label={`Sao chép prompt ${index + 1}`}>Sao chép prompt</Button>

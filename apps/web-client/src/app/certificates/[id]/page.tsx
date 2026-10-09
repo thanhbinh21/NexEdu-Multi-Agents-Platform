@@ -98,7 +98,7 @@ export default function CertificatePreviewPage() {
             </div>
 
             <p className="mb-1 text-xs font-bold uppercase tracking-[0.3em] text-amber-600 print:text-sm">
-              NEXT Edu Learning Platform
+              NEXEDU Learning Platform
             </p>
             <h1 className="mb-4 text-2xl font-bold tracking-wide text-slate-800 print:text-4xl">
               CERTIFICATE OF COMPLETION

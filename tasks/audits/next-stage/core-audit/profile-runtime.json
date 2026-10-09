@@ -1,0 +1,25 @@
+{
+  "capturedAt": "2026-10-07T17:35:44.990Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "scenario": "Task-owned profile save/reload and local display preference",
+  "profile": {
+    "before": "Audit profile fixture",
+    "receipt": " Đã cập nhật ảnh đại diện",
+    "mutationRequests": [],
+    "afterReload": "Audit profile fixture",
+    "persists": false
+  },
+  "display": {
+    "before": {
+      "htmlClass": "",
+      "bodyBackground": "rgba(0, 0, 0, 0)",
+      "preferences": null
+    },
+    "after": {
+      "htmlClass": "",
+      "bodyBackground": "rgba(0, 0, 0, 0)",
+      "preferences": "{\"theme\":\"dark\",\"language\":\"vi\",\"density\":\"comfortable\",\"reduceMotion\":false}"
+    },
+    "cleaned": true
+  }
+}

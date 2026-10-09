@@ -77,6 +77,38 @@ describe('learning path catalog input', () => {
       }],
     })).toThrow();
   });
+
+  it('preserves source locators and rights metadata while rejecting credential-bearing URLs', () => {
+    const source = {
+      ...input.sections[0].modules[0].learnMore[0],
+      locator: 'RFC 9110, Section 9.2',
+      useBasis: 'REFERENCE_LINK_ONLY',
+      attribution: 'Link to the original RFC; no text reused.',
+    };
+    const parsed = learningPathCatalogInputSchema.parse({
+      ...input,
+      sections: [{
+        ...input.sections[0],
+        modules: [{ ...input.sections[0].modules[0], learnMore: [source] }],
+      }],
+    });
+
+    expect(parsed.sections[0]?.modules[0]?.learnMore[0]).toMatchObject({
+      locator: 'RFC 9110, Section 9.2',
+      useBasis: 'REFERENCE_LINK_ONLY',
+      attribution: 'Link to the original RFC; no text reused.',
+    });
+    expect(() => learningPathCatalogInputSchema.parse({
+      ...input,
+      sections: [{
+        ...input.sections[0],
+        modules: [{
+          ...input.sections[0].modules[0],
+          learnMore: [{ ...source, uri: 'https://learner:secret@docs.example.test/reference' }],
+        }],
+      }],
+    })).toThrow();
+  });
 });
 
 describe('learning path catalog Unit knowledge gate', () => {
@@ -104,6 +136,15 @@ describe('learning path catalog Unit knowledge gate', () => {
       'Unit HTTP practice item HTTP_1 needs a useful answer explanation',
       'Unit HTTP source references must use HTTP or HTTPS URLs and include review metadata',
     ]));
+  });
+
+  it('rejects Foundation source URLs containing credentials', () => {
+    const credentialed = unit('HTTP');
+    credentialed.sourceReferences[0].uri = 'https://learner:secret@docs.example.test/reference';
+
+    expect(validateCatalogUnitKnowledge([credentialed, unit('API')])).toContain(
+      'Unit HTTP source references must use HTTP or HTTPS URLs and include review metadata',
+    );
   });
 
   it('rejects duplicate quiz item keys and duplicate choice keys within one module', () => {

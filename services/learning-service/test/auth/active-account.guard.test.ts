@@ -1,6 +1,12 @@
 import { HttpException, type ExecutionContext } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
+import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
+import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
+import { FoundationController } from '../../src/foundation/foundation.controller.js';
+import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
 
 function makeContext(request: Record<string, unknown>): ExecutionContext {
   return {
@@ -8,8 +14,8 @@ function makeContext(request: Record<string, unknown>): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-function ownerResponse(status: string, id = 'learner-1', code = 200): Response {
-  return new Response(JSON.stringify({ success: true, code, data: { id, status } }), { status: 200 });
+function ownerResponse(status: string, id = 'learner-1', code = 200, role = 'LEARNER'): Response {
+  return new Response(JSON.stringify({ success: true, code, data: { id, role, status } }), { status: 200 });
 }
 
 describe('ActiveAccountGuard', () => {
@@ -30,7 +36,8 @@ describe('ActiveAccountGuard', () => {
 
   it('checks the gateway identity with Auth on every request and allows only the current ACTIVE account', async () => {
     const request = {
-      headers: { 'x-user-id': 'learner-1', 'x-trace-id': 'trace-account' },
+      headers: { 'x-user-id': 'learner-1', 'x-user-role': 'LEARNER', 'x-trace-id': 'trace-account' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' },
     };
     fetchMock.mockResolvedValueOnce(ownerResponse('ACTIVE')).mockResolvedValueOnce(ownerResponse('SUSPENDED'));
 
@@ -81,11 +88,63 @@ describe('ActiveAccountGuard', () => {
       .rejects.toMatchObject({ status: 403 });
   });
 
+  it('rejects a stale gateway role after Auth changes the current account role', async () => {
+    fetchMock.mockResolvedValueOnce(ownerResponse('ACTIVE'));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'learner-1', userRole: 'ADMIN' },
+      headers: { 'x-user-id': 'learner-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-stale-role' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('rejects a protected request without the gateway role claim', async () => {
+    fetchMock.mockResolvedValue(ownerResponse('ACTIVE'));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'learner-1' },
+      headers: { 'x-trace-id': 'trace-missing-role' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('applies current-account authorization to private assessment, quiz, coach and assessment support routes', () => {
+    for (const controller of [
+      AssessmentAttemptController,
+      AssessmentAuthoringController,
+      AssessmentQuizController,
+      AdminAssessmentSupportController,
+      PracticeCoachController,
+    ]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, controller)).toContain(ActiveAccountGuard);
+    }
+  });
+
+  it('applies current-account authorization to every authenticated Foundation and retrieval-definition route', () => {
+    const foundationMethods = Object.getOwnPropertyNames(FoundationController.prototype)
+      .filter((method) => method !== 'constructor');
+    const authenticatedFoundationMethods = foundationMethods.filter((method) => {
+      const guards = Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any)[method]) as unknown[] | undefined;
+      return guards?.includes(AuthGuard) ?? false;
+    });
+
+    expect(authenticatedFoundationMethods.length).toBeGreaterThan(0);
+    for (const method of authenticatedFoundationMethods) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
+    }
+    expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any).publicLearningJourney) ?? [])
+      .not.toContain(ActiveAccountGuard);
+
+    for (const method of ['list', 'create', 'publish']) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, (RetrievalDefinitionController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
+    }
+  });
+
   it.each([
     ['Auth returns a server error', () => new Response('', { status: 503 })],
     ['Auth transport fails', () => Promise.reject(new Error('connection failed'))],
     ['Auth response omits the owner ID', () => new Response(JSON.stringify({ success: true, data: { status: 'ACTIVE' } }), { status: 200 })],
     ['Auth response omits account status', () => new Response(JSON.stringify({ success: true, data: { id: 'learner-1' } }), { status: 200 })],
+    ['Auth response omits role without a gateway role', () => new Response(JSON.stringify({ success: true, code: 200, data: { id: 'learner-1', status: 'ACTIVE' } }), { status: 200 })],
+    ['Auth response has an unrecognized role without a gateway role', () => ownerResponse('ACTIVE', 'learner-1', 200, 'SUPPORT')],
     ['Auth envelope code disagrees with HTTP status', () => ownerResponse('ACTIVE', 'learner-1', 201)],
     ['Auth envelope omits code', () => new Response(JSON.stringify({ success: true, data: { id: 'learner-1', status: 'ACTIVE' } }), { status: 200 })],
     ['Auth response has an unknown account status', () => ownerResponse('DELETED')],

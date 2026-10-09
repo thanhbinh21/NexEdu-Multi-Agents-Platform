@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderController } from '../../src/order/order.controller.js';
 
-const courseClientMock = vi.hoisted(() => ({ fetchCourseById: vi.fn() }));
+const courseClientMock = vi.hoisted(() => ({ fetchCourseById: vi.fn(), fetchCourseByIdWithStatus: vi.fn() }));
 const learningClientMock = vi.hoisted(() => ({ checkEnrollmentStatus: vi.fn() }));
 const sepayMock = vi.hoisted(() => ({
   loadSePayConfig: vi.fn(),
@@ -36,6 +36,7 @@ describe('OrderController SePay checkout contract', () => {
     order: { findUnique: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> };
   };
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
+  let transactionOrderFindFirstMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindUniqueMock: ReturnType<typeof vi.fn>;
   const originalNodeEnv = process.env.NODE_ENV;
   const originalDevelopmentCheckout = process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED;
@@ -62,11 +63,12 @@ describe('OrderController SePay checkout contract', () => {
       updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     };
     transactionOrderCreateMock = vi.fn().mockResolvedValue(pendingOrder);
+    transactionOrderFindFirstMock = vi.fn().mockResolvedValue(null);
     transactionOrderFindUniqueMock = vi.fn().mockResolvedValue(pendingOrder);
     const tx = {
       $executeRaw: vi.fn(),
       order: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findFirst: transactionOrderFindFirstMock,
         findMany: vi.fn().mockResolvedValue([]),
         findUnique: transactionOrderFindUniqueMock,
         create: transactionOrderCreateMock,
@@ -89,6 +91,11 @@ describe('OrderController SePay checkout contract', () => {
       status: 'PUBLISHED',
       activeVersionId: '33333333-3333-4333-8333-333333333333',
     });
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
     sepayMock.loadSePayConfig.mockReturnValue({ currency: 'VND' });
     sepayMock.buildSePayPaymentInfo.mockReturnValue({
       paymentCode: 'NEXEDU-ORDER-1',
@@ -172,8 +179,13 @@ describe('OrderController SePay checkout contract', () => {
     expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
   });
 
-  it('keeps completed access available in development while priced checkout is disabled', async () => {
+  it('keeps completed access available while Course serving and new priced checkout are unavailable', async () => {
     learningClientMock.checkEnrollmentStatus.mockResolvedValue('ACTIVE');
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'UNAVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
     const controller = new OrderController(prismaMock as never);
     const res = response();
 
@@ -185,6 +197,105 @@ describe('OrderController SePay checkout contract', () => {
       data: expect.objectContaining({ action: 'LEARN', paymentInfo: null }),
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a new order when Course explicitly stopped sales', async () => {
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
+    const res = response();
+
+    await new OrderController(prismaMock as never).createOrder(
+      { body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-sale-stopped-create' } } as never,
+      res as never,
+    );
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false, code: 409, message: 'Course sales are stopped. You can keep using existing access.',
+    }));
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('reports completed purchase history before rejecting stopped sales', async () => {
+    transactionOrderFindFirstMock.mockResolvedValue({ id: 'paid-order', status: 'COMPLETED' });
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
+    const res = response();
+
+    await new OrderController(prismaMock as never).createOrder(
+      { body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-sale-stopped-paid-history' } } as never,
+      res as never,
+    );
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false, code: 409, message: 'You have already purchased this course',
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects payment continuation when Course stopped sales but keeps active learning access', async () => {
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'STOPPED', servingStatus: 'AVAILABLE', activeVersionId: '33333333-3333-4333-8333-333333333333',
+      activeVersionNumber: 1,
+    } });
+    const res = response();
+
+    await new OrderController(prismaMock as never).continuePayment(
+      { body: {}, headers: { 'x-trace-id': 'trace-sale-stopped-continue' } } as never,
+      res as never,
+      'order-1',
+    );
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 409 }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('blocks new priced orders while Course is published and sales are open but serving is unavailable', async () => {
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'UNAVAILABLE',
+      activeVersionId: '33333333-3333-4333-8333-333333333333', activeVersionNumber: 1,
+    } });
+    const res = response();
+
+    await new OrderController(prismaMock as never).createOrder(
+      { body: { courseId: 'course-1' }, headers: { 'x-trace-id': 'trace-serving-unavailable-create' } } as never,
+      res as never,
+    );
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false, code: 503, message: 'Course content is temporarily unavailable. Try again before paying.',
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
+  });
+
+  it('blocks payment continuation while Course is published and sales are open but serving is unavailable', async () => {
+    courseClientMock.fetchCourseByIdWithStatus.mockResolvedValue({ kind: 'FOUND', course: {
+      id: 'course-1', title: 'Server-authoritative course', slug: 'server-authoritative-course', instructorId: 'instructor-1',
+      price: 250_000, status: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'UNAVAILABLE',
+      activeVersionId: '33333333-3333-4333-8333-333333333333', activeVersionNumber: 1,
+    } });
+    const res = response();
+
+    await new OrderController(prismaMock as never).continuePayment(
+      { body: {}, headers: { 'x-trace-id': 'trace-serving-unavailable-continue' } } as never,
+      res as never,
+      'order-1',
+    );
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false, code: 503, message: 'Course content is temporarily unavailable. Try again before paying.',
+    }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
   });
 
   it('keeps priced checkout behavior unchanged outside development', async () => {

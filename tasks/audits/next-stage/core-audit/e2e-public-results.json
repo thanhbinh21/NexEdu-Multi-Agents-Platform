@@ -1,0 +1,580 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "pre-m6-product-journey.spec.ts",
+      "pre-m6-learning-path-data.spec.ts",
+      "--reporter=json",
+      "--output=tasks/audits/next-stage/core-audit/e2e-public-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-public-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "pre-m6-learning-path-data.spec.ts",
+      "file": "pre-m6-learning-path-data.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Java path exposes usable knowledge, free quiz, sources and optional exact Course",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 5385,
+                  "error": {
+                    "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"/learning-packs/java-backend-with-spring?catalogVersion=2\"\u001b[39m\nReceived: \u001b[31m\"/learning-packs/java-backend-with-spring?catalogVersion=2\u001b[7m&mode=INTERVIEW&role=java-backend\u001b[27m\"\u001b[39m",
+                    "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"/learning-packs/java-backend-with-spring?catalogVersion=2\"\u001b[39m\nReceived: \u001b[31m\"/learning-packs/java-backend-with-spring?catalogVersion=2\u001b[7m&mode=INTERVIEW&role=java-backend\u001b[27m\"\u001b[39m\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-learning-path-data.spec.ts:38:57",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-learning-path-data.spec.ts",
+                      "column": 57,
+                      "line": 38
+                    },
+                    "snippet": "  36 |   const unitContinuation = new URL(continuation, 'http://localhost');\n  37 |   expect(unitContinuation.pathname).toBe(`/learn/unit/${firstUnit.unitId}`);\n> 38 |   expect(unitContinuation.searchParams.get('returnTo')).toBe(origin);\n     |                                                         ^\n  39 |   await page.getByLabel('Email', { exact: true }).fill(learner.email);\n  40 |   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);\n  41 |   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-learning-path-data.spec.ts",
+                        "column": 57,
+                        "line": 38
+                      },
+                      "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"/learning-packs/java-backend-with-spring?catalogVersion=2\"\u001b[39m\nReceived: \u001b[31m\"/learning-packs/java-backend-with-spring?catalogVersion=2\u001b[7m&mode=INTERVIEW&role=java-backend\u001b[27m\"\u001b[39m\n\n  36 |   const unitContinuation = new URL(continuation, 'http://localhost');\n  37 |   expect(unitContinuation.pathname).toBe(`/learn/unit/${firstUnit.unitId}`);\n> 38 |   expect(unitContinuation.searchParams.get('returnTo')).toBe(origin);\n     |                                                         ^\n  39 |   await page.getByLabel('Email', { exact: true }).fill(learner.email);\n  40 |   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);\n  41 |   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-learning-path-data.spec.ts:38:57"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:31:38.706Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-public-artifacts\\pre-m6-learning-path-data--24acf-s-and-optional-exact-Course\\error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-learning-path-data.spec.ts",
+                    "column": 57,
+                    "line": 38
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "ae0c5de09722fea4c7be-bd2c60616b8910a5a4b7",
+          "file": "pre-m6-learning-path-data.spec.ts",
+          "line": 7,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "pre-m6-product-journey.spec.ts",
+      "file": "pre-m6-product-journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "public Creator discovery hides technical actors and preserves accessible cards",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5475,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:31:45.022Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-d9ebaa74ab9868a1974a",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 8,
+          "column": 5
+        },
+        {
+          "title": "email authentication retains discovery intent and opens learner activity",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 34726,
+                  "error": {
+                    "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\nExpected: visible\nTimeout: 30000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 30000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\u001b[22m\n",
+                    "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\nExpected: visible\nTimeout: 30000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 30000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\u001b[22m\n\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts:44:86",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                      "column": 86,
+                      "line": 44
+                    },
+                    "snippet": "  42 |   await page.goto('/dashboard/activity');\n  43 |   await expect(page.getByRole('heading', { name: 'Tiến trình & hoạt động', exact: true })).toBeVisible();\n> 44 |   await expect(page.getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })).toBeVisible({ timeout: 30_000 });\n     |                                                                                      ^\n  45 |   await expect(page.getByText('Hoạt động tự luyện không tự xác nhận thành thạo.', { exact: false })).toBeVisible();\n  46 |   await page.goto('/dashboard/paths');\n  47 |   await expect(page.getByRole('heading', { name: 'Lộ trình có nội dung trong mục tiêu đã lưu', exact: true })).toBeVisible();"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                        "column": 86,
+                        "line": 44
+                      },
+                      "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\nExpected: visible\nTimeout: 30000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 30000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })\u001b[22m\n\n\n  42 |   await page.goto('/dashboard/activity');\n  43 |   await expect(page.getByRole('heading', { name: 'Tiến trình & hoạt động', exact: true })).toBeVisible();\n> 44 |   await expect(page.getByRole('heading', { name: 'Lịch sử mục tiêu', exact: true })).toBeVisible({ timeout: 30_000 });\n     |                                                                                      ^\n  45 |   await expect(page.getByText('Hoạt động tự luyện không tự xác nhận thành thạo.', { exact: false })).toBeVisible();\n  46 |   await page.goto('/dashboard/paths');\n  47 |   await expect(page.getByRole('heading', { name: 'Lộ trình có nội dung trong mục tiêu đã lưu', exact: true })).toBeVisible();\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts:44:86"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:31:50.650Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-public-artifacts\\pre-m6-product-journey-ema-872fc--and-opens-learner-activity\\error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                    "column": 86,
+                    "line": 44
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-3951359af63e270d603d",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 22,
+          "column": 5
+        },
+        {
+          "title": "guest discovery is usable at 360px",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 8621,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:32:26.117Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-4e29ada215dc86caa921",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 62,
+          "column": 7
+        },
+        {
+          "title": "guest discovery is usable at 390px",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 18670,
+                  "error": {
+                    "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveValue\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByLabel('Giá khóa học')\nExpected: \u001b[32m\"\"\u001b[39m\nReceived: \u001b[31m\"FREE\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveValue\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByLabel('Giá khóa học')\u001b[22m\n\u001b[2m    13 × locator resolved to <select name=\"price\" id=\"search-price\" class=\"h-11 max-w-full rounded-xl border border-input bg-background px-3 text-sm\">…</select>\u001b[22m\n\u001b[2m       - unexpected value \"FREE\"\u001b[22m\n",
+                    "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveValue\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByLabel('Giá khóa học')\nExpected: \u001b[32m\"\"\u001b[39m\nReceived: \u001b[31m\"FREE\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveValue\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByLabel('Giá khóa học')\u001b[22m\n\u001b[2m    13 × locator resolved to <select name=\"price\" id=\"search-price\" class=\"h-11 max-w-full rounded-xl border border-input bg-background px-3 text-sm\">…</select>\u001b[22m\n\u001b[2m       - unexpected value \"FREE\"\u001b[22m\n\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts:72:51",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                      "column": 51,
+                      "line": 72
+                    },
+                    "snippet": "  70 |     await expect(page.getByRole('contentinfo')).toBeAttached();\n  71 |     await page.getByRole('link', { name: 'Xóa bộ lọc', exact: true }).click();\n> 72 |     await expect(page.getByLabel('Giá khóa học')).toHaveValue('');\n     |                                                   ^\n  73 |     await page.goBack();\n  74 |     await expect(page.getByLabel('Giá khóa học')).toHaveValue('FREE');\n  75 |     await page.goForward();"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                        "column": 51,
+                        "line": 72
+                      },
+                      "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveValue\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByLabel('Giá khóa học')\nExpected: \u001b[32m\"\"\u001b[39m\nReceived: \u001b[31m\"FREE\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveValue\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByLabel('Giá khóa học')\u001b[22m\n\u001b[2m    13 × locator resolved to <select name=\"price\" id=\"search-price\" class=\"h-11 max-w-full rounded-xl border border-input bg-background px-3 text-sm\">…</select>\u001b[22m\n\u001b[2m       - unexpected value \"FREE\"\u001b[22m\n\n\n  70 |     await expect(page.getByRole('contentinfo')).toBeAttached();\n  71 |     await page.getByRole('link', { name: 'Xóa bộ lọc', exact: true }).click();\n> 72 |     await expect(page.getByLabel('Giá khóa học')).toHaveValue('');\n     |                                                   ^\n  73 |     await page.goBack();\n  74 |     await expect(page.getByLabel('Giá khóa học')).toHaveValue('FREE');\n  75 |     await page.goForward();\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts:72:51"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:32:34.961Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-public-artifacts\\pre-m6-product-journey-guest-discovery-is-usable-at-390px\\error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                    "column": 51,
+                    "line": 72
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-cf8ebaaa790800fcba52",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 62,
+          "column": 7
+        },
+        {
+          "title": "guest public navigation preserves topics and identifies development discussions",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 3,
+                  "parallelIndex": 0,
+                  "status": "timedOut",
+                  "duration": 30054,
+                  "error": {
+                    "message": "\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m",
+                    "stack": "\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m"
+                  },
+                  "errors": [
+                    {
+                      "message": "\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m"
+                    },
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts",
+                        "column": 80,
+                        "line": 83
+                      },
+                      "message": "Error: locator.click: Test timeout of 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('link', { name: 'Khám phá lộ trình học', exact: true })\u001b[22m\n\n\n  81 |   await page.setViewportSize({ width: 390, height: 844 });\n  82 |   await page.goto('/');\n> 83 |   await page.getByRole('link', { name: 'Khám phá lộ trình học', exact: true }).click();\n     |                                                                                ^\n  84 |   await expect(page.getByRole('contentinfo')).toBeAttached();\n  85 |   await page.goto('/community?topic=REQUEST_RACE');\n  86 |   await expect(page.getByRole('link', { name: 'Xử lý yêu cầu bất đồng bộ', exact: true })).toBeVisible();\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\pre-m6-product-journey.spec.ts:83:80"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:33:19.416Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-public-artifacts\\pre-m6-product-journey-gue-a7d36-ies-development-discussions\\error-context.md"
+                    }
+                  ]
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-6596e6c471e0feebefc5",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 80,
+          "column": 5
+        },
+        {
+          "title": "guest Foundation practice remains free and email login returns to the exact Unit context",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 6475,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:33:50.326Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-9971478ec1b7ae749874",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 106,
+          "column": 5
+        },
+        {
+          "title": "invalid bookmarked discovery facets recover to supported browse filters",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2639,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:33:56.954Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-b40a2c665a6f88890485",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 131,
+          "column": 5
+        },
+        {
+          "title": "two guest tabs keep independent Unit answers and unavailable Units offer recovery",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3007,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:33:59.605Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-3bd5d9a153214ee2af54",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 139,
+          "column": 5
+        },
+        {
+          "title": "gateway enforces public version validation and prevents guest catalog authoring",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 637,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:34:02.625Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-f106628cfb5ae2013bc9",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 159,
+          "column": 5
+        },
+        {
+          "title": "public learning and discovery surfaces support keyboard focus and accessibility",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 10725,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:34:03.273Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-76eb362951a307c1347a",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 175,
+          "column": 5
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:31:33.594Z",
+    "duration": 160780.18,
+    "expected": 7,
+    "skipped": 0,
+    "unexpected": 4,
+    "flaky": 0
+  }
+}

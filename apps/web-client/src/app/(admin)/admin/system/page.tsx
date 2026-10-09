@@ -54,7 +54,7 @@ export default function AdminSystemEventsPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -112,17 +112,21 @@ export default function AdminSystemEventsPage() {
       variant: 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await retryAdminFailedEvent(eventId);
-        setActionLoading(false);
-        if (result.success) {
-          const retryResult = result.data?.result === 'ENROLLMENT_CREATED'
-            ? 'Enrollment created'
-            : 'Enrollment already exists';
-          toast('success', `Retry thành công: ${retryResult}`);
-          void fetchEvents();
-          return;
+        try {
+          const result = await retryAdminFailedEvent(eventId);
+          if (result.success) {
+            const retryResult = result.data?.result === 'ENROLLMENT_CREATED'
+              ? 'Enrollment created'
+              : 'Enrollment already exists';
+            toast('success', `Retry thành công: ${retryResult}`);
+            void fetchEvents();
+            return true;
+          }
+          toast('error', 'Retry thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Retry thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -137,14 +141,18 @@ export default function AdminSystemEventsPage() {
       variant: status === 'IGNORED' ? 'danger' : 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await resolveAdminFailedEvent(eventId, status);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
-          void fetchEvents();
-          return;
+        try {
+          const result = await resolveAdminFailedEvent(eventId, status);
+          if (result.success) {
+            toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
+            void fetchEvents();
+            return true;
+          }
+          toast('error', 'Cập nhật sự kiện thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật sự kiện thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }

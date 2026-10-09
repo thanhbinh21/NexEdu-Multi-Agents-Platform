@@ -3,15 +3,19 @@ import { AuthService } from '../../src/auth/auth.service';
 
 const authMocks = vi.hoisted(() => ({
   compare: vi.fn(),
+  hash: vi.fn(),
   generateTokenPair: vi.fn(),
   verifyToken: vi.fn(),
   setSession: vi.fn(),
   deleteSession: vi.fn(),
   writeAuditLog: vi.fn(),
   axiosPost: vi.fn(),
+  loggerInfo: vi.fn(),
+  loggerWarn: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
-vi.mock('bcryptjs', () => ({ default: { compare: authMocks.compare, hash: vi.fn() } }));
+vi.mock('bcryptjs', () => ({ default: { compare: authMocks.compare, hash: authMocks.hash } }));
 vi.mock('../../src/lib/jwt', () => ({
   generateTokenPair: authMocks.generateTokenPair,
   verifyToken: authMocks.verifyToken,
@@ -29,6 +33,11 @@ vi.mock('../../src/lib/env', () => ({
 }));
 vi.mock('../../src/lib/audit', () => ({ writeAuditLog: authMocks.writeAuditLog }));
 vi.mock('axios', () => ({ default: { post: authMocks.axiosPost } }));
+vi.mock('@lms/logger', () => ({ logger: {
+  info: authMocks.loggerInfo,
+  warn: authMocks.loggerWarn,
+  error: authMocks.loggerError,
+} }));
 vi.mock('@lms/db-prisma', () => ({ withRetry: (operation: () => unknown) => operation() }));
 
 function createPrismaMock() {
@@ -50,6 +59,7 @@ function createPrismaMock() {
       updateMany: vi.fn(),
     },
     $transaction: vi.fn(),
+    $executeRawUnsafe: vi.fn(),
   };
 }
 
@@ -62,6 +72,7 @@ describe('AuthService containment policy', () => {
     prisma = createPrismaMock();
     service = new AuthService(prisma as any);
     authMocks.compare.mockResolvedValue(true);
+    authMocks.hash.mockResolvedValue('hashed-new-password');
     authMocks.generateTokenPair.mockReturnValue({ accessToken: 'access', refreshToken: 'refresh' });
     authMocks.axiosPost.mockResolvedValue({ status: 202 });
     prisma.$transaction.mockImplementation(async (arg: any) => {
@@ -71,10 +82,13 @@ describe('AuthService containment policy', () => {
     });
   });
 
-  it('registers a Creator account from explicit account intent without creating a learner role', async () => {
-    prisma.user.findUnique.mockResolvedValue(null);
+  it('always registers a learner even when a legacy accountType requests Creator', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'learner-1', email: 'creator@example.test', password: 'hashed-new-password', name: 'Creator', username: 'creator', avatar: null,
+      role: 'LEARNER', status: 'ACTIVE',
+    });
     prisma.user.create.mockResolvedValue({
-      id: 'creator-1', email: 'creator@example.test', name: 'Creator', username: 'creator', role: 'CREATOR', createdAt: new Date(),
+      id: 'learner-1', email: 'creator@example.test', name: 'Creator', username: 'creator', role: 'LEARNER', createdAt: new Date(),
     });
     prisma.refreshToken.create.mockResolvedValue({ id: 'refresh-1' });
 
@@ -84,8 +98,28 @@ describe('AuthService containment policy', () => {
 
     expect(result.success).toBe(true);
     expect(prisma.user.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ role: 'CREATOR' }),
+      data: expect.objectContaining({ role: 'LEARNER' }),
     }));
+  });
+
+  it('does not mint a registration refresh session if the new account is suspended before issuance', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'learner-1', email: 'learner@example.test', password: 'hashed-new-password', name: 'Learner', username: 'learner',
+      avatar: null, role: 'LEARNER', status: 'SUSPENDED',
+    });
+    prisma.user.create.mockResolvedValue({
+      id: 'learner-1', email: 'learner@example.test', name: 'Learner', username: 'learner', role: 'LEARNER', createdAt: new Date(),
+    });
+
+    await expect(service.register({ email: 'learner@example.test', password: 'password123', name: 'Learner' }, 'trace-register-suspended-race'))
+      .rejects.toMatchObject({ status: 403 });
+
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:learner-1',
+    );
+    expect(authMocks.generateTokenPair).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(authMocks.setSession).not.toHaveBeenCalled();
   });
 
   it.each(['SUSPENDED', 'BANNED'])('does not mint tokens for a %s account during login', async (status) => {
@@ -107,6 +141,7 @@ describe('AuthService containment policy', () => {
       user: { id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status },
     });
     authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status });
 
     await expect(service.refresh({ refreshToken: 'refresh' }, 'trace-refresh'))
       .rejects.toMatchObject({ status: 403 });
@@ -119,6 +154,9 @@ describe('AuthService containment policy', () => {
     prisma.user.findMany.mockResolvedValue([{
       id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
     }]);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', avatar: null, role: 'STUDENT', status: 'ACTIVE',
+    });
 
     await service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login');
 
@@ -134,6 +172,9 @@ describe('AuthService containment policy', () => {
     prisma.user.findMany.mockResolvedValue([{
       id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
     }]);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER', status: 'ACTIVE',
+    });
 
     await service.login({ email: 'learner@example.test', password: 'password123', rememberMe: false }, 'trace-login');
 
@@ -143,12 +184,49 @@ describe('AuthService containment policy', () => {
     expect(expiry.getTime()).toBeLessThan(Date.now() + 25 * 60 * 60 * 1000);
   });
 
+  it('does not issue a login session when the password changes after password verification', async () => {
+    prisma.user.findMany.mockResolvedValue([{
+      id: 'user-1', email: 'learner@example.test', password: 'old-hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
+    }]);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'new-hash', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER', status: 'ACTIVE',
+    });
+
+    await expect(service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login-reset-race'))
+      .rejects.toMatchObject({ status: 401 });
+
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(authMocks.setSession).not.toHaveBeenCalled();
+  });
+
+  it('issues tokens from current account identity inside the session lock', async () => {
+    prisma.user.findMany.mockResolvedValue([{
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', role: 'STUDENT', status: 'ACTIVE',
+    }]);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1', email: 'learner@example.test', password: 'hash', name: 'Learner', username: 'learner', avatar: null, role: 'LEARNER', status: 'ACTIVE',
+    });
+
+    const result = await service.login({ email: 'learner@example.test', password: 'password123' }, 'trace-login-current-identity');
+
+    expect(result.data.user.role).toBe('LEARNER');
+    expect(authMocks.generateTokenPair).toHaveBeenCalledWith(
+      { userId: 'user-1', email: 'learner@example.test', role: 'LEARNER' }, 'test-secret',
+    );
+    expect(prisma.$executeRawUnsafe.mock.invocationCallOrder[0])
+      .toBeLessThan(authMocks.generateTokenPair.mock.invocationCallOrder[0]);
+  });
+
   it('does not extend a session-only refresh token during rotation', async () => {
     const expiresAt = new Date(Date.now() + 60_000);
     prisma.refreshToken.findUnique.mockResolvedValue({
       id: 'session-refresh', token: 'refresh', expiresAt,
       user: { id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' },
     });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' });
     authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
     prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
 
@@ -156,6 +234,54 @@ describe('AuthService containment policy', () => {
 
     expect(prisma.refreshToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({ expiresAt }) });
     expect(authMocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), expect.any(Number));
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+  });
+
+  it('mints refreshed tokens from the current role after acquiring the per-user session lock', async () => {
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'refresh-1', token: 'refresh', expiresAt: new Date(Date.now() + 60_000),
+      user: { id: 'user-1', email: 'learner@example.test', role: 'CREATOR', status: 'ACTIVE' },
+    });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE' });
+    authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
+    prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+
+    await service.refresh({ refreshToken: 'refresh' }, 'trace-refresh-current-role');
+
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+    expect(authMocks.generateTokenPair).toHaveBeenCalledWith(
+      { userId: 'user-1', email: 'learner@example.test', role: 'LEARNER' }, 'test-secret',
+    );
+    expect(authMocks.setSession).toHaveBeenCalledWith('user-1', expect.objectContaining({ role: 'LEARNER' }), expect.any(Number));
+  });
+
+  it('uses the shared lock, password update, refresh revocation, and audit for public reset', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    prisma.passwordResetToken.findUnique.mockResolvedValue({
+      id: 'reset-1', userId: 'user-1', usedAt: null, expiresAt,
+    });
+    prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', role: 'LEARNER', status: 'ACTIVE' });
+
+    const result = await service.confirmPasswordReset({ token: 'raw-token', newPassword: 'password123' }, 'trace-public-reset');
+
+    expect(result.success).toBe(true);
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
+    );
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' }, data: { password: 'hashed-new-password' },
+    });
+    expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+    expect(authMocks.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: 'user-1', actorRole: 'LEARNER', action: 'USER_PASSWORD_RESET', resourceId: 'user-1',
+      payload: { passwordReset: true, method: 'PUBLIC_RESET' }, traceId: 'trace-public-reset',
+    }), prisma);
+    expect(authMocks.deleteSession).toHaveBeenCalledWith('user-1');
   });
 
   it('accepts a legacy plaintext refresh token once and rotates it to a hash', async () => {
@@ -165,6 +291,7 @@ describe('AuthService containment policy', () => {
         id: 'legacy-refresh', token: 'legacy-token', expiresAt: new Date(Date.now() + 60_000),
         user: { id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' },
       });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'STUDENT', status: 'ACTIVE' });
     prisma.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
     authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'user-1' });
 
@@ -220,15 +347,30 @@ describe('AuthService containment policy', () => {
     it('invalidates the reset token when email delivery fails without enumerating the account', async () => {
       prisma.user.findMany.mockResolvedValue([{ id: 'user-1', email: 'user@example.test', status: 'ACTIVE' }]);
       prisma.passwordResetToken.create.mockResolvedValue({ id: 'pr-1' });
-      authMocks.axiosPost.mockRejectedValue(new Error('notification unavailable'));
+      authMocks.axiosPost.mockImplementationOnce((_url: string, payload: Record<string, unknown>) => {
+        const error = new Error('notification unavailable');
+        Object.assign(error, {
+          code: 'ERR_BAD_RESPONSE',
+          config: { data: JSON.stringify(payload) },
+          response: { status: 502 },
+        });
+        return Promise.reject(error);
+      });
 
       const res = await service.requestPasswordReset({ email: 'user@example.test' }, 'trace-reset');
 
       expect(res.code).toBe(200);
+      expect(res.message).toBe('Yêu cầu đặt lại mật khẩu đã được tiếp nhận. Kiểm tra email; nếu chưa nhận được hướng dẫn, thử lại sau.');
       expect(prisma.passwordResetToken.updateMany).toHaveBeenLastCalledWith({
         where: { tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/), usedAt: null },
         data: { usedAt: expect.any(Date) },
       });
+      expect(authMocks.loggerError).toHaveBeenCalledWith({
+        httpStatus: 502, errorCode: 'ERR_BAD_RESPONSE', userId: 'user-1', traceId: 'trace-reset',
+      }, 'Password reset email delivery failed');
+      const serializedLogs = JSON.stringify(authMocks.loggerError.mock.calls);
+      expect(serializedLogs).not.toContain('user@example.test');
+      expect(serializedLogs).not.toMatch(/[a-f0-9]{64}/);
     });
   });
 });

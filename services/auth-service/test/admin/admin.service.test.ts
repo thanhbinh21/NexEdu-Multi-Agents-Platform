@@ -34,6 +34,57 @@ describe('AdminService Creator role policy', () => {
   });
 });
 
+describe('AdminService password reset session revocation', () => {
+  const tx = {
+    $executeRawUnsafe: vi.fn(),
+    user: { findUnique: vi.fn(), update: vi.fn() },
+    refreshToken: { deleteMany: vi.fn() },
+  };
+  const prisma = {
+    $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
+  };
+  const service = new AdminService(prisma as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    tx.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'CREATOR', status: 'ACTIVE' });
+    tx.user.update.mockResolvedValue({ id: 'creator-1' });
+    tx.refreshToken.deleteMany.mockResolvedValue({ count: 2 });
+  });
+
+  it('updates the password, revokes refresh tokens, and audits under the shared user lock', async () => {
+    const result = await service.updateUserPassword(
+      'creator-1', { password: 'new-password-123' }, 'admin-1', 'trace-password-reset',
+    );
+
+    expect(result.data).toEqual({ id: 'creator-1' });
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:creator-1',
+    );
+    expect(tx.user.update).toHaveBeenCalledWith({
+      where: { id: 'creator-1' }, data: { password: expect.any(String) },
+    });
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
+    expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: 'admin-1', actorRole: 'ADMIN', action: 'USER_PASSWORD_RESET', resourceId: 'creator-1',
+      payload: { passwordReset: true, method: 'ADMIN_RESET' }, traceId: 'trace-password-reset',
+    }), tx);
+    expect(auditMock.deleteSession).toHaveBeenCalledWith('creator-1');
+  });
+
+  it('rechecks target role under the lock and preserves Admin credentials', async () => {
+    tx.user.findUnique.mockResolvedValue({ id: 'creator-1', role: 'ADMIN', status: 'ACTIVE' });
+
+    await expect(service.updateUserPassword(
+      'creator-1', { password: 'new-password-123' }, 'admin-1', 'trace-password-reset-admin',
+    )).rejects.toMatchObject({ status: 403 });
+
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(tx.refreshToken.deleteMany).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+});
+
 describe('AdminService Creator credential lifecycle', () => {
   const tx = {
     $executeRawUnsafe: vi.fn(),
@@ -210,5 +261,19 @@ describe('AdminService account status lifecycle', () => {
     expect(credential.update).not.toHaveBeenCalled();
     expect(credential.updateMany).not.toHaveBeenCalled();
     expect(tx.creatorCredentialDecision.create).not.toHaveBeenCalled();
+  });
+
+  it('takes the shared session lock before revoking refresh tokens for a suspended account', async () => {
+    await service.updateUserStatus(
+      'creator-1',
+      { status: 'SUSPENDED', reason: 'Serialize account session revocation', idempotencyKey: 'suspend-session-lock-creator' },
+      'admin-1',
+      'trace-account-session-lock',
+    );
+
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:creator-1',
+    );
+    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1' } });
   });
 });

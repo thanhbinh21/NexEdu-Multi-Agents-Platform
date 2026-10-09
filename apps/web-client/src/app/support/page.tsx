@@ -178,7 +178,7 @@ export default function SupportPage() {
       <PublicPageHeader
         centered
         eyebrow="Hỗ trợ"
-        title={<><span className="text-primary">Trung tâm</span> trợ giúp NEXT Edu</>}
+        title={<><span className="text-primary">Trung tâm</span> trợ giúp NEXEDU</>}
         description="Tìm hướng dẫn về tài khoản và quyền truy cập, hoặc gửi ticket gắn với tài khoản. Hỏi đáp với Creator phụ thuộc điều kiện đã công bố trên từng khóa học."
       />
 

@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { AuthGuard, TraceId } from '@lms/nestjs-common';
 import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin } from '@lms/types';
 import { AuthService } from './auth.service';
+import { CurrentAccountGuard } from './current-account.guard';
 
 @Controller()
 export class AuthController {
@@ -37,7 +38,7 @@ export class AuthController {
   }
 
   @Patch('profile/avatar')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
   async updateAvatar(@Req() req: Request, @Body() body: { avatarUrl?: string | null }, @TraceId() traceId: string) {
     return this.authService.updateAvatar(req, body, traceId);
   }
@@ -72,7 +73,7 @@ export class AuthController {
   }
 
   @Get('google/link')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, CurrentAccountGuard)
   async startGoogleLink(
     @Req() req: Request,
     @Query('returnTo') returnTo: string | undefined,

@@ -126,7 +126,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it('denies a paid course before requesting its curriculum when the learner is not enrolled', async () => {
     courseClientMock.getCourseById.mockResolvedValue({
-      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE',
     });
 
     const response = await controller.getLearnData({
@@ -146,7 +146,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
       id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: new Date('2026-08-29T00:00:00.000Z'),
     });
     courseClientMock.getCourseById.mockResolvedValue({
-      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE',
     });
 
     const response = await controller.getLearnData({
@@ -156,6 +156,94 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-revoked' });
     expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+  });
+
+  it('denies an enrolled learner payload when Course serving is unavailable', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 0, totalLessons: 1, instructorId: 'creator-1', status: 'PUBLISHED', servingStatus: 'UNAVAILABLE',
+    });
+
+    const response = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-serving-unavailable' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'learner-1', userRole: 'STUDENT' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-serving-unavailable' });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+    expect(mockPrisma.lessonResumeState.findMany).not.toHaveBeenCalled();
+  });
+
+  it('requires live Creator eligibility for owner preview and preserves an ineligible owner learner pin', async () => {
+    const version = {
+      id: 'version-1', courseId: 'course-1', versionNumber: 1, title: 'Course 1', description: null,
+      completionPolicy: { requiredLessonKeys: [], requiredAssessmentKeys: [] }, sections: [],
+    };
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 0, totalLessons: 0, instructorId: 'creator-1', status: 'PUBLISHED',
+      servingStatus: 'AVAILABLE', activeVersionId: 'version-current',
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue(version);
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: false, statusCode: 403, message: 'Creator revoked' });
+
+    const unentitled = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-revoked-owner-no-enrollment' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+    expect(unentitled).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-revoked-owner-no-enrollment' });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+
+    mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'owner-enrollment', courseVersionId: 'version-1', revokedAt: null });
+    const entitled = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-revoked-owner-pinned' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(entitled).toMatchObject({ success: true, code: 200, data: { course: { courseVersionId: 'version-1' } } });
+    expect(courseClientMock.getCourseVersionById).toHaveBeenCalledWith('version-1', { throwOnUnavailable: true });
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails retryably when current Creator eligibility is unavailable for a preview request', async () => {
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 0, totalLessons: 0, instructorId: 'creator-1', status: 'PUBLISHED',
+      servingStatus: 'AVAILABLE', activeVersionId: 'version-current',
+    });
+    authClientMock.checkCreatorMutationEligibility.mockResolvedValue({
+      allowed: false, statusCode: 503, message: 'Creator eligibility unavailable',
+    });
+
+    const response = await controller.getLearnData({
+      headers: { 'x-trace-id': 'trace-preview-eligibility-outage' }, params: { courseId: 'course-1' }, query: {},
+      method: 'GET', url: '/api/learn/course-1', user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+
+    expect(response).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-preview-eligibility-outage' });
+    expect(courseClientMock.getCourseVersionById).not.toHaveBeenCalled();
+  });
+
+  it('allows explicit Admin and currently eligible Creator previews when learner serving is unavailable', async () => {
+    courseClientMock.getCourseById.mockResolvedValue({
+      id: 'course-1', price: 0, totalLessons: 0, instructorId: 'creator-1', status: 'PUBLISHED',
+      servingStatus: 'UNAVAILABLE', activeVersionId: 'version-current',
+    });
+    courseClientMock.getCourseVersionById.mockResolvedValue({
+      id: 'version-current', courseId: 'course-1', versionNumber: 1, title: 'Course 1', description: null,
+      completionPolicy: { requiredLessonKeys: [], requiredAssessmentKeys: [] }, sections: [],
+    });
+
+    const adminPreview = await controller.getLearnData({
+      headers: {}, params: { courseId: 'course-1' }, query: {}, method: 'GET', url: '/api/learn/course-1',
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+    });
+    expect(adminPreview).toMatchObject({ success: true, code: 200 });
+
+    const creatorPreview = await controller.getLearnData({
+      headers: {}, params: { courseId: 'course-1' }, query: {}, method: 'GET', url: '/api/learn/course-1',
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+    });
+    expect(creatorPreview).toMatchObject({ success: true, code: 200 });
+    expect(authClientMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', 'CREATOR', '');
   });
 
   it('reports Course and pinned-version outages as retryable owner unavailability', async () => {
@@ -175,7 +263,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
     courseClientMock.getCourseById.mockResolvedValue({
-      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE',
     });
     courseClientMock.getCourseVersionById.mockRejectedValueOnce(new ServiceUnavailableException('Course dependency unavailable'));
 
@@ -203,7 +291,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
     courseClientMock.getCourseById.mockResolvedValue({
-      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED',
+      id: 'course-1', price: 199_000, totalLessons: 2, instructorId: 'instructor-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE',
     });
     courseClientMock.getCourseVersionById.mockResolvedValueOnce(null);
 
@@ -218,7 +306,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
   it('returns curriculum for an enrolled learner', async () => {
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' });
     courseClientMock.getCourseById.mockResolvedValue({
-      id: 'course-1', price: 199_000, totalLessons: 0, instructorId: 'instructor-1', status: 'PUBLISHED',
+      id: 'course-1', price: 199_000, totalLessons: 0, instructorId: 'instructor-1', status: 'PUBLISHED', servingStatus: 'AVAILABLE',
     });
     courseClientMock.getCourseVersionById.mockResolvedValue({
       id: 'version-1', courseId: 'course-1', versionNumber: 1, title: 'Course 1', description: null,

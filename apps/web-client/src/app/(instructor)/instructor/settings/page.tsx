@@ -201,7 +201,7 @@ export default function InstructorChannelSettingsPage() {
   }
 
   async function requestPayout() {
-    if (!canRequestPayout) return;
+    if (!canRequestPayout) return false;
     setStatusMessage(null);
     setRequestingPayout(true);
     try {
@@ -210,15 +210,18 @@ export default function InstructorChannelSettingsPage() {
         setStatusMessage({ type: 'success', message: 'Đã tạo yêu cầu rút tiền. Admin sẽ xử lý và cập nhật trạng thái tại đây.' });
         toast('success', 'Đã tạo yêu cầu rút tiền');
         await loadData();
+        return true;
       } else {
         const message = result.message || 'Không thể tạo yêu cầu rút tiền.';
         setStatusMessage({ type: 'error', message });
         toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
+        return false;
       }
     } catch (error) {
       const message = getErrorMessage(error);
       setStatusMessage({ type: 'error', message });
       toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
+      return false;
     } finally {
       setRequestingPayout(false);
     }

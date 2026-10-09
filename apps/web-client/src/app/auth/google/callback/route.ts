@@ -67,6 +67,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         { name: 'userName', value: data.user?.name || '', maxAge: 7 * 24 * 60 * 60 },
         { name: 'userUsername', value: data.user?.username || '', maxAge: 7 * 24 * 60 * 60 },
         { name: 'userAvatar', value: data.user?.avatar || '', maxAge: 7 * 24 * 60 * 60 },
+        { name: 'userAvatarOwnerId', value: data.user?.id || '', maxAge: 7 * 24 * 60 * 60 },
       ],
     });
     for (const header of sessionCookies) {

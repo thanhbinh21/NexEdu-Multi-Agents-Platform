@@ -41,6 +41,16 @@ function readUserId(req: Request, res: Response): string {
   );
 }
 
+function readUserRole(req: Request, res: Response): string {
+  return (
+    (res.locals?.userRole as string | undefined)
+    || (req as Request & { userRole?: string; user?: { userRole?: string } }).userRole
+    || (req as Request & { user?: { userRole?: string } }).user?.userRole
+    || (req.headers['x-user-role'] as string | undefined)
+    || ''
+  );
+}
+
 @Controller()
 export class NotificationController {
   constructor(private readonly prisma: PrismaService, private readonly events: NotificationEventsService) {}
@@ -63,6 +73,32 @@ export class NotificationController {
         success: false,
         code: 403,
         message: 'Account restricted; private notifications are unavailable',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+      return false;
+    }
+    return true;
+  }
+
+  private async requireActiveAdmin(userId: string, claimedRole: string, traceId: string, res: Response): Promise<boolean> {
+    const admin = userId ? await getUserStatus(userId, traceId) : { ok: false as const, reason: 'not-found' as const };
+    if (!admin.ok) {
+      const code = admin.reason === 'not-found' ? 403 : 503;
+      res.status(code).json({
+        success: false,
+        code,
+        message: admin.reason === 'not-found' ? 'Admin account is unavailable' : 'Account authorization is unavailable',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+      return false;
+    }
+    if (admin.status !== 'ACTIVE' || canonicalRole(admin.role) !== 'admin' || canonicalRole(claimedRole) !== 'admin') {
+      res.status(403).json({
+        success: false,
+        code: 403,
+        message: 'Admin account role or status changed; Notification access is restricted',
         data: null,
         trace_id: traceId,
       } satisfies ApiResponse<null>);
@@ -224,6 +260,7 @@ export class NotificationController {
   @UseGuards(AdminGuard)
   async listAdminNotifications(@Req() req: Request, @Res() res: Response): Promise<void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (!(await this.requireActiveAdmin(readUserId(req, res), readUserRole(req, res), traceId, res))) return;
     const page = Math.max(parseInt((req.query.page as string) || '1', 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '20', 10) || 20, 1), 100);
     const type = (req.query.type as string) || '';
@@ -291,6 +328,7 @@ export class NotificationController {
   @UseGuards(AdminGuard)
   async retryNotification(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
+    if (!(await this.requireActiveAdmin(readUserId(req, res), readUserRole(req, res), traceId, res))) return;
     try {
       const notification = await this.events.retryNotification(id);
       res.status(200).json({ success: true, code: 200, message: 'Notification delivery retried', data: notification, trace_id: traceId } satisfies ApiResponse<typeof notification>);

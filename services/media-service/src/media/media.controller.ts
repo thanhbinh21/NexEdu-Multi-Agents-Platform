@@ -505,7 +505,7 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const userId = res.locals.userId as string;
 
-    const account = await this.courseAuthorization.authorizeActiveAccount(userId, traceId);
+    const account = await this.courseAuthorization.authorizeActiveAccount(userId, String(res.locals.userRole || ''), traceId);
     if (!account.allowed) {
       return res.status(account.status!).json({ success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId } as ApiResponse<null>);
     }
@@ -704,7 +704,8 @@ export class MediaController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     this.setPrivateNoStore(res);
     const adminId = String(res.locals.userId || '');
-    const account = await this.courseAuthorization.authorizeActiveAccount(adminId, traceId);
+    const adminRole = String(res.locals.userRole || '');
+    const account = await this.courseAuthorization.authorizeActiveAccount(adminId, adminRole, traceId);
     if (!account.allowed) {
       return res.status(account.status!).json({
         success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
@@ -923,7 +924,7 @@ export class MediaController {
     const userId = String(res.locals.userId || '');
     const userRole = String(res.locals.userRole || '');
 
-    const account = await this.courseAuthorization.authorizeActiveAccount(userId, traceId);
+    const account = await this.courseAuthorization.authorizeActiveAccount(userId, userRole, traceId);
     if (!account.allowed) {
       return res.status(account.status!).json({
         success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
@@ -958,6 +959,16 @@ export class MediaController {
             success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
           } satisfies ApiResponse<null>);
         }
+      }
+
+      if (media.accessClass === 'COURSE_CONTENT' || media.courseId || media.lessonId) {
+        return res.status(HttpStatus.CONFLICT).json({
+          success: false,
+          code: HttpStatus.CONFLICT,
+          message: 'Course content media is retained to protect published course versions',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       const storage = this.storage.getProviderForStorageKey(media.storageKey);

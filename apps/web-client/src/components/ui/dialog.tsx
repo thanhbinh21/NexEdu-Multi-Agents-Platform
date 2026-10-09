@@ -119,7 +119,7 @@ export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLD
 export interface ConfirmDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => void | Promise<void>;
+  onConfirm: () => void | boolean | Promise<void | boolean>;
   title: string;
   message: string;
   confirmLabel?: string;
@@ -146,16 +146,22 @@ export function ConfirmDialog({
   confirmationReason,
 }: ConfirmDialogProps) {
   const [pending, setPending] = React.useState(false);
+  const pendingRef = React.useRef(false);
+  const [confirmationError, setConfirmationError] = React.useState<string | null>(null);
   const busy = loading || pending;
+  const close = () => {
+    setConfirmationError(null);
+    onClose();
+  };
 
   return (
     <Dialog
       open={isOpen}
-      onOpenChange={(open) => !busy && !open && onClose()}
+      onOpenChange={(open) => !busy && !open && close()}
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-description"
     >
-      <DialogContent onClose={!busy ? onClose : undefined} className="max-w-md">
+      <DialogContent onClose={!busy ? close : undefined} className="max-w-md">
         <div className="flex items-start gap-4 pb-4">
           {variant === 'danger' && (
             <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700 shadow-xs ring-1 ring-rose-200">
@@ -177,14 +183,21 @@ export function ConfirmDialog({
               id="confirm-reason"
               value={confirmationReason.value}
               onChange={(e) => confirmationReason.onChange(e.target.value)}
+              disabled={busy}
               placeholder="Nhập lý do để lưu lịch sử kiểm duyệt"
               maxLength={1000}
             />
           </div>
         )}
 
+        {confirmationError && (
+          <p role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+            {confirmationError}
+          </p>
+        )}
+
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={busy} className="rounded-xl">
+          <Button variant="outline" onClick={close} disabled={busy} className="rounded-xl">
             Hủy
           </Button>
           <Button
@@ -192,11 +205,17 @@ export function ConfirmDialog({
             disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < 5)}
             className="rounded-xl shadow-xs"
             onClick={async () => {
+              if (loading || pendingRef.current) return;
+              pendingRef.current = true;
               setPending(true);
+              setConfirmationError(null);
               try {
-                await onConfirm();
-                onClose();
+                const result = await onConfirm();
+                if (result !== false) close();
+              } catch {
+                setConfirmationError('Không thể xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại.');
               } finally {
+                pendingRef.current = false;
                 setPending(false);
               }
             }}

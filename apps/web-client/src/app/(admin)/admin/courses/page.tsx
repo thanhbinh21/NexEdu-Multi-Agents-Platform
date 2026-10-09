@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { BookOpen, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ export default function AdminCoursesPage() {
   const [bulkLoading, setBulkLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [moderationReason, setModerationReason] = useState('');
+  const moderationReasonRef = useRef('');
   const [historyCourse, setHistoryCourse] = useState<{ id: string; title: string } | null>(null);
   const [moderationHistory, setModerationHistory] = useState<Array<{ id: string; actorId: string; actorRole: string; fromStatus: string; toStatus: string; reason: string; createdAt: string }>>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -42,12 +43,16 @@ export default function AdminCoursesPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
     confirmLabel?: string;
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
 
   const clearSelection = () => setSelectedCourseIds([]);
+  const updateModerationReason = (reason: string) => {
+    moderationReasonRef.current = reason;
+    setModerationReason(reason);
+  };
 
   const fetchCourses = useCallback(async () => {
     setLoading(true);
@@ -102,20 +107,54 @@ export default function AdminCoursesPage() {
       message: `Bạn có chắc muốn ${meta.verb} khóa học "${courseTitle}"?`,
       variant: meta.variant,
       confirmLabel: meta.confirmLabel,
-          onConfirm: async () => {
-        if (moderationReason.trim().length < 5) return;
+      onConfirm: async () => {
+        const reason = moderationReasonRef.current.trim();
+        if (reason.length < 5) return false;
         setActionLoading(true);
-        const result = await updateAdminCourseStatus(courseId, 'ARCHIVED', moderationReason.trim());
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', 'Đã ẩn nội dung', 'Nội dung đã được đưa khỏi marketplace theo policy.');
-          void fetchCourses();
-          return;
+        try {
+          const result = await updateAdminCourseStatus(courseId, 'ARCHIVED', reason);
+          if (result.success) {
+            toast('success', 'Đã ẩn nội dung', 'Nội dung đã được đưa khỏi marketplace theo policy.');
+            await fetchCourses();
+            return true;
+          }
+          toast('error', 'Cập nhật khóa học thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật khóa học thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
-    setModerationReason('');
+    updateModerationReason('');
+  }
+
+  async function archiveCourses(courseIds: string[], reason: string): Promise<boolean> {
+    setBulkLoading(true);
+    try {
+      const results = await Promise.all(courseIds.map((courseId) => updateAdminCourseStatus(courseId, 'ARCHIVED', reason)));
+      const failedIds = courseIds.filter((_, index) => !results[index].success);
+      await fetchCourses();
+      if (failedIds.length > 0) {
+        toast('error', 'Một số khóa học chưa được cập nhật', `${failedIds.length} thao tác thất bại. Chỉ các mục chưa xác nhận còn được chọn.`);
+        setSelectedCourseIds(failedIds);
+        setConfirmDialog((current) => ({
+          ...current,
+          title: 'Thử lại các khóa học chưa xác nhận',
+          message: `Chỉ ${failedIds.length} thao tác chưa được xác nhận sẽ được gửi lại.`,
+          onConfirm: () => {
+            const retryReason = moderationReasonRef.current.trim();
+            if (retryReason.length < 5) return false;
+            return archiveCourses(failedIds, retryReason);
+          },
+        }));
+        return false;
+      }
+      toast('success', 'Đã cập nhật các khóa học đã chọn');
+      clearSelection();
+      return true;
+    } finally {
+      setBulkLoading(false);
+    }
   }
 
   function handleBulkArchive() {
@@ -127,24 +166,12 @@ export default function AdminCoursesPage() {
       variant: 'danger',
       confirmLabel: 'Ẩn nội dung',
       onConfirm: async () => {
-        if (moderationReason.trim().length < 5) return;
-        setBulkLoading(true);
-        try {
-          const results = await Promise.all(selectedCourseIds.map((courseId) => updateAdminCourseStatus(courseId, 'ARCHIVED', moderationReason.trim())));
-          const failed = results.filter((result) => !result.success);
-          if (failed.length > 0) {
-            toast('error', 'Một số khóa học chưa được cập nhật', `${failed.length} thao tác thất bại.`);
-          } else {
-            toast('success', 'Đã cập nhật các khóa học đã chọn');
-          }
-          clearSelection();
-          await fetchCourses();
-        } finally {
-          setBulkLoading(false);
-        }
+        const reason = moderationReasonRef.current.trim();
+        if (reason.length < 5) return false;
+        return archiveCourses([...selectedCourseIds], reason);
       },
     });
-    setModerationReason('');
+    updateModerationReason('');
   }
 
   function formatPrice(price: number | null | undefined) {
@@ -325,15 +352,13 @@ export default function AdminCoursesPage() {
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
         onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
-        onConfirm={async () => {
-          await confirmDialog.onConfirm();
-        }}
+        onConfirm={() => confirmDialog.onConfirm()}
         title={confirmDialog.title}
         message={confirmDialog.message}
         variant={confirmDialog.variant}
         confirmLabel={confirmDialog.confirmLabel}
         loading={actionLoading}
-        confirmationReason={{ value: moderationReason, onChange: setModerationReason, label: 'Lý do ẩn nội dung (bắt buộc)' }}
+        confirmationReason={{ value: moderationReason, onChange: updateModerationReason, label: 'Lý do ẩn nội dung (bắt buộc)' }}
       />
     </div>
   );

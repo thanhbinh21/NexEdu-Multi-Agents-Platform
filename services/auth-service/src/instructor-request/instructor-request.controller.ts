@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Param, Body, Query, UseGuards } from '@nestjs/common';
 import { AdminGuard, AuthGuard, TraceId, UserId } from '@lms/nestjs-common';
 import { InstructorRequestService } from './instructor-request.service';
+import { CurrentAccountGuard } from '../auth/current-account.guard';
 
 @Controller()
 export class InstructorRequestController {
@@ -19,31 +20,31 @@ export class InstructorRequestController {
   }
 
   @Get(['admin/instructor/requests/stats', 'admin/creator/applications/stats'])
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, CurrentAccountGuard)
   async getStats(@TraceId() traceId: string) {
     return this.service.getStats(traceId);
   }
 
   @Get(['admin/instructor/requests', 'admin/creator/applications'])
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, CurrentAccountGuard)
   async list(@Query() query: any, @TraceId() traceId: string) {
     return this.service.list(query, traceId);
   }
 
   @Get(['admin/instructor/requests/:id', 'admin/creator/applications/:id'])
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, CurrentAccountGuard)
   async getById(@Param('id') id: string, @TraceId() traceId: string) {
     return this.service.getById(id, traceId);
   }
 
   @Put(['admin/instructor/approve/:id', 'admin/creator/applications/:id/approve'])
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, CurrentAccountGuard)
   async approve(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
     return this.service.approve(id, body, adminId, traceId);
   }
 
   @Put(['admin/instructor/reject/:id', 'admin/creator/applications/:id/reject'])
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, CurrentAccountGuard)
   async reject(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
     return this.service.reject(id, body, adminId, traceId);
   }

@@ -15,14 +15,13 @@ export function createAuthPrismaAdapter(connectionString?: string): PrismaPg {
   const url = new URL(rawConnectionString);
   const sslMode = url.searchParams.get('sslmode');
   const ssl = sslMode && sslMode !== 'disable'
-    ? { rejectUnauthorized: !['require', 'prefer', 'no-verify'].includes(sslMode) }
+    ? { rejectUnauthorized: true }
     : undefined;
   const connectionLimit = positiveInteger(url.searchParams.get('connection_limit'), 10);
   const connectionTimeoutMillis = positiveInteger(url.searchParams.get('connect_timeout'), 15) * 1000;
 
   // These Prisma/libpq parameters have no meaning to node-postgres.
   url.searchParams.delete('sslmode');
-  url.searchParams.delete('channel_binding');
   url.searchParams.delete('pgbouncer');
   url.searchParams.delete('connection_limit');
   url.searchParams.delete('pool_timeout');

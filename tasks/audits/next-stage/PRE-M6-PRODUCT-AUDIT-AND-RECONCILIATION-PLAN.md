@@ -1,5 +1,7 @@
 # Pre-M6 Product Audit & Reconciliation Plan
 
+> **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là implementation plans hiện hành. Checkpoint/research/proposal lịch sử bên dưới không authorize resume S0–S8, populate toàn catalog hoặc bind orchestration/model cũ. Knowledge/source/flow findings và partial work carry-forward ở register §§3–5. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.** Historical evidence/acceptance không rewrite.
+
 Hoàn thiện plan: **2026-10-07**. Source/runtime/DB và research được quan sát ngày **2026-10-06**, không phải runtime được kiểm lại ngày hoàn thiện. Phạm vi: toàn journey Guest/Learner sau M1–M5 và các owner/API/data liên quan. **AUDIT + RESEARCH + MỘT MASTER PLAN**, không phải authorization implementation hoặc mở stage.
 
 **M1–M5 giữ CLOSED trong phạm vi accepted hiện tại. M6/M7 NOT OPENED.** Không sửa source/schema/ENV/data/runtime; không seed/reseed/migration, OAuth authorization, provider-money operation, commit hoặc rewrite lịch sử. Mọi thiết kế và acceptance bên dưới là **PROPOSAL — CHƯA IMPLEMENTED/CHƯA CHẠY**.

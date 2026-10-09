@@ -28,7 +28,7 @@ export default async function InstructorsPage({
         centered
         eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXT Edu."
+        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXEDU."
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp */}
@@ -54,7 +54,7 @@ export default async function InstructorsPage({
         <PublicState
           icon={UserCircle}
           title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
-          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NEXT Edu.'}
+          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NEXEDU.'}
           action={
             <Button asChild className="rounded-xl font-semibold shadow-xs">
               <Link href="/register/creator">
@@ -93,7 +93,7 @@ export default async function InstructorsPage({
                     </span>
                   ) : null}
                   <p className="mt-1 line-clamp-2 min-h-8 text-xs font-bold uppercase tracking-wide text-primary">
-                    {instructor.headline || 'Creator NEXT Edu'}
+                    {instructor.headline || 'Creator NEXEDU'}
                   </p>
 
                   <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground min-h-[3rem]">

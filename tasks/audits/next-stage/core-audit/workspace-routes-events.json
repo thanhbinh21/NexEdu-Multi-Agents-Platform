@@ -1,0 +1,1380 @@
+{
+  "schemaVersion": "1.1.0",
+  "workspaces": [
+    {
+      "name": "@lms/auth-service",
+      "path": "services/auth-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "build",
+        "dev",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "start",
+        "start:prod",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/cache",
+      "path": "packages/cache",
+      "type": "packages",
+      "hasTests": false,
+      "scripts": [
+        "build"
+      ]
+    },
+    {
+      "name": "@lms/course-service",
+      "path": "services/course-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "backfill:course-versions",
+        "build",
+        "dev",
+        "dev:enrollment-consumer",
+        "dev:transcript-worker",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "start",
+        "start:enrollment-consumer",
+        "start:transcript-worker",
+        "test",
+        "transcript:stt-backfill",
+        "verify:content-readiness"
+      ]
+    },
+    {
+      "name": "@lms/db-prisma",
+      "path": "packages/db-prisma",
+      "type": "packages",
+      "hasTests": false,
+      "scripts": [
+        "build"
+      ]
+    },
+    {
+      "name": "@lms/env-validator",
+      "path": "packages/env-validator",
+      "type": "packages",
+      "hasTests": false,
+      "scripts": [
+        "build",
+        "dev"
+      ]
+    },
+    {
+      "name": "@lms/kafka-client",
+      "path": "packages/kafka-client",
+      "type": "packages",
+      "hasTests": false,
+      "scripts": [
+        "build",
+        "dev"
+      ]
+    },
+    {
+      "name": "@lms/learning-service",
+      "path": "services/learning-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "backfill:learning-state",
+        "build",
+        "dev",
+        "evaluate:engineering",
+        "metrics:baseline",
+        "metrics:learning",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "rehearse:engineering",
+        "start",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/logger",
+      "path": "packages/logger",
+      "type": "packages",
+      "hasTests": false,
+      "scripts": [
+        "build",
+        "dev"
+      ]
+    },
+    {
+      "name": "@lms/media-service",
+      "path": "services/media-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "build",
+        "dev",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "start",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/nestjs-common",
+      "path": "packages/nestjs-common",
+      "type": "packages",
+      "hasTests": true,
+      "scripts": [
+        "build",
+        "dev",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/notification-service",
+      "path": "services/notification-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "build",
+        "dev",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "start",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/payment-service",
+      "path": "services/payment-service",
+      "type": "services",
+      "hasTests": true,
+      "scripts": [
+        "backfill:order-events",
+        "backfill:orders",
+        "build",
+        "dev",
+        "postinstall",
+        "prisma:generate",
+        "prisma:migrate",
+        "prisma:migrate:deploy",
+        "prisma:migrate:status",
+        "prisma:push",
+        "prisma:studio",
+        "start",
+        "test"
+      ]
+    },
+    {
+      "name": "@lms/types",
+      "path": "packages/types",
+      "type": "packages",
+      "hasTests": true,
+      "scripts": [
+        "build",
+        "dev",
+        "test"
+      ]
+    },
+    {
+      "name": "web-client",
+      "path": "apps/web-client",
+      "type": "apps",
+      "hasTests": false,
+      "scripts": [
+        "build",
+        "dev",
+        "lint",
+        "start"
+      ]
+    }
+  ],
+  "prismaModels": {
+    "auth-service": [
+      "AuditLog",
+      "CreatorCredential",
+      "CreatorCredentialDecision",
+      "GoogleOAuthHandoff",
+      "GoogleOAuthIdentity",
+      "GoogleOAuthState",
+      "InstructorRequest",
+      "NotificationOutbox",
+      "PasswordResetToken",
+      "RefreshToken",
+      "SupportCaseEvent",
+      "SupportTicket",
+      "SupportTicketReply",
+      "SystemConfig",
+      "User"
+    ],
+    "course-service": [
+      "Category",
+      "CertificateTemplate",
+      "Chapter",
+      "ContentFreshnessRecord",
+      "Course",
+      "CourseCertificateTemplate",
+      "CourseModerationAction",
+      "CourseSkill",
+      "CourseSkillVersionMapping",
+      "CourseVersion",
+      "DraftAssistanceProposal",
+      "EnrollmentSignal",
+      "FailedEvent",
+      "GoalLearningPack",
+      "GoalLearningPackVersion",
+      "InstructorProfile",
+      "LearningPath",
+      "LearningPathItem",
+      "LearningPathVersion",
+      "LearningPathVersionItem",
+      "LearningUnit",
+      "Lesson",
+      "LessonTranscript",
+      "LessonVersion",
+      "PlatformLearningPath",
+      "PlatformLearningPathVersion",
+      "Review",
+      "ReviewModerationAction",
+      "SectionVersion",
+      "Skill",
+      "SkillAssociation",
+      "SkillDefinition",
+      "SkillDomain",
+      "SkillFramework",
+      "SkillFrameworkVersion",
+      "SkillLevelDescriptor",
+      "TechnologyIngestionLease",
+      "TechnologyModerationAction",
+      "TechnologyOpportunity",
+      "TechnologySource",
+      "TranscriptJob"
+    ],
+    "learning-service": [
+      "Answer",
+      "Assessment",
+      "AssessmentAttempt",
+      "AssessmentItemVersion",
+      "AssessmentSession",
+      "AssessmentVersion",
+      "AttemptAnswer",
+      "Certificate",
+      "CommunityModerationAction",
+      "CommunityReport",
+      "CompletionDecision",
+      "Enrollment",
+      "FailedEvent",
+      "FoundationPracticeAttempt",
+      "GoalPlan",
+      "GradingDecision",
+      "KnowledgeStateProjection",
+      "LearnerPathSnapshot",
+      "LearningJourneyEvent",
+      "LessonCompletionEvidence",
+      "LessonProgress",
+      "LessonResumeState",
+      "MasteryEvidence",
+      "MasteryProjection",
+      "ObjectiveAssessmentEvidence",
+      "OutboxEvent",
+      "PracticalDispute",
+      "PracticalReview",
+      "PracticalSubmission",
+      "PracticalTask",
+      "Question",
+      "RecommendationSnapshot",
+      "RetrievalDefinition",
+      "SkillGapProjection",
+      "SpacedReviewAttempt",
+      "SpacedReviewCohort",
+      "SpacedReviewItem",
+      "SupportActionAudit"
+    ],
+    "media-service": [
+      "MediaAsset"
+    ],
+    "notification-service": [
+      "Notification"
+    ],
+    "payment-service": [
+      "CommercialPolicy",
+      "InstructorEarning",
+      "InstructorPayoutProfile",
+      "NotificationOutbox",
+      "Order",
+      "OrderEvent",
+      "OutboxEvent",
+      "PaymentProviderTransaction",
+      "PaymentReconciliationItem",
+      "PaymentWebhookAudit",
+      "Payout",
+      "PayoutAllocation",
+      "PayoutAttempt",
+      "ReconciliationFinding",
+      "Refund",
+      "RefundEvent"
+    ]
+  },
+  "prismaMigrations": {
+    "auth-service": [
+      "20260125000000_init",
+      "20260331123000_phase_9_1_auth_fields",
+      "20260418063050_add_user_status",
+      "20260421000000_add_became_instructor_at",
+      "20260428000000_add_username",
+      "20260505000000_add_audit_logs",
+      "20260514010000_add_support_tickets",
+      "20260527020000_add_instructor_request_rejection_reason",
+      "20260820010000_password_reset_tokens",
+      "20260820040000_google_oauth_identity_handoff",
+      "20260831000000_add_support_ticket_context",
+      "20260907010000_canonical_account_roles",
+      "20260922101000_add_user_avatar",
+      "20260926020000_system_configs",
+      "20260927101000_optional_creator_application_course_proposal",
+      "20260927111500_creator_evidence_update_type",
+      "20260928090000_platform_governance_auth",
+      "20260928092000_support_case_context",
+      "20260928132000_notification_intent_outbox",
+      "20261007150000_google_oauth_register_origin"
+    ],
+    "course-service": [
+      "20260331104829_init_phase_9",
+      "20260404061200_add_lesson_progress_and_enrollment_type",
+      "20260415142748_migration",
+      "20260418063147_add_review_and_dlq",
+      "20260418064324_",
+      "20260422053639_add_composite_indexes",
+      "20260427100000_add_community_feature_phase_c",
+      "20260428000000_community_redesign",
+      "20260505020000_add_instructor_profiles",
+      "20260506144000_global_qa_and_community_archive",
+      "20260518090000_add_lesson_transcripts",
+      "20260518120000_transcript_stt_pipeline",
+      "20260820005000_course_enrollment_signal_baseline",
+      "20260820010000_phase2_course_versions_and_transcript_review",
+      "20260820020000_add_course_draft_revision",
+      "20260820021000_course_schema_parity",
+      "20260829100000_phase2_content_foundation",
+      "20260831000000_add_course_moderation_actions",
+      "20260904120000_phase7_2_versioned_foundation",
+      "20260906100000_phase9_goal_learning_packs",
+      "20260907130000_phase13_requirements",
+      "20260907160000_phase16_technology_opportunities",
+      "20260920150000_phase23_draft_assistance",
+      "20260922102000_technology_ingestion",
+      "20260924100000_technology_radar_lifecycle",
+      "20260924110000_technology_semantic_presentation",
+      "20260926140000_course_workload_breakdown",
+      "20260927130000_published_course_draft_price",
+      "20260927162000_course_authoring_draft",
+      "20260928091000_platform_governance_moderation",
+      "20260930090000_m2_knowledge_foundation",
+      "20261003103000_m4_contribution_metadata",
+      "20261007103000_platform_learning_path_catalog",
+      "20261007113000_tighten_platform_learning_path_lifecycle",
+      "20261007160000_product_simplification_snapshots"
+    ],
+    "learning-service": [
+      "20260418000000_learning_legacy_baseline",
+      "20260513090000_add_outbox_events",
+      "20260815120000_add_assessment_sessions",
+      "20260820010000_phase2_versioned_learning_and_phase3_qa",
+      "20260820204000_add_outbox_causation_id",
+      "20260820204999_learning_index_parity_precondition",
+      "20260820205000_learning_index_parity",
+      "20260820205001_learning_index_parity_postcondition",
+      "20260829090000_add_enrollment_revocation",
+      "20260829100000_phase2_learning_foundation",
+      "20260829103000_allow_goal_plan_history",
+      "20260829110000_add_practical_reviews",
+      "20260829111000_backfill_practical_reviews",
+      "20260829120000_add_spaced_review_cohorts",
+      "20260831000000_add_learning_journey_dedupe_key",
+      "20260904120000_phase7_2_learning_projections",
+      "20260906130000_phase10_objective_evidence",
+      "20260906140000_phase11_practical_review_lineage",
+      "20260907110000_phase12_retrieval_contract",
+      "20260907140000_phase13_knowledge_state",
+      "20260907150000_phase13_projection_history",
+      "20260908010000_phase16_delayed_due_snapshot",
+      "20260910090000_phase16_submission_idempotency",
+      "20260920120000_phase22_retrieval_definitions",
+      "20260922100000_public_community",
+      "20260925010000_dlq_consumer_identity",
+      "20260926030000_reissuable_certificates",
+      "20260926110000_drop_legacy_dlq_unique_index",
+      "20260928101000_platform_governance_disputes",
+      "20260928120000_dlq_governance",
+      "20260930100000_m2_foundation_practice",
+      "20261007160000_catalog_selection_snapshot"
+    ],
+    "media-service": [
+      "20260401144524_",
+      "202608190001_add_media_access_class",
+      "202610020001_add_private_delivery_provenance"
+    ],
+    "notification-service": [
+      "20260418082732_",
+      "20260820010000_certificate_notification_type",
+      "20260820030000_qa_notification_types",
+      "20260928130000_notification_intent_projection"
+    ],
+    "payment-service": [
+      "20260418083118_",
+      "20260429060303_add_instructor_earnings",
+      "20260429060442_add_instructor_earnings",
+      "20260505000000_add_payouts",
+      "20260513090000_add_outbox_events",
+      "20260523090000_add_order_events",
+      "202608190002_add_payout_allocations",
+      "20260820010000_pin_order_course_version",
+      "20260820015000_add_sepay_payment_method",
+      "20260820020000_add_sepay_payment_boundary",
+      "20260820021000_payment_schema_parity",
+      "20260829010000_add_refunded_earning_status",
+      "20260926010000_order_revenue_split_snapshot",
+      "20260928100000_platform_governance_settlement",
+      "20260928103000_payment_reconciliation_queue",
+      "20260928104000_reconciliation_findings",
+      "20260928132000_notification_intent_outbox"
+    ]
+  },
+  "controllersAndRoutes": {
+    "auth-service": [
+      {
+        "controller": "admin.controller.ts",
+        "path": "admin",
+        "routes": [
+          "@Get('users')",
+          "@Get('users/:id')",
+          "@Patch('users/:id/role')",
+          "@Patch('users/:id/status')",
+          "@Patch('users/:id/creator-credential')",
+          "@Patch('users/:id/password')",
+          "@Get('stats')",
+          "@Get('audit-logs')",
+          "@Get('system-configs')",
+          "@Put('system-configs')",
+          "@Get('support/tickets')",
+          "@Get('support/metrics')",
+          "@Patch('support/tickets/:id')",
+          "@Post('support/tickets/:id/replies')"
+        ]
+      },
+      {
+        "controller": "auth.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('register')",
+          "@Post('login')",
+          "@Post('refresh')",
+          "@Post('logout')",
+          "@Post('become-educator')",
+          "@Patch('profile/avatar')",
+          "@Post('forgot-password')",
+          "@Post('reset-password')",
+          "@Get('google')",
+          "@Get('google/capabilities')",
+          "@Get('google/link')",
+          "@Get('google/callback')",
+          "@Post('google/exchange')"
+        ]
+      },
+      {
+        "controller": "health.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('readyz')"
+        ]
+      },
+      {
+        "controller": "instructor-request.controller.ts",
+        "path": "",
+        "routes": []
+      },
+      {
+        "controller": "internal.controller.ts",
+        "path": "internal",
+        "routes": [
+          "@Get('users/:id')",
+          "@Get('creators/:id/eligibility')",
+          "@Get('public-creators')",
+          "@Get('creators/:id/credential-history')",
+          "@Post('users/batch')",
+          "@Get('instructors')",
+          "@Get('admins')",
+          "@Post('audit-logs')"
+        ]
+      },
+      {
+        "controller": "support.controller.ts",
+        "path": "support",
+        "routes": [
+          "@Post('tickets')",
+          "@Get('tickets/my')",
+          "@Get('tickets/:id')",
+          "@Post('tickets/:id/replies')"
+        ]
+      }
+    ],
+    "course-service": [
+      {
+        "controller": "admin.controller.ts",
+        "path": "api/admin",
+        "routes": [
+          "@Get('courses')",
+          "@Patch('courses/:id/status')",
+          "@Get('courses/:id/moderation-history')",
+          "@Get('reviews')",
+          "@Delete('reviews/:id')",
+          "@Get('reviews/:id/moderation-history')",
+          "@Get('stats')"
+        ]
+      },
+      {
+        "controller": "category.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/categories')",
+          "@Post('api/admin/categories')",
+          "@Patch('api/admin/categories/:id')",
+          "@Delete('api/admin/categories/:id')",
+          "@Post('api/instructor/categories')"
+        ]
+      },
+      {
+        "controller": "chapter.controller.ts",
+        "path": "api/courses/:courseId/chapters",
+        "routes": [
+          "@Post()",
+          "@Put(':chapterId')",
+          "@Delete(':chapterId')",
+          "@Put('reorder')"
+        ]
+      },
+      {
+        "controller": "course.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/courses')",
+          "@Get('api/courses/:courseId/reviews')",
+          "@Get('api/courses/:courseId/reviews/stats')",
+          "@Get('api/courses/:courseId/reviews/me')",
+          "@Post('api/courses/:courseId/reviews')",
+          "@Get('api/courses/:slug')",
+          "@Get('api/instructor/courses')",
+          "@Get('api/instructor/courses/:id')",
+          "@Get('api/instructor/certificate-templates')",
+          "@Post('api/instructor/certificate-templates')",
+          "@Put('api/instructor/certificate-templates/:id')",
+          "@Delete('api/instructor/certificate-templates/:id')",
+          "@Get('api/instructor/courses/:id/certificate-templates')",
+          "@Put('api/instructor/courses/:id/certificate-templates')",
+          "@Get('api/instructor/courses/:id/publish-guard')",
+          "@Post('api/instructor/courses/:id/publish-preflight')",
+          "@Get('api/courses/:id/curriculum')",
+          "@Post('api/courses')",
+          "@Put('api/courses/:id')",
+          "@Post('api/courses/:id/publish')",
+          "@Delete('api/courses/:id')"
+        ]
+      },
+      {
+        "controller": "dlq.controller.ts",
+        "path": "api/admin/failed-events",
+        "routes": [
+          "@Get()",
+          "@Get('stats')",
+          "@Get(':id')",
+          "@Post(':id/retry')",
+          "@Patch(':id/resolve')"
+        ]
+      },
+      {
+        "controller": "draft-assistance.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/creator/draft-assistance/config')",
+          "@Post('api/creator/goal-pack-versions/:versionId/units/:unitId/draft-assistance')",
+          "@Get('api/creator/draft-assistance/:proposalId')",
+          "@Post('api/creator/draft-assistance/:proposalId/apply')",
+          "@Post('api/creator/draft-assistance/:proposalId/reject')",
+          "@Get('api/creator/goal-pack-versions/:versionId/units/:unitId/ai-source-reviews')",
+          "@Post('api/admin/goal-pack-versions/:versionId/units/:unitId/ai-source-review')",
+          "@Post('api/creator/goal-pack-versions/:versionId/units/:unitId/ai-source-grant')"
+        ]
+      },
+      {
+        "controller": "foundation.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/skills')",
+          "@Get('api/learning-paths')",
+          "@Post('api/learning-paths')",
+          "@Post('api/skills/mappings')",
+          "@Put('api/courses/:courseId/freshness')",
+          "@Post('api/skill-frameworks/:versionId/course-mappings')",
+          "@Get('api/skill-frameworks/current')",
+          "@Get('internal/skill-frameworks/current')",
+          "@Get('api/learning-path-versions')",
+          "@Post('api/skill-frameworks')",
+          "@Post('api/skill-frameworks/:versionId/publish')",
+          "@Post('api/learning-path-versions')",
+          "@Post('api/learning-path-versions/:versionId/publish')",
+          "@Get('internal/learning-path-versions/:id/snapshot')",
+          "@Post('internal/learning-foundation/validate')"
+        ]
+      },
+      {
+        "controller": "goal-pack.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/goal-packs')",
+          "@Get('api/creator/goal-packs')",
+          "@Get('api/creator/goal-pack-versions/:versionId')",
+          "@Post('api/creator/goal-packs')",
+          "@Put('api/creator/goal-pack-versions/:versionId')",
+          "@Get('api/creator/goal-pack-versions/:versionId/preflight')",
+          "@Get('api/admin/goal-packs')",
+          "@Get('api/admin/foundation-pack-versions/:versionId')",
+          "@Post('api/admin/foundation-packs')",
+          "@Put('api/admin/foundation-pack-versions/:versionId')",
+          "@Post('api/admin/foundation-pack-versions/:versionId/review')",
+          "@Post('api/admin/contribution-pack-versions/:versionId/review')",
+          "@Post('api/admin/foundation-pack-versions/:versionId/withdraw')",
+          "@Post('api/creator/goal-pack-versions/:versionId/withdraw')",
+          "@Post('api/admin/foundation-pack-versions/:versionId/restore')",
+          "@Post('api/creator/goal-pack-versions/:versionId/restore')",
+          "@Get('api/admin/foundation-packs/:key/export')",
+          "@Post('api/goal-pack-versions/:versionId/publish')",
+          "@Get('api/public/goal-packs')",
+          "@Get('api/public/goal-packs/:key')",
+          "@Get('api/public/learning-units/:unitId')",
+          "@Post('api/public/learning-units/:unitId/practice/:itemKey/answer')",
+          "@Get('api/goal-packs')",
+          "@Get('api/goal-packs/:key')",
+          "@Get('api/learning-units/:unitId')"
+        ]
+      },
+      {
+        "controller": "health.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('readyz')"
+        ]
+      },
+      {
+        "controller": "instructor.controller.ts",
+        "path": "api/instructors",
+        "routes": [
+          "@Get('profile')",
+          "@Put('profile')",
+          "@Get()",
+          "@Get(':slug/courses')",
+          "@Get(':slug')"
+        ]
+      },
+      {
+        "controller": "internal.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('internal/dlq/replay')",
+          "@Get('internal/courses/:id')",
+          "@Get('internal/technology-opportunities/:id')",
+          "@Get('internal/course-versions/:id')",
+          "@Get('internal/media-assets/:id/course-versions')",
+          "@Get('internal/goal-pack-versions/:id/lifecycle')",
+          "@Get('internal/contribution-pack-versions/:id/support-evidence')",
+          "@Get('internal/goal-pack-versions/:id/snapshot')",
+          "@Get('internal/courses/:id/curriculum')",
+          "@Get('internal/lessons/:id')",
+          "@Get('internal/lessons/:id/ai-context-status')",
+          "@Get('internal/lessons/:id/ai-context')",
+          "@Get('internal/lessons/:id/transcript')",
+          "@Get('api/lessons/:id/transcript')",
+          "@Post('internal/lessons/:id/transcript/manual')",
+          "@Post('api/lessons/:id/transcript/manual')",
+          "@Post('internal/lessons/:id/transcript/subtitle')",
+          "@Post('api/lessons/:id/transcript/subtitle')",
+          "@Post('api/lessons/:id/transcript/review')",
+          "@Post('internal/lessons/:id/transcript/retry')",
+          "@Post('api/lessons/:id/transcript/retry')",
+          "@Get('internal/instructors/:instructorId/courses')"
+        ]
+      },
+      {
+        "controller": "learning-path-catalog.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/public/learning-paths')",
+          "@Get('api/public/learning-paths/:key')",
+          "@Get('internal/learning-path-catalog/versions/:versionId/snapshot')",
+          "@Post('api/admin/learning-path-catalog')",
+          "@Post('api/admin/learning-path-catalog/:key/versions')",
+          "@Put('api/admin/learning-path-catalog/:key/versions/:versionId')",
+          "@Post('api/admin/learning-path-catalog/:key/versions/:versionId/review')",
+          "@Post('api/admin/learning-path-catalog/:key/versions/:versionId/publish')",
+          "@Post('api/admin/learning-path-catalog/:key/versions/:versionId/withdraw')"
+        ]
+      },
+      {
+        "controller": "lesson.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/courses/:courseId/chapters/:chapterId/lessons')",
+          "@Put('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')",
+          "@Delete('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')",
+          "@Put('api/courses/:courseId/chapters/:chapterId/lessons/reorder')",
+          "@Get('api/course-versions/:courseVersionId/lessons/:lessonVersionId/playback')"
+        ]
+      },
+      {
+        "controller": "public-discovery.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/public/discovery/v2')",
+          "@Get('api/public/discovery')"
+        ]
+      },
+      {
+        "controller": "reconciliation.controller.ts",
+        "path": "internal/reconciliation",
+        "routes": [
+          "@Get('enrollment-signals')",
+          "@Post('enrollment-signal')"
+        ]
+      },
+      {
+        "controller": "technology-internal.controller.ts",
+        "path": "internal/technology",
+        "routes": [
+          "@Post('refresh')",
+          "@Post('cleanup')"
+        ]
+      },
+      {
+        "controller": "technology.controller.ts",
+        "path": "api/technology-opportunities",
+        "routes": [
+          "@Get()",
+          "@Get('mine')",
+          "@Get('authoring-options')",
+          "@Get('sources')",
+          "@Patch('sources/:key')",
+          "@Post('sources/refresh')",
+          "@Post(':id/hide')",
+          "@Post(':id/restore')",
+          "@Get(':slug')",
+          "@Post()",
+          "@Put(':id')",
+          "@Post(':id/publish')"
+        ]
+      },
+      {
+        "controller": "unit-explanation.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/learning-units/:unitId/assistance')"
+        ]
+      }
+    ],
+    "learning-service": [
+      {
+        "controller": "assessment.controller.ts",
+        "path": "ai/api/quiz",
+        "routes": [
+          "@Get('knowledge-checks')",
+          "@Post('start')",
+          "@Post(':attemptId/answers')",
+          "@Post(':attemptId/submit')",
+          "@Get(':attemptId')",
+          "@Get()",
+          "@Get('authoring')",
+          "@Post()",
+          "@Put(':assessmentId/draft')",
+          "@Post(':assessmentId/publish')",
+          "@Post('submit')",
+          "@Get('history')",
+          "@Get('lesson/:lessonId')",
+          "@Get('course/:courseId/status')",
+          "@Get(':id')",
+          "@Post('preflight')",
+          "@Get('check')",
+          "@Post('regrade')",
+          "@Post('regrade')"
+        ]
+      },
+      {
+        "controller": "assessment.controller.ts",
+        "path": "api/quiz",
+        "routes": [
+          "@Get('knowledge-checks')",
+          "@Post('start')",
+          "@Post(':attemptId/answers')",
+          "@Post(':attemptId/submit')",
+          "@Get(':attemptId')",
+          "@Get()",
+          "@Get('authoring')",
+          "@Post()",
+          "@Put(':assessmentId/draft')",
+          "@Post(':assessmentId/publish')",
+          "@Post('submit')",
+          "@Get('history')",
+          "@Get('lesson/:lessonId')",
+          "@Get('course/:courseId/status')",
+          "@Get(':id')",
+          "@Post('preflight')",
+          "@Get('check')",
+          "@Post('regrade')",
+          "@Post('regrade')"
+        ]
+      },
+      {
+        "controller": "community.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/community')",
+          "@Get('api/community/topics')",
+          "@Get('api/community/threads/:threadId')",
+          "@Get('api/community/users/:userId')",
+          "@Post('api/community/threads')",
+          "@Patch('api/community/threads/:threadId')",
+          "@Delete('api/community/threads/:threadId')",
+          "@Post('api/community/threads/:threadId/replies')",
+          "@Patch('api/community/threads/:threadId/replies/:replyId')",
+          "@Delete('api/community/threads/:threadId/replies/:replyId')",
+          "@Post('api/community/threads/:threadId/reports')",
+          "@Get('api/admin/community/reports')",
+          "@Patch('api/admin/community/reports/:reportId')",
+          "@Post('api/admin/community/threads/:threadId/moderate')"
+        ]
+      },
+      {
+        "controller": "dlq.controller.ts",
+        "path": "api/admin/dlq",
+        "routes": [
+          "@Get('stats')",
+          "@Get()",
+          "@Get(':id')",
+          "@Post(':id/retry')",
+          "@Patch(':id/resolve')",
+          "@Post('outbox/:id/requeue')"
+        ]
+      },
+      {
+        "controller": "enrollment.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/courses/:courseId/enroll')",
+          "@Get('api/my-enrollments')",
+          "@Get('api/courses/:courseId/enrollment-status')"
+        ]
+      },
+      {
+        "controller": "foundation.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/goal-plans/current')",
+          "@Post('api/goal-plans')",
+          "@Post('api/journey-events')",
+          "@Post('api/skill-gaps/project')",
+          "@Get('api/skill-gaps/current')",
+          "@Post('api/learner-paths')",
+          "@Get('api/learning-plan/current')",
+          "@Get('api/recommendations/next')",
+          "@Get('api/goal-plans/history')",
+          "@Post('api/goal-plans/:planId/resume')",
+          "@Get('api/mastery')",
+          "@Get('api/knowledge-state/current')",
+          "@Get('api/learning-journey/current')",
+          "@Get('api/public/learning-journey')",
+          "@Get('api/creator/practical-tasks')",
+          "@Get('api/practical-tasks')",
+          "@Get('api/practical-tasks/:taskId')",
+          "@Post('api/practical-tasks')",
+          "@Post('api/practical-tasks/:taskId/submissions')",
+          "@Post('api/practical-submissions/:submissionId/review')",
+          "@Post('api/practical-submissions/:submissionId/disputes')",
+          "@Get('api/foundation/practice-attempts')",
+          "@Post('api/foundation/practice-attempts')",
+          "@Get('api/admin/practical-disputes')",
+          "@Patch('api/admin/practical-disputes/:disputeId')",
+          "@Get('api/instructor/practical-reviews/queue')",
+          "@Get('api/spaced-review/queue')",
+          "@Post('api/spaced-review/items')",
+          "@Post('api/spaced-review/:itemId/review')"
+        ]
+      },
+      {
+        "controller": "health.controller.ts",
+        "path": "",
+        "routes": []
+      },
+      {
+        "controller": "learning.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/learn/:courseId')",
+          "@Get('api/courses/:courseId/progress')",
+          "@Post('api/lessons/:lessonId/complete')",
+          "@Post('api/lessons/:lessonId/progress')",
+          "@Get('api/certificates')",
+          "@Get('api/certificates/:certificateNumber')",
+          "@Get('public/certificates/:certificateNumber/verify')",
+          "@Post('internal/certificates/:certificateNumber/revoke')",
+          "@Get('internal/enrollment/check')",
+          "@Get('internal/courses/:courseId/completion')",
+          "@Get('internal/lessons/:lessonId/completion')",
+          "@Get('api/admin/support/evidence')",
+          "@Post('api/admin/support/reconcile-enrollment')",
+          "@Post('api/admin/support/restore-enrollment')",
+          "@Post('api/admin/support/revoke-enrollment')",
+          "@Post('api/admin/support/reconcile-completion')",
+          "@Post('internal/support/reconcile-enrollment')",
+          "@Post('internal/support/revoke-enrollment')",
+          "@Post('internal/support/reconcile-completion')",
+          "@Get('api/instructor/courses/:courseId/learners')",
+          "@Get('api/qa/my')",
+          "@Get('api/qa/:questionId')",
+          "@Get('api/courses/:courseId/qa')",
+          "@Post('api/courses/:courseId/qa')",
+          "@Post('api/courses/:courseId/qa/:questionId/answers')",
+          "@Post('api/courses/:courseId/qa/:questionId/moderate')"
+        ]
+      },
+      {
+        "controller": "observation.controller.ts",
+        "path": "api/observations",
+        "routes": [
+          "@Post('heartbeat')",
+          "@Post('exposure')"
+        ]
+      },
+      {
+        "controller": "operations-metrics.controller.ts",
+        "path": "internal/ops-metrics",
+        "routes": [
+          "@Get('outbox')"
+        ]
+      },
+      {
+        "controller": "pilot-metrics.controller.ts",
+        "path": "api/admin",
+        "routes": [
+          "@Get('pilot-metrics')"
+        ]
+      },
+      {
+        "controller": "practice-coach.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/practice-coach/hint')",
+          "@Get('api/practice-coach/benchmark')"
+        ]
+      },
+      {
+        "controller": "reconciliation.controller.ts",
+        "path": "internal/reconciliation",
+        "routes": [
+          "@Get('enrollments')"
+        ]
+      },
+      {
+        "controller": "retrieval-definition.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/creator/retrieval-definitions')",
+          "@Post('api/creator/retrieval-definitions')",
+          "@Post('api/creator/retrieval-definitions/:id/publish')",
+          "@Get('internal/retrieval-definitions/:id')"
+        ]
+      }
+    ],
+    "media-service": [
+      {
+        "controller": "media.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('internal/media-assets/readiness')",
+          "@Get('readyz')",
+          "@Get('api/media/file/*storageKey')",
+          "@Get('public/media/file/*storageKey')",
+          "@Get('api/media/:id/content')",
+          "@Get('api/media/lesson/:lessonId')",
+          "@Get('api/media/course/:courseId')",
+          "@Get('api/media/:id')",
+          "@Get('api/media/:id/delivery')",
+          "@Post('api/media/:id/private-delivery')",
+          "@Delete('api/media/:id')"
+        ]
+      },
+      {
+        "controller": "upload.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/upload/presigned')",
+          "@Put('api/upload/private/:mediaId')",
+          "@Post('api/upload/external')",
+          "@Post('api/upload/complete')",
+          "@Put('api/upload/local/*storageKey')"
+        ]
+      }
+    ],
+    "notification-service": [
+      {
+        "controller": "health.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('readyz')"
+        ]
+      },
+      {
+        "controller": "notification.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('internal/dlq/replay')",
+          "@Get('api/my')",
+          "@Post('api/:id/read')",
+          "@Post('api/read-all')",
+          "@Get('api/admin/history')",
+          "@Post('api/admin/:id/retry')",
+          "@Post('internal/notifications')",
+          "@Post('internal/password-reset-email')"
+        ]
+      }
+    ],
+    "payment-service": [
+      {
+        "controller": "dlq-replay.controller.ts",
+        "path": "internal/dlq",
+        "routes": [
+          "@Post('replay')",
+          "@Post('outbox/:id/requeue')"
+        ]
+      },
+      {
+        "controller": "earnings.controller.ts",
+        "path": "api/instructor",
+        "routes": [
+          "@Get('earnings')",
+          "@Get('payout-profile')",
+          "@Put('payout-profile')",
+          "@Get('earnings/summary')"
+        ]
+      },
+      {
+        "controller": "event-history.controller.ts",
+        "path": "api/admin/orders",
+        "routes": [
+          "@Get(':orderId/events')"
+        ]
+      },
+      {
+        "controller": "health.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('readyz')"
+        ]
+      },
+      {
+        "controller": "operations-metrics.controller.ts",
+        "path": "internal/ops-metrics",
+        "routes": [
+          "@Get('outbox')"
+        ]
+      },
+      {
+        "controller": "order.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/orders')",
+          "@Post('api/orders/:id/continue')",
+          "@Get('api/orders/my')",
+          "@Get('api/orders/:id')",
+          "@Get('internal/orders/:id/entitlement-evidence')",
+          "@Get('internal/orders/:id/earning-evidence')",
+          "@Get('internal/orders/:id/support-evidence')",
+          "@Post('api/orders/analytics/revenue')",
+          "@Get('api/admin/revenue-analytics')",
+          "@Get('api/admin/orders')",
+          "@Get('api/admin/commercial-policy')",
+          "@Post('api/admin/commercial-policy')",
+          "@Get('api/admin/payment-reconciliation')",
+          "@Post('api/admin/payment-reconciliation/import')",
+          "@Post('api/admin/payment-reconciliation/:id/resolve')",
+          "@Post('api/admin/orders/:orderId/refund')",
+          "@Post('api/admin/refunds/:refundId/confirm')",
+          "@Post('api/admin/refunds/:refundId/fail')"
+        ]
+      },
+      {
+        "controller": "payout.controller.ts",
+        "path": "",
+        "routes": [
+          "@Get('api/instructor/payouts/my')",
+          "@Get('api/instructor/payout-capability')",
+          "@Post('api/instructor/payouts')",
+          "@Get('api/admin/payouts')",
+          "@Patch('api/admin/payouts/:id')",
+          "@Post('api/admin/payouts/:id/settle')"
+        ]
+      },
+      {
+        "controller": "reconciliation.controller.ts",
+        "path": "api/admin/reconciliation",
+        "routes": [
+          "@Get()",
+          "@Post('scan')",
+          "@Post(':id/resolve')",
+          "@Post(':id/verify')"
+        ]
+      },
+      {
+        "controller": "sepay.controller.ts",
+        "path": "",
+        "routes": [
+          "@Post('api/sepay/webhook')"
+        ]
+      }
+    ]
+  },
+  "kafkaTopics": [
+    "learning.certificate.issued.v1",
+    "learning.completion.decided.v1",
+    "learning.enrollment.created",
+    "learning.enrollment.created.retry-1m",
+    "learning.enrollment.created.retry-5s",
+    "learning.qa.answer.created.v1",
+    "learning.qa.question.created.v1",
+    "payment.order.completed",
+    "payment.order.completed.retry-1m",
+    "payment.order.completed.retry-30s",
+    "payment.order.completed.retry-5s",
+    "payment.order.refunded.retry-1m",
+    "payment.order.refunded.retry-30s",
+    "payment.order.refunded.retry-5s",
+    "payment.order.refunded.v1",
+    "system.dead-letter"
+  ],
+  "envExampleKeys": {
+    "root": [
+      "CACHE_REDIS_URL",
+      "DATABASE_URL_AUTH",
+      "DATABASE_URL_COURSE",
+      "DATABASE_URL_LEARNING",
+      "DATABASE_URL_MEDIA",
+      "DATABASE_URL_NOTIFICATION",
+      "DATABASE_URL_PAYMENT",
+      "DIRECT_URL_AUTH",
+      "DIRECT_URL_COURSE",
+      "DIRECT_URL_LEARNING",
+      "DIRECT_URL_MEDIA",
+      "DIRECT_URL_NOTIFICATION",
+      "DIRECT_URL_PAYMENT",
+      "E2E_ADMIN_EMAIL",
+      "E2E_INSTRUCTOR_EMAIL",
+      "E2E_PASSWORD",
+      "E2E_STUDENT_FREE_EMAIL",
+      "FAULT_INJECTION_ENABLED",
+      "INTERNAL_HTTP_TIMEOUT_MS",
+      "INTERNAL_REQUIRE_SCOPED_TOKEN",
+      "INTERNAL_SERVICE_CALLERS",
+      "INTERNAL_SERVICE_SECRET",
+      "KAFKA_BROKER",
+      "KONG_JWT_SECRET",
+      "LOG_LEVEL",
+      "NEXEDU_DEMO_PASSWORD",
+      "NEXEDU_P2_TEST_PASSWORD",
+      "NODE_ENV",
+      "REDIS_URL"
+    ],
+    "auth-service": [
+      "CORS_ORIGIN",
+      "DATABASE_URL",
+      "DIRECT_URL",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "GOOGLE_REDIRECT_URL",
+      "INTERNAL_SERVICE_SECRET",
+      "JWT_ACCESS_EXPIRY",
+      "JWT_REFRESH_EXPIRY",
+      "JWT_SECRET",
+      "LOG_LEVEL",
+      "MEDIA_SERVICE_URL",
+      "NODE_ENV",
+      "NOTIFICATION_SERVICE_URL",
+      "PORT",
+      "REDIS_URL",
+      "WEB_APP_URL"
+    ],
+    "course-service": [
+      "AUTH_SERVICE_URL",
+      "CACHE_REDIS_URL",
+      "CORS_ORIGIN",
+      "COURSE_FAULT_DELAY_MS",
+      "DATABASE_URL",
+      "DEEPGRAM_API_KEY",
+      "DIRECT_URL",
+      "DRAFT_ASSISTANCE_ENABLED",
+      "DRAFT_ASSISTANCE_FALLBACK_ENABLED",
+      "DRAFT_ASSISTANCE_GEMINI_API_KEY",
+      "DRAFT_ASSISTANCE_GEMINI_CONTROL_MODEL",
+      "DRAFT_ASSISTANCE_GEMINI_MODEL",
+      "DRAFT_ASSISTANCE_GROQ_MODEL",
+      "DRAFT_ASSISTANCE_MAX_OUTPUT_TOKENS",
+      "DRAFT_ASSISTANCE_PROVIDER",
+      "DRAFT_ASSISTANCE_TIMEOUT_MS",
+      "FASTER_WHISPER_MODEL",
+      "FAULT_INJECTION_ENABLED",
+      "FFMPEG_PATH",
+      "GEMINI_API_KEY",
+      "GROQ_API_KEY",
+      "INTERNAL_HTTP_TIMEOUT_MS",
+      "INTERNAL_SERVICE_SECRET",
+      "KAFKA_BROKER",
+      "LEARNING_SERVICE_URL",
+      "LOG_LEVEL",
+      "M5_REJECTED_OUTPUT_DIAGNOSTICS_ENABLED",
+      "MEDIA_SERVICE_URL",
+      "NODE_ENV",
+      "OPENAI_API_KEY",
+      "PORT",
+      "PYTHON_PATH",
+      "TRANSCRIPT_AUTO_STT_ENABLED",
+      "TRANSCRIPT_BACKFILL_BATCH_SIZE",
+      "TRANSCRIPT_DEEPGRAM_MODEL",
+      "TRANSCRIPT_GEMINI_MODEL",
+      "TRANSCRIPT_JOB_LOCK_TIMEOUT_MS",
+      "TRANSCRIPT_JOB_MAX_ATTEMPTS",
+      "TRANSCRIPT_JOB_POLL_MS",
+      "TRANSCRIPT_OPENAI_MAX_DOWNLOAD_MB",
+      "TRANSCRIPT_OPENAI_MODEL",
+      "TRANSCRIPT_STT_LANGUAGE",
+      "TRANSCRIPT_STT_PROVIDER",
+      "TRANSCRIPT_WORKER_ENABLED",
+      "UNIT_EXPLANATION_DEV_FIXTURE_ENABLED",
+      "UNIT_EXPLANATION_ENABLED",
+      "UNIT_EXPLANATION_MAX_PROVIDER_ATTEMPTS_PER_DAY",
+      "UNIT_EXPLANATION_PROVIDER_CANDIDATES",
+      "YT_DLP_PATH"
+    ],
+    "learning-service": [
+      "CORS_ORIGIN",
+      "COURSE_SERVICE_URL",
+      "DATABASE_URL",
+      "DIRECT_URL",
+      "GEMINI_MODEL",
+      "INTERNAL_SERVICE_SECRET",
+      "KAFKA_BROKER",
+      "LEARNING_FOUNDATION_ENABLED",
+      "LOG_LEVEL",
+      "NODE_ENV",
+      "NOTIFICATION_SERVICE_URL",
+      "OUTBOX_BATCH_SIZE",
+      "OUTBOX_MAX_ATTEMPTS",
+      "OUTBOX_POLL_INTERVAL_MS",
+      "PAYMENT_SERVICE_URL",
+      "PORT",
+      "PRACTICE_COACH_ENABLED"
+    ],
+    "media-service": [
+      "CORS_ORIGIN",
+      "COURSE_SERVICE_URL",
+      "DATABASE_URL",
+      "DIRECT_URL",
+      "INTERNAL_HTTP_TIMEOUT_MS",
+      "INTERNAL_SERVICE_SECRET",
+      "LEARNING_SERVICE_URL",
+      "LOCAL_UPLOAD_DIR",
+      "LOG_LEVEL",
+      "MEDIA_DELIVERY_SECRET",
+      "MEDIA_PUBLIC_BASE_URL",
+      "NODE_ENV",
+      "PORT",
+      "STORAGE_PROVIDER"
+    ],
+    "notification-service": [
+      "AUTH_SERVICE_URL",
+      "CORS_ORIGIN",
+      "DATABASE_URL",
+      "DEMO_NOTIFICATION_FAIL_ATTEMPTS",
+      "DIRECT_URL",
+      "INTERNAL_SERVICE_SECRET",
+      "KAFKA_BROKER",
+      "KAFKA_CLIENT_ID",
+      "LOG_LEVEL",
+      "NODE_ENV",
+      "PORT",
+      "SMTP_FROM",
+      "SMTP_HOST",
+      "SMTP_PASS",
+      "SMTP_PORT",
+      "SMTP_USER",
+      "WEB_APP_URL"
+    ],
+    "payment-service": [
+      "AUTH_SERVICE_URL",
+      "CORS_ORIGIN",
+      "COURSE_CIRCUIT_FAILURE_THRESHOLD",
+      "COURSE_CIRCUIT_RESET_MS",
+      "COURSE_SERVICE_URL",
+      "DATABASE_URL",
+      "DIRECT_URL",
+      "INTERNAL_HTTP_TIMEOUT_MS",
+      "INTERNAL_SERVICE_SECRET",
+      "KAFKA_BROKER",
+      "KAFKA_CLIENT_ID",
+      "LOG_LEVEL",
+      "NODE_ENV",
+      "NOTIFICATION_SERVICE_URL",
+      "OUTBOX_BATCH_SIZE",
+      "OUTBOX_MAX_ATTEMPTS",
+      "OUTBOX_POLL_INTERVAL_MS",
+      "PAYMENT_COMMAND",
+      "PAYMENT_CURRENCY",
+      "PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED",
+      "PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED",
+      "PAYMENT_INSTRUCTOR_SHARE_RATIO",
+      "PAYMENT_LOCALE",
+      "PAYMENT_ORDER_TYPE",
+      "PAYMENT_TIMEOUT",
+      "PAYMENT_VERSION",
+      "PAYOUT_CREATION_ENABLED",
+      "PORT",
+      "SEPAY_ACCOUNT_NAME",
+      "SEPAY_ACCOUNT_NUMBER",
+      "SEPAY_API_TOKEN",
+      "SEPAY_API_URL",
+      "SEPAY_BANK_ACCOUNT",
+      "SEPAY_BANK_NAME",
+      "SEPAY_QR_TEMPLATE",
+      "SEPAY_VERIFY_TIMEOUT",
+      "SEPAY_WEBHOOK_SECRET"
+    ]
+  }
+}

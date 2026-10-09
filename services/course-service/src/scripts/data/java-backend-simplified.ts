@@ -40,7 +40,7 @@ export const simplifiedJavaBackendUnits = javaBackendUnits.map((unit) => {
     ...((practiceItems.length < 5 || practiceItems.length > 10) ? { quizCountReason: 'Giữ các câu tự luyện riêng cho những ranh giới độc lập đã có trong module; không nhân bản câu chỉ để đạt số lượng.' } : {}),
   };
   return { ...unit, mentalModel: unit.mentalModel.split('\n\nÝ chính:')[0], practiceItems, studyGuide,
-    sourceReferences: unit.sourceReferences.map((source) => ({ ...source, attribution: 'NEXT Edu viết giải thích độc lập; nguồn được liên kết để học sâu, không sao chép nội dung.' })) };
+    sourceReferences: unit.sourceReferences.map((source) => ({ ...source, attribution: 'NEXEDU viết giải thích độc lập; nguồn được liên kết để học sâu, không sao chép nội dung.' })) };
 });
 
 export const simplifiedJavaBackendPack = { ...javaBackendPack, units: simplifiedJavaBackendUnits };

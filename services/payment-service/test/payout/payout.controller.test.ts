@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PayoutController } from '../../src/payout/payout.controller.js';
 
 const prismaMock = vi.hoisted(() => ({
@@ -28,7 +28,6 @@ const auditMock = vi.hoisted(() => ({
 const eligibilityMock = vi.hoisted(() => ({
   checkCreatorMutationEligibility: vi.fn(),
 }));
-
 vi.mock('../../src/lib/audit.js', () => auditMock);
 vi.mock('../../src/lib/auth-client.js', () => ({
   createInternalNotification: vi.fn().mockResolvedValue(undefined),
@@ -56,8 +55,10 @@ function mockResponse(userId = 'instructor-1', userRole = 'INSTRUCTOR') {
 
 describe('payout controller', () => {
   let controller: PayoutController;
+  let originalPayoutCreationEnabled: string | undefined;
 
   beforeEach(() => {
+    originalPayoutCreationEnabled = process.env.PAYOUT_CREATION_ENABLED;
     vi.clearAllMocks();
     process.env.PAYOUT_CREATION_ENABLED = 'true';
     eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
@@ -69,6 +70,12 @@ describe('payout controller', () => {
       }),
     );
     controller = new PayoutController(prismaMock as any);
+  });
+
+  afterEach(() => {
+    if (originalPayoutCreationEnabled === undefined) delete process.env.PAYOUT_CREATION_ENABLED;
+    else process.env.PAYOUT_CREATION_ENABLED = originalPayoutCreationEnabled;
+    expect(process.env.PAYOUT_CREATION_ENABLED === originalPayoutCreationEnabled).toBe(true);
   });
 
   it('fails closed when payout creation has not been explicitly enabled', async () => {

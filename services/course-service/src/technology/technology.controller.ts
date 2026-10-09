@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import { AuthGuard, RoleGuard, Roles, GOVERNANCE_POLICY_VERSION, hashEvidence } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { getCacheClient } from '@lms/cache';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
@@ -249,7 +250,7 @@ export class TechnologyController {
 
   @Get('mine')
   @Roles('creator', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async mine(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const actorId = req.user?.userId || String(req.headers['x-user-id'] || '');
@@ -267,7 +268,7 @@ export class TechnologyController {
 
   @Get('authoring-options')
   @Roles('creator', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async authoringOptions(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
@@ -285,7 +286,7 @@ export class TechnologyController {
 
   @Get('sources')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async sources(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
@@ -298,7 +299,7 @@ export class TechnologyController {
 
   @Patch('sources/:key')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateSource(@Param('key') key: string, @Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const body = req.body as { enabled?: unknown };
@@ -314,7 +315,7 @@ export class TechnologyController {
 
   @Post('sources/refresh')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async refreshSources(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const result = await this.ingestion.refresh();
@@ -323,14 +324,14 @@ export class TechnologyController {
 
   @Post(':id/hide')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async hide(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     return this.setHidden(id, true, req, res);
   }
 
   @Post(':id/restore')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async restore(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     return this.setHidden(id, false, req, res);
   }
@@ -350,21 +351,21 @@ export class TechnologyController {
 
   @Post()
   @Roles('creator', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async create(@Req() req: Request, @Res() res: Response) {
     return this.save(req, res, false);
   }
 
   @Put(':id')
   @Roles('creator', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async update(@Req() req: Request, @Res() res: Response) {
     return this.save(req, res, true);
   }
 
   @Post(':id/publish')
   @Roles('creator', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async publish(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const actorId = req.user?.userId || String(req.headers['x-user-id'] || '');
@@ -389,7 +390,7 @@ export class TechnologyController {
     const role = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
     const parsed = opportunitySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId });
-    const mutationEligibility = await checkCreatorMutationEligibility(actorId, role, traceId, { allowDraftPreparation: true });
+    const mutationEligibility = await checkCreatorMutationEligibility(actorId, role, traceId);
     if (!mutationEligibility.allowed) return res.status(mutationEligibility.statusCode).json({ success: false, code: mutationEligibility.statusCode, message: mutationEligibility.message, data: null, trace_id: traceId });
     try {
       if (update) {

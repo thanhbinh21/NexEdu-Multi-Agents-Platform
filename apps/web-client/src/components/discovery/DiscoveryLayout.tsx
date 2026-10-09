@@ -25,7 +25,7 @@ export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
         <PublicPageHeader
           centered
           eyebrow="Khám phá"
-          title={<><span className="text-primary">Nội dung Creator</span> của NEXT Edu</>}
+          title={<><span className="text-primary">Nội dung Creator</span> của NEXEDU</>}
           description="Chưa tải được danh sách nội dung Creator. Vui lòng thử lại sau."
         />
         <PublicState

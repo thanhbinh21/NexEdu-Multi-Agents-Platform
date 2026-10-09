@@ -153,9 +153,72 @@ test('Creator publishes a pending price as a new CourseVersion without changing 
     });
     expect(assessmentResponse.status()).toBe(201);
     const assessment = (await assessmentResponse.json()).data;
-    const assessmentVersionId = assessment.versions[0].id as string;
-    const publishAssessmentResponse = await ownerRequest(page, 'post', `/learning/api/assessments/${assessment.id}/publish`);
+    const assessmentRevision1 = assessment.versions[0] as {
+      id: string; updatedAt: string;
+    };
+    const assessmentVersionId = assessmentRevision1.id;
+    const assessmentPublishPath = `/learning/api/assessments/${assessment.id}/publish`;
+    const missingRevisionPublish = await ownerRequest(page, 'post', assessmentPublishPath, {});
+    expect(missingRevisionPublish.status()).toBe(400);
+
+    const revision2Save = await ownerRequest(page, 'put', `/learning/api/assessments/${assessment.id}/draft`, {
+      expectedUpdatedAt: assessmentRevision1.updatedAt,
+      purpose: 'COURSE_COMPLETION',
+      conceptKeys: [],
+      skillKeys: [],
+      definitionVersion: 'v1',
+      sourceReferences: [],
+      title: 'Offer update acceptance check R2',
+      description: 'The assessment draft changed after revision R1 was reviewed.',
+      passScore: 80,
+      attemptLimit: 3,
+      retryDelaySec: 0,
+      feedbackPolicy: 'ON_SUBMIT',
+      items: [{
+        itemKey: 'Q1',
+        prompt: 'When does a new Course price become public?',
+        choices: [
+          { key: 'A', text: 'After Publisher commits the next CourseVersion.' },
+          { key: 'B', text: 'As soon as a draft price is saved.' },
+        ],
+        correctKey: 'A',
+        rationale: 'Only the latest reviewed assessment revision may be published.',
+        points: 1,
+      }],
+    });
+    expect(revision2Save.status()).toBe(200);
+    const assessmentRevision2 = (await revision2Save.json()).data as {
+      id: string; status: string; title: string; updatedAt: string;
+    };
+    expect(assessmentRevision2).toMatchObject({ id: assessmentVersionId, status: 'DRAFT', title: 'Offer update acceptance check R2' });
+    expect(assessmentRevision2.updatedAt).not.toBe(assessmentRevision1.updatedAt);
+
+    const staleRevisionPublish = await ownerRequest(page, 'post', assessmentPublishPath, {
+      expectedUpdatedAt: assessmentRevision1.updatedAt,
+    });
+    expect(staleRevisionPublish.status()).toBe(409);
+    const retainedDrafts = await ownerRequest(page, 'get', `/learning/api/assessments/authoring?courseId=${courseId}`);
+    expect(retainedDrafts.status()).toBe(200);
+    const retainedAssessment = ((await retainedDrafts.json()).data as Array<{
+      id: string; versions: Array<{ id: string; status: string; title: string; updatedAt: string }>;
+    }>).find((draft) => draft.id === assessment.id);
+    expect(retainedAssessment?.versions[0]).toMatchObject({
+      id: assessmentVersionId,
+      status: 'DRAFT',
+      title: 'Offer update acceptance check R2',
+      updatedAt: assessmentRevision2.updatedAt,
+    });
+
+    const publishAssessmentResponse = await ownerRequest(page, 'post', assessmentPublishPath, {
+      expectedUpdatedAt: assessmentRevision2.updatedAt,
+    });
     expect(publishAssessmentResponse.status()).toBe(201);
+    expect((await publishAssessmentResponse.json()).data).toMatchObject({
+      id: assessmentVersionId,
+      status: 'PUBLISHED',
+      title: 'Offer update acceptance check R2',
+      updatedAt: assessmentRevision2.updatedAt,
+    });
 
     const outcome = 'Explain when a saved Course price becomes public';
     const promise = {

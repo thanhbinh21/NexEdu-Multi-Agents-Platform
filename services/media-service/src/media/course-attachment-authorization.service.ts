@@ -7,15 +7,20 @@ type AttachmentDecision = {
   message?: string;
 };
 
-type CourseInfo = { id: string; instructorId: string };
+type CourseInfo = { id: string; instructorId: string; servingStatus: 'AVAILABLE' | 'UNAVAILABLE' };
 type LessonInfo = { id: string; courseId: string };
 type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string }> };
 type EnrollmentStatus = { enrolled: boolean; courseVersionId: string | null; reason: string };
 
+const ACCOUNT_ROLES = ['learner', 'creator', 'admin'];
+
 function isCourseInfo(value: unknown, expectedId: string): value is CourseInfo {
   if (!value || typeof value !== 'object') return false;
   const course = value as Record<string, unknown>;
-  return course.id === expectedId && typeof course.instructorId === 'string' && course.instructorId.length > 0;
+  return course.id === expectedId
+    && typeof course.instructorId === 'string'
+    && course.instructorId.length > 0
+    && (course.servingStatus === 'AVAILABLE' || course.servingStatus === 'UNAVAILABLE');
 }
 
 function isCourseVersionMediaInfo(value: unknown): value is CourseVersionMediaInfo {
@@ -44,7 +49,7 @@ export class CourseAttachmentAuthorizationService {
     traceId: string;
   }): Promise<AttachmentDecision> {
     if (input.accessClass === 'PUBLIC_CATALOG') return { allowed: true };
-    const account = await this.authorizeActiveAccount(input.actorId, input.traceId);
+    const account = await this.authorizeActiveAccount(input.actorId, input.actorRole, input.traceId);
     if (!account.allowed) return account;
     if (input.actorRole.toUpperCase() === 'ADMIN') return { allowed: true };
     if (input.accessClass !== 'COURSE_CONTENT') {
@@ -63,6 +68,9 @@ export class CourseAttachmentAuthorizationService {
       const creatorAccess = await this.authorizeCreatorPreview(input.actorId, input.traceId);
       if (creatorAccess.allowed) return creatorAccess;
       creatorCheckUnavailable = creatorAccess.status === 503;
+    }
+    if (course.data.servingStatus === 'UNAVAILABLE') {
+      return { allowed: false, status: 403, message: 'Course content is unavailable for delivery' };
     }
 
     const references = await this.fetchInternal<CourseVersionMediaInfo>(
@@ -176,13 +184,13 @@ export class CourseAttachmentAuthorizationService {
     }
   }
 
-  async authorizeActiveAccount(actorId: string, traceId: string): Promise<AttachmentDecision> {
+  async authorizeActiveAccount(actorId: string, actorRole: string, traceId: string): Promise<AttachmentDecision> {
     const authServiceUrl = this.getAuthServiceUrl();
     if (!actorId || !authServiceUrl || !this.getInternalServiceSecret()) {
       return { allowed: false, status: 503, message: 'Account authorization is unavailable' };
     }
 
-    const response = await this.fetchJson<{ id?: unknown; status?: unknown }>(
+    const response = await this.fetchJson<{ id?: unknown; role?: unknown; status?: unknown }>(
       `${authServiceUrl}/internal/users/${encodeURIComponent(actorId)}`,
       traceId,
     );
@@ -194,13 +202,21 @@ export class CourseAttachmentAuthorizationService {
     }
     if (
       response.data.id !== actorId
+      || typeof response.data.role !== 'string'
       || typeof response.data.status !== 'string'
       || !['ACTIVE', 'BANNED', 'SUSPENDED'].includes(response.data.status)
     ) {
       return { allowed: false, status: 503, message: 'Account status is unavailable' };
     }
+    const currentRole = canonicalRole(response.data.role);
+    if (!ACCOUNT_ROLES.includes(currentRole)) {
+      return { allowed: false, status: 503, message: 'Account authorization data is unavailable' };
+    }
     if (response.data.status !== 'ACTIVE') {
       return { allowed: false, status: 403, message: 'Account restricted; private media access is restricted' };
+    }
+    if (!actorRole || currentRole !== canonicalRole(actorRole)) {
+      return { allowed: false, status: 403, message: 'Account role changed; private media access is restricted' };
     }
     return { allowed: true };
   }

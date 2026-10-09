@@ -12,7 +12,7 @@ import { PublicPageShell } from '@/components/shared/public-page';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 
 function coverageLabel(pack: GoalLearningPackDto): string {
-  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `Được NEXT Edu hỗ trợ trong phạm vi đã công bố · bản ${pack.version}`;
+  if (pack.coverage?.support === 'SUPPORTED_LIVE') return `Được NEXEDU hỗ trợ trong phạm vi đã công bố · bản ${pack.version}`;
   if (pack.coverage?.support === 'EXPLORATION') return `Khám phá · bản ${pack.version}`;
   return `Chưa có nhãn hỗ trợ · bản ${pack.version}`;
 }

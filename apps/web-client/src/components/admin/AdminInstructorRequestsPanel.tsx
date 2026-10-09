@@ -49,6 +49,34 @@ function Field({ label, value }: { label: string; value?: string | number | null
   );
 }
 
+function EvidenceReferenceField({ label, value }: { label: string; value?: string | null }) {
+  if (!value) return null;
+  const isExternalReference = value.startsWith('EXTERNAL_REFERENCE:');
+  const uri = isExternalReference ? value.slice('EXTERNAL_REFERENCE:'.length) : value;
+  let safeHref: string | null = null;
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) safeHref = parsed.toString();
+  } catch { /* Display the stored value without making it a link. */ }
+
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs leading-relaxed shadow-xs">
+        <p className="font-semibold text-foreground">{isExternalReference ? 'Tham chiếu HTTPS bên ngoài' : 'Tham chiếu cũ, chưa ghi nhận nguồn lưu trữ'}</p>
+        <p className="mt-1 text-muted-foreground">
+          {isExternalReference
+            ? 'NexEdu không tải hoặc lưu tài liệu này. Kiểm tra nhà cung cấp và nội dung trước khi mở.'
+            : 'Dữ liệu lịch sử chưa xác định URL này là tệp đã lưu hay liên kết bên ngoài.'}
+        </p>
+        {safeHref
+          ? <a href={safeHref} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all font-medium text-primary underline underline-offset-2">Mở tham chiếu</a>
+          : <p className="mt-2 break-all text-foreground">{uri}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackToList }: AdminInstructorRequestsPanelProps) {
   const [loadingList, setLoadingList] = useState(true);
   const [error, setError] = useState('');
@@ -142,7 +170,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   const canReview = useMemo(() => normalizeStatus(detail?.status) === 'PENDING', [detail?.status]);
 
   const handleApprove = async () => {
-    if (!requestId || !detail || !canReview) return;
+    if (!requestId || !detail || !canReview) return false;
     setActionLoading(true);
     setDetailError('');
     try {
@@ -151,7 +179,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         const message = result.message || 'Duyệt đơn thất bại.';
         setDetailError(message);
         toast('error', 'Duyệt thất bại', message);
-        return;
+        return false;
       }
       toast(
         'success',
@@ -161,21 +189,23 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
           : `${detail.fullName} được phép publish nội dung; loại tài khoản Creator không thay đổi.`,
       );
       onBackToList();
+      return true;
     } catch {
       setDetailError('Không thể kết nối để duyệt hồ sơ Creator.');
+      return false;
     } finally {
       setActionLoading(false);
     }
   };
 
   const handleReject = async () => {
-    if (!requestId || !detail || !canReview) return;
+    if (!requestId || !detail || !canReview) return false;
     const reason = rejectReason.trim();
     if (reason.length < 10) {
       const message = 'Lý do từ chối phải có ít nhất 10 ký tự.';
       setDetailError(message);
       toast('error', 'Thiếu lý do', message);
-      return;
+      return false;
     }
 
     setActionLoading(true);
@@ -186,12 +216,14 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         const message = result.message || 'Từ chối đơn thất bại.';
         setDetailError(message);
         toast('error', 'Từ chối thất bại', message);
-        return;
+        return false;
       }
       toast('info', 'Đã từ chối đơn', `${detail.fullName} đã được thông báo.`);
       onBackToList();
+      return true;
     } catch {
       setDetailError('Không thể kết nối để cập nhật hồ sơ Creator.');
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -291,10 +323,10 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 <Field label="LinkedIn" value={detail.linkedin} />
                 <Field label="Website cá nhân" value={detail.website} />
                 <Field label="Kênh YouTube" value={detail.youtube} />
-                <Field label="Hồ sơ CV (URL)" value={detail.cvFile} />
-                <Field label="Chứng chỉ chuyên môn (URL)" value={detail.certificateFile} />
-                <Field label="CMND/CCCD (URL)" value={detail.identityCard} />
-                <Field label="Ảnh đại diện (URL)" value={detail.avatar} />
+                <EvidenceReferenceField label="Tham chiếu CV" value={detail.cvFile} />
+                <EvidenceReferenceField label="Tham chiếu chứng chỉ chuyên môn" value={detail.certificateFile} />
+                <EvidenceReferenceField label="Tham chiếu giấy tờ chuyên môn" value={detail.identityCard} />
+                <EvidenceReferenceField label="Tham chiếu ảnh đại diện" value={detail.avatar} />
                 <div className="text-xs font-semibold text-muted-foreground md:col-span-2">
                   Ngày gửi: {new Date(detail.createdAt).toLocaleString('vi-VN')}
                 </div>

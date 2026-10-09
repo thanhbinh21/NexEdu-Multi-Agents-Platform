@@ -17,10 +17,16 @@ const unitKey = z.string().trim().regex(/^[A-Z0-9_:-]{2,120}$/);
 
 const learnMoreSchema = z.object({
   title: z.string().trim().min(2).max(240),
-  uri: z.string().url().max(2000).refine((value) => /^https?:\/\//i.test(value), 'Source URL must use HTTP or HTTPS'),
+  uri: z.string().url().max(2000).refine((value) => {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  }, 'Source references require safe HTTP(S) URLs'),
   owner: z.string().trim().min(2).max(160),
   version: z.string().trim().min(1).max(120),
   accessedAt: z.string().datetime(),
+  locator: z.string().trim().min(3).max(800).optional(),
+  useBasis: z.enum(['REFERENCE_LINK_ONLY', 'LICENSED_REUSE', 'WRITTEN_PERMISSION', 'ORIGINAL_CREATOR_CONTENT', 'ORIGINAL_PLATFORM_CONTENT', 'UNKNOWN']).optional(),
+  attribution: z.string().trim().max(1000).optional(),
 }).strict();
 
 const referenceSchema = z.object({
@@ -166,7 +172,7 @@ export function validateCatalogUnitKnowledge(units: CatalogUnitKnowledgeInput[],
         || typeof reference.reviewedAt !== 'string' || !Number.isFinite(Date.parse(reference.reviewedAt))) return true;
       try {
         const url = new URL(reference.uri);
-        return url.protocol !== 'http:' && url.protocol !== 'https:';
+        return (url.protocol !== 'http:' && url.protocol !== 'https:') || Boolean(url.username || url.password);
       } catch {
         return true;
       }

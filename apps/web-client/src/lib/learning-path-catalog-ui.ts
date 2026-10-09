@@ -5,13 +5,14 @@ export function catalogPathHref(
   key: string,
   version: number,
   returnTo?: string | null,
-  selection?: { mode: 'KNOWLEDGE' | 'INTERVIEW'; topicKey?: string; roleKey?: string; focus?: string },
+  selection?: { mode: 'KNOWLEDGE' | 'INTERVIEW'; topicKey?: string; roleKey?: string; focus?: string; focusModuleKey?: string },
 ): string {
   const params = new URLSearchParams({ catalogVersion: String(version) });
   if (selection?.mode) params.set('mode', selection.mode);
   if (selection?.topicKey) params.set('topic', selection.topicKey);
   if (selection?.roleKey) params.set('role', selection.roleKey);
   if (selection?.focus) params.set('focus', selection.focus);
+  if (selection?.focusModuleKey) params.set('focusModuleKey', selection.focusModuleKey);
   const path = `/learning-packs/${encodeURIComponent(key)}?${params.toString()}`;
   return withNestedReturnIntent(path, returnTo);
 }
@@ -33,6 +34,7 @@ export function matchesCatalogPlanContext(
     topicKey?: string | null;
     roleKey?: string | null;
     focus?: string | null;
+    focusModuleKey?: string | null;
   } | null | undefined,
   expected: {
     catalogKey: string;
@@ -42,6 +44,7 @@ export function matchesCatalogPlanContext(
     topicKey?: string;
     roleKey?: string;
     focus?: string;
+    focusModuleKey?: string;
   },
 ): boolean {
   return Boolean(saved
@@ -51,11 +54,12 @@ export function matchesCatalogPlanContext(
     && saved.mode === expected.mode
     && (saved.topicKey ?? undefined) === expected.topicKey
     && (saved.roleKey ?? undefined) === expected.roleKey
-    && (saved.focus ?? undefined) === expected.focus);
+    && (saved.focus ?? undefined) === expected.focus
+    && (saved.focusModuleKey ?? undefined) === expected.focusModuleKey);
 }
 
 export function learningPathCoverageLabel(status: LearningPathCoverageStatus, supported: number, total: number): string {
-  if (status === 'SUPPORTED_LIVE') return `NEXT Edu hỗ trợ trong phạm vi đã công bố (${supported}/${total} chủ đề kiến thức).`;
+  if (status === 'SUPPORTED_LIVE') return `NEXEDU hỗ trợ trong phạm vi đã công bố (${supported}/${total} chủ đề kiến thức).`;
   if (status === 'PARTIAL') return `Có hỗ trợ một phần; phần còn lại là khám phá hoặc chưa có nội dung (${supported}/${total} chủ đề được hỗ trợ).`;
   if (status === 'EXPLORATION') return `Nội dung khám phá, chưa xác nhận hỗ trợ cho toàn lộ trình (${supported}/${total} chủ đề kiến thức).`;
   return 'Đang lên nội dung; chưa có phần học khả dụng.';

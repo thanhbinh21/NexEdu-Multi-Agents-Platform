@@ -2,6 +2,7 @@
 
 import { callApi } from '@/lib/api-client';
 import type { CreatorGoalPackDraftDto, CreatorGoalPackDraftInput } from '@/app/actions/instructor';
+import type { LearningPathCatalogInput } from '@lms/types';
 
 export interface AdminGoalPackVersionDto {
   id: string;
@@ -72,6 +73,70 @@ export async function getAdminSkillFrameworkAction() {
 
 export async function getAdminPathVersionsAction() {
   return callApi<AdminPathVersionDto[]>('/course/api/learning-path-versions', { method: 'GET' }, true);
+}
+
+export async function getAdminLearningPathCatalogAction() {
+  return callApi<AdminLearningPathCatalogDto[]>('/course/api/admin/learning-path-catalog', { method: 'GET' }, true);
+}
+
+export async function getAdminLearningPathCatalogVersionAction(key: string, versionId: string) {
+  return callApi<AdminLearningPathCatalogVersionDto>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions/${encodeURIComponent(versionId)}`, { method: 'GET' }, true);
+}
+
+export async function createAdminLearningPathCatalogAction(input: LearningPathCatalogInput) {
+  return callApi<{ id: string; key: string; version: number; updatedAt: string }>('/course/api/admin/learning-path-catalog', { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function createAdminLearningPathCatalogVersionAction(key: string) {
+  return callApi<{ id: string; key: string; version: number; updatedAt: string }>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions`, { method: 'POST' }, true);
+}
+
+export async function updateAdminLearningPathCatalogAction(key: string, versionId: string, input: LearningPathCatalogInput & { expectedUpdatedAt: string }) {
+  return callApi<{ id: string; version: number; updatedAt: string }>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions/${encodeURIComponent(versionId)}`, { method: 'PUT', body: JSON.stringify(input) }, true);
+}
+
+export async function reviewAdminLearningPathCatalogAction(key: string, versionId: string, input: { expectedUpdatedAt: string; decision: 'APPROVED' | 'REJECTED'; note: string }) {
+  return callApi<{ id: string; version: number; reviewStatus: string; updatedAt: string }>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions/${encodeURIComponent(versionId)}/review`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function publishAdminLearningPathCatalogAction(key: string, versionId: string, expectedUpdatedAt: string) {
+  return callApi<{ id: string; key: string; version: number; status: string }>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions/${encodeURIComponent(versionId)}/publish`, { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) }, true);
+}
+
+export async function withdrawAdminLearningPathCatalogAction(key: string, versionId: string, input: { expectedUpdatedAt: string; reason: string; replacementVersion?: number }) {
+  return callApi<{ id: string; key: string; version: number; status: string }>(`/course/api/admin/learning-path-catalog/${encodeURIComponent(key)}/versions/${encodeURIComponent(versionId)}/withdraw`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export interface AdminLearningPathCatalogVersionSummaryDto {
+  id: string;
+  version: number;
+  status: string;
+  title: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  reviewStatus: string;
+  reviewedBy: string | null;
+  reviewNote: string | null;
+}
+
+export interface AdminLearningPathCatalogDto {
+  key: string;
+  versions: AdminLearningPathCatalogVersionSummaryDto[];
+}
+
+export interface AdminLearningPathCatalogVersionDto extends LearningPathCatalogInput {
+  id: string;
+  version: number;
+  status: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  ownerId: string;
+  reviewStatus: string;
+  reviewedBy: string | null;
+  reviewNote: string | null;
+  reviewContentHash: string | null;
+  contentHash: string | null;
+  lifecycleNotice: string | null;
 }
 
 export async function getAdminGoalPacksAction() {

@@ -1,0 +1,1276 @@
+{
+  "capturedAt": "2026-10-08",
+  "scope": "313-path inventory from rg --files apps/web-client",
+  "mode": "Source-only audit continuation; no product source changes, tests, browser, or runtime.",
+  "inventoryCount": 313,
+  "statusCounts": {
+    "FULL": 67,
+    "SECTION": 0,
+    "UNKNOWN": 246
+  },
+  "definitions": {
+    "FULL": "Full body reviewed and recorded in the previous handoff or this continuation.",
+    "SECTION": "A bounded body section was reviewed; no named partial body remained after this continuation.",
+    "UNKNOWN": "Individual body coverage was not preserved with enough specificity; not counted as reviewed."
+  },
+  "statusEvidence": {
+    "actionFiles": "Previous handoff recorded 39 of 40 action files fully read. This continuation read the complete instructor/goal-packs.ts body.",
+    "tests": "Previous handoff recorded all 10 colocated tests and principal imported helpers read; see web-setup-review.json. No tests were run in this continuation.",
+    "routeFiles": "Named routes/layouts from the handoff and four files read completely in this continuation are FULL. Other routes/components/lib/config files remain UNKNOWN.",
+    "limits": "FULL is source-body coverage only. It does not establish owner API authorization, persistence, runtime behavior, or human validation."
+  },
+  "rows": [
+    {
+      "path": "apps/web-client/tsconfig.json",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/utils.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/ui-notification.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/support-ticket.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/support-context.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/schemas/auth.schema.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/schedule-task.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/return-intent.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/redux/StoreProvider.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/redux/store.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/redux/hooks.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/redux/authSlice.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/notification-target.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/lesson-progress.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/lesson-media-delivery.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/lesson-media-delivery.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/learning-resource-bridge.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/learning-path-catalog-ui.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/learning-path-catalog-ui.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/learning-labels.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-register-draft.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-register-draft.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-oauth-url.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-oauth-url.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-auth-ui.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-auth-ui.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-auth-cookie.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/google-auth-cookie.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/goal-journey.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/draft-assistance-presentation.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/development-demo.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/creator-pack-lifecycle-recovery.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/creator-earnings.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/creator-earnings.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/creator-content-overview.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/creator-content-overview.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/lib/community-labels.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/lib/api-client.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/hooks/use-observation-heartbeat.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/hooks/use-hydrated.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/config/site-stats.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/components.json",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/package.json",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/.env.example",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/next.config.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/eslint.config.mjs",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/postcss.config.mjs",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/public/nexedu-logo.svg",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/transcript-review-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/single-video-course-editor.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/goal-pack-structured-editor.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/draft-assistance-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/course-outcome-mapping.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/BecomeInstructorForm.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/instructor/assessment-author-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/toast.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/textarea.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/tabs.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/table.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/switch.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/status-message.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/status-badge.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/sheet.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/separator.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/select.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/scroll-reveal.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/scroll-area.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/popover.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/pagination.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/page-header.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/metric-card.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/label.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/input.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/home/InstructorRequestFlash.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/form.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/empty-state.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/dialog.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/home/home-retry-button.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/checkbox.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/home/home-auth-actions.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/card.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/home/guest-goal-prompt.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/button.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/breadcrumb.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/badge.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/ui/alert.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/SortDropdown.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/technology/technology-source-controls.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/SearchBar.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/Pagination.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/technology/technology-opportunity-form.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/FilterSidebar.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/technology/radar-hero.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/technology/radar-filters.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/technology/radar-card.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/DiscoveryLayout.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/discovery/CourseGrid.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/shared-navbar.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/shared-footer.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/public-page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/public-course-card.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/notification-bell.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/instructor-filters.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/instructor-avatar.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/shared/empty-state.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/users/[userId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/payment/PaymentStatusPanel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/auth/RegisterForm.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/auth/LoginForm.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/auth/google-oauth-button.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/auth/AuthSessionBootstrap.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/video-player.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/unit-assistance-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/retry-reasoning-lab.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/qa-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/module-study-guide.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/mapped-learning-bridge.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/lesson-reading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/learning-path-catalog-detail.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/learning-foundation-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/learning-activity.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/learner-transcript-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/instructor-practical-review-queue.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/goal-resource-discovery.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/goal-onboarding.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/goal-catalog-membership.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/dashboard-skeleton.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/dashboard-content.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/curriculum-sidebar.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/creator-content-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/contribution-provenance.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/learning/assessment-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/help/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/globals.css",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/terms/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/dashboard/orders/OrderHistory.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/dashboard/orders/ContinuePaymentButton.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/dashboard/dashboard-nav.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/forgot-password/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/favicon.ico",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/error.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/layout/AppShell.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/community/community-thread-view.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/community/community-composer.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/support-evidence-panel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/StatusBadge.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/RefundOrderButton.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/ConfirmDialog.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/AdminStatCard.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/AdminPageHeader.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/AdminInstructorRequestsPanel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/components/admin/admin-reviewed-field-baseline-review.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/technology/[slug]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/technology/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/about/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/layout.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/support/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/auth/google/callback/route.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/auth/google/callback/route.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/support/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/studio/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/layout.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/qa/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/settings/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/paths/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/search/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/overview/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/reset-password/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/api/media/[mediaId]/upload/route.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/orders/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/layout.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/users/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/register/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/technology/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/api/media/[mediaId]/content/route.ts",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/courses/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/technology/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/register/creator/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/settings/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/settings/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/community/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/reviews/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/system-config/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/system-config/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/certificates/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/certificates/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/qa/[questionId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/qa/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/qa/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/dashboard/activity/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/system/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/system/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/technology.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/support.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/support-ops.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/support-context.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/student.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/qa.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/payment.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/notification.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/learning.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/profile/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/creator/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/profile/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/support/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/support/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/creator/apply/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/types.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/transcript.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/requests.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/profile.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/media.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/goal-packs.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/earnings.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/curriculum.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/instructor/courses.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/discovery.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/dashboard.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/creator-course.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/community.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/auth.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/auth.test.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/assessment.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/settings/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/learning-packs/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/reviews/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/revenue/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/users.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/types.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/reviews.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/reviewed-field-baseline.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/payouts.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/orders.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/ops.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/metrics.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/learning-foundation.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/dlq.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/courses.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/categories.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/actions/admin/audit.ts",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/[slug]/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/profile/ProfileSettings.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/[slug]/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/[slug]/error.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/[slug]/enroll-button.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/courses/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/payouts/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/payouts/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/profile/panels/SecurityPanel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/profile/panels/NotificationsPanel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/profile/panels/DisplayPanel.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/profile/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/community/[groupId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/privacy/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/learning-packs/[packKey]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/learning-packs/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/single-video/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/orders/[orderId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/orders/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/orders/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/notifications/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/learners/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/learners/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/community/threads/[threadId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/login/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/learning-foundation/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/learn/[courseId]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/detail/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/detail/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/community/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/[courseId]/curriculum/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/community/new/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/new/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/learn/[courseId]/lesson/[lessonId]/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/learn/[courseId]/layout.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/community/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/courses/create/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/learn/unit/[unitId]/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/layout.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/categories/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/communities/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/certificates/[id]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/certificates/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/audit-log/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/audit-log/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/certificates/[id]/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/instructors/[slug]/page.tsx",
+      "status": "FULL"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/instructor-requests/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/instructors/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/instructors/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/error.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/instructor-requests/[id]/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/dlq/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(admin)/admin/courses/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/analytics/loading.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/become-instructor/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/(instructor)/instructor/analytics/page.tsx",
+      "status": "UNKNOWN"
+    },
+    {
+      "path": "apps/web-client/src/app/careers/page.tsx",
+      "status": "UNKNOWN"
+    }
+  ]
+}

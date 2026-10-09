@@ -1,0 +1,26 @@
+{
+  "capturedAt": "2026-10-07T18:39:06.698Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "mode": "Read-only Payment data plus gateway aggregate reads; existing learner; no provider/money operation",
+  "login": {
+    "status": 200,
+    "role": "STUDENT"
+  },
+  "data": {
+    "foreignCreator": true,
+    "courseId": "8b194093-1bab-5277-a01d-0578f9e9b739",
+    "completedOrders": 2,
+    "expectedTotal": 798000
+  },
+  "responses": {
+    "anonymous": {
+      "status": 401
+    },
+    "learner": {
+      "status": 200,
+      "success": true,
+      "totalRevenue": 798000
+    }
+  },
+  "observed": "LEARNER_CAN_READ_FOREIGN_CREATOR_REVENUE_AGGREGATE"
+}

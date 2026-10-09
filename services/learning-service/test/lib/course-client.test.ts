@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { getCatalogSelectionSnapshot, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
+import { getCatalogSelectionSnapshot, getCreatorResourceManifest, getCourseById, getCourseCurriculum, getCourseVersionById, getGoalPackVersionLifecycle } from '../../src/lib/course-client.js';
 
 function response(status: number, data?: unknown) {
   return new Response(JSON.stringify({ success: status < 400, code: status, message: 'test response', data, trace_id: 'trace-course-test' }), {
@@ -11,6 +11,46 @@ function response(status: number, data?: unknown) {
 
 describe('Course client availability semantics', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('reads a strict exact Creator manifest and distinguishes missing, legacy-unsupported and owner failure', async () => {
+    const manifest = {
+      courseId: 'course-1', slug: 'reliable-workflows', title: 'Reliable Workflows', courseVersionId: 'version-1', versionNumber: 3,
+      publicationStatus: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', discoveryStatus: 'VISIBLE', price: 0,
+      access: 'FREE', newSelectable: true, retainedDeliverable: true, selectionReason: null,
+      resources: [{ resourceKey: 'guide', kind: 'FILE', title: 'Recovery guide', summary: 'A bounded recovery example.' }],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(200, manifest))
+      .mockResolvedValueOnce(response(404, null))
+      .mockResolvedValueOnce(response(409, null))
+      .mockResolvedValueOnce(response(503, null));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getCreatorResourceManifest('course-1', 'version-1')).resolves.toEqual({ status: 'AVAILABLE', manifest });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/internal/courses/course-1/creator-resources/version-1');
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ 'x-internal-call': 'learning-service' });
+    await expect(getCreatorResourceManifest('course-1', 'missing')).resolves.toEqual({ status: 'MISSING' });
+    await expect(getCreatorResourceManifest('course-1', 'legacy')).resolves.toEqual({ status: 'UNSUPPORTED' });
+    await expect(getCreatorResourceManifest('course-1', 'version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('fails closed on malformed lifecycle and rejects delivery identifiers in Creator manifests', async () => {
+    const valid = {
+      courseId: 'course-1', slug: 'reliable-workflows', title: 'Reliable Workflows', courseVersionId: 'version-1', versionNumber: 3,
+      publicationStatus: 'PUBLISHED', saleStatus: 'OPEN', servingStatus: 'AVAILABLE', discoveryStatus: 'VISIBLE', price: 0,
+      access: 'FREE', newSelectable: true, retainedDeliverable: true, selectionReason: null,
+      resources: [{ resourceKey: 'guide', kind: 'FILE', title: 'Recovery guide', summary: null }],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(200, { ...valid, servingStatus: 'UNKNOWN' }))
+      .mockResolvedValueOnce(response(200, { ...valid, resources: [{ ...valid.resources[0], uri: 'https://invalid.test/resource' }] }))
+      .mockResolvedValueOnce(response(200, { ...valid, resources: [{ ...valid.resources[0], downloadUrl: 'https://invalid.test/resource' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (let index = 0; index < 3; index += 1) {
+      await expect(getCreatorResourceManifest('course-1', 'version-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    }
+  });
 
   it('loads one exact catalog version and keeps missing distinct from owner outage', async () => {
     const snapshot = {
@@ -95,7 +135,7 @@ describe('Course client availability semantics', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ))
       .mockResolvedValueOnce(response(200, { id: 'course-6', title: 'Course', totalLessons: 2 }))
-      .mockResolvedValueOnce(response(200, { id: 'course-7', title: 'Course', totalLessons: 2, instructorId: 'creator-1' }));
+      .mockResolvedValueOnce(response(200, { id: 'course-7', title: 'Course', totalLessons: 2, instructorId: 'creator-1', servingStatus: 'AVAILABLE' }));
     vi.stubGlobal('fetch', fetchMock);
 
     for (const courseId of ['course-1', 'course-2', 'course-3', 'course-4', 'course-5', 'course-6']) {
@@ -108,7 +148,17 @@ describe('Course client availability semantics', () => {
       title: 'Course',
       totalLessons: 2,
       instructorId: 'creator-1',
+      servingStatus: 'AVAILABLE',
     });
+  });
+
+  it('rejects an unknown Course serving state in strict mode', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, {
+      id: 'course-1', title: 'Course', totalLessons: 2, instructorId: 'creator-1', servingStatus: 'QUARANTINED',
+    })));
+
+    await expect(getCourseById('course-1', { throwOnUnavailable: true }))
+      .rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('rejects Course data under an unsuccessful or mismatched ApiResponse envelope in strict mode', async () => {

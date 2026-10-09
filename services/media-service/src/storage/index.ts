@@ -282,7 +282,8 @@ export class CloudinaryStorageProvider implements StorageProvider {
     if (folder.some((segment) => !/^[A-Za-z0-9._-]+$/.test(segment) || segment === '.' || segment === '..')) {
       throw new Error('Invalid private media folder');
     }
-    const resourceType = this.getResourceType(target.mimeType);
+    const detectedResourceType = this.getResourceType(target.mimeType);
+    const resourceType = detectedResourceType === 'image' ? 'raw' : detectedResourceType;
     const extension = resourceType === 'raw'
       ? (mime.extension(target.mimeType) || path.extname(target.filename).slice(1)).toLowerCase()
       : '';

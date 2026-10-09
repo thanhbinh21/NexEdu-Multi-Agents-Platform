@@ -47,7 +47,7 @@ export default function AdminCategoriesPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
 
@@ -123,9 +123,10 @@ export default function AdminCategoriesPage() {
           toast('success', 'Đã xóa danh mục');
           await fetchCategories();
           if (editingId === category.id) resetForm();
-          return;
+          return true;
         }
         toast('error', 'Không thể xóa danh mục', res.message || 'Danh mục có thể đang được khóa học sử dụng.');
+        return false;
       },
     });
   };

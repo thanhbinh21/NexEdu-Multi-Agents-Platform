@@ -48,7 +48,7 @@ describe('Creator draft mutation eligibility', () => {
 
     expect(res.statusCode).toBe(403);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('owner-1', 'CREATOR', 'trace-revoked-create-pack', { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('owner-1', 'CREATOR', 'trace-revoked-create-pack');
   });
 });
 

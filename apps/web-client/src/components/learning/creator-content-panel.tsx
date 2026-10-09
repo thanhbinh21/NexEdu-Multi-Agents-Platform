@@ -1,9 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CreatorContentSnapshot } from '@lms/types';
 import { getMediaDeliveryAction } from '@/app/actions/learning';
 import { Button } from '@/components/ui/button';
+
+export function CreatorResourceFocus({ resourceKey }: { resourceKey: string | null }) {
+  useCreatorResourceFocus(resourceKey);
+  return null;
+}
+
+function useCreatorResourceFocus(resourceKey: string | null | undefined) {
+  useEffect(() => {
+    if (!resourceKey) return;
+    const target = document.getElementById(`creator-resource-${resourceKey}`);
+    target?.scrollIntoView({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }, [resourceKey]);
+}
 
 const resourceKindLabel: Record<CreatorContentSnapshot['resources'][number]['kind'], string> = {
   FILE: 'Tệp',
@@ -14,12 +28,16 @@ const resourceKindLabel: Record<CreatorContentSnapshot['resources'][number]['kin
 export function CreatorContentPanel({
   creatorContent,
   courseVersionNumber,
+  focusedResourceKey,
 }: {
   creatorContent: CreatorContentSnapshot;
   courseVersionNumber?: number;
+  focusedResourceKey?: string | null;
 }) {
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadErrorKey, setDownloadErrorKey] = useState<string | null>(null);
+
+  useCreatorResourceFocus(creatorContent.resources.some((resource) => resource.key === focusedResourceKey) ? focusedResourceKey : null);
 
   const downloadPrivateResource = async (resourceKey: string, mediaAssetId: string) => {
     if (downloadingKey) return;
@@ -79,7 +97,7 @@ export function CreatorContentPanel({
           <h3 className="text-sm font-bold text-slate-800">Tài liệu</h3>
           <ul className="mt-3 divide-y divide-slate-100">
             {creatorContent.resources.map((resource) => (
-              <li key={resource.key} className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              <li id={`creator-resource-${resource.key}`} key={resource.key} tabIndex={-1} className={`flex scroll-mt-24 flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0 ${focusedResourceKey === resource.key ? 'rounded-lg bg-primary/5 ring-2 ring-primary/30' : ''}`}>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-sm font-semibold text-slate-800">{resource.title}</p>

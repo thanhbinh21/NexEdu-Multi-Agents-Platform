@@ -1,7 +1,7 @@
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CatalogSelectionSnapshot, CreatorContentSnapshot, GoalPackLifecycleDto } from '@lms/types';
+import type { CatalogSelectionSnapshot, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -19,6 +19,7 @@ export interface CourseBasicInfo {
   totalDuration: number;
   level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   instructorId: string;
+  servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
 }
@@ -31,6 +32,10 @@ export interface CatalogSnapshotLookupOptions {
   throwOnUnavailable?: boolean;
 }
 
+export type CreatorResourceManifestLookup =
+  | { status: 'AVAILABLE'; manifest: CreatorResourceManifest }
+  | { status: 'UNSUPPORTED' | 'MISSING' };
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -42,6 +47,7 @@ function isStrictCourseBasicInfo(value: unknown, courseId: string): value is Cou
     && value.title.trim().length > 0
     && typeof value.instructorId === 'string'
     && value.instructorId.trim().length > 0
+    && (value.servingStatus === 'AVAILABLE' || value.servingStatus === 'UNAVAILABLE')
     && typeof value.totalLessons === 'number'
     && Number.isFinite(value.totalLessons)
     && value.totalLessons >= 0;
@@ -397,6 +403,57 @@ export async function getCatalogSelectionSnapshot(
     if (options.throwOnUnavailable) throw new ServiceUnavailableException('Catalog dependency unavailable; retry without changing the saved selection');
     return null;
   }
+}
+
+/** Exact Creator metadata only; URLs and media asset IDs never cross this boundary. */
+export async function getCreatorResourceManifest(courseId: string, versionId: string): Promise<CreatorResourceManifestLookup> {
+  try {
+    const response = await fetch(`${COURSE_SERVICE_URL}/internal/courses/${encodeURIComponent(courseId)}/creator-resources/${encodeURIComponent(versionId)}`, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: internalHeaders('learning-service'),
+    });
+    if (response.status === 404 || response.status === 409) {
+      const json: unknown = await response.json();
+      const status = response.status;
+      if (!isRecord(json) || json.success !== false || json.code !== status || json.data !== null) {
+        throw new Error('Invalid Creator manifest error envelope');
+      }
+      return { status: status === 404 ? 'MISSING' : 'UNSUPPORTED' };
+    }
+    if (!response.ok) throw new Error('Creator manifest owner unavailable');
+    const json: unknown = await response.json();
+    if (!isRecord(json) || json.success !== true || json.code !== response.status || !isCreatorResourceManifest(json.data, courseId, versionId)) {
+      throw new Error('Invalid Creator resource manifest');
+    }
+    return { status: 'AVAILABLE', manifest: json.data };
+  } catch (error) {
+    logger.warn({ err: error, courseId, versionId }, '[learning-service] getCreatorResourceManifest failed');
+    throw new ServiceUnavailableException('Creator resource manifest unavailable; retry without changing the saved path');
+  }
+}
+
+function isCreatorResourceManifest(value: unknown, courseId: string, versionId: string): value is CreatorResourceManifest {
+  if (!isRecord(value) || value.courseId !== courseId || value.courseVersionId !== versionId
+    || Object.keys(value).some((key) => !['courseId', 'slug', 'title', 'courseVersionId', 'versionNumber', 'publicationStatus', 'saleStatus', 'servingStatus', 'discoveryStatus', 'price', 'access', 'newSelectable', 'retainedDeliverable', 'selectionReason', 'resources'].includes(key))
+    || typeof value.slug !== 'string' || value.slug.trim().length === 0 || value.slug.length > 160
+    || typeof value.title !== 'string' || value.title.trim().length === 0 || value.title.length > 300
+    || !Number.isSafeInteger(value.versionNumber) || Number(value.versionNumber) < 1
+    || !['PUBLISHED', 'RETIRED'].includes(String(value.publicationStatus))
+    || !['OPEN', 'STOPPED'].includes(String(value.saleStatus))
+    || !['AVAILABLE', 'UNAVAILABLE'].includes(String(value.servingStatus))
+    || !['VISIBLE', 'REMOVED'].includes(String(value.discoveryStatus))
+    || typeof value.price !== 'number' || !Number.isFinite(value.price) || value.price < 0
+    || !['FREE', 'ENROLLMENT_REQUIRED'].includes(String(value.access))
+    || typeof value.newSelectable !== 'boolean' || typeof value.retainedDeliverable !== 'boolean'
+    || !(value.selectionReason === null || typeof value.selectionReason === 'string')
+    || !Array.isArray(value.resources)) return false;
+  return value.resources.every((resource) => isRecord(resource)
+    && Object.keys(resource).every((key) => ['resourceKey', 'kind', 'title', 'summary'].includes(key))
+    && typeof resource.resourceKey === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(resource.resourceKey)
+    && ['FILE', 'CODE', 'LINK'].includes(String(resource.kind))
+    && typeof resource.title === 'string' && resource.title.trim().length > 0 && resource.title.length <= 300
+    && (resource.summary === null || typeof resource.summary === 'string' && resource.summary.length <= 2_000)
+    && !('uri' in resource) && !('mediaAssetId' in resource));
 }
 
 function isCatalogSelectionSnapshot(value: unknown, versionId: string): value is CatalogSelectionSnapshot {

@@ -33,6 +33,7 @@ function run(command, args) {
 }
 
 run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
 run(pnpm, ['docker:up']);
@@ -45,8 +46,6 @@ if (bootstrap) {
 } else {
   console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
 }
-run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
-
 const filters = [
   '@lms/auth-service',
   '@lms/course-service',

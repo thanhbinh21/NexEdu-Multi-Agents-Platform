@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "public"."notification_outbox_source_service_source_resource_type_sou_idx" RENAME TO "notification_outbox_source_service_source_resource_type_source_";

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { ApiResponse, PracticeCoachHintResult, PracticeCoachBenchmarkReport, PracticeCoachRequestInput } from '@lms/types';
 import { PracticeCoachError, PracticeCoachService } from './practice-coach.service.js';
 
@@ -36,7 +37,7 @@ export class PracticeCoachController {
   constructor(private readonly service: PracticeCoachService) {}
 
   @Post('api/practice-coach/hint')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getHint(
     @Body() body: Record<string, unknown>,
     @Req() req: Request,
@@ -59,7 +60,7 @@ export class PracticeCoachController {
   }
 
   @Get('api/practice-coach/benchmark')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getBenchmark(
     @Req() req: Request,
     @Res() res: Response,

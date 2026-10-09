@@ -228,6 +228,7 @@ describe('Course serving fingerprint', () => {
       sections: [{ lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }] }],
     };
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
       courseVersion: {
         findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(servingVersion),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),

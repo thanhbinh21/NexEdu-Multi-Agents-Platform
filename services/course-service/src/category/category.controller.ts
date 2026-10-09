@@ -8,6 +8,7 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { writeAuditLog } from '../lib/audit.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const createCategorySchema = z.object({
   name: z.string().min(2, 'Ten danh muc toi thieu 2 ky tu'),
@@ -101,7 +102,7 @@ export class CategoryController {
   /** POST /api/admin/categories — admin only */
   @Post('api/admin/categories')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createCategory(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     try {
@@ -171,7 +172,7 @@ export class CategoryController {
   /** PATCH /api/admin/categories/:id — admin only */
   @Patch('api/admin/categories/:id')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateCategory(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
@@ -256,7 +257,7 @@ export class CategoryController {
   /** DELETE /api/admin/categories/:id — admin only */
   @Delete('api/admin/categories/:id')
   @Roles('admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteCategory(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
 
@@ -321,7 +322,7 @@ export class CategoryController {
   /** POST /api/instructor/categories — instructor & admin */
   @Post('api/instructor/categories')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createInstructorCategory(@Req() req: Request, @Res() res: Response) {
     return this.createCategory(req, res);
   }

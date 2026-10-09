@@ -6,10 +6,10 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'returnTo']) },
-  { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus']) },
-  { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus']) },
+  { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
+  { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo']) },
-  { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'returnTo']) },
+  { path: /^\/learn\/unit\/[0-9a-f-]{36}$/i, query: new Set(['goalPlanId', 'versionId', 'personalPathRevision', 'returnTo']) },
   { path: /^\/technology$/, query: new Set(['page', 'tab', 'topic', 'type', 'window', 'returnTo']) },
   { path: /^\/technology\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/instructors$/, query: new Set(['page', 'q', 'returnTo']) },
@@ -86,6 +86,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'mode' && queryValue !== '' && !['KNOWLEDGE', 'INTERVIEW'].includes(queryValue)) return null;
     if (key === 'role' && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'focus' && (!parsed.pathname.startsWith('/learning-packs') || queryValue.trim().length === 0 || queryValue.trim().length > 300)) return null;
+    if (key === 'focusModuleKey' && (!parsed.pathname.startsWith('/learning-packs') || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue))) return null;
+    if (key === 'personalPathRevision' && (!/^\/learn\/unit\//i.test(parsed.pathname) || !/^(0|[1-9]\d{0,8})$/.test(queryValue))) return null;
     if (key === 'topic' && (parsed.pathname === '/search' || parsed.pathname.startsWith('/learning-packs')) && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'oauthStatus' && (parsed.pathname !== '/profile' || queryValue !== 'google_linked')) return null;
     if (key === 'oauthError' && parsed.pathname === '/profile' && !['google_link_cancelled', 'google_link_failed', 'google_link_conflict'].includes(queryValue)) return null;

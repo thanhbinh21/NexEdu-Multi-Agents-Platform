@@ -249,10 +249,27 @@ describe('AssessmentAttemptService', () => {
     getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
     prisma.assessment.findUnique.mockResolvedValue({
       id: 'assessment-1', courseId: 'course-1',
-      versions: [{ id: 'draft-version-1', status: 'DRAFT', purpose: 'COURSE_COMPLETION', items: [] }],
+      versions: [{ id: 'draft-version-1', status: 'DRAFT', purpose: 'COURSE_COMPLETION', updatedAt: new Date('2026-09-27T00:00:00.000Z'), items: [] }],
     });
 
-    await expect(service.publishAssessment('creator-1', 'CREATOR', 'assessment-1')).rejects.toMatchObject({ status: 409 });
+    await expect(service.publishAssessment('creator-1', 'CREATOR', 'assessment-1', '2026-09-27T00:00:00.000Z')).rejects.toMatchObject({ status: 409 });
+
+    expect(prisma.assessmentVersion.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects assessment publication when the reviewed draft revision is omitted', async () => {
+    getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'creator-1' });
+    prisma.assessment.findUnique.mockResolvedValue({
+      id: 'assessment-1', courseId: 'course-1',
+      versions: [{
+        id: 'draft-version-1', status: 'DRAFT', purpose: 'COURSE_COMPLETION',
+        updatedAt: new Date('2026-09-27T00:02:00.000Z'),
+        items: [{ itemKey: 'Q1', correctKey: 'A' }],
+      }],
+    });
+
+    await expect(service.publishAssessment('creator-1', 'CREATOR', 'assessment-1', undefined as unknown as string))
+      .rejects.toMatchObject({ status: 400 });
 
     expect(prisma.assessmentVersion.updateMany).not.toHaveBeenCalled();
   });

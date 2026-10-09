@@ -4,6 +4,10 @@ import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
 const PUBLIC_CREATOR_LIMIT = 500;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export interface InternalInstructorUser {
   id: string;
   name: string;
@@ -168,6 +172,56 @@ export type CreatorMutationDecision =
   | { allowed: true; eligibility?: CreatorEligibility }
   | { allowed: false; statusCode: 403 | 503; message: string };
 
+export type CurrentAccountDecision =
+  | { allowed: true }
+  | { allowed: false; statusCode: 401 | 403 | 503; message: string };
+
+const CURRENT_ACCOUNT_STATUSES = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+
+/** Read current Auth identity for routes with conditional access that retain public teaser behavior. */
+export async function checkCurrentAccountAccess(
+  userId: string,
+  userRole: string | undefined,
+  traceId = '',
+): Promise<CurrentAccountDecision> {
+  const id = userId.trim();
+  const gatewayRole = userRole?.trim() ?? '';
+  if (!id) return { allowed: false, statusCode: 401, message: 'Unauthorized' };
+
+  try {
+    const response = await fetchWithTimeout(
+      `${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(id)}`,
+      { headers: internalHeaders('course-service', traceId) },
+      8_000,
+    );
+    if (response.status === 404) {
+      return { allowed: false, statusCode: 403, message: 'Account unavailable; Course access is restricted' };
+    }
+    if (!response.ok) return { allowed: false, statusCode: 503, message: 'Account authorization is unavailable' };
+
+    const payload: unknown = await response.json();
+    const data = isRecord(payload) && payload.success === true && payload.code === response.status && isRecord(payload.data)
+      ? payload.data
+      : null;
+    if (!data
+      || data.id !== id
+      || typeof data.status !== 'string'
+      || !CURRENT_ACCOUNT_STATUSES.includes(data.status)
+      || (gatewayRole && typeof data.role !== 'string')) {
+      return { allowed: false, statusCode: 503, message: 'Account authorization data is unavailable' };
+    }
+    if (data.status !== 'ACTIVE') {
+      return { allowed: false, statusCode: 403, message: 'Account restricted; Course access is unavailable' };
+    }
+    if (gatewayRole && canonicalRole(gatewayRole) !== canonicalRole(data.role as string)) {
+      return { allowed: false, statusCode: 403, message: 'Account role changed; Course access is restricted' };
+    }
+    return { allowed: true };
+  } catch {
+    return { allowed: false, statusCode: 503, message: 'Account authorization is unavailable' };
+  }
+}
+
 function isCreatorEligibility(value: unknown): value is CreatorEligibility {
   return value !== null
     && typeof value === 'object'
@@ -225,7 +279,6 @@ export async function checkCreatorMutationEligibility(
   userId: string,
   userRole: string | undefined,
   traceId?: string,
-  options: { allowDraftPreparation?: boolean } = {},
 ): Promise<CreatorMutationDecision> {
   if (canonicalRole(userRole) !== 'creator') return { allowed: true };
 
@@ -264,17 +317,6 @@ export async function checkCreatorMutationEligibility(
       return { allowed: false, statusCode: 503, message: 'Creator eligibility response is inconsistent; mutation remains blocked' };
     }
 
-    if (options.allowDraftPreparation) {
-      // Before approval Auth reports credentialStatus REVOKED with credential:null.
-      // An explicit suspension/revocation still blocks every contribution write.
-      if (json.data.credential === null && json.data.credentialStatus === 'REVOKED') {
-        return { allowed: true, eligibility: json.data };
-      }
-      if (json.data.credentialStatus !== 'ACTIVE') {
-        return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
-      }
-      return { allowed: true, eligibility: json.data };
-    }
     if (!json.data.eligible) {
       return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
     }

@@ -29,10 +29,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const result = await getTechnologyOpportunityAction(slug);
   if (!result.success || !result.data) {
-    return { title: 'Cập nhật công nghệ | NEXT Edu' };
+    return { title: 'Cập nhật công nghệ | NEXEDU' };
   }
   return {
-    title: `${result.data.title} | NEXT Edu`,
+    title: `${result.data.title} | NEXEDU`,
     description: result.data.summary.slice(0, 160),
   };
 }

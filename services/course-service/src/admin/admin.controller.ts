@@ -8,6 +8,7 @@ import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 async function invalidateCourseDiscoveryCachesForStatusChange(): Promise<void> {
   await Promise.all([
@@ -35,7 +36,7 @@ type AdminReview = Prisma.ReviewGetPayload<{
 
 @Controller('api/admin')
 @Roles('admin')
-@UseGuards(AuthGuard, RoleGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class AdminController {
   constructor(private readonly prisma: PrismaService) {}
 

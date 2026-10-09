@@ -1,0 +1,735 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: nextedu-simplification-policy.spec.ts >> Admin Foundation StudyGuide create, edit and reload retains its saved content
+- Location: tests\e2e\nextedu-simplification-policy.spec.ts:418:5
+
+# Error details
+
+```
+Test timeout of 120000ms exceeded.
+```
+
+# Page snapshot
+
+```yaml
+- generic [ref=f1e1]:
+  - button "Open Next.js Dev Tools" [ref=f1e7] [cursor=pointer]
+  - alert [ref=f1e11]
+  - status "Thông báo"
+  - generic [ref=f1e12]:
+    - complementary "Điều hướng quản trị" [ref=f1e13]:
+      - generic [ref=f1e14]:
+        - link [ref=f1e15] [cursor=pointer]:
+          - /url: /
+          - img "NEXT Edu Logo" [ref=f1e16]
+          - generic [ref=f1e17]:
+            - paragraph [ref=f1e18]: NEXT Edu Admin
+            - paragraph [ref=f1e19]: Bảng vận hành LMS
+        - navigation "Điều hướng quản trị" [ref=f1e20]:
+          - generic [ref=f1e21]:
+            - paragraph [ref=f1e22]: Tổng quan
+            - link [ref=f1e23] [cursor=pointer]:
+              - /url: /admin
+              - generic [ref=f1e30]:
+                - paragraph [ref=f1e31]: Bảng điều khiển
+                - paragraph [ref=f1e32]: Chỉ số vận hành và việc cần xử lý
+          - generic [ref=f1e33]:
+            - paragraph [ref=f1e34]: Người dùng & Creator
+            - link [ref=f1e35] [cursor=pointer]:
+              - /url: /admin/users
+              - generic [ref=f1e42]:
+                - paragraph [ref=f1e43]: Người dùng
+                - paragraph [ref=f1e44]: Vai trò, trạng thái, tài khoản
+            - link [ref=f1e45] [cursor=pointer]:
+              - /url: /admin/instructor-requests
+              - generic [ref=f1e50]:
+                - paragraph [ref=f1e51]: Đơn Creator
+                - paragraph [ref=f1e52]: Duyệt hồ sơ trở thành Creator
+            - link [ref=f1e53] [cursor=pointer]:
+              - /url: /admin/support
+              - generic [ref=f1e57]:
+                - paragraph [ref=f1e58]: Hỗ trợ
+                - paragraph [ref=f1e59]: Ticket từ học viên và Creator
+          - generic [ref=f1e60]:
+            - paragraph [ref=f1e61]: Nội dung học tập
+            - link [ref=f1e62] [cursor=pointer]:
+              - /url: /admin/courses
+              - generic [ref=f1e66]:
+                - paragraph [ref=f1e67]: Nội dung
+                - paragraph [ref=f1e68]: Theo dõi và ẩn nội dung khi cần
+            - link [ref=f1e69] [cursor=pointer]:
+              - /url: /admin/technology
+              - generic [ref=f1e74]:
+                - paragraph [ref=f1e75]: Cập nhật công nghệ
+                - paragraph [ref=f1e76]: Biên tập learning opportunities
+            - link [ref=f1e77] [cursor=pointer]:
+              - /url: /admin/categories
+              - generic [ref=f1e83]:
+                - paragraph [ref=f1e84]: Danh mục
+                - paragraph [ref=f1e85]: Nhóm chủ đề và thứ tự hiển thị
+            - link [ref=f1e86] [cursor=pointer]:
+              - /url: /admin/reviews
+              - generic [ref=f1e90]:
+                - paragraph [ref=f1e91]: Đánh giá
+                - paragraph [ref=f1e92]: Gắn cờ và xử lý review vi phạm
+            - link [ref=f1e93] [cursor=pointer]:
+              - /url: /admin/learning-path-catalog
+              - generic [ref=f1e97]:
+                - paragraph [ref=f1e98]: Learning path catalog
+                - paragraph [ref=f1e99]: Soạn, review và publish catalog học tập
+            - link [ref=f1e100] [cursor=pointer]:
+              - /url: /admin/learning-foundation
+              - generic [ref=f1e106]:
+                - paragraph [ref=f1e107]: Learning foundation
+                - paragraph [ref=f1e108]: Taxonomy, path version và freshness
+          - generic [ref=f1e109]:
+            - paragraph [ref=f1e110]: Thanh toán & doanh thu
+            - link [ref=f1e111] [cursor=pointer]:
+              - /url: /admin/revenue
+              - generic [ref=f1e115]:
+                - paragraph [ref=f1e116]: Doanh thu
+                - paragraph [ref=f1e117]: GMV, phí nền tảng, top khóa học
+            - link [ref=f1e118] [cursor=pointer]:
+              - /url: /admin/orders
+              - generic [ref=f1e123]:
+                - paragraph [ref=f1e124]: Đơn hàng
+                - paragraph [ref=f1e125]: Vận hành order và lịch sử lifecycle bất biến
+          - generic [ref=f1e126]:
+            - paragraph [ref=f1e127]: Vận hành hệ thống
+            - link [ref=f1e128] [cursor=pointer]:
+              - /url: /admin/settings
+              - generic [ref=f1e133]:
+                - paragraph [ref=f1e134]: Cấu hình
+                - paragraph [ref=f1e135]: Phí, payout, thanh toán, bảo mật
+            - link [ref=f1e136] [cursor=pointer]:
+              - /url: /admin/notifications
+              - generic [ref=f1e141]:
+                - paragraph [ref=f1e142]: Thông báo
+                - paragraph [ref=f1e143]: Lịch sử thông báo hệ thống
+          - generic [ref=f1e144]:
+            - paragraph [ref=f1e145]: Nhật ký & lỗi
+            - link [ref=f1e146] [cursor=pointer]:
+              - /url: /admin/audit-log
+              - generic [ref=f1e151]:
+                - paragraph [ref=f1e152]: Audit log
+                - paragraph [ref=f1e153]: Dấu vết thao tác nhạy cảm
+            - link [ref=f1e154] [cursor=pointer]:
+              - /url: /admin/dlq
+              - generic [ref=f1e158]:
+                - paragraph [ref=f1e159]: DLQ
+                - paragraph [ref=f1e160]: Retry hoặc resolve sự kiện lỗi
+        - generic [ref=f1e161]:
+          - button "Thoát Admin" [ref=f1e162]
+          - generic [ref=f1e163]:
+            - generic [ref=f1e164]: "N"
+            - generic [ref=f1e165]:
+              - paragraph [ref=f1e166]: NexEdu Admin
+              - paragraph [ref=f1e167]: ADMIN
+    - main [ref=f1e169]:
+      - generic [ref=f1e171]:
+        - generic [ref=f1e174]:
+          - generic [ref=f1e175]: Khung năng lực & Lộ trình
+          - heading "Nền tảng học tập" [level=1] [ref=f1e177]
+          - paragraph [ref=f1e178]: Theo dõi taxonomy, mô tả hành vi, phiên bản lộ trình và ranh giới nội dung học viên đang tiếp cận.
+        - generic [ref=f1e179]:
+          - generic [ref=f1e181]:
+            - generic [ref=f1e182]:
+              - generic [ref=f1e183]: NEXT Edu Foundation
+              - generic [ref=f1e184]: Nội dung nền tảng do NEXT Edu duy trì độc lập với Creator và Course. Admin có thể soạn draft, review nội bộ theo đúng revision, publish, sửa, rút và khôi phục.
+            - button "Tạo nội dung Foundation" [ref=f1e185]
+          - generic [ref=f1e186]:
+            - generic [ref=f1e187]:
+              - generic [ref=f1e188]:
+                - generic [ref=f1e189]:
+                  - 'heading "Bổ sung Java Backend: ba bài truy cập dữ liệu" [level=2] [ref=f1e190]'
+                  - paragraph [ref=f1e191]: M6_BACKEND_DATA_ACCESS_CORRECTIONS · 2 phiên bản · Owner NEXT Edu Foundation
+                - generic [ref=f1e192]:
+                  - button "Tạo revision" [ref=f1e193]
+                  - button "Xuất canonical history" [ref=f1e194]
+              - generic [ref=f1e195]:
+                - generic [ref=f1e197]:
+                  - generic [ref=f1e198]:
+                    - generic [ref=f1e199]: v2
+                    - generic [ref=f1e200]: Đã xuất bản
+                    - generic [ref=f1e202]: 3 unit · Clarify that EXPLAIN ANALYZE actual rows are per-loop averages and multiply by loops when a node executes repeatedly.
+                  - button "Rút khỏi phục vụ" [ref=f1e204]
+                - generic [ref=f1e205]:
+                  - generic [ref=f1e206]:
+                    - generic [ref=f1e207]:
+                      - generic [ref=f1e208]: v1
+                      - generic [ref=f1e209]: WITHDRAWN
+                      - generic [ref=f1e211]: 3 unit · Add three source-backed lessons for common lookup, query-planning, and concurrent-write reasoning gaps; preserve all prior published pack versions.
+                    - button "Khôi phục thành draft" [ref=f1e213]
+                  - paragraph [ref=f1e214]: "Lý do rút: Withdraw the prior exact version after the reviewed replacement is published and both current learning paths pin the new version."
+            - generic [ref=f1e215]:
+              - generic [ref=f1e216]:
+                - generic [ref=f1e217]:
+                  - heading "Nền tảng Java Backend" [level=2] [ref=f1e218]
+                  - paragraph [ref=f1e219]: JAVA_BACKEND_FOUNDATION · 2 phiên bản · Owner NEXT Edu Foundation
+                - generic [ref=f1e220]:
+                  - button "Tạo revision" [ref=f1e221]
+                  - button "Xuất canonical history" [ref=f1e222]
+              - generic [ref=f1e223]:
+                - generic [ref=f1e225]:
+                  - generic [ref=f1e226]:
+                    - generic [ref=f1e227]: v2
+                    - generic [ref=f1e228]: Đã xuất bản
+                    - generic [ref=f1e230]: "16 unit · Simplified Java Foundation v2: concise source-backed knowledge, formative retrieval, and bounded study prompts; no mastery or interview-pass claims."
+                  - button "Rút khỏi phục vụ" [ref=f1e232]
+                - generic [ref=f1e234]:
+                  - generic [ref=f1e235]:
+                    - generic [ref=f1e236]: v1
+                    - generic [ref=f1e237]: RETIRED
+                    - generic [ref=f1e239]: 16 unit · Pre-M6 source-backed Java Backend core. Practice remains formative and grants no verified mastery.
+                  - generic [ref=f1e240]:
+                    - button "Rút khỏi phục vụ" [ref=f1e241]
+                    - button "Khôi phục thành draft" [ref=f1e242]
+            - generic [ref=f1e243]:
+              - generic [ref=f1e244]:
+                - generic [ref=f1e245]:
+                  - 'heading "Nền tảng Web/API: đọc request, phản hồi và recovery" [level=2] [ref=f1e246]'
+                  - paragraph [ref=f1e247]: GOAL_PUBLIC_WEB_API_FOUNDATION · 6 phiên bản · Owner NEXT Edu Foundation
+                - generic [ref=f1e248]:
+                  - button "Tạo revision" [ref=f1e249]
+                  - button "Xuất canonical history" [ref=f1e250]
+              - generic [ref=f1e251]:
+                - generic [ref=f1e253]:
+                  - generic [ref=f1e254]:
+                    - generic [ref=f1e255]: v6
+                    - generic [ref=f1e256]: Đã xuất bản
+                    - generic [ref=f1e258]: "4 unit · M2 correction: làm rõ O2 recovery theo status/contract; bổ sung nguồn O3 request ordering và O4 idempotency/Retry-After, timeout trước commit và key conflict. Giữ producer/practice/requirements và lịch sử; không regrade hoặc chuyển mastery."
+                  - button "Rút khỏi phục vụ" [ref=f1e260]
+                - generic [ref=f1e262]:
+                  - generic [ref=f1e263]:
+                    - generic [ref=f1e264]: v5
+                    - generic [ref=f1e265]: RETIRED
+                    - generic [ref=f1e267]: 4 unit · Restored from v3 into v5; preserve old learner evidence and retain v4's O4 correction. When endpoint has no safe replay contract or documented reconciliation path, do not blindly retry; show the outcome as unknown and stop for safe reconciliation. Internal review checks this revision and deterministic answers.
+                  - generic [ref=f1e268]:
+                    - button "Rút khỏi phục vụ" [ref=f1e269]
+                    - button "Khôi phục thành draft" [ref=f1e270]
+                - generic [ref=f1e272]:
+                  - generic [ref=f1e273]:
+                    - generic [ref=f1e274]: v4
+                    - generic [ref=f1e275]: RETIRED
+                    - generic [ref=f1e277]: "4 unit · Sửa rõ recovery O4: khi endpoint không công bố contract idempotency hoặc cách đối soát trạng thái, không replay mutation mù; nêu outcome chưa biết và bước xử lý an toàn. History attempt trước giữ nguyên."
+                  - generic [ref=f1e278]:
+                    - button "Rút khỏi phục vụ" [ref=f1e279]
+                    - button "Khôi phục thành draft" [ref=f1e280]
+                - generic [ref=f1e281]:
+                  - generic [ref=f1e282]:
+                    - generic [ref=f1e283]:
+                      - generic [ref=f1e284]: v3
+                      - generic [ref=f1e285]: WITHDRAWN
+                      - generic [ref=f1e287]: "4 unit · Rà soát lại nội dung O1–O4: làm rõ semantics retry theo RFC 9110 §9.2.2, giữ ví dụ và bài tự kiểm tra do NexEdu biên soạn, nguồn ngoài chỉ dùng để dẫn liên kết."
+                    - button "Khôi phục thành draft" [ref=f1e289]
+                  - paragraph [ref=f1e290]: "Lý do rút: v3 đã được thay bằng O4 correction ở v4; rút link cũ để không tiếp tục được chia sẻ như phiên bản hiện hành. Giữ history và chuyển learner sang v4."
+                - generic [ref=f1e292]:
+                  - generic [ref=f1e293]:
+                    - generic [ref=f1e294]: v2
+                    - generic [ref=f1e295]: RETIRED
+                    - generic [ref=f1e297]: 4 unit · Không có change summary
+                  - generic [ref=f1e298]:
+                    - button "Rút khỏi phục vụ" [ref=f1e299]
+                    - button "Khôi phục thành draft" [ref=f1e300]
+                - generic [ref=f1e302]:
+                  - generic [ref=f1e303]:
+                    - generic [ref=f1e304]: v1
+                    - generic [ref=f1e305]: RETIRED
+                    - generic [ref=f1e307]: 3 unit · Không có change summary
+                  - generic [ref=f1e308]:
+                    - button "Rút khỏi phục vụ" [ref=f1e309]
+                    - button "Khôi phục thành draft" [ref=f1e310]
+            - generic [ref=f1e311]:
+              - generic [ref=f1e312]:
+                - generic [ref=f1e313]:
+                  - heading "M3 Lifecycle Acceptance Fixture" [level=2] [ref=f1e314]
+                  - paragraph [ref=f1e315]: M3_LIFECYCLE_ACCEPTANCE · 3 phiên bản · Owner NEXT Edu Foundation
+                - button "Xuất canonical history" [ref=f1e317]
+              - generic [ref=f1e318]:
+                - generic [ref=f1e320]:
+                  - generic [ref=f1e321]:
+                    - generic [ref=f1e322]: v3
+                    - generic [ref=f1e323]: Bản nháp
+                    - generic [ref=f1e325]: "4 unit · Restored from v1: M3 S4 correction acceptance: restore withdrawn v1 only as a new draft to verify immutable history without resurrecting content."
+                  - button "Sửa draft" [ref=f1e327]
+                - generic [ref=f1e328]:
+                  - generic [ref=f1e329]:
+                    - generic [ref=f1e330]:
+                      - generic [ref=f1e331]: v2
+                      - generic [ref=f1e332]: WITHDRAWN
+                      - generic [ref=f1e334]: 4 unit · M3-only correction to the test fixture description; O1–O4 unit content and requirements remain copied from v6.
+                    - button "Khôi phục thành draft" [ref=f1e336]
+                  - paragraph [ref=f1e337]: "Lý do rút: M3 S4 acceptance cleanup after explicit replacement adoption; preserve learner-pinned attempts and history unchanged."
+                - generic [ref=f1e338]:
+                  - generic [ref=f1e339]:
+                    - generic [ref=f1e340]:
+                      - generic [ref=f1e341]: v1
+                      - generic [ref=f1e342]: WITHDRAWN
+                      - generic [ref=f1e344]: 4 unit · M3-only lifecycle fixture copied from supported v6; no canonical v6 source data is modified.
+                    - button "Khôi phục thành draft" [ref=f1e346]
+                  - paragraph [ref=f1e347]: "Lý do rút: M3 acceptance correction: fixture version 2 clarifies its test-only purpose; v1 history and evidence remain pinned to v1."
+            - paragraph [ref=f1e348]:
+              - text: "Backup nguồn: tải canonical history sau khi publish, lưu JSON trong"
+              - code [ref=f1e349]: scripts/seed/foundation-recovery/
+              - text: và đưa vào source control. Reseed sẽ khôi phục revision cùng IDs/history; snapshot không chứa learner answers.
+        - generic [ref=f1e350]:
+          - generic [ref=f1e351]:
+            - generic [ref=f1e352]: Biên tập Foundation draft
+            - generic [ref=f1e353]: Chỉnh sửa bản nháp tạo revision mới. Review nội bộ chỉ áp dụng cho đúng content hash và cần thực hiện lại sau khi sửa.
+          - generic [ref=f1e354]:
+            - generic [ref=f1e355]:
+              - generic [ref=f1e356]:
+                - text: Pack key
+                - textbox "Pack key" [ref=f1e357]:
+                  - /placeholder: FOUNDATION_HTTP_REQUESTS
+                  - text: FOUNDATION_BA40DB1CF2
+              - generic [ref=f1e358]:
+                - text: Tiêu đề
+                - textbox "Tiêu đề" [ref=f1e359]:
+                  - /placeholder: Nền tảng HTTP request/response
+                  - text: Technical StudyGuide persistence check
+            - generic [ref=f1e360]:
+              - text: Mô tả
+              - textbox "Mô tả" [active] [ref=f1e361]:
+                - /placeholder: Phạm vi kiến thức và lợi ích cho người học.
+                - text: Development-only Foundation draft used to verify StudyGuide editor persistence.
+            - generic [ref=f1e362]:
+              - text: Prerequisites
+              - textbox "Prerequisites" [ref=f1e363]:
+                - /placeholder: Mỗi dòng một kiến thức cần có hoặc được dạy trong path.
+            - generic [ref=f1e364]:
+              - text: Change summary
+              - textbox "Change summary" [ref=f1e365]:
+                - /placeholder: Lý do và tác động learner của revision này.
+                - text: Initial NexEdu Foundation revision
+            - generic [ref=f1e366]:
+              - generic [ref=f1e367]:
+                - generic [ref=f1e368]:
+                  - heading "Nội dung kiến thức public" [level=2] [ref=f1e369]
+                  - paragraph [ref=f1e370]: Unit có thể xuất bản độc lập miễn phí; chỉ gắn Course khi nội dung thuộc một bài học cụ thể.
+                - button "Thêm unit" [ref=f1e371]
+              - generic [ref=f1e372]:
+                - generic [ref=f1e373]: Nguồn tham khảo chung (tuỳ chọn)
+                - button "Thêm nguồn" [ref=f1e376]
+              - paragraph [ref=f1e377]: Chưa có Unit. Thêm Unit để bắt đầu chia sẻ nội dung public.
+              - group [ref=f1e378]:
+                - generic "Thêm outcome và bằng chứng đánh giá (tuỳ chọn)" [ref=f1e379] [cursor=pointer]
+            - generic [ref=f1e380]:
+              - button "Lưu draft" [ref=f1e381]
+              - button "Đóng editor" [ref=f1e382]
+        - generic [ref=f1e383]:
+          - generic [ref=f1e384]:
+            - generic [ref=f1e385]:
+              - generic [ref=f1e386]: Khung kỹ năng đã công bố
+              - generic [ref=f1e391]: NexEdu competency framework · v1 · 3 kỹ năng
+            - generic [ref=f1e392]:
+              - group [ref=f1e393]:
+                - generic "Web foundations nexedu.web-foundations" [ref=f1e394] [cursor=pointer]
+              - group [ref=f1e395]:
+                - generic "Application boundaries nexedu.application-boundaries" [ref=f1e396] [cursor=pointer]
+              - group [ref=f1e397]:
+                - generic "Data reasoning nexedu.data-reasoning" [ref=f1e398] [cursor=pointer]
+              - paragraph [ref=f1e399]: "Quan hệ: nexedu.application-boundaries REQUIRES nexedu.web-foundations"
+          - generic [ref=f1e400]:
+            - generic [ref=f1e401]:
+              - generic [ref=f1e402]: Phiên bản lộ trình học
+              - generic [ref=f1e408]: Chỉ hiển thị lộ trình đã ghim framework và phiên bản khóa học.
+            - generic [ref=f1e409]:
+              - generic [ref=f1e410]:
+                - generic [ref=f1e411]:
+                  - paragraph [ref=f1e412]: Nền tảng phát triển web
+                  - generic [ref=f1e413]: v1
+                - paragraph [ref=f1e414]: FOUNDATION · framework v1 · 1 bài học
+                - paragraph [ref=f1e415]: "HTML/CSS: Xây dựng website đầu tiên (PUBLISHED)"
+              - generic [ref=f1e416]:
+                - generic [ref=f1e417]:
+                  - paragraph [ref=f1e418]: Ôn phỏng vấn backend
+                  - generic [ref=f1e419]: v1
+                - paragraph [ref=f1e420]: INTERVIEW · framework v1 · 1 bài học
+                - paragraph [ref=f1e421]: "Node/Express: Xây dựng REST API (PUBLISHED)"
+              - generic [ref=f1e422]:
+                - generic [ref=f1e423]:
+                  - paragraph [ref=f1e424]: Cập nhật công nghệ frontend
+                  - generic [ref=f1e425]: v1
+                - paragraph [ref=f1e426]: TECHNOLOGY_UPDATE · framework v1 · 1 bài học
+                - paragraph [ref=f1e427]: "React Hooks: State, Effect và dữ liệu (PUBLISHED)"
+        - generic [ref=f1e428]:
+          - generic [ref=f1e429]:
+            - generic [ref=f1e430]: Gói học tập theo mục tiêu (Goal Learning Packs)
+            - generic [ref=f1e435]: Phiên bản gói là vùng chứa nội dung cho mục tiêu học tập; việc xuất bản không làm thay đổi lộ trình hoặc tiến độ của người học. Trạng thái sẵn sàng kiểm tra cấu trúc và mapping, không xác nhận độ chính xác, quyền sử dụng hoặc review chuyên môn của nội dung.
+          - generic [ref=f1e436]:
+            - generic [ref=f1e437]:
+              - generic [ref=f1e438]:
+                - generic [ref=f1e439]:
+                  - paragraph [ref=f1e440]: "Worked example: join không nhân đôi báo cáo"
+                  - paragraph [ref=f1e441]: DEMO_SQL_JOIN_REPORT · Dữ liệu demo phát triển NexEdu. Ví dụ SQL tùy chọn về grain, cardinality và aggregate; không trở thành prerequisite.
+                - generic [ref=f1e442]: 1 phiên bản
+              - generic [ref=f1e445]:
+                - paragraph [ref=f1e446]: v1
+                - generic [ref=f1e447]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e448]: Đã xuất bản
+            - generic [ref=f1e450]:
+              - generic [ref=f1e451]:
+                - generic [ref=f1e452]:
+                  - paragraph [ref=f1e453]: Đọc Network trace theo từng lớp
+                  - paragraph [ref=f1e454]: DEMO_HTTP_NETWORK_TRACE · Dữ liệu demo phát triển NexEdu. Ví dụ tự luyện tách request, response, parser và state; không phải Network Observatory.
+                - generic [ref=f1e455]: 1 phiên bản
+              - generic [ref=f1e458]:
+                - paragraph [ref=f1e459]: v1
+                - generic [ref=f1e460]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e461]: Đã xuất bản
+            - generic [ref=f1e463]:
+              - generic [ref=f1e464]:
+                - generic [ref=f1e465]:
+                  - paragraph [ref=f1e466]: Debug request race bằng trace nhỏ
+                  - paragraph [ref=f1e467]: DEMO_WEB_REQUEST_RACE · Dữ liệu demo phát triển NexEdu. Worked example về response đến sai thứ tự và state giao diện hiện hành.
+                - generic [ref=f1e468]: 1 phiên bản
+              - generic [ref=f1e471]:
+                - paragraph [ref=f1e472]: v1
+                - generic [ref=f1e473]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e474]: Đã xuất bản
+            - generic [ref=f1e476]:
+              - generic [ref=f1e477]:
+                - generic [ref=f1e478]:
+                  - paragraph [ref=f1e479]: "Khi POST timeout: trạng thái nào đã biết?"
+                  - paragraph [ref=f1e480]: DEMO_HTTP_OUTCOME_UNCERTAINTY · Dữ liệu demo phát triển NexEdu. Bài đọc độc lập về kết quả chưa xác định sau mutation; không phải điều kiện hoặc bằng chứng mastery.
+                - generic [ref=f1e481]: 1 phiên bản
+              - generic [ref=f1e484]:
+                - paragraph [ref=f1e485]: v1
+                - generic [ref=f1e486]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e487]: Đã xuất bản
+            - generic [ref=f1e489]:
+              - generic [ref=f1e490]:
+                - generic [ref=f1e491]:
+                  - paragraph [ref=f1e492]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e493]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_B67D811E · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e494]: 1 phiên bản
+              - generic [ref=f1e496]:
+                - generic [ref=f1e497]:
+                  - paragraph [ref=f1e498]: v1
+                  - generic [ref=f1e499]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e500]: Bản nháp
+                - generic [ref=f1e502]:
+                  - button "Review baseline nguồn công khai" [ref=f1e504]
+                  - button "Xuất bản" [ref=f1e505]
+            - generic [ref=f1e506]:
+              - generic [ref=f1e507]:
+                - generic [ref=f1e508]:
+                  - paragraph [ref=f1e509]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e510]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_32C2B47B · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e511]: 1 phiên bản
+              - generic [ref=f1e513]:
+                - generic [ref=f1e514]:
+                  - paragraph [ref=f1e515]: v1
+                  - generic [ref=f1e516]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e517]: Bản nháp
+                - generic [ref=f1e519]:
+                  - button "Review baseline nguồn công khai" [ref=f1e521]
+                  - button "Xuất bản" [ref=f1e522]
+            - generic [ref=f1e523]:
+              - generic [ref=f1e524]:
+                - generic [ref=f1e525]:
+                  - paragraph [ref=f1e526]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e527]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_B511ECF9 · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e528]: 1 phiên bản
+              - generic [ref=f1e530]:
+                - generic [ref=f1e531]:
+                  - paragraph [ref=f1e532]: v1
+                  - generic [ref=f1e533]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e534]: Bản nháp
+                - generic [ref=f1e536]:
+                  - button "Review baseline nguồn công khai" [ref=f1e538]
+                  - button "Xuất bản" [ref=f1e539]
+            - generic [ref=f1e540]:
+              - generic [ref=f1e541]:
+                - generic [ref=f1e542]:
+                  - paragraph [ref=f1e543]: Comment đã gửi hay chưa? Đọc outcome trước khi retry
+                  - paragraph [ref=f1e544]: "CREATOR_MUTATION_OUTCOME_COMPANION · Ví dụ bổ sung miễn phí cho Foundation O4: giữ bản nháp comment và chọn recovery khi phản hồi POST bị mất. Không thêm coverage, không Course/enrollment/producer, không mastery hoặc evidence equivalence."
+                - generic [ref=f1e545]: 1 phiên bản
+              - generic [ref=f1e548]:
+                - paragraph [ref=f1e549]: v1
+                - generic [ref=f1e550]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e551]: Đã xuất bản
+            - generic [ref=f1e553]:
+              - generic [ref=f1e554]:
+                - generic [ref=f1e555]:
+                  - paragraph [ref=f1e556]: "Request race / cancel-retry-recovery: giải thích bổ sung O3/O4"
+                  - paragraph [ref=f1e557]: NEXEDU_REQUEST_RACE_RECOVERY_COMPANION · NexEdu companion explanation miễn phí cho Foundation O3/O4, phạm vi Web/JavaScript/HTTP. Chờ human editorial review; không Course prerequisite hoặc mastery/evidence equivalence.
+                - generic [ref=f1e558]: 1 phiên bản
+              - generic [ref=f1e561]:
+                - paragraph [ref=f1e562]: v1
+                - generic [ref=f1e563]: · FOUNDATION · 1 bài ·
+                - generic [ref=f1e564]: Đã xuất bản
+            - generic [ref=f1e566]:
+              - generic [ref=f1e567]:
+                - generic [ref=f1e568]:
+                  - paragraph [ref=f1e569]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e570]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_A0821235 · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e571]: 1 phiên bản
+              - generic [ref=f1e573]:
+                - generic [ref=f1e574]:
+                  - paragraph [ref=f1e575]: v1
+                  - generic [ref=f1e576]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e577]: Bản nháp
+                - generic [ref=f1e579]:
+                  - button "Review baseline nguồn công khai" [ref=f1e581]
+                  - button "Xuất bản" [ref=f1e582]
+            - generic [ref=f1e583]:
+              - generic [ref=f1e584]:
+                - generic [ref=f1e585]:
+                  - paragraph [ref=f1e586]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e587]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_09501B6E · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e588]: 1 phiên bản
+              - generic [ref=f1e590]:
+                - generic [ref=f1e591]:
+                  - paragraph [ref=f1e592]: v1
+                  - generic [ref=f1e593]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e594]: Bản nháp
+                - generic [ref=f1e596]:
+                  - button "Review baseline nguồn công khai" [ref=f1e598]
+                  - button "Xuất bản" [ref=f1e599]
+            - generic [ref=f1e600]:
+              - generic [ref=f1e601]:
+                - generic [ref=f1e602]:
+                  - paragraph [ref=f1e603]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e604]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_98174A4B · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e605]: 1 phiên bản
+              - generic [ref=f1e607]:
+                - generic [ref=f1e608]:
+                  - paragraph [ref=f1e609]: v1
+                  - generic [ref=f1e610]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e611]: Bản nháp
+                - generic [ref=f1e613]:
+                  - button "Review baseline nguồn công khai" [ref=f1e615]
+                  - button "Xuất bản" [ref=f1e616]
+            - generic [ref=f1e617]:
+              - generic [ref=f1e618]:
+                - generic [ref=f1e619]:
+                  - paragraph [ref=f1e620]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e621]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_F4D6BB8B · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e622]: 1 phiên bản
+              - generic [ref=f1e624]:
+                - generic [ref=f1e625]:
+                  - paragraph [ref=f1e626]: v1
+                  - generic [ref=f1e627]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e628]: Bản nháp
+                - generic [ref=f1e630]:
+                  - button "Review baseline nguồn công khai" [ref=f1e632]
+                  - button "Xuất bản" [ref=f1e633]
+            - generic [ref=f1e634]:
+              - generic [ref=f1e635]:
+                - generic [ref=f1e636]:
+                  - paragraph [ref=f1e637]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e638]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_660FB4A7 · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e639]: 1 phiên bản
+              - generic [ref=f1e641]:
+                - generic [ref=f1e642]:
+                  - paragraph [ref=f1e643]: v1
+                  - generic [ref=f1e644]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e645]: Bản nháp
+                - generic [ref=f1e647]:
+                  - button "Review baseline nguồn công khai" [ref=f1e649]
+                  - button "Xuất bản" [ref=f1e650]
+            - generic [ref=f1e651]:
+              - generic [ref=f1e652]:
+                - generic [ref=f1e653]:
+                  - paragraph [ref=f1e654]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e655]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_AE104A87 · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e656]: 1 phiên bản
+              - generic [ref=f1e658]:
+                - generic [ref=f1e659]:
+                  - paragraph [ref=f1e660]: v1
+                  - generic [ref=f1e661]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e662]: Bản nháp
+                - generic [ref=f1e664]:
+                  - button "Review baseline nguồn công khai" [ref=f1e666]
+                  - button "Xuất bản" [ref=f1e667]
+            - generic [ref=f1e668]:
+              - generic [ref=f1e669]:
+                - generic [ref=f1e670]:
+                  - paragraph [ref=f1e671]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e672]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_EC12706D · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e673]: 1 phiên bản
+              - generic [ref=f1e675]:
+                - generic [ref=f1e676]:
+                  - paragraph [ref=f1e677]: v1
+                  - generic [ref=f1e678]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e679]: Bản nháp
+                - generic [ref=f1e681]:
+                  - button "Review baseline nguồn công khai" [ref=f1e683]
+                  - button "Xuất bản" [ref=f1e684]
+            - generic [ref=f1e685]:
+              - generic [ref=f1e686]:
+                - generic [ref=f1e687]:
+                  - paragraph [ref=f1e688]: E2E S2 · Private idempotency contribution draft
+                  - paragraph [ref=f1e689]: KNOWLEDGE_E2E_S2_PRIVATE_IDEMPOTENCY_CONTRIBUTION_DRAFT_01924E54 · Private technical draft for validating Creator contribution metadata persistence.
+                - generic [ref=f1e690]: 1 phiên bản
+              - generic [ref=f1e692]:
+                - generic [ref=f1e693]:
+                  - paragraph [ref=f1e694]: v1
+                  - generic [ref=f1e695]: · TECHNOLOGY_UPDATE · 0 bài ·
+                  - generic [ref=f1e696]: Bản nháp
+                - generic [ref=f1e698]:
+                  - button "Review baseline nguồn công khai" [ref=f1e700]
+                  - button "Xuất bản" [ref=f1e701]
+            - generic [ref=f1e702]:
+              - generic [ref=f1e703]:
+                - generic [ref=f1e704]:
+                  - paragraph [ref=f1e705]: "M4 technical draft: request race"
+                  - paragraph [ref=f1e706]: M4_PUBLIC_ONLY_TECHNICAL_DRAFT · Technical contract rehearsal; not editorial acceptance.
+                - generic [ref=f1e707]: 1 phiên bản
+              - generic [ref=f1e709]:
+                - generic [ref=f1e710]:
+                  - paragraph [ref=f1e711]: v1
+                  - generic [ref=f1e712]: · FOUNDATION · 0 bài ·
+                  - generic [ref=f1e713]: Bản nháp
+                - generic [ref=f1e715]:
+                  - button "Review baseline nguồn công khai" [ref=f1e717]
+                  - button "Xuất bản" [ref=f1e718]
+            - generic [ref=f1e719]:
+              - generic [ref=f1e720]:
+                - generic [ref=f1e721]:
+                  - paragraph [ref=f1e722]: Frontend async state và recovery
+                  - paragraph [ref=f1e723]: GOAL_FRONTEND_ASYNC_RECOVERY · Xử lý request race, cancellation, lỗi network và retry mà không làm mất input hoặc ghi response stale.
+                - generic [ref=f1e724]: 3 phiên bản
+              - generic [ref=f1e725]:
+                - generic [ref=f1e727]:
+                  - paragraph [ref=f1e728]: v3
+                  - generic [ref=f1e729]: · TECHNOLOGY_UPDATE · 3 bài ·
+                  - generic [ref=f1e730]: Đã xuất bản
+                - generic [ref=f1e733]:
+                  - paragraph [ref=f1e734]: v2
+                  - generic [ref=f1e735]: · TECHNOLOGY_UPDATE · 3 bài ·
+                  - generic [ref=f1e736]: RETIRED
+                - generic [ref=f1e739]:
+                  - paragraph [ref=f1e740]: v1
+                  - generic [ref=f1e741]: · TECHNOLOGY_UPDATE · 3 bài ·
+                  - generic [ref=f1e742]: RETIRED
+            - generic [ref=f1e744]:
+              - generic [ref=f1e745]:
+                - generic [ref=f1e746]:
+                  - paragraph [ref=f1e747]: SQL query reasoning, indexes và transaction basics
+                  - paragraph [ref=f1e748]: GOAL_SQL_QUERY_REASONING · Đọc query shape, đánh giá index bằng evidence và chọn transaction boundary có thể kiểm chứng.
+                - generic [ref=f1e749]: 3 phiên bản
+              - generic [ref=f1e750]:
+                - generic [ref=f1e752]:
+                  - paragraph [ref=f1e753]: v3
+                  - generic [ref=f1e754]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e755]: Đã xuất bản
+                - generic [ref=f1e758]:
+                  - paragraph [ref=f1e759]: v2
+                  - generic [ref=f1e760]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e761]: RETIRED
+                - generic [ref=f1e764]:
+                  - paragraph [ref=f1e765]: v1
+                  - generic [ref=f1e766]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e767]: RETIRED
+            - generic [ref=f1e769]:
+              - generic [ref=f1e770]:
+                - generic [ref=f1e771]:
+                  - paragraph [ref=f1e772]: Authentication, session và authorization boundaries
+                  - paragraph [ref=f1e773]: GOAL_AUTH_SESSION_BOUNDARIES · Phân biệt identity, session, permission và resource ownership để thiết kế access flow có recovery.
+                - generic [ref=f1e774]: 3 phiên bản
+              - generic [ref=f1e775]:
+                - generic [ref=f1e777]:
+                  - paragraph [ref=f1e778]: v3
+                  - generic [ref=f1e779]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e780]: Đã xuất bản
+                - generic [ref=f1e783]:
+                  - paragraph [ref=f1e784]: v2
+                  - generic [ref=f1e785]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e786]: RETIRED
+                - generic [ref=f1e789]:
+                  - paragraph [ref=f1e790]: v1
+                  - generic [ref=f1e791]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e792]: RETIRED
+            - generic [ref=f1e794]:
+              - generic [ref=f1e795]:
+                - generic [ref=f1e796]:
+                  - paragraph [ref=f1e797]: Backend retry, idempotency và error reasoning
+                  - paragraph [ref=f1e798]: GOAL_BACKEND_RETRY_REASONING · Phân loại failure, thiết kế boundary cho side effect và kiểm chứng retry bằng evidence quan sát được.
+                - generic [ref=f1e799]: 3 phiên bản
+              - generic [ref=f1e800]:
+                - generic [ref=f1e802]:
+                  - paragraph [ref=f1e803]: v3
+                  - generic [ref=f1e804]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e805]: Đã xuất bản
+                - generic [ref=f1e808]:
+                  - paragraph [ref=f1e809]: v2
+                  - generic [ref=f1e810]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e811]: RETIRED
+                - generic [ref=f1e814]:
+                  - paragraph [ref=f1e815]: v1
+                  - generic [ref=f1e816]: · FOUNDATION · 3 bài ·
+                  - generic [ref=f1e817]: RETIRED
+            - generic [ref=f1e819]:
+              - generic [ref=f1e820]:
+                - generic [ref=f1e821]:
+                  - paragraph [ref=f1e822]: Cập nhật công nghệ frontend
+                  - paragraph [ref=f1e823]: nexedu-canonical-pack-technology-update · Goal pack TECHNOLOGY_UPDATE dành cho development journey.
+                - generic [ref=f1e824]: 2 phiên bản
+              - generic [ref=f1e825]:
+                - generic [ref=f1e827]:
+                  - paragraph [ref=f1e828]: v2
+                  - generic [ref=f1e829]: · TECHNOLOGY_UPDATE · 1 bài ·
+                  - generic [ref=f1e830]: Đã xuất bản
+                - generic [ref=f1e833]:
+                  - paragraph [ref=f1e834]: v1
+                  - generic [ref=f1e835]: · TECHNOLOGY_UPDATE · 1 bài ·
+                  - generic [ref=f1e836]: RETIRED
+            - generic [ref=f1e838]:
+              - generic [ref=f1e839]:
+                - generic [ref=f1e840]:
+                  - paragraph [ref=f1e841]: Ôn phỏng vấn backend
+                  - paragraph [ref=f1e842]: nexedu-canonical-pack-interview · Goal pack INTERVIEW dành cho development journey.
+                - generic [ref=f1e843]: 2 phiên bản
+              - generic [ref=f1e844]:
+                - generic [ref=f1e846]:
+                  - paragraph [ref=f1e847]: v2
+                  - generic [ref=f1e848]: · INTERVIEW · 1 bài ·
+                  - generic [ref=f1e849]: Đã xuất bản
+                - generic [ref=f1e852]:
+                  - paragraph [ref=f1e853]: v1
+                  - generic [ref=f1e854]: · INTERVIEW · 1 bài ·
+                  - generic [ref=f1e855]: RETIRED
+            - generic [ref=f1e857]:
+              - generic [ref=f1e858]:
+                - generic [ref=f1e859]:
+                  - paragraph [ref=f1e860]: Nền tảng phát triển web
+                  - paragraph [ref=f1e861]: nexedu-canonical-pack-foundation · Goal pack FOUNDATION dành cho development journey.
+                - generic [ref=f1e862]: 2 phiên bản
+              - generic [ref=f1e863]:
+                - generic [ref=f1e865]:
+                  - paragraph [ref=f1e866]: v3
+                  - generic [ref=f1e867]: · FOUNDATION · 1 bài ·
+                  - generic [ref=f1e868]: Đã xuất bản
+                - generic [ref=f1e871]:
+                  - paragraph [ref=f1e872]: v1
+                  - generic [ref=f1e873]: · FOUNDATION · 1 bài ·
+                  - generic [ref=f1e874]: RETIRED
+            - generic [ref=f1e876]:
+              - generic [ref=f1e877]:
+                - generic [ref=f1e878]:
+                  - paragraph [ref=f1e879]: Xử lý an toàn khi request bị timeout
+                  - paragraph [ref=f1e880]: P2_CREATOR_PUBLIC_HTTP_RETRY · Cách phân biệt lỗi kết nối với kết quả nghiệp vụ chưa rõ, rồi quyết định có nên thử lại request hay không.
+                - generic [ref=f1e881]: 3 phiên bản
+              - generic [ref=f1e882]:
+                - generic [ref=f1e884]:
+                  - paragraph [ref=f1e885]: v3
+                  - generic [ref=f1e886]: · FOUNDATION · 1 bài ·
+                  - generic [ref=f1e887]: Đã xuất bản
+                - generic [ref=f1e890]:
+                  - paragraph [ref=f1e891]: v2
+                  - generic [ref=f1e892]: · FOUNDATION · 1 bài ·
+                  - generic [ref=f1e893]: RETIRED
+                - generic [ref=f1e896]:
+                  - paragraph [ref=f1e897]: v1
+                  - generic [ref=f1e898]: · FOUNDATION · 1 bài ·
+                  - generic [ref=f1e899]: RETIRED
+```

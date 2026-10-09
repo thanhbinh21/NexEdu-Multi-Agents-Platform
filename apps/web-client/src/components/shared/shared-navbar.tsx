@@ -112,15 +112,14 @@ export function SharedNavbar() {
     await logoutAction();
     dispatch(logout());
     router.push('/login');
-    router.refresh();
   };
 
   return (
     <header className="glass-navbar sticky top-0 z-40 shadow-sm">
       <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
-        <Link href="/" className="flex items-center gap-2" aria-label="Về trang chủ NEXT Edu">
+        <Link href="/" className="flex items-center gap-2" aria-label="Về trang chủ NEXEDU">
           <Image src="/nexedu-logo.svg" alt="" width={40} height={40} priority className="h-10 w-10 shrink-0" />
-          <span className="text-xl font-bold tracking-tight">NEXT Edu</span>
+          <span className="text-xl font-bold tracking-tight">NEXEDU</span>
         </Link>
 
         <nav className="hidden items-center gap-3 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">

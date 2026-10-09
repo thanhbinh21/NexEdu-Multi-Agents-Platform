@@ -84,29 +84,33 @@ export default function AdminPayoutsPage() {
   }
 
   async function submitUpdate() {
-    if (!confirmDialog.payout || !confirmDialog.nextStatus) return;
+    if (!confirmDialog.payout || !confirmDialog.nextStatus) return false;
     setActionLoading(true);
-    const result = await updateAdminPayoutAction(
-      confirmDialog.payout.id,
-      confirmDialog.nextStatus,
-      confirmDialog.nextStatus === 'REJECTED' ? rejectReason.trim() : undefined,
-    );
-    setActionLoading(false);
+    try {
+      const result = await updateAdminPayoutAction(
+        confirmDialog.payout.id,
+        confirmDialog.nextStatus,
+        confirmDialog.nextStatus === 'REJECTED' ? rejectReason.trim() : undefined,
+      );
 
-    if (!result.success) {
-      toast('error', 'Cập nhật payout thất bại', result.message || 'Vui lòng thử lại.');
-      return;
+      if (!result.success) {
+        toast('error', 'Cập nhật payout thất bại', result.message || 'Vui lòng thử lại.');
+        return false;
+      }
+
+      const successTitle =
+        confirmDialog.nextStatus === 'REJECTED'
+          ? 'Đã từ chối yêu cầu rút tiền'
+          : confirmDialog.nextStatus === 'PAID'
+            ? 'Đã đánh dấu chi trả'
+            : 'Đã duyệt yêu cầu rút tiền';
+      toast('success', successTitle, 'Thao tác đã được ghi audit log.');
+      setRejectReason('');
+      await fetchPayouts();
+      return true;
+    } finally {
+      setActionLoading(false);
     }
-
-    const successTitle =
-      confirmDialog.nextStatus === 'REJECTED'
-        ? 'Đã từ chối yêu cầu rút tiền'
-        : confirmDialog.nextStatus === 'PAID'
-          ? 'Đã đánh dấu chi trả'
-          : 'Đã duyệt yêu cầu rút tiền';
-    toast('success', successTitle, 'Thao tác đã được ghi audit log.');
-    setRejectReason('');
-    await fetchPayouts();
   }
 
   const formatMoney = (value: number) => `${value.toLocaleString('vi-VN')} đ`;

@@ -41,6 +41,8 @@ const CATEGORY_LABEL: Record<SupportTicketCategory, string> = {
   OTHER: 'Khác',
 };
 
+type AdminReplyCommand = { commandId: string; actorId: string; message: string };
+
 export default function AdminSupportPage() {
   const userId = useAppSelector((state) => state.auth.user?.id);
   const currentUserId = useRef(userId);
@@ -52,7 +54,9 @@ export default function AdminSupportPage() {
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
-  const [replyMessage, setReplyMessage] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyCommands, setReplyCommands] = useState<Record<string, AdminReplyCommand>>({});
+  const replyCommandsRef = useRef(replyCommands);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -63,17 +67,33 @@ export default function AdminSupportPage() {
   const [caseReason, setCaseReason] = useState('');
   const [caseBusy, setCaseBusy] = useState(false);
   const [reconciliationTicketId, setReconciliationTicketId] = useState<string | null>(null);
+  const mutationInFlight = useRef<object | null>(null);
   const mutationGeneration = useRef(0);
   const currentSelection = useRef(selectedId);
+  const previousReplyOwnerId = useRef(userId);
+  const replyMessage = replyDrafts[selectedId] || '';
+  const pendingReply = selectedId ? replyCommands[selectedId] : undefined;
+  useLayoutEffect(() => {
+    replyCommandsRef.current = replyCommands;
+  }, [replyCommands]);
+
   useLayoutEffect(() => {
     currentUserId.current = userId;
     currentTicketQuery.current = requestedTicketQuery;
     currentSelection.current = selectedId;
     mutationGeneration.current += 1;
+    if (previousReplyOwnerId.current !== userId) {
+      previousReplyOwnerId.current = userId;
+      replyCommandsRef.current = {};
+      setReplyDrafts({});
+      setReplyCommands({});
+      setReconciliationTicketId(null);
+      setMessage(null);
+      if (!mutationInFlight.current) setCaseBusy(false);
+    }
     const cancel = scheduleTask(() => {
-      setCaseBusy(false);
+      if (!mutationInFlight.current) setCaseBusy(false);
       setCaseReason('');
-      setReplyMessage('');
     });
     return () => { mutationGeneration.current += 1; cancel(); };
   }, [selectedId, requestedTicketQuery, userId]);
@@ -124,7 +144,8 @@ export default function AdminSupportPage() {
         }
       }
       setTickets(items);
-      if (reconciliationTicketId && items.some((ticket) => ticket.id === reconciliationTicketId)) setReconciliationTicketId(null);
+      if (reconciliationTicketId && replyCommandsRef.current[reconciliationTicketId]?.actorId !== requestUserId
+        && items.some((ticket) => ticket.id === reconciliationTicketId)) setReconciliationTicketId(null);
       setSelectedId((current) => {
         if (ticketRequestNow.kind === 'invalid') return '__invalid_requested_ticket__';
         if (ticketRequestNow.kind === 'ticket') return ticketRequestNow.id;
@@ -158,6 +179,33 @@ export default function AdminSupportPage() {
   const contributionContext = selectedTicket?.caseEvents?.find((event) => event.eventType === 'CASE_CREATED')?.metadata?.contributionContext;
   const contributionEvidence = selectedTicket?.caseEvents?.slice().reverse().find((event) => event.metadata?.contributionEvidence)?.metadata?.contributionEvidence;
 
+  function setReplyCommand(ticketId: string, attempt: { commandId: string; actorId: string; message: string } | null) {
+    const next = { ...replyCommandsRef.current };
+    if (attempt) next[ticketId] = attempt;
+    else delete next[ticketId];
+    replyCommandsRef.current = next;
+    setReplyCommands(next);
+  }
+
+  function clearReplyCommand(ticketId: string, commandId: string) {
+    if (replyCommandsRef.current[ticketId]?.commandId !== commandId) return;
+    setReplyCommand(ticketId, null);
+  }
+
+  function beginMutation() {
+    if (mutationInFlight.current) return null;
+    const token = {};
+    mutationInFlight.current = token;
+    setCaseBusy(true);
+    return token;
+  }
+
+  function finishMutation(token: object) {
+    if (mutationInFlight.current !== token) return;
+    mutationInFlight.current = null;
+    setCaseBusy(false);
+  }
+
   async function reconcileTicket(
     ticketId: string,
     expectedUserId: string | undefined,
@@ -177,7 +225,7 @@ export default function AdminSupportPage() {
   }
 
   async function updateTicket(status?: SupportTicketStatus, refresh = false) {
-    if (!selectedTicket || caseBusy || reconciliationTicketId === selectedTicket.id) return;
+    if (!selectedTicket || caseBusy || mutationInFlight.current || reconciliationTicketId === selectedTicket.id) return;
     const ticketId = selectedTicket.id;
     const query = requestedTicketQuery;
     const filters = listQuery;
@@ -185,7 +233,8 @@ export default function AdminSupportPage() {
     const generation = ++mutationGeneration.current;
     const isCurrent = () => generation === mutationGeneration.current && currentSelection.current === ticketId && currentTicketQuery.current === query && currentUserId.current === requestUserId;
     const isWorkspaceCurrent = () => currentTicketQuery.current === query && currentListQuery.current === filters && currentUserId.current === requestUserId;
-    setCaseBusy(true);
+    const mutationToken = beginMutation();
+    if (!mutationToken) return;
     try {
     const result = await updateAdminSupportTicketAction(ticketId, {
       ...(refresh ? { refreshContributionContext: true as const } : { status }),
@@ -217,63 +266,126 @@ export default function AdminSupportPage() {
     if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
     if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Tải lại case để đối chiếu trước khi gửi lại quyết định.' });
     } finally {
-      if (isCurrent()) setCaseBusy(false);
+      finishMutation(mutationToken);
+    }
+  }
+
+  async function reconcilePendingReply(
+    ticketId: string,
+    attempt: { commandId: string; actorId: string; message: string },
+    expectedUserId: string | undefined,
+    expectedTicketQuery = currentTicketQuery.current,
+    expectedListQuery = currentListQuery.current,
+  ) {
+    try {
+      const result = await getSupportTicketAction(ticketId, expectedUserId);
+      if (!result.success || !result.data
+        || currentUserId.current !== expectedUserId
+        || currentTicketQuery.current !== expectedTicketQuery
+        || currentListQuery.current !== expectedListQuery) return false;
+      setTickets((items) => items.some((ticket) => ticket.id === ticketId)
+        ? items.map((ticket) => ticket.id === ticketId ? result.data! : ticket)
+        : [result.data!, ...items]);
+      const replyFound = result.data.replies.some((reply) => reply.id === attempt.commandId
+        && reply.authorId === attempt.actorId
+        && reply.message === attempt.message);
+      if (replyFound) {
+        clearReplyCommand(ticketId, attempt.commandId);
+        setReplyDrafts((current) => current[ticketId] === attempt.message ? { ...current, [ticketId]: '' } : current);
+        setReconciliationTicketId((current) => current === ticketId ? null : current);
+        if (currentSelection.current === ticketId) setMessage({ type: 'success', text: 'Đã gửi phản hồi cho người dùng.' });
+        return true;
+      }
+      setReconciliationTicketId(ticketId);
+      if (currentSelection.current === ticketId) setMessage({ type: 'error', text: 'Chưa thấy phản hồi trong ticket. Gửi lại cùng yêu cầu để tránh tạo bản trùng lặp.' });
+      return false;
+    } catch {
+      if (currentUserId.current === expectedUserId) {
+        setReconciliationTicketId(ticketId);
+        if (currentSelection.current === ticketId) setMessage({ type: 'error', text: 'Outcome chưa rõ. Giữ yêu cầu và thử đối chiếu ticket lại.' });
+      }
+      return false;
     }
   }
 
   async function submitReply() {
-    if (!selectedTicket || caseBusy || reconciliationTicketId === selectedTicket.id || replyMessage.trim().length < 2) return;
+    if (!selectedTicket || caseBusy || mutationInFlight.current || (reconciliationTicketId === selectedTicket.id && !replyCommands[selectedTicket.id]) || replyMessage.trim().length < 2) return;
     const ticketId = selectedTicket.id;
     const query = requestedTicketQuery;
     const filters = listQuery;
     const requestUserId = userId;
+    const messageText = replyMessage.trim();
+    const existingCommand = replyCommandsRef.current[ticketId];
+    if (existingCommand && (existingCommand.actorId !== requestUserId || existingCommand.message !== messageText)) return;
+    const attempt = { commandId: existingCommand?.commandId || globalThis.crypto.randomUUID(), actorId: requestUserId || '', message: messageText };
     const generation = ++mutationGeneration.current;
     const isCurrent = () => generation === mutationGeneration.current && currentSelection.current === ticketId && currentTicketQuery.current === query && currentUserId.current === requestUserId;
     const isWorkspaceCurrent = () => currentTicketQuery.current === query && currentListQuery.current === filters && currentUserId.current === requestUserId;
-    setCaseBusy(true);
+    const mutationToken = beginMutation();
+    if (!mutationToken) return;
+    setReplyCommand(ticketId, attempt);
     try {
-    const result = await replyAdminSupportTicketAction(ticketId, replyMessage, requestUserId);
+    const result = await replyAdminSupportTicketAction(ticketId, messageText, requestUserId, attempt.commandId);
     if (result.success && result.data) {
       if (!isWorkspaceCurrent()) {
-        if (currentUserId.current === requestUserId) {
-          setReconciliationTicketId(ticketId);
-          if (currentListQuery.current === filters) await reconcileTicket(ticketId, requestUserId);
-          else await loadTickets();
-        }
+        if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
         return;
       }
+      clearReplyCommand(ticketId, attempt.commandId);
+      setReplyDrafts((current) => current[ticketId] === messageText ? { ...current, [ticketId]: '' } : current);
       loadVersion.current += 1;
       setLoading(false);
-      if (isCurrent()) setReplyMessage('');
       setReconciliationTicketId(ticketId);
       if (await reconcileTicket(ticketId, requestUserId)) await loadTickets();
       if (isCurrent()) setMessage({ type: 'success', text: 'Đã gửi phản hồi cho người dùng.' });
     } else {
+      if (currentUserId.current !== requestUserId) return;
+      let replyConfirmed = false;
       if (result.code >= 500 || result.code === 409) {
-        if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
-        if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
+        if (isWorkspaceCurrent()) replyConfirmed = await reconcilePendingReply(ticketId, attempt, requestUserId, query, filters);
+        if (!replyConfirmed) setReconciliationTicketId(ticketId);
+      } else {
+        clearReplyCommand(ticketId, attempt.commandId);
       }
-      if (isCurrent()) setMessage({ type: 'error', text: result.message || 'Không thể gửi phản hồi.' });
+      if (isCurrent() && !replyConfirmed) setMessage({ type: 'error', text: result.message || 'Không thể gửi phản hồi.' });
     }
     } catch {
-    if (currentUserId.current === requestUserId) setReconciliationTicketId(ticketId);
-    if (isWorkspaceCurrent()) await reconcileTicket(ticketId, requestUserId);
-    if (isCurrent()) setMessage({ type: 'error', text: 'Outcome chưa rõ. Giữ nội dung và tải lại case trước khi gửi lại phản hồi.' });
+    if (currentUserId.current === requestUserId) {
+      const replyConfirmed = isWorkspaceCurrent()
+        ? await reconcilePendingReply(ticketId, attempt, requestUserId, query, filters)
+        : false;
+      if (!replyConfirmed) setReconciliationTicketId(ticketId);
+      if (isCurrent() && !replyConfirmed) setMessage({ type: 'error', text: 'Outcome chưa rõ. Giữ nội dung và tải lại case trước khi gửi lại phản hồi.' });
+    }
     } finally {
-      if (isCurrent()) setCaseBusy(false);
+      finishMutation(mutationToken);
     }
   }
 
-  async function reloadPendingTicket() {
-    if (!reconciliationTicketId || caseBusy) return;
-    setCaseBusy(true);
+  async function reloadPendingTicket(ticketId = reconciliationTicketId) {
+    if (!ticketId || caseBusy || mutationInFlight.current) return;
+    const requestUserId = userId;
+    const requestTicketQuery = requestedTicketQuery;
+    const requestListQuery = listQuery;
+    const mutationToken = beginMutation();
+    if (!mutationToken) return;
     try {
-      const loaded = await reconcileTicket(reconciliationTicketId, userId, requestedTicketQuery, listQuery);
-      if (!loaded) setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+      setReconciliationTicketId(ticketId);
+      const pending = replyCommandsRef.current[ticketId];
+      const loaded = pending
+        ? await reconcilePendingReply(ticketId, pending, requestUserId, requestTicketQuery, requestListQuery)
+        : await reconcileTicket(ticketId, requestUserId, requestTicketQuery, requestListQuery);
+      if (!loaded && currentUserId.current === requestUserId && currentTicketQuery.current === requestTicketQuery
+        && currentListQuery.current === requestListQuery) {
+        setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+      }
     } catch {
-      setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+      if (currentUserId.current === requestUserId && currentTicketQuery.current === requestTicketQuery
+        && currentListQuery.current === requestListQuery) {
+        setMessage({ type: 'error', text: 'Chưa xác minh được trạng thái ticket. Không gửi lại thao tác; hãy thử tải lại.' });
+      }
     } finally {
-      setCaseBusy(false);
+      finishMutation(mutationToken);
     }
   }
 
@@ -287,10 +399,10 @@ export default function AdminSupportPage() {
       />
 
       {message && <StatusMessage type={message.type} message={message.text} />}
-      {selectedTicket && reconciliationTicketId === selectedTicket.id && (
+      {selectedTicket && (reconciliationTicketId === selectedTicket.id || replyCommands[selectedTicket.id]?.actorId === userId) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
-          <span>Trạng thái sau thao tác chưa được xác minh. Tải lại ticket trước khi thử lại.</span>
-          <Button variant="outline" size="sm" disabled={caseBusy} onClick={() => void reloadPendingTicket()}>Tải lại ticket</Button>
+          <span>Kết quả gửi chưa được xác minh. Đối chiếu ticket này trước khi thử lại cùng yêu cầu.</span>
+          <Button variant="outline" size="sm" disabled={caseBusy} onClick={() => void reloadPendingTicket(selectedTicket.id)}>Tải lại ticket</Button>
         </div>
       )}
 
@@ -439,12 +551,12 @@ export default function AdminSupportPage() {
                         className="min-h-24 rounded-xl text-xs"
                         placeholder="Nhập nội dung phản hồi cho học viên/creator..."
                         value={replyMessage}
-                        disabled={caseBusy}
-                        onChange={(event) => setReplyMessage(event.target.value)}
+                        disabled={caseBusy || Boolean(pendingReply)}
+                        onChange={(event) => setReplyDrafts((current) => ({ ...current, [selectedTicket.id]: event.target.value }))}
                       />
-                      <Button className="rounded-xl font-bold shadow-xs text-xs gap-1.5" disabled={caseBusy || reconciliationTicketId === selectedTicket.id || replyMessage.trim().length < 2} onClick={submitReply}>
+                      <Button className="rounded-xl font-bold shadow-xs text-xs gap-1.5" disabled={caseBusy || (reconciliationTicketId === selectedTicket.id && !pendingReply) || replyMessage.trim().length < 2} onClick={submitReply}>
                         <Send className="size-3.5" />
-                        Gửi phản hồi
+                        {pendingReply ? 'Thử lại cùng yêu cầu' : 'Gửi phản hồi'}
                       </Button>
                     </div>
                   )}

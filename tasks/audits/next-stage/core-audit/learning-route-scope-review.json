@@ -1,0 +1,385 @@
+{
+  "generatedAt": "2026-10-07T19:02:51.964Z",
+  "scope": "Source review of Learning/Notification internal route guards/scopes and selected current-account route gaps. Static source only; no runtime authorization calls were made.",
+  "sourceTrace": "learning-source-trace.json",
+  "summary": {
+    "internalRouteInstances": 19,
+    "allInternalRoutesHaveInternalGuard": true,
+    "explicitRouteScopeInstances": 6,
+    "noExplicitRouteScopeInstances": 13,
+    "callerAllowlistFinding": "InternalGuard has a known-caller allowlist (default six services); this review does not characterize missing allowlist or unauthenticated exposure.",
+    "routeScopeFinding": "For 13 route instances, InternalScopes metadata is absent. InternalGuard performs its required-scope subset check only when requiredScopes.length > 0; absent route metadata therefore leaves the operation authenticated by shared secret/known caller/HMAC but without an operation-specific scope check. Runtime/effective caller reachability and intended caller policy were not verified."
+  },
+  "internalRoutes": [
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 251,
+      "controller": "InternalAssessmentVersionController",
+      "method": "getAssessmentVersion",
+      "verb": "GET",
+      "path": "/internal/assessment-versions/:id",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "services/course-service/src/lib/learning-client.ts:25"
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 266,
+      "controller": "InternalGoalPackProducerController",
+      "method": "preflight",
+      "verb": "POST",
+      "path": "/internal/goal-pack-producers/preflight",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "services/course-service/src/lib/learning-client.ts:72",
+        "scripts/verify-phase22-canonical.ts:75",
+        "scripts/verify-canonical.ts:93"
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 281,
+      "controller": "InternalAssessmentQuizController",
+      "method": "checkQuizPassed",
+      "verb": "GET",
+      "path": "/internal/quiz/check",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 281,
+      "controller": "InternalAssessmentQuizController",
+      "method": "checkQuizPassed",
+      "verb": "GET",
+      "path": "/ai/internal/quiz/check",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 299,
+      "controller": "InternalAssessmentQuizController",
+      "method": "regradeAttempt",
+      "verb": "POST",
+      "path": "/internal/quiz/regrade",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "line": 299,
+      "controller": "InternalAssessmentQuizController",
+      "method": "regradeAttempt",
+      "verb": "POST",
+      "path": "/ai/internal/quiz/regrade",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "InternalAssessmentVersionController, InternalGoalPackProducerController, InternalAssessmentQuizController: route decorator/guard and method body sections around lines 246-305."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/foundation/retrieval-definition.controller.ts",
+      "line": 62,
+      "controller": "RetrievalDefinitionController",
+      "method": "getInternal",
+      "verb": "GET",
+      "path": "/internal/retrieval-definitions/:id",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Internal retrieval read method/decorator section around lines 62-68."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 881,
+      "controller": "LearningController",
+      "method": "revokeCertificate",
+      "verb": "POST",
+      "path": "/internal/certificates/:certificateNumber/revoke",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 903,
+      "controller": "LearningController",
+      "method": "internalCheckEnrollment",
+      "verb": "GET",
+      "path": "/internal/enrollment/check",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "learning:enrollment:check"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "services/payment-service/src/lib/learning-client.ts:19",
+        "services/media-service/src/media/course-attachment-authorization.service.ts:91",
+        "services/auth-service/src/support/support.service.ts:96",
+        "services/course-service/src/lesson/lesson.controller.ts:83",
+        "services/course-service/src/goal-pack/goal-pack.controller.ts:807"
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 930,
+      "controller": "LearningController",
+      "method": "internalGetCourseCompletion",
+      "verb": "GET",
+      "path": "/internal/courses/:courseId/completion",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "services/course-service/src/course/course.controller.ts:235"
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 1001,
+      "controller": "LearningController",
+      "method": "internalCheckLessonCompletion",
+      "verb": "GET",
+      "path": "/internal/lessons/:lessonId/completion",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 1358,
+      "controller": "LearningController",
+      "method": "internalReconcileEnrollment",
+      "verb": "POST",
+      "path": "/internal/support/reconcile-enrollment",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "learning:enrollment:reconcile"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "services/payment-service/src/reconciliation/reconciliation.service.ts:317"
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 1438,
+      "controller": "LearningController",
+      "method": "internalRevokeEnrollment",
+      "verb": "POST",
+      "path": "/internal/support/revoke-enrollment",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/learning/learning.controller.ts",
+      "line": 1522,
+      "controller": "LearningController",
+      "method": "internalReconcileCompletion",
+      "verb": "POST",
+      "path": "/internal/support/reconcile-completion",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Selected internal certificate/enrollment/completion/support method sections around lines 881-1018 and 1358-1546; not every Learning route body."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/observability/operations-metrics.controller.ts",
+      "line": 19,
+      "controller": "OperationsMetricsController",
+      "method": "outbox",
+      "verb": "GET",
+      "path": "/internal/ops-metrics/outbox",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [],
+      "scopeVerdict": "NO_ROUTE_SCOPE_METADATA; shared-secret/caller/HMAC checks remain; no operation-specific scope comparison occurs for empty requiredScopes",
+      "callerEvidence": [
+        "No source match in services/apps/packages/scripts path search; this does not prove no external caller."
+      ],
+      "bodyReviewDepth": "Full internal outbox metric controller section, lines 1-40."
+    },
+    {
+      "owner": "learning",
+      "file": "services/learning-service/src/reconciliation/reconciliation.controller.ts",
+      "line": 22,
+      "controller": "ReconciliationController",
+      "method": "getEnrollmentSnapshot",
+      "verb": "GET",
+      "path": "/internal/reconciliation/enrollments",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "learning:reconciliation:read"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "Not reconciled in this shard."
+      ],
+      "bodyReviewDepth": "Controller/class scope and enrollment snapshot beginning section, lines 1-45."
+    },
+    {
+      "owner": "notification",
+      "file": "services/notification-service/src/notification/notification.controller.ts",
+      "line": 74,
+      "controller": "NotificationController",
+      "method": "replayDlqEvent",
+      "verb": "POST",
+      "path": "/internal/dlq/replay",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "dlq:replay"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "Not reconciled in this shard."
+      ],
+      "bodyReviewDepth": "Full internal route sections in the controller and current private notification list/read paths."
+    },
+    {
+      "owner": "notification",
+      "file": "services/notification-service/src/notification/notification.controller.ts",
+      "line": 304,
+      "controller": "NotificationController",
+      "method": "createInternalNotification",
+      "verb": "POST",
+      "path": "/internal/notifications",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "notification:write"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "Not reconciled in this shard."
+      ],
+      "bodyReviewDepth": "Full internal route sections in the controller and current private notification list/read paths."
+    },
+    {
+      "owner": "notification",
+      "file": "services/notification-service/src/notification/notification.controller.ts",
+      "line": 419,
+      "controller": "NotificationController",
+      "method": "sendPasswordResetEmail",
+      "verb": "POST",
+      "path": "/internal/password-reset-email",
+      "guard": "InternalGuard",
+      "explicitRequiredScopes": [
+        "notification:write"
+      ],
+      "scopeVerdict": "ROUTE_SCOPE_DECLARED_AND_GUARD_CHECKS_REQUIRED_SCOPE",
+      "callerEvidence": [
+        "Not reconciled in this shard."
+      ],
+      "bodyReviewDepth": "Full internal route sections in the controller and current private notification list/read paths."
+    }
+  ],
+  "guardEvidence": [
+    {
+      "file": "packages/nestjs-common/src/guards/internal.guard.ts",
+      "lines": "29-60",
+      "fact": "Reads shared secret and x-internal-call; checks caller against INTERNAL_SERVICE_CALLERS (default six), verifies HMAC token unless INTERNAL_REQUIRE_SCOPED_TOKEN=false, and compares configured/default allowed scopes only if requiredScopes.length > 0."
+    },
+    {
+      "file": "packages/nestjs-common/src/guards/internal.guard.ts",
+      "lines": "78-97",
+      "fact": "Absent INTERNAL_SERVICE_SCOPES uses the default caller-scope map; explicit invalid/empty config produces empty allowed scopes. That does not create a route-scope requirement for handlers with no InternalScopes metadata."
+    },
+    {
+      "file": ".env.example",
+      "lines": "9-10",
+      "fact": "Example sets scoped token requirement true and lists all six internal service caller identities; it does not define INTERNAL_SERVICE_SCOPES. This is an example, not effective runtime configuration."
+    }
+  ],
+  "currentAccountGaps": [
+    {
+      "id": "F02",
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "sourceLines": "189-224",
+      "route": "/api/quiz/history",
+      "sourceFact": "Legacy Quiz controller applies AuthGuard only; no current-account check is attached to this private history route.",
+      "runtimeEvidence": "core-audit/direct-signup-results.json: suspended own-account token returned 200 for /api/quiz/history and 403 for /api/goal-plans/history.",
+      "verdict": "Runtime verified for these two reads only; no blanket claim for every Learning route."
+    },
+    {
+      "file": "services/learning-service/src/assessment/assessment.controller.ts",
+      "sourceLines": "35-89",
+      "routeFamily": "/api/assessment-attempts/*",
+      "sourceFact": "Controller guard inventory shows AuthGuard, with no ActiveAccountGuard.",
+      "verdict": "Source-only; stale-account attempt read/mutation runtime cases not executed in this shard."
+    },
+    {
+      "file": "services/learning-service/src/coach/practice-coach.controller.ts",
+      "sourceLines": "34-62",
+      "routeFamily": "/api/practice-coach/*",
+      "sourceFact": "Controller uses AuthGuard only for hint/benchmark routes; no ActiveAccountGuard is present.",
+      "verdict": "Source-only; no stale-account Coach runtime case executed."
+    }
+  ],
+  "limits": [
+    "Route path/decorator inventory is static. It is not a full semantic review of all 131 Learning/Notification routes, global Nest middleware, Kong configuration, effective ENV overrides, network reachability, or all caller code.",
+    "Source caller matches do not establish that an endpoint is unreachable when no in-repository caller match exists; external/dynamic callers remain UNKNOWN.",
+    "All 19 internal route instances have InternalGuard in controller metadata; this does not prove live gateway/service auth behavior.",
+    "AGENTS.md states that /internal paths require x-internal-secret. The aggregate result register additionally describes exact scope; absence of route metadata is recorded as a scope-granularity gap, not a proven exploit absent an intended caller matrix."
+  ]
+}

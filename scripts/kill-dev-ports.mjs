@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Free selected monorepo dev ports (cross-platform).
+ * Explicitly free selected monorepo dev ports (cross-platform).
+ * Use --check for a read-only conflict check that never stops a process.
  * Usage: node scripts/kill-dev-ports.mjs [--port=3000] [--port=3001]
+ *        node scripts/kill-dev-ports.mjs --check [--port=3000]
  */
 import { execSync } from 'node:child_process';
 import process from 'node:process';
@@ -22,19 +24,15 @@ function unique(nums) {
 }
 
 function pidsOnWindows(port) {
-  try {
-    const out = execSync(`netstat -ano -p tcp`, { encoding: 'utf8' });
-    const pids = [];
-    for (const line of out.split(/\r?\n/)) {
-      if (!line.includes('LISTENING')) continue;
-      // e.g. TCP    0.0.0.0:3000    0.0.0.0:0    LISTENING    1234
-      const m = line.match(new RegExp(`:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, 'i'));
-      if (m) pids.push(Number(m[1]));
-    }
-    return unique(pids);
-  } catch {
-    return [];
+  const out = execSync('netstat -ano -p tcp', { encoding: 'utf8' });
+  const pids = [];
+  for (const line of out.split(/\r?\n/)) {
+    if (!line.includes('LISTENING')) continue;
+    // e.g. TCP    0.0.0.0:3000    0.0.0.0:0    LISTENING    1234
+    const m = line.match(new RegExp(`:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, 'i'));
+    if (m) pids.push(Number(m[1]));
   }
+  return unique(pids);
 }
 
 function pidsOnUnix(port) {
@@ -46,8 +44,9 @@ function pidsOnUnix(port) {
         .map((s) => Number(s.trim()))
         .filter(Boolean),
     );
-  } catch {
-    // lsof missing or nothing listening
+  } catch (lsofError) {
+    if (lsofError?.status === 1) return [];
+    if (lsofError?.status !== 127 && lsofError?.code !== 'ENOENT') throw lsofError;
     try {
       const out = execSync(`fuser ${port}/tcp 2>/dev/null`, { encoding: 'utf8' });
       return unique(
@@ -56,8 +55,9 @@ function pidsOnUnix(port) {
           .map((s) => Number(s.trim()))
           .filter(Boolean),
       );
-    } catch {
-      return [];
+    } catch (fuserError) {
+      if (fuserError?.status === 1) return [];
+      throw fuserError;
     }
   }
 }
@@ -78,12 +78,31 @@ function killPid(pid) {
 
 function main() {
   const isWin = process.platform === 'win32';
+  const checkOnly = process.argv.includes('--check');
+  const conflicts = [];
   for (const port of getPorts()) {
-    const pids = isWin ? pidsOnWindows(port) : pidsOnUnix(port);
+    let pids;
+    try {
+      pids = isWin ? pidsOnWindows(port) : pidsOnUnix(port);
+    } catch (error) {
+      console.error(`[dev:ports] Could not inspect port ${port}: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+      return;
+    }
     for (const pid of pids) {
       console.log(`Port ${port} held by PID ${pid}`);
-      killPid(pid);
+      if (checkOnly) conflicts.push({ port, pid });
+      else killPid(pid);
     }
+  }
+  if (checkOnly && conflicts.length > 0) {
+    console.error('[dev:ports] Existing processes own requested ports; startup did not stop them. Stop only a process you own, then retry.');
+    process.exitCode = 1;
+    return;
+  }
+  if (checkOnly) {
+    console.log('Selected ports are free.');
+    return;
   }
   console.log('Done.');
 }

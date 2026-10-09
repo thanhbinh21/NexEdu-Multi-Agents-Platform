@@ -37,10 +37,10 @@ export function SharedFooter() {
         <div className="space-y-4">
           <div className="flex items-center gap-3">
             <Image src="/nexedu-logo.svg" alt="" width={44} height={44} />
-            <p className="text-lg font-bold">NEXT Edu</p>
+            <p className="text-lg font-bold">NEXEDU</p>
           </div>
           <p className="max-w-md text-sm font-medium leading-relaxed text-muted-foreground">
-            Học kiến thức nền miễn phí theo lộ trình của NEXT Edu. Nội dung Creator giúp bạn học sâu hơn; phạm vi và điều kiện hiển thị trên từng tài nguyên.
+            Học kiến thức nền miễn phí theo lộ trình của NEXEDU. Nội dung Creator giúp bạn học sâu hơn; phạm vi và điều kiện hiển thị trên từng tài nguyên.
           </p>
         </div>
 
@@ -61,7 +61,7 @@ export function SharedFooter() {
       </div>
 
       <div className="mx-auto mt-10 flex w-full max-w-6xl flex-col items-center justify-between gap-3 border-t border-primary/10 pt-6 text-xs font-medium text-muted-foreground md:flex-row">
-        <p>© 2026 NEXT Edu. Bảo lưu mọi quyền.</p>
+        <p>© 2026 NEXEDU. Bảo lưu mọi quyền.</p>
         <div className="flex gap-5">
           <Link href="/privacy" className="hover:text-primary">Bảo mật</Link>
           <Link href="/terms" className="hover:text-primary">Điều khoản</Link>

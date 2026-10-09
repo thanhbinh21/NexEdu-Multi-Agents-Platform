@@ -29,9 +29,11 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function getPublicCoursesAction(page = 1, limit = 20) {
+export async function getPublicCoursesAction(page = 1, limit = 20, query = '') {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (query.trim()) params.set('q', query.trim().slice(0, 160));
   return callApi<{ courses: CourseDto[]; total: number; page: number; limit: number }>(
-    `/course/api/courses?page=${page}&limit=${limit}`,
+    `/course/api/courses?${params.toString()}`,
     { method: 'GET' },
   );
 }

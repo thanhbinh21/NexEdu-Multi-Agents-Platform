@@ -40,6 +40,9 @@ export interface LearningPathCatalogModuleDto {
     owner: string;
     version: string;
     accessedAt: string;
+    locator?: string;
+    useBasis?: CatalogSourceUseBasis;
+    attribution?: string;
   }>;
   references: Array<{
     packKey: string;
@@ -55,6 +58,14 @@ export interface LearningPathCatalogModuleDto {
   }>;
   optionalCourses: LearningPathCatalogCourseResourceDto[];
 }
+
+export type CatalogSourceUseBasis =
+  | 'REFERENCE_LINK_ONLY'
+  | 'LICENSED_REUSE'
+  | 'WRITTEN_PERMISSION'
+  | 'ORIGINAL_CREATOR_CONTENT'
+  | 'ORIGINAL_PLATFORM_CONTENT'
+  | 'UNKNOWN';
 
 export interface LearningPathCatalogSectionDto {
   key: string;
@@ -88,6 +99,51 @@ export interface LearningPathCatalogVersionDto {
 export interface LearningPathCatalogDto {
   key: string;
   version: LearningPathCatalogVersionDto;
+}
+
+export interface LearningPathCatalogInput {
+  key: string;
+  title: string;
+  titleVi?: string | null;
+  description: string;
+  aliases: string[];
+  audience: string[];
+  prerequisites: string[];
+  outcomes: string[];
+  technologyKeys: string[];
+  selection?: import('./product-simplification.js').CatalogSelectionMetadata;
+  sections: Array<{
+    key: string;
+    title: string;
+    summary: string;
+    order: number;
+    prerequisites: string[];
+    modules: Array<{
+      key: string;
+      title: string;
+      summary: string;
+      order: number;
+      estimatedMinutes: number;
+      prerequisites: string[];
+      references: Array<{ packVersionId: string; unitKey: string }>;
+      learnMore: Array<{
+        title: string;
+        uri: string;
+        owner: string;
+        version: string;
+        accessedAt: string;
+        locator?: string;
+        useBasis?: CatalogSourceUseBasis;
+        attribution?: string;
+      }>;
+      optionalCourses: Array<{
+        courseId: string;
+        courseVersionId: string;
+        reason: string;
+        outcomeKeys: string[];
+      }>;
+    }>;
+  }>;
 }
 
 export interface CatalogModuleReferenceInput {

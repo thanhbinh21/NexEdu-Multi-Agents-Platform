@@ -4,7 +4,7 @@ import { normalizeReturnIntent } from '@/lib/return-intent';
 export default async function MyLearningPathsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const incoming = await searchParams;
   const params = new URLSearchParams();
-  for (const key of ['mode', 'topic', 'role', 'focus', 'catalogVersion']) {
+  for (const key of ['mode', 'topic', 'role', 'focus', 'catalogVersion', 'focusModuleKey']) {
     const value = incoming[key];
     if (typeof value === 'string') params.set(key, value);
   }

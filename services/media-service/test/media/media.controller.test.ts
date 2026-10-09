@@ -848,11 +848,70 @@ describe('MediaController', () => {
       prismaMock.mediaAsset.findUnique.mockResolvedValue(mockAsset);
 
       await mediaController.deleteMediaAsset(req, res);
-      expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('user-owner', expect.any(String));
+      expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('user-owner', 'instructor', expect.any(String));
       expect(courseAuthorizationMock.authorizePrivateCreatorUpload).toHaveBeenCalledWith('user-owner', 'CREATOR', expect.any(String));
       expect(storageProviderMock.deleteFile).toHaveBeenCalledWith('test-key');
       expect(prismaMock.mediaAsset.delete).toHaveBeenCalledWith({ where: { id: 'media-123' } });
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('retains COURSE_CONTENT bytes and the asset row, even when no current course reference is reported', async () => {
+      const req: any = { params: { id: 'media-course-content' }, headers: { 'x-trace-id': 'trace-retain-course-content' } };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'instructor' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-course-content', uploaderId: 'user-owner', storageKey: 'test-key', accessClass: 'COURSE_CONTENT',
+      });
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        success: false, code: 409, data: null, trace_id: 'trace-retain-course-content',
+      }));
+      expect(storageProviderMock.deleteFile).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
+    });
+
+    it('retains attached catalog assets that may still be referenced by course history', async () => {
+      const req: any = { params: { id: 'media-attached-catalog' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'instructor' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-attached-catalog', uploaderId: 'user-owner', storageKey: 'test-key',
+        accessClass: 'PUBLIC_CATALOG', courseId: 'course-1', lessonId: null,
+      });
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(storageProviderMock.deleteFile).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
+    });
+
+    it('retains an attached private draft image so a draft thumbnail reference cannot lose its bytes', async () => {
+      const req: any = { params: { id: 'media-private-thumbnail' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'instructor' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-private-thumbnail', uploaderId: 'user-owner', storageKey: 'test-key', type: 'IMAGE',
+        accessClass: 'PRIVATE_DRAFT', courseId: 'course-1', lessonId: null,
+      });
+
+      await mediaController.deleteMediaAsset(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(storageProviderMock.deleteFile).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
     });
 
     it('should delete from storage and database if user is admin but not owner', async () => {
