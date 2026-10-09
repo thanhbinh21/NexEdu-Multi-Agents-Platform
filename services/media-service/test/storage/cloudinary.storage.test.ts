@@ -69,6 +69,32 @@ describe('CloudinaryStorageProvider private upload finalization', () => {
     vi.unstubAllGlobals();
   });
 
+  it('stores new private images as raw authenticated bytes while public catalog images keep the image resource type', async () => {
+    const provider = new CloudinaryStorageProvider();
+
+    expect(provider.createPrivateStorageKey({
+      mediaAssetId: '6f9b73b4-9f24-4f75-baaa-c4e5e1c16eed',
+      filename: 'course-cover.png',
+      mimeType: 'image/png',
+      folder: 'courses/course-1',
+    })).toBe('cloudinary/raw/authenticated/nexedu-private/6f9b73b4-9f24-4f75-baaa-c4e5e1c16eed.png');
+
+    expect(provider.createPrivateStorageKey({
+      mediaAssetId: '6f9b73b4-9f24-4f75-baaa-c4e5e1c16eed',
+      filename: 'lesson.mp4',
+      mimeType: 'video/mp4',
+      folder: 'courses/course-1',
+    })).toBe('cloudinary/video/authenticated/nexedu-private/6f9b73b4-9f24-4f75-baaa-c4e5e1c16eed');
+
+    const publicImage = await provider.generateUploadUrl({
+      filename: 'catalog.png',
+      mimeType: 'image/png',
+      folder: 'avatars',
+      accessIntent: 'PUBLIC',
+    });
+    expect(publicImage.storageKey).toMatch(/^cloudinary\/image\/upload\//);
+  });
+
   it('moves an authenticated direct-upload URL to the MediaAsset ID and verifies the exact provider-returned URL is denied', async () => {
     const provider = new CloudinaryStorageProvider();
     const sourceStorageKey = 'cloudinary/video/authenticated/courses/c1/lesson.mp4';

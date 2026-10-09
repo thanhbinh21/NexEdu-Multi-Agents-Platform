@@ -1,0 +1,300 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "tests/e2e/creator-closure-continuity.spec.ts",
+      "--grep",
+      "Development project review|Development contribution correction|Development priced checkout|Course-free contribution|Closure fixtures are removed",
+      "--reporter=line,json",
+      "--output",
+      "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-bounded-lifecycle-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-bounded-lifecycle-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "line"
+      ],
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "creator-closure-continuity.spec.ts",
+      "file": "creator-closure-continuity.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Development priced checkout and payout stay safe-off without rewriting pending history",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 16082,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [
+                    {
+                      "text": "(node:22604) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.\nIn the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.\n\nTo prepare for this change:\n- If you want the current behavior, explicitly use 'sslmode=verify-full'\n- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'\n\nSee https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.\n"
+                    }
+                  ],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:04:17.800Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "0b33bbb0d7cf4d057f52-fcfccb6bb6dca8b9f482",
+          "file": "creator-closure-continuity.spec.ts",
+          "line": 117,
+          "column": 5
+        },
+        {
+          "title": "Course-free contribution has no Foundation practice authority and report recovery retains input",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 10234,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:04:34.048Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "0b33bbb0d7cf4d057f52-cdba02bd2475e7a9a9bf",
+          "file": "creator-closure-continuity.spec.ts",
+          "line": 269,
+          "column": 5
+        },
+        {
+          "title": "Development project review, revision and Q&A preserve free-core pins and reject Admin grading",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 14376,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:04:44.304Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "0b33bbb0d7cf4d057f52-f5f15f85e232f9c09632",
+          "file": "creator-closure-continuity.spec.ts",
+          "line": 305,
+          "column": 5
+        },
+        {
+          "title": "Development contribution correction serializes publication and retains exact lifecycle history",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 40964,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:04:58.695Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "0b33bbb0d7cf4d057f52-3ebaf2a1d79c4302dce1",
+          "file": "creator-closure-continuity.spec.ts",
+          "line": 384,
+          "column": 5
+        },
+        {
+          "title": "Closure fixtures are removed and the approved contribution retains its original identity and review",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 50,
+                  "error": {
+                    "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m",
+                    "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-closure-continuity.spec.ts:553:33",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-closure-continuity.spec.ts",
+                      "column": 33,
+                      "line": 553
+                    },
+                    "snippet": "  551 |   test.setTimeout(120_000);\n  552 |   const contribution = await request.get(`${gateway}/course/api/public/goal-packs/CREATOR_MUTATION_OUTCOME_COMPANION?versionId=8fc042bb-0c08-4e53-ab04-c377de38a141`);\n> 553 |   expect(contribution.status()).toBe(200);\n      |                                 ^\n  554 |   const pack = (await contribution.json()).data;\n  555 |   expect(pack.contributionReview.contentHash).toBe('a33d14efb06d7382515be6616cae2185d63dcec646d61bf414141d7e983081a7');\n  556 |   expect(pack.contributionMetadata.author.id).toBe('909d365d-ada1-4c5a-842c-11d9b00b5bc8');"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-closure-continuity.spec.ts",
+                        "column": 33,
+                        "line": 553
+                      },
+                      "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n\n  551 |   test.setTimeout(120_000);\n  552 |   const contribution = await request.get(`${gateway}/course/api/public/goal-packs/CREATOR_MUTATION_OUTCOME_COMPANION?versionId=8fc042bb-0c08-4e53-ab04-c377de38a141`);\n> 553 |   expect(contribution.status()).toBe(200);\n      |                                 ^\n  554 |   const pack = (await contribution.json()).data;\n  555 |   expect(pack.contributionReview.contentHash).toBe('a33d14efb06d7382515be6616cae2185d63dcec646d61bf414141d7e983081a7');\n  556 |   expect(pack.contributionMetadata.author.id).toBe('909d365d-ada1-4c5a-842c-11d9b00b5bc8');\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-closure-continuity.spec.ts:553:33"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:05:39.674Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-bounded-lifecycle-artifacts\\creator-closure-continuity-a76e6-riginal-identity-and-review\\error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-bounded-lifecycle-artifacts\\creator-closure-continuity-a76e6-riginal-identity-and-review\\trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-closure-continuity.spec.ts",
+                    "column": 33,
+                    "line": 553
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "0b33bbb0d7cf4d057f52-37225c690c354626914d",
+          "file": "creator-closure-continuity.spec.ts",
+          "line": 550,
+          "column": 5
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T17:04:12.934Z",
+    "duration": 87013.983,
+    "expected": 4,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

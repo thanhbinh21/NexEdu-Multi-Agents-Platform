@@ -105,7 +105,7 @@ export default async function TechnologyPage({
             </Button>
           }
           title="Chưa tải được cập nhật công nghệ"
-          description="Bạn có thể thử lại sau; các nội dung khác trên NEXT Edu vẫn hoạt động bình thường."
+          description="Bạn có thể thử lại sau; các nội dung khác trên NEXEDU vẫn hoạt động bình thường."
         />
       ) : items.length === 0 ? (
         <PublicState

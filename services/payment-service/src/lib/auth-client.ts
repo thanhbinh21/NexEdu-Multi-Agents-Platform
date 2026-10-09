@@ -1,7 +1,39 @@
 import { fetchWithTimeout } from './http.js';
 import { internalHeaders } from '@lms/nestjs-common';
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+const AUTH_SERVICE_URL = () => (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
+
+export type CurrentAuthUser = { id: string; role: string; status: string };
+export type CurrentAuthUserResult =
+  | { kind: 'FOUND'; user: CurrentAuthUser }
+  | { kind: 'NOT_FOUND' }
+  | { kind: 'UNAVAILABLE' };
+
+export async function fetchCurrentAuthUser(userId: string, traceId = ''): Promise<CurrentAuthUserResult> {
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/users/${encodeURIComponent(userId)}`, {
+      method: 'GET',
+      headers: internalHeaders('payment-service', traceId),
+    });
+    if (response.status === 404) return { kind: 'NOT_FOUND' };
+    if (!response.ok) return { kind: 'UNAVAILABLE' };
+
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { kind: 'UNAVAILABLE' };
+    const envelope = body as { success?: unknown; code?: unknown; data?: unknown };
+    if (envelope.success !== true || envelope.code !== response.status
+      || !envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) {
+      return { kind: 'UNAVAILABLE' };
+    }
+    const user = envelope.data as Record<string, unknown>;
+    if (user.id !== userId || typeof user.role !== 'string' || typeof user.status !== 'string') {
+      return { kind: 'UNAVAILABLE' };
+    }
+    return { kind: 'FOUND', user: { id: userId, role: user.role, status: user.status } };
+  } catch {
+    return { kind: 'UNAVAILABLE' };
+  }
+}
 
 export interface AuthUserLite {
   id: string;
@@ -14,7 +46,7 @@ export async function fetchUsersByIds(userIds: string[], traceId?: string): Prom
   if (userIds.length === 0) return {};
 
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/users/batch`, {
       method: 'POST',
       headers: {
         ...internalHeaders('payment-service', traceId),
@@ -57,7 +89,7 @@ export type CreatorMutationDecision =
 
 export async function fetchAdminUsers(traceId?: string): Promise<AuthUserLite[]> {
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/admins`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/admins`, {
       headers: {
         ...internalHeaders('payment-service', traceId),
       },
@@ -87,7 +119,7 @@ export async function checkCreatorMutationEligibility(
   }
 
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
       method: 'GET',
       headers: {
         ...internalHeaders('payment-service', traceId),

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { internalHeaders } from '../packages/nestjs-common/src/governance.js';
 import { PHASE22_CANONICAL_PACKS } from './phase22-canonical-content.js';
 
 const root = process.cwd();
@@ -56,8 +57,7 @@ if (packs.some((pack) => !pack || pack.version < 1 || pack.units.length < 3)) {
 
 const learningHeaders = {
   ...creatorHeaders,
-  'x-internal-call': 'phase22-verifier',
-  'x-internal-secret': internalSecret(),
+  ...internalHeaders('course-service', trace, internalSecret()),
 };
 const producerStatuses: string[] = [];
 for (const pack of packs as Pack[]) {

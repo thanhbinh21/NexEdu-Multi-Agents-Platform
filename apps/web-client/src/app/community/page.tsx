@@ -58,7 +58,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
     <PublicPageShell mainClassName="space-y-8 py-10">
       {returnTo ? <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><span aria-hidden="true">←</span>Quay lại nhu cầu trước</Link> : null}
       <PublicPageHeader
-        eyebrow="Cộng đồng NEXT Edu"
+        eyebrow="Cộng đồng NEXEDU"
         title="Trao đổi tự nguyện về việc học."
         description="Đọc và chia sẻ thảo luận công khai giữa người học và Creator. Hỏi đáp hỗ trợ theo khóa học vẫn theo điều kiện đã công bố."
         actions={<Button asChild className="rounded-xl font-semibold shadow-xs"><Link href={composerHref(query)}><Plus className="mr-2 size-4" />Tạo bài viết</Link></Button>}

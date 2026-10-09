@@ -7,8 +7,6 @@ import { fetchWithTimeout } from '../lib/http.js';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
-const FINDING_TYPES = ['ORDER_ENROLLMENT', 'ENROLLMENT_SIGNAL'];
-
 type OwnerSnapshotResponse<T> = {
   success?: boolean;
   data?: { items?: T[] };
@@ -64,10 +62,11 @@ export class ReconciliationService {
   }
 
   async scan(traceId: string, limit = 1000) {
+    const effectiveLimit = Math.min(Math.max(limit, 1), 5_000);
     const orders = await this.prisma.order.findMany({
       where: { status: { in: ['COMPLETED', 'REFUNDED'] } },
       orderBy: { createdAt: 'asc' },
-      take: Math.min(Math.max(limit, 1), 5_000),
+      take: effectiveLimit + 1,
       select: {
         id: true,
         userId: true,
@@ -81,10 +80,12 @@ export class ReconciliationService {
         providerTransactionId: true,
       },
     });
+    const truncated = orders.length > effectiveLimit;
+    const scannedOrders = orders.slice(0, effectiveLimit);
 
     const learningEnrollments = await this.fetchSnapshots<LearningEnrollment>(
       `${LEARNING_SERVICE_URL}/internal/reconciliation/enrollments`,
-      orders.map((order) => order.id),
+      scannedOrders.map((order) => order.id),
       traceId,
     );
     const courseSignals = await this.fetchSnapshots<CourseEnrollmentSignal>(
@@ -97,7 +98,7 @@ export class ReconciliationService {
     const signalByOrderId = new Map(courseSignals.map((row) => [row.orderId, row]));
     const candidates = new Map<string, Candidate>();
 
-    for (const order of orders) {
+    for (const order of scannedOrders) {
       const payment = serializePaymentOrder(order);
       const enrollment = enrollmentByOrderId.get(order.id);
       const paymentEvidenceHash = hashEvidence({
@@ -178,6 +179,28 @@ export class ReconciliationService {
       }
     }
 
+    const resolvedFindingKeys = new Map<string, Set<string>>([
+      ['ORDER_ENROLLMENT', new Set<string>()],
+      ['ENROLLMENT_SIGNAL', new Set<string>()],
+    ]);
+    for (const order of scannedOrders) {
+      const enrollment = enrollmentByOrderId.get(order.id);
+      const orderFindingKey = `payment-order:${order.id}:enrollment`;
+      if (!candidates.has(orderFindingKey)) resolvedFindingKeys.get('ORDER_ENROLLMENT')!.add(orderFindingKey);
+
+      const enrollmentMatches = Boolean(enrollment
+        && enrollment.userId === order.userId
+        && enrollment.courseId === order.courseId
+        && enrollment.courseVersionId === order.courseVersionId);
+      const refundFindingKey = `payment-order:${order.id}:refund-entitlement`;
+      if (enrollmentMatches && !candidates.has(refundFindingKey)) resolvedFindingKeys.get('ORDER_ENROLLMENT')!.add(refundFindingKey);
+
+      if (enrollmentMatches) {
+        const signalFindingKey = `learning-enrollment:${enrollment!.id}:course-signal`;
+        if (!candidates.has(signalFindingKey)) resolvedFindingKeys.get('ENROLLMENT_SIGNAL')!.add(signalFindingKey);
+      }
+    }
+
     const now = new Date();
     const persisted = [];
     for (const candidate of candidates.values()) {
@@ -225,15 +248,16 @@ export class ReconciliationService {
       persisted.push(row);
     }
 
-    const activeKeys = [...candidates.keys()];
-    const stale = await this.prisma.reconciliationFinding.findMany({
+    const resolvedFindingTypes = [...resolvedFindingKeys.entries()]
+      .filter(([, keys]) => keys.size > 0)
+      .map(([invariantType, keys]) => ({ invariantType, invariantKey: { in: [...keys] } }));
+    const stale = resolvedFindingTypes.length > 0 ? await this.prisma.reconciliationFinding.findMany({
       where: {
-        invariantType: { in: FINDING_TYPES },
+        OR: resolvedFindingTypes,
         status: { in: ['OPEN', 'DOCUMENTED'] },
-        ...(activeKeys.length > 0 ? { invariantKey: { notIn: activeKeys } } : {}),
       },
       select: { id: true },
-    });
+    }) : [];
     if (stale.length > 0) {
       await this.prisma.reconciliationFinding.updateMany({
         where: { id: { in: stale.map((row) => row.id) } },
@@ -248,7 +272,9 @@ export class ReconciliationService {
     }
 
     const summary = {
-      checkedOrders: orders.length,
+      checkedOrders: scannedOrders.length,
+      effectiveLimit,
+      truncated,
       checkedEnrollments: learningEnrollments.length,
       checkedSignals: courseSignals.length,
       activeFindings: persisted.filter((row) => row.status === 'OPEN').length,

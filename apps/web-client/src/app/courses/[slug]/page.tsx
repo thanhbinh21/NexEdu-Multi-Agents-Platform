@@ -13,10 +13,11 @@ import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
 import { isDevelopmentDemoCourse } from '@/lib/development-demo';
 import { EnrollButton, CourseReviewPanel } from './enroll-button';
+import { CreatorResourceFocus } from '@/components/learning/creator-content-panel';
 
 interface CourseDetailPageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ returnTo?: string | string[]; resourceVersionId?: string | string[] }>;
+  searchParams: Promise<{ returnTo?: string | string[]; resourceVersionId?: string | string[]; resourceKey?: string | string[] }>;
 }
 
 function formatDuration(seconds?: number) {
@@ -42,13 +43,16 @@ function levelLabel(level?: string | null) {
 
 export default async function CourseDetailPage({ params, searchParams }: CourseDetailPageProps) {
   const { slug } = await params;
-  const { returnTo: requestedReturnTo, resourceVersionId: requestedResourceVersionId } = await searchParams;
+  const { returnTo: requestedReturnTo, resourceVersionId: requestedResourceVersionId, resourceKey: requestedResourceKey } = await searchParams;
   const returnTo = typeof requestedReturnTo === 'string' ? normalizeReturnIntent(requestedReturnTo) : null;
   const resourceVersionId = typeof requestedResourceVersionId === 'string' && requestedResourceVersionId.length <= 160
     ? requestedResourceVersionId
     : null;
+  const resourceKey = typeof requestedResourceKey === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(requestedResourceKey)
+    ? requestedResourceKey
+    : null;
   const courseRequestPath = withNestedReturnIntent(
-    `/courses/${encodeURIComponent(slug)}${resourceVersionId ? `?resourceVersionId=${encodeURIComponent(resourceVersionId)}` : ''}`,
+    `/courses/${encodeURIComponent(slug)}${new URLSearchParams({ ...(resourceVersionId ? { resourceVersionId } : {}), ...(resourceKey ? { resourceKey } : {}) }).size ? `?${new URLSearchParams({ ...(resourceVersionId ? { resourceVersionId } : {}), ...(resourceKey ? { resourceKey } : {}) }).toString()}` : ''}`,
     returnTo,
   );
   const result = await getPublicCourseDetailAction(slug);
@@ -65,7 +69,8 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
   const course = result.data;
   const creatorContent = course.creatorContent?.format === 'SINGLE_VIDEO' ? course.creatorContent : null;
   const isDemo = isDevelopmentDemoCourse(course.slug ?? slug, course.description);
-  const coursePath = `/courses/${encodeURIComponent(course.slug ?? slug)}${resourceVersionId ? `?resourceVersionId=${encodeURIComponent(resourceVersionId)}` : ''}`;
+  const resourceQuery = new URLSearchParams({ ...(resourceVersionId ? { resourceVersionId } : {}), ...(resourceKey ? { resourceKey } : {}) });
+  const coursePath = `/courses/${encodeURIComponent(course.slug ?? slug)}${resourceQuery.size ? `?${resourceQuery.toString()}` : ''}`;
   const courseReturnPath = withNestedReturnIntent(coursePath, returnTo);
   const resourceVersionMismatch = Boolean(resourceVersionId && course.activeVersionId && resourceVersionId !== course.activeVersionId);
   const resourceVersionUnverified = Boolean(resourceVersionId && !course.activeVersionId);
@@ -126,6 +131,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
 
   return (
     <PublicPageShell mainClassName="max-w-6xl space-y-8 py-8">
+      <CreatorResourceFocus resourceKey={creatorContent?.resources.some((resource) => resource.key === resourceKey) ? resourceKey : null} />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {returnTo ? (
           <Link href={returnTo} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary">
@@ -299,7 +305,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                       ? `/learn/${encodeURIComponent(course.id)}/lesson/${encodeURIComponent(primaryLessonId)}`
                       : null;
                     return (
-                      <li key={resource.key} className="rounded-xl border border-white/70 bg-white/70 px-4 py-3">
+                      <li id={`creator-resource-${resource.key}`} key={resource.key} tabIndex={-1} className={`scroll-mt-24 rounded-xl border px-4 py-3 ${resourceKey === resource.key ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : 'border-white/70 bg-white/70'}`}>
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <p className="text-sm font-semibold">{resource.title}</p>
@@ -406,7 +412,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
               <p className="text-xs text-blue-700/80">Giải trình do Creator cung cấp kèm phiên bản xuất bản để người học đối chiếu với kết quả học tập.</p>
             </div>
           ) : (
-            <p className="text-muted-foreground">NEXT Edu chưa xác minh chuyên môn Creator với kết quả học tập của phiên bản nội dung này. Thông tin công khai giúp bạn tự đối chiếu, không bảo đảm kết quả học tập.</p>
+            <p className="text-muted-foreground">NEXEDU chưa xác minh chuyên môn Creator với kết quả học tập của phiên bản nội dung này. Thông tin công khai giúp bạn tự đối chiếu, không bảo đảm kết quả học tập.</p>
           )}
           {!creatorContent ? (
             <p><strong>Kết quả học tập đã công bố:</strong> {course.promise?.outcomes.length ? course.promise.outcomes.join(' · ') : 'Phiên bản khóa học chưa công bố kết quả học tập.'}</p>
@@ -439,10 +445,10 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
                       </ul>
                     </div>
                   ) : null}
-                  <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NEXT Edu xác minh.</p>
+                  <p className="text-xs text-muted-foreground">Liên kết là nguồn tham khảo; quyền sở hữu và nội dung của liên kết chưa được NEXEDU xác minh.</p>
                 </>
               ) : (
-                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={withNestedReturnIntent(`/instructors/${encodeURIComponent(course.instructor.slug)}`, courseReturnPath)} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NEXT Edu chưa xác nhận mức độ liên quan với kết quả học tập khóa học.</p>
+                <p>Creator chưa cung cấp thông tin chuyên môn hoặc liên kết minh chứng. Bạn có thể <Link href={withNestedReturnIntent(`/instructors/${encodeURIComponent(course.instructor.slug)}`, courseReturnPath)} className="font-semibold text-primary underline-offset-4 hover:underline">xem thông tin Creator tự công bố</Link>; NEXEDU chưa xác nhận mức độ liên quan với kết quả học tập khóa học.</p>
               )}
             </>
           )}

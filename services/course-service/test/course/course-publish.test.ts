@@ -53,6 +53,7 @@ function createPrismaMock() {
   const versions: any[] = [];
   let course = courseFixture();
   const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
     courseVersion: {
       findFirst: vi.fn(async ({ where }: any) => versions.find((version) =>
         version.courseId === where.courseId &&
@@ -112,7 +113,7 @@ describe('CourseVersionService.publish', () => {
       itemKeys: ['Q1'],
     });
     vi.mocked(mediaClient.fetchInternalMediaReadiness).mockResolvedValue(new Map([[MEDIA_ASSET_ID, {
-      id: MEDIA_ASSET_ID, type: 'VIDEO', status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1',
+      id: MEDIA_ASSET_ID, type: 'VIDEO', status: 'PROCESSED', courseId: 'course-1', lessonId: 'lesson-1', uploaderId: 'instructor-1', accessClass: 'COURSE_CONTENT',
     }]]));
   });
 
@@ -241,6 +242,8 @@ describe('CourseVersionService.publish', () => {
     ['different course', { courseId: 'course-2' }],
     ['different lesson', { lessonId: 'lesson-2' }],
     ['different uploader', { uploaderId: 'instructor-2' }],
+    ['private draft access', { accessClass: 'PRIVATE_DRAFT' }],
+    ['public catalog access', { accessClass: 'PUBLIC_CATALOG' }],
   ])('blocks a private video publish when its readiness is not exact (%s)', async (_caseName, overrides) => {
     const course = courseFixture();
     course.chapters[0].lessons[0].videoUrl = null;

@@ -9,6 +9,29 @@ import { LearningPathCatalogError, LearningPathCatalogService } from './learning
 export class LearningPathCatalogController {
   constructor(private readonly catalog: LearningPathCatalogService) {}
 
+  @Get('api/admin/learning-path-catalog')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async listAdmin(@Res() res: Response, @Req() req: Request): Promise<Response> {
+    try {
+      return ok(res, traceId(req), await this.catalog.listAdmin());
+    } catch {
+      return fail(res, traceId(req), 503, 'Chưa thể tải danh sách catalog biên tập.');
+    }
+  }
+
+  @Get('api/admin/learning-path-catalog/:key/versions/:versionId')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
+  async getAdminVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    try {
+      const version = await this.catalog.getAdminVersion(req.params.key, req.params.versionId);
+      return version ? ok(res, traceId(req), version) : fail(res, traceId(req), 404, 'Không tìm thấy đúng phiên bản catalog.');
+    } catch {
+      return fail(res, traceId(req), 503, 'Chưa thể tải chi tiết phiên bản catalog.');
+    }
+  }
+
   @Get('api/public/learning-paths')
   async list(@Req() req: Request, @Res() res: Response): Promise<Response> {
     try {

@@ -51,6 +51,13 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
   const [journeyReloadKey, setJourneyReloadKey] = useState(0);
   const [supportingReloadKey, setSupportingReloadKey] = useState(0);
   const journeyContextKey = getGoalJourneyContextKey(journey);
+  const journeyStatus = journey?.status;
+  const journeyMode = journey?.mode;
+  const journeyGoalId = journey?.goalId;
+  const journeyGoalPlanId = journey?.goalPlanId;
+  const hasJourneyProgression = Boolean(journey?.progression);
+  const journeyKnowledgeStateRevision = journey?.knowledgeStateRevision;
+  const journeyClaims = journey?.claims;
 
   useEffect(() => {
     let active = true;
@@ -92,14 +99,14 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       setSupportingError(null);
       setSupportingLoading(false);
 
-      if (!journey || journey.status !== 'READY') return;
-      if (journey.mode === 'CATALOG_SELECTION') return;
-      if (journey.progression) {
-        setKnowledgeState({ goalPlanId: journey.goalPlanId, status: 'READY', revision: journey.knowledgeStateRevision ?? null, projections: journey.claims ?? [] });
+      if (journeyStatus !== 'READY') return;
+      if (journeyMode === 'CATALOG_SELECTION' || journeyMode === 'PERSONAL_PATH') return;
+      if (hasJourneyProgression) {
+        setKnowledgeState({ goalPlanId: journeyGoalPlanId ?? null, status: 'READY', revision: journeyKnowledgeStateRevision ?? null, projections: journeyClaims ?? [] });
         return;
       }
 
-      const activeGoalId = journey.goalId ?? goalId;
+      const activeGoalId = journeyGoalId ?? goalId;
       if (!activeGoalId) return;
       setSupportingLoading(true);
 
@@ -121,7 +128,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       getLearningPathsAction(activeGoalId),
       getPracticalTasksAction(activeGoalId, userId),
       getSpacedReviewQueueAction(userId),
-      getCurrentKnowledgeStateAction(journey.goalPlanId ?? undefined, userId),
+      getCurrentKnowledgeStateAction(journeyGoalPlanId ?? undefined, userId),
       getCurrentGoalPlanAction(userId),
       ]);
       if (!active) return;
@@ -141,7 +148,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     void loadSupporting();
 
     return () => { active = false; };
-  }, [goalId, journeyContextKey, journey?.goalId, journey?.goalPlanId, journey?.status, supportingReloadKey]);
+  }, [goalId, hasJourneyProgression, journeyClaims, journeyContextKey, journeyGoalId, journeyGoalPlanId, journeyKnowledgeStateRevision, journeyMode, journeyStatus, supportingReloadKey, userId]);
 
   const targetReviewId = journey?.nextAction.targetType === 'RETRIEVAL_ITEM' ? journey.nextAction.targetId : null;
   const firstReview = targetReviewId ? reviews.find((review) => review.id === targetReviewId) : undefined;
@@ -237,6 +244,52 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     ? activeTask?.submissions?.find((candidate) => candidate.id === targetSubmissionId)
     : activeTask?.submissions?.[0]) ?? null;
   const canSubmit = Boolean(activeTask && submission.trim().length >= 10 && !busy);
+
+  if (journey?.mode === 'PERSONAL_PATH' && journey.personalPath) {
+    const personalItems = journey.items ?? [];
+    const progression = journey.personalProgression;
+    const nextItem = personalItems.find((item) => item.itemId === journey.nextAction.targetId);
+    const nextHref = nextItem?.kind === 'KNOWLEDGE' && nextItem.availability === 'AVAILABLE'
+      ? buildLearningUnitHref(nextItem.unitId, '/dashboard?resume=goal', journey.goalPlanId, journey.personalPathRevision)
+      : nextItem?.kind === 'CREATOR' && nextItem.availability === 'AVAILABLE'
+        ? nextItem.access === 'AVAILABLE' ? nextItem.resourceHref : nextItem.access === 'LOCKED' ? nextItem.publicCourseHref : undefined
+        : undefined;
+    const nextActionLabel = nextItem?.kind === 'CREATOR'
+      ? nextItem.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên Creator'
+      : 'Tiếp tục bài học';
+    const modeCopy = journey.personalPath.mode === 'INTERVIEW' ? 'Ôn theo vai trò đã chọn' : 'Học và ôn kiến thức';
+    return <section className="flex flex-col gap-4 rounded-xl border border-border bg-background p-5" aria-labelledby="next-action-title">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><p className="text-xs font-bold uppercase tracking-wide text-primary">Lộ trình đang học · bản {journey.personalPathRevision ?? 0}</p><h2 id="next-action-title" className="mt-1 text-lg font-semibold">{journey.personalPath.title}</h2><p className="mt-1 text-sm text-muted-foreground">{modeCopy} · mẫu gốc: {journey.originalTemplate?.title ?? 'đã lưu'}</p></div>
+        <div className="flex flex-wrap gap-2">{nextHref && <Button asChild><Link href={nextHref}>{nextActionLabel}</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs">Chỉnh sửa lộ trình</Link></Button></div>
+      </div>
+      {progression && <p className="text-sm text-muted-foreground">Đã tự kiểm tra {progression.recorded}/{progression.total} bài học trong lộ trình này. Kết quả không xác nhận năng lực ngoài phạm vi.</p>}
+      {journey.originalTemplate?.notice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{journey.originalTemplate.notice}</p>}
+      {personalItems.length === 0
+        ? <p className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-muted-foreground">Lộ trình chưa có bài học. Mở phần chỉnh sửa để thêm nội dung phù hợp.</p>
+        : <ol className="flex flex-col gap-2" aria-label="Bài học trong lộ trình đã lưu">{personalItems.map((item, index) => {
+          const href = item.kind === 'KNOWLEDGE' && item.availability === 'AVAILABLE'
+            ? buildLearningUnitHref(item.unitId, '/dashboard?resume=goal', journey.goalPlanId, journey.personalPathRevision)
+            : item.kind === 'CREATOR' && item.availability === 'AVAILABLE'
+              ? item.access === 'AVAILABLE' ? item.resourceHref : item.access === 'LOCKED' ? item.publicCourseHref : undefined
+              : undefined;
+          const status = item.kind === 'CREATOR'
+            ? item.availability === 'UNKNOWN' ? 'Chưa kiểm tra được'
+              : item.availability !== 'AVAILABLE' ? 'Chưa khả dụng'
+                : item.access === 'AVAILABLE' ? 'Có thể mở'
+                  : item.access === 'LOCKED' ? 'Cần ghi danh đúng phiên bản' : 'Chưa xác định được quyền truy cập'
+            : item.availability === 'AVAILABLE' ? 'Có thể mở' : item.availability === 'UNKNOWN' ? 'Chưa kiểm tra được' : 'Không khả dụng';
+          const itemActionLabel = item.kind === 'CREATOR'
+            ? item.access === 'LOCKED' ? 'Xem Course công khai' : 'Mở tài nguyên Creator'
+            : item.itemId === journey.nextAction.targetId ? 'Mở bước tiếp theo' : 'Mở bài học';
+          return <li key={item.itemId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+            <div className="flex min-w-0 items-start gap-3"><span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs font-bold text-slate-600">{index + 1}</span><div className="min-w-0"><p className="font-semibold text-slate-800">{item.title}</p><p className="mt-1 text-xs text-slate-600">{item.kind === 'CREATOR' ? `Tài nguyên Creator · ${status}` : `${item.sourceTitle || 'Bài học'} · ${status}`}</p>{item.reason && <p className="mt-1 text-xs text-amber-800">{item.reason}</p>}</div></div>
+            {href && <Button asChild size="sm" variant="outline"><Link href={href}>{itemActionLabel}</Link></Button>}
+            {item.kind === 'CREATOR' && item.availability === 'UNKNOWN' && <Button type="button" size="sm" variant="outline" onClick={() => setJourneyReloadKey((current) => current + 1)}>Kiểm tra lại quyền truy cập</Button>}
+          </li>;
+        })}</ol>}
+    </section>;
+  }
 
   const submit = async () => {
     if (!activeTask || !canSubmit) return;
@@ -421,7 +474,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
                 : ` Ước tính cần khoảng ${placement.schedule.requiredWeeklyBudgetMinutes} phút đọc mỗi tuần cho kế hoạch ${placement.schedule.timeframeWeeks} tuần.`)}
             </p>
             {placement.focus.status === 'OUTSIDE_COVERAGE' && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs leading-relaxed text-amber-900" role="status">
-              Chủ đề “{placement.focus.requestedKey}” chưa được nối với phần học trong nội dung “{placement.focus.currentPackTitle}”. Các phần học hiện có: {supportedTopicTitles || 'chưa có phần học khả dụng'}. NEXT Edu không suy ra phạm vi hỗ trợ từ từ khóa. Bạn có thể chọn trọng tâm trong các phần đã liệt kê; lựa chọn này không tự xác nhận năng lực.
+              Chủ đề “{placement.focus.requestedKey}” chưa được nối với phần học trong nội dung “{placement.focus.currentPackTitle}”. Các phần học hiện có: {supportedTopicTitles || 'chưa có phần học khả dụng'}. NEXEDU không suy ra phạm vi hỗ trợ từ từ khóa. Bạn có thể chọn trọng tâm trong các phần đã liệt kê; lựa chọn này không tự xác nhận năng lực.
             </p>}
             {placement.focus.status === 'SUPPORTED' && <p className="mt-1 text-xs text-slate-600">Trọng tâm đã chọn: {journey.path?.units.find((unit) => unit.key === placement.focus.matchedUnitKey)?.title ?? placement.focus.requestedKey}.</p>}
           </div>}

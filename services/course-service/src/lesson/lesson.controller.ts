@@ -9,7 +9,8 @@ import { handlePrismaError } from '../lib/prisma-errors.js';
 import { fetchWithTimeout } from '../lib/http.js';
 import { queueAutoSttForLesson } from '../lib/transcript-jobs.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
-import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { checkCreatorMutationEligibility, checkCurrentAccountAccess } from '../lib/auth-client.js';
 
 // ─── Validation Schemas ───────────────────────────────────────────────────────
 
@@ -77,7 +78,7 @@ function validateLessonVideoSource(sourceType: 'UPLOAD' | 'YOUTUBE', videoUrl?: 
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 
-async function checkEnrollment(userId: string, courseId: string, courseVersionId: string, traceId: string): Promise<boolean> {
+async function checkEnrollment(userId: string, courseId: string, courseVersionId: string, traceId: string): Promise<boolean | null> {
   try {
     const res = await fetchWithTimeout(
       `${LEARNING_SERVICE_URL}/internal/enrollment/check?userId=${encodeURIComponent(userId)}&courseId=${encodeURIComponent(courseId)}&courseVersionId=${encodeURIComponent(courseVersionId)}`,
@@ -88,12 +89,21 @@ async function checkEnrollment(userId: string, courseId: string, courseVersionId
       },
     );
 
-    if (!res.ok) return false;
-    const json = (await res.json()) as { data?: { enrolled?: boolean } };
-    return Boolean(json?.data?.enrolled);
+    if (!res.ok) return null;
+    const json: unknown = await res.json();
+    if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+    const envelope = json as Record<string, unknown>;
+    if (envelope.success !== true || envelope.code !== res.status || !envelope.data
+      || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) return null;
+    const data = envelope.data as Record<string, unknown>;
+    if (typeof data.enrolled !== 'boolean'
+      || (data.courseVersionId !== null && typeof data.courseVersionId !== 'string')
+      || !['ACTIVE', 'NOT_ENROLLED', 'REVOKED', 'COURSE_VERSION_MISMATCH'].includes(String(data.reason))) return null;
+    if (data.enrolled) return data.reason === 'ACTIVE' && data.courseVersionId === courseVersionId;
+    return false;
   } catch (err) {
     logger.warn({ err, userId, courseId }, 'checkEnrollment failed — deny playback');
-    return false;
+    return null;
   }
 }
 
@@ -119,7 +129,7 @@ export class LessonController {
   /** POST - Them bai hoc vao chuong */
   @Post('api/courses/:courseId/chapters/:chapterId/lessons')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async createLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -197,7 +207,7 @@ export class LessonController {
   /** PUT - Cap nhat bai hoc */
   @Put('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -280,7 +290,7 @@ export class LessonController {
   /** DELETE - Xoa bai hoc */
   @Delete('api/courses/:courseId/chapters/:chapterId/lessons/:lessonId')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async deleteLesson(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -317,7 +327,7 @@ export class LessonController {
   /** PUT - Sap xep lai bai hoc trong chuong */
   @Put('api/courses/:courseId/chapters/:chapterId/lessons/reorder')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async reorderLessons(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const instructorId = req.user?.userId || '';
@@ -360,13 +370,13 @@ export class LessonController {
   @Get('api/course-versions/:courseVersionId/lessons/:lessonVersionId/playback')
   async getLessonPlayback(@Req() req: Request, @Res() res: Response) {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const userId = (req.headers['x-user-id'] as string) || '';
+    const userId = ((req.headers['x-user-id'] as string) || '').trim();
     const { courseVersionId, lessonVersionId } = req.params;
 
     try {
       const lesson = await this.prisma.lessonVersion.findUnique({
         where: { id: lessonVersionId },
-        include: { sectionVersion: { include: { courseVersion: { include: { course: { select: { instructorId: true } } } } } } },
+        include: { sectionVersion: { include: { courseVersion: { include: { course: { select: { instructorId: true, servingStatus: true } } } } } } },
       });
 
       if (!lesson) {
@@ -385,6 +395,12 @@ export class LessonController {
         return res.status(403).json(forbidden);
       }
 
+      if (!['AVAILABLE', 'UNAVAILABLE'].includes(version.course.servingStatus)) {
+        return res.status(503).json({
+          success: false, code: 503, message: 'Course serving status is unavailable', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
       if (!lesson.videoUrl && !lesson.mediaAssetId) {
         const bad: ApiResponse<null> = {
           success: false, code: 400, message: 'Lesson has no video source', data: null, trace_id: traceId,
@@ -392,9 +408,38 @@ export class LessonController {
         return res.status(400).json(bad);
       }
 
-      const actorRole = String(req.headers['x-user-role'] || '').toUpperCase();
-      const isCourseOwner = actorRole === 'ADMIN' || version.course.instructorId === userId;
-      if (!lesson.isFree && !isCourseOwner) {
+      const actorRole = String(req.headers['x-user-role'] || '').trim().toUpperCase();
+      const hasCurrentIdentity = userId.trim().length > 0;
+      const isAdmin = hasCurrentIdentity && actorRole === 'ADMIN';
+      const isCreatorOwner = hasCurrentIdentity && version.course.instructorId === userId && ['CREATOR', 'INSTRUCTOR'].includes(actorRole);
+      let creatorPreview = false;
+
+      if (hasCurrentIdentity && (!lesson.isFree || version.course.servingStatus === 'UNAVAILABLE')) {
+        const account = await checkCurrentAccountAccess(userId, actorRole, traceId);
+        if (!account.allowed) {
+          return res.status(account.statusCode).json({
+            success: false, code: account.statusCode, message: account.message, data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+      }
+
+      if (version.course.servingStatus === 'UNAVAILABLE' && isCreatorOwner) {
+        const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
+        if (!eligibility.allowed && eligibility.statusCode === 503) {
+          return res.status(503).json({
+            success: false, code: 503, message: eligibility.message, data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+        creatorPreview = eligibility.allowed;
+      }
+      if (version.course.servingStatus === 'UNAVAILABLE' && !isAdmin && !creatorPreview) {
+        return res.status(403).json({
+          success: false, code: 403, message: 'Course content is unavailable for playback', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
+      let activeExactEnrollment = false;
+      if (!lesson.isFree && !isAdmin && !creatorPreview) {
         if (!userId) {
           const unauthorized: ApiResponse<null> = {
             success: false, code: 401, message: 'Login required for paid lesson playback', data: null, trace_id: traceId,
@@ -402,8 +447,23 @@ export class LessonController {
           return res.status(401).json(unauthorized);
         }
 
-        const enrolled = await checkEnrollment(userId, courseId, courseVersionId, traceId);
-        if (!enrolled) {
+        const enrollment = await checkEnrollment(userId, courseId, courseVersionId, traceId);
+        if (enrollment === null) {
+          return res.status(503).json({
+            success: false, code: 503, message: 'Course enrollment authorization is unavailable', data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+        activeExactEnrollment = enrollment;
+        if (!activeExactEnrollment && isCreatorOwner) {
+          const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
+          if (!eligibility.allowed && eligibility.statusCode === 503) {
+            return res.status(503).json({
+              success: false, code: 503, message: eligibility.message, data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          creatorPreview = eligibility.allowed;
+        }
+        if (!activeExactEnrollment && !creatorPreview) {
           const forbidden: ApiResponse<null> = {
             success: false, code: 403, message: 'You are not enrolled in this course', data: null, trace_id: traceId,
           };

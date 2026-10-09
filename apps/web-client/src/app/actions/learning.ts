@@ -1,6 +1,6 @@
 'use server';
 
-import type { CatalogSelectionInput, CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type { CatalogSelectionInput, CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -124,8 +124,10 @@ export interface MyCertificateSummary {
 
 export interface GoalPlanDto {
   packLifecycle?: import('@lms/types').GoalPackLifecycleDto | null;
-  catalogLifecycle?: { status: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN' | 'MISSING' | 'UNAVAILABLE'; notice: string | null } | null;
+  catalogLifecycle?: { status: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN' | 'MISSING' | 'UNAVAILABLE' | 'PERSONALIZED'; notice: string | null } | null;
   catalogSelection?: CatalogSelectionSnapshot | null;
+  personalPath?: PersonalPathSnapshot | null;
+  personalPathRevision?: number;
   resumeAllowed?: boolean;
   id: string;
   userId: string;
@@ -363,6 +365,17 @@ export interface GoalJourneyDto {
   catalogSelection?: CatalogSelectionSnapshot | null;
   catalogNotice?: string | null;
   catalogProgression?: { recorded: number; total: number; completedSelfPractice: boolean; planned?: number };
+  personalPath?: PersonalPathSnapshot;
+  personalPathRevision?: number;
+  originalTemplate?: { catalogVersionId: string; compositionHash: string; title: string; mode: 'KNOWLEDGE' | 'INTERVIEW'; topicKey?: string; roleKey?: string; focus?: string; focusModuleKey?: string; status?: string; notice?: string };
+  items?: Array<PersonalPathItem & {
+    title: string; sourceTitle?: string; availability: 'AVAILABLE' | 'UNAVAILABLE' | 'UNKNOWN'; access?: 'AVAILABLE' | 'LOCKED' | 'UNKNOWN';
+    reason: string | null; estimatedMinutes?: number | null; missingPrerequisites?: string[]; resourceHref?: string; publicCourseHref?: string;
+    sourceModuleTitle?: string;
+    creator?: { courseSlug: string; courseTitle: string; courseVersionNumber: number; price: number; accessRequirement: 'FREE' | 'ENROLLMENT_REQUIRED'; resourceKind?: 'FILE' | 'CODE' | 'LINK'; resourceSummary?: string | null };
+    selfPractice: { attempted: number; total: number | null; needsRevisit: boolean; completed: boolean; historyCount: number } | null;
+  }>;
+  personalProgression?: { recorded: number; total: number; completedSelfPractice: boolean };
   modules?: Array<{
     key: string;
     title: string;
@@ -380,7 +393,7 @@ export interface GoalJourneyDto {
   recentExploration?: { unitId: string; unitKey: string; packVersionId: string; attemptedAt: string } | null;
   status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED' | 'CATALOG_UNAVAILABLE';
   goalPlanId: string | null;
-  mode?: 'GUIDED_GOAL' | 'EXPLORATION' | 'CATALOG_SELECTION';
+  mode?: 'GUIDED_GOAL' | 'EXPLORATION' | 'CATALOG_SELECTION' | 'PERSONAL_PATH';
   availability?: import('@lms/types').JourneyAvailability;
   progression?: import('@lms/types').FoundationProgression;
   coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
@@ -794,6 +807,52 @@ export async function resumeGoalAction(planId: string, expectedActivePlanId: str
   return callApi<GoalPlanDto>(`${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/resume`, { method: 'POST', body: JSON.stringify({ expectedActivePlanId, idempotencyKey }) }, true, undefined, expectedUserId);
 }
 
+export interface CreatorCandidateDto {
+  status: 'AVAILABLE' | 'UNSUPPORTED' | 'MISSING';
+  selectable?: boolean;
+  manifest?: import('@lms/types').CreatorResourceManifest;
+  access?: 'AVAILABLE' | 'LOCKED';
+  accessReason?: string | null;
+}
+
+export interface PersonalPathProjectionDto {
+  planId: string;
+  status: string;
+  revision: number;
+  snapshot: PersonalPathSnapshot;
+  items: NonNullable<GoalJourneyDto['items']>;
+  originalTemplate: NonNullable<GoalJourneyDto['originalTemplate']>;
+  progression: { recorded: number; total: number; completedSelfPractice: boolean };
+  nextAction: { action: 'START_PERSONAL_ITEM' | 'NO_ACTION'; reasonCode: string; itemId: string | null };
+  isSaved: boolean;
+}
+
+export async function getPersonalPathAction(planId: string, expectedUserId?: string) {
+  return callApi<PersonalPathProjectionDto>(`${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path`, { method: 'GET' }, true, undefined, expectedUserId);
+}
+
+export async function getCreatorCandidateAction(planId: string, courseId: string, courseVersionId: string, expectedUserId?: string) {
+  const query = new URLSearchParams({ courseId, courseVersionId });
+  return callApi<CreatorCandidateDto>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path/creator-candidate?${query.toString()}`,
+    { method: 'GET' }, true, undefined, expectedUserId,
+  );
+}
+
+export async function savePersonalPathAction(planId: string, input: SavePersonalPathInput, expectedUserId?: string) {
+  return callApi<{ planId: string; revision: number; snapshot: PersonalPathSnapshot }>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path`,
+    { method: 'PUT', body: JSON.stringify(input) }, true, undefined, expectedUserId,
+  );
+}
+
+export async function getPersonalPathHistoryAction(planId: string, page = 1, pageSize = 20, expectedUserId?: string) {
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return callApi<{ items: Array<{ eventId: string; revision: number; occurredAt: string; snapshot: PersonalPathSnapshot }>; page: number; pageSize: number; hasMore: boolean }>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path/history?${query.toString()}`, { method: 'GET' }, true, undefined, expectedUserId,
+  );
+}
+
 export async function getNextRecommendationAction() {
   // Compatibility endpoint; server derives this payload from the canonical learning journey.
   return callApi<NextLearningActionDto>(
@@ -892,6 +951,7 @@ export async function gradeFoundationPracticeAction(unitId: string, itemKey: str
 
 export async function saveFoundationPracticeAttemptAction(input: {
   goalPlanId?: string | null;
+  expectedPersonalPathRevision?: number;
   packVersionId: string;
   unitId: string;
   unitKey: string;
@@ -909,10 +969,14 @@ export async function saveFoundationPracticeAttemptAction(input: {
   );
 }
 
-export async function getFoundationPracticeAttemptsAction(packVersionId: string, unitKey: string, expectedUserId?: string) {
-  const query = new URLSearchParams({ packVersionId, unitKey });
-  return callApi<Array<{ id: string; goalPlanId: string | null; packVersionId: string; unitId: string; unitKey: string; practiceKey: string; response: string; isCorrect: boolean; attemptedAt: string; authority: 'SELF_REPORTED'; affectsMastery: false }>>(
-    `${LEARNING_API_PREFIX}/foundation/practice-attempts?${query.toString()}`,
+export async function getFoundationPracticeAttemptsAction(packVersionId?: string, unitKey?: string, expectedUserId?: string, goalPlanId?: string) {
+  const query = new URLSearchParams();
+  if (packVersionId) query.set('packVersionId', packVersionId);
+  if (unitKey) query.set('unitKey', unitKey);
+  if (goalPlanId) query.set('goalPlanId', goalPlanId);
+  const queryString = query.toString();
+  return callApi<Array<{ id: string; goalPlanId: string | null; personalPathRevision: number | null; packVersionId: string; unitId: string; unitKey: string; practiceKey: string; response: string; isCorrect: boolean; attemptedAt: string; authority: 'SELF_REPORTED'; affectsMastery: false }>>(
+    `${LEARNING_API_PREFIX}/foundation/practice-attempts${queryString ? `?${queryString}` : ''}`,
     { method: 'GET' },
     true,
     undefined,

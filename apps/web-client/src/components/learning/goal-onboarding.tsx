@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { BriefcaseBusiness, BookOpen, Check, Compass, RotateCcw, Target } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { catalogPathHref } from '@/lib/learning-path-catalog-ui';
+import { PersonalPathEditor } from './personal-path-editor';
 import { learningGoalLabel, learningLifecycleLabel } from '@/lib/learning-labels';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 
@@ -41,9 +42,12 @@ function modeLabel(mode: LearningMode | undefined): string {
 }
 
 function selectionLabel(plan: GoalPlanDto): string {
+  if (plan.personalPath) return `${plan.personalPath.title} · bản ${plan.personalPathRevision ?? 0}`;
   const saved = plan.catalogSelection;
   if (saved) {
-    const focus = saved.focus ? ` · trọng tâm ${saved.focus}` : '';
+    const selectedFocus = saved.focusModuleKey ?? saved.focus;
+    const focusLabel = selectedFocus ? saved.modules.find((module) => module.key === selectedFocus)?.title ?? selectedFocus : '';
+    const focus = focusLabel ? ` · trọng tâm ${focusLabel}` : '';
     return `${saved.title} · ${modeLabel(saved.mode)}${focus}`;
   }
   return plan.targetOutcome || plan.topicKey || learningGoalLabel(plan.goalId);
@@ -51,6 +55,7 @@ function selectionLabel(plan: GoalPlanDto): string {
 
 function lifecycleText(plan: GoalPlanDto): string {
   const saved = plan.catalogSelection;
+  if (plan.personalPath && saved) return `Mẫu ${saved.title} · bản gốc ${saved.catalogVersion} · bản riêng ${plan.personalPathRevision ?? 0}`;
   const lifecycle = plan.catalogLifecycle;
   if (saved && lifecycle && lifecycle.status !== 'PUBLISHED') {
     return `${saved.title} · bản ${saved.catalogVersion} · ${learningLifecycleLabel(lifecycle.status)}`;
@@ -89,11 +94,13 @@ export function GoalOnboarding({
   const routeTopic = isTaxonomyKey(searchParams.get('topic')) ? searchParams.get('topic')! : '';
   const routeRole = isTaxonomyKey(searchParams.get('role')) ? searchParams.get('role')! : '';
   const routeFocus = isFocusValue(searchParams.get('focus')) ? searchParams.get('focus')!.trim() : '';
+  const routeFocusModuleKey = isFocusValue(searchParams.get('focusModuleKey')) ? searchParams.get('focusModuleKey')!.trim() : '';
   const initialCatalogVersionId = initialCatalogSelection?.catalogVersionId;
   const initialCatalogMode = initialCatalogSelection?.mode;
   const initialCatalogTopicKey = initialCatalogSelection?.topicKey;
   const initialCatalogRoleKey = initialCatalogSelection?.roleKey;
   const initialCatalogFocus = initialCatalogSelection?.focus;
+  const initialCatalogFocusModuleKey = initialCatalogSelection?.focusModuleKey;
   const hasInitialCatalogSelection = initialCatalogVersionId !== undefined;
   const editRequested = searchParams.get('editGoal') === '1';
   const safeReturnTo = normalizeReturnIntent(returnTo) ?? '/learning-packs';
@@ -101,12 +108,15 @@ export function GoalOnboarding({
   const [topicKey, setTopicKey] = useState(initialCatalogSelection?.topicKey ?? routeTopic);
   const [roleKey, setRoleKey] = useState(initialCatalogSelection?.roleKey ?? routeRole);
   const [focus, setFocus] = useState(initialCatalogSelection?.focus ?? routeFocus);
+  const [focusModuleKey, setFocusModuleKey] = useState(initialCatalogFocusModuleKey ?? routeFocusModuleKey);
   const [experience, setExperience] = useState<Experience>('BEGINNER');
   const [selectedVersionId, setSelectedVersionId] = useState(initialCatalogSelection?.catalogVersionId ?? '');
   const [fetchedCatalogPaths, setFetchedCatalogPaths] = useState<LearningPathCatalogDto[]>([]);
   const catalogPaths = suppliedCatalogPaths ?? fetchedCatalogPaths;
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [plan, setPlan] = useState<GoalPlanDto | null>(null);
+  const [personalPathDirty, setPersonalPathDirty] = useState(false);
+  const [personalPathSaving, setPersonalPathSaving] = useState(false);
   const [history, setHistory] = useState<GoalHistory>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [ownerLoaded, setOwnerLoaded] = useState(false);
@@ -153,6 +163,7 @@ export function GoalOnboarding({
               setTopicKey(currentPlan.catalogSelection.topicKey ?? '');
               setRoleKey(currentPlan.catalogSelection.roleKey ?? '');
               setFocus(currentPlan.catalogSelection.focus ?? '');
+              setFocusModuleKey(currentPlan.catalogSelection.focusModuleKey ?? '');
               setSelectedVersionId(currentPlan.catalogSelection.catalogVersionId);
             }
             onGoalChange?.(currentPlan.goalId);
@@ -161,13 +172,18 @@ export function GoalOnboarding({
               && savedSelection.catalogVersionId === initialCatalogVersionId
               && savedSelection.mode === initialCatalogMode
               && (savedSelection.topicKey ?? undefined) === initialCatalogTopicKey
-              && (savedSelection.roleKey ?? undefined) === initialCatalogRoleKey);
+              && (savedSelection.roleKey ?? undefined) === initialCatalogRoleKey
+              && (savedSelection.focusModuleKey ?? undefined) === initialCatalogFocusModuleKey);
             const detailContextDiffers = Boolean(savedSelection && hasInitialCatalogSelection && (
               !detailBaseMatches
               || (initialCatalogFocus !== undefined && (savedSelection.focus ?? undefined) !== initialCatalogFocus)
+              || (initialCatalogFocusModuleKey !== undefined && (savedSelection.focusModuleKey ?? undefined) !== initialCatalogFocusModuleKey)
             ));
             if (!conflictDraftRef.current && detailBaseMatches && initialCatalogFocus === undefined) {
               setFocus(savedSelection?.focus ?? '');
+            }
+            if (!conflictDraftRef.current && detailBaseMatches && initialCatalogFocusModuleKey === undefined) {
+              setFocusModuleKey(savedSelection?.focusModuleKey ?? '');
             }
             if (conflictDraftRef.current) setEditing(true);
             else if (hasInitialCatalogSelection && (!savedSelection || detailContextDiffers)) setEditing(true);
@@ -179,6 +195,7 @@ export function GoalOnboarding({
               setTopicKey(initialCatalogTopicKey ?? routeTopic);
               setRoleKey(initialCatalogRoleKey ?? routeRole);
               setFocus(initialCatalogFocus ?? routeFocus);
+              setFocusModuleKey(initialCatalogFocusModuleKey ?? routeFocusModuleKey);
               if (hasInitialCatalogSelection) setSelectedVersionId(initialCatalogVersionId);
             }
           }
@@ -204,7 +221,7 @@ export function GoalOnboarding({
     };
     void load();
     return () => { active = false; };
-  }, [editRequested, hasInitialCatalogSelection, initialCatalogFocus, initialCatalogMode, initialCatalogRoleKey, initialCatalogTopicKey, initialCatalogVersionId, onGoalChange, onPlanChange, reloadKey, routeFocus, routeMode, routeRole, routeTopic, userId]);
+  }, [editRequested, hasInitialCatalogSelection, initialCatalogFocus, initialCatalogFocusModuleKey, initialCatalogMode, initialCatalogRoleKey, initialCatalogTopicKey, initialCatalogVersionId, onGoalChange, onPlanChange, reloadKey, routeFocus, routeFocusModuleKey, routeMode, routeRole, routeTopic, userId]);
 
   const publishedPaths = useMemo(() => catalogPaths.filter((path) => path.version.status === 'PUBLISHED'), [catalogPaths]);
   const modePaths = publishedPaths.filter((path) => path.version.selection?.mode === mode);
@@ -216,9 +233,23 @@ export function GoalOnboarding({
     return !selectedKey || (mode === 'INTERVIEW' ? metadata?.roleKey : metadata?.topicKey) === selectedKey;
   });
   const selectedPath = availablePaths.find((path) => path.version.id === selectedVersionId) ?? availablePaths[0] ?? null;
+  const focusModules = selectedPath?.version.sections.flatMap((section) => section.modules)
+    .filter((module) => module.canStart && module.references.length > 0) ?? [];
+  const selectedFocusModule = focusModules.find((module) => module.key === focusModuleKey);
   const requestedVersionUnavailable = Boolean(hasInitialCatalogSelection && selectedVersionId === initialCatalogVersionId
     && !availablePaths.some((path) => path.version.id === initialCatalogVersionId));
   const activePlanId = plan?.id ?? null;
+
+  const handlePersonalPathDirty = useCallback((dirty: boolean) => setPersonalPathDirty(dirty), []);
+  const handlePersonalPathSaving = useCallback((isSaving: boolean) => setPersonalPathSaving(isSaving), []);
+  const handlePersonalPathSaved = useCallback((saved: { planId: string; revision: number; snapshot: NonNullable<GoalPlanDto['personalPath']> }) => {
+    setPlan((current) => current?.id === saved.planId
+      ? { ...current, personalPath: saved.snapshot, personalPathRevision: saved.revision }
+      : current);
+    setHistory((current) => current.map((item) => item.id === saved.planId
+      ? { ...item, personalPath: saved.snapshot, personalPathRevision: saved.revision }
+      : item));
+  }, []);
   const focusValid = focus.trim().length <= 300 && !/[\u0000-\u001f\u007f]/.test(focus);
 
   const changeMode = (nextMode: LearningMode) => {
@@ -227,6 +258,7 @@ export function GoalOnboarding({
     setTopicKey('');
     setRoleKey('');
     setSelectedVersionId('');
+    setFocusModuleKey('');
   };
 
   const saveSelection = async () => {
@@ -238,6 +270,7 @@ export function GoalOnboarding({
       ...(mode === 'KNOWLEDGE' && metadata?.topicKey ? { topicKey: metadata.topicKey } : {}),
       ...(mode === 'INTERVIEW' && metadata?.roleKey ? { roleKey: metadata.roleKey } : {}),
       ...(focus.trim() ? { focus: focus.trim() } : {}),
+      ...(selectedFocusModule ? { focusModuleKey: selectedFocusModule.key } : {}),
     };
     const signature = JSON.stringify({ catalogSelection, experience, activePlanId });
     if (pendingSaveRef.current?.signature !== signature) pendingSaveRef.current = { signature, key: crypto.randomUUID() };
@@ -278,7 +311,8 @@ export function GoalOnboarding({
   };
 
   const resumeSelection = async (historical: GoalPlanDto) => {
-    if (saving || !ownerLoaded || historical.id === activePlanId || historical.resumeAllowed !== true) return;
+    if (saving || personalPathSaving || !ownerLoaded || historical.id === activePlanId || historical.resumeAllowed !== true) return;
+    if (personalPathDirty && !window.confirm('Bản nháp lộ trình riêng chưa lưu. Tiếp tục sẽ bỏ thay đổi này.')) return;
     if (pendingResumeRef.current?.planId !== historical.id) {
       pendingResumeRef.current = { planId: historical.id, expectedActivePlanId: activePlanId, key: crypto.randomUUID() };
     }
@@ -332,13 +366,26 @@ export function GoalOnboarding({
           </div>
           <div className="flex flex-wrap gap-2">
             {detailHref && <Button asChild variant="outline"><Link href={detailHref}><BookOpen className="size-4" /> Xem lộ trình</Link></Button>}
-            <Button type="button" variant="outline" onClick={() => { setEditing(true); setMessage(null); }}><RotateCcw className="size-4" /> Chọn lộ trình khác</Button>
+            <Button type="button" variant="outline" disabled={saving || personalPathSaving} onClick={() => {
+              if (personalPathDirty && !window.confirm('Bản nháp lộ trình riêng chưa lưu. Chọn lộ trình khác sẽ bỏ các thay đổi này.')) return;
+              setPersonalPathDirty(false);
+              setEditing(true);
+              setMessage(null);
+            }}><RotateCcw className="size-4" /> Chọn lộ trình khác</Button>
           </div>
         </div>
         {planNotice(plan) && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{planNotice(plan)}</p>}
+        {plan.status === 'ACTIVE' && plan.catalogSelection && <PersonalPathEditor
+          key={`${userId}:${plan.id}`}
+          planId={plan.id}
+          userId={userId}
+          onDirtyChange={handlePersonalPathDirty}
+          onSavingChange={handlePersonalPathSaving}
+          onSaved={handlePersonalPathSaved}
+        />}
         {history.length > 0 && <details className="rounded-xl border border-slate-200 bg-white p-3">
           <summary className="cursor-pointer text-sm font-semibold">Lịch sử lộ trình ({history.length})</summary>
-          <HistoryList history={history} activePlanId={activePlanId} saving={saving} onResume={resumeSelection} />
+          <HistoryList history={history} activePlanId={activePlanId} saving={saving || personalPathSaving} onResume={resumeSelection} />
         </details>}
         {historyError && <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800" role="status"><span>{historyError}</span><Button type="button" size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>Thử tải lịch sử</Button></div>}
         {message && <p className="text-sm text-muted-foreground" role="status">{message}</p>}
@@ -372,16 +419,16 @@ export function GoalOnboarding({
 
       <div className="grid gap-4 md:grid-cols-2">
         {mode === 'KNOWLEDGE' ? <label className="space-y-2 text-sm font-semibold text-slate-700">Chủ đề
-          <select value={topicKey} onChange={(event) => { setTopicKey(event.target.value); setSelectedVersionId(''); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <select value={topicKey} onChange={(event) => { setTopicKey(event.target.value); setSelectedVersionId(''); setFocusModuleKey(''); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <option value="">Chọn chủ đề</option>{topicOptions.map((key) => <option key={key} value={key}>{key}</option>)}
           </select>
         </label> : <label className="space-y-2 text-sm font-semibold text-slate-700">Vai trò
-          <select value={roleKey} onChange={(event) => { setRoleKey(event.target.value); setSelectedVersionId(''); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <select aria-label="Vai trò" value={roleKey} onChange={(event) => { setRoleKey(event.target.value); setSelectedVersionId(''); setFocusModuleKey(''); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <option value="">Chọn vai trò</option>{roleOptions.map((key) => <option key={key} value={key}>{key}</option>)}
           </select>
         </label>}
         {availablePaths.length > 1 ? <label className="space-y-2 text-sm font-semibold text-slate-700">Lộ trình
-          <select value={selectedPath?.version.id ?? ''} onChange={(event) => setSelectedVersionId(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <select value={selectedPath?.version.id ?? ''} onChange={(event) => { setSelectedVersionId(event.target.value); setFocusModuleKey(''); }} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             {availablePaths.map((path) => <option key={path.version.id} value={path.version.id}>{path.version.titleVi || path.version.title}</option>)}
           </select>
         </label> : <label className="space-y-2 text-sm font-semibold text-slate-700">Điểm bắt đầu
@@ -394,9 +441,15 @@ export function GoalOnboarding({
             <option value="BEGINNER">Mới bắt đầu</option><option value="SOME_EXPERIENCE">Đã có trải nghiệm</option><option value="WORKING_DEVELOPER">Đang đi làm</option>
           </select>
         </label>}
-        <label className="space-y-2 text-sm font-semibold text-slate-700">Trọng tâm (không bắt buộc)
+        <label className="space-y-2 text-sm font-semibold text-slate-700">Ưu tiên mô-đun (không bắt buộc)
+          <select value={focusModuleKey} onChange={(event) => setFocusModuleKey(event.target.value)} disabled={!selectedPath || focusModules.length === 0} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <option value="">Theo thứ tự trong lộ trình</option>{focusModules.map((module) => <option key={module.key} value={module.key}>{module.title}</option>)}
+          </select>
+          <span className="block text-xs font-normal text-muted-foreground">Lựa chọn tự báo cáo này chỉ gợi ý một mô-đun đang được công bố; thứ tự và quyền truy cập vẫn do lộ trình và nội dung ghim quyết định.</span>
+        </label>
+        <label className="space-y-2 text-sm font-semibold text-slate-700">Ghi chú trọng tâm (không bắt buộc)
           <input value={focus} maxLength={300} onChange={(event) => setFocus(event.target.value)} placeholder="Ví dụ: xử lý retry an toàn trong API" aria-invalid={!focusValid} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />
-          <span className="block text-xs font-normal text-muted-foreground">Ghi lại phần bạn muốn tập trung. Learning chỉ ưu tiên mô-đun khi trọng tâm khớp nội dung đã công bố.</span>
+          <span className="block text-xs font-normal text-muted-foreground">Ghi lại ngữ cảnh bạn muốn tập trung. Ghi chú không thay đổi nội dung hoặc đánh giá.</span>
         </label>
       </div>
 
@@ -413,7 +466,7 @@ export function GoalOnboarding({
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" className="rounded-xl font-bold" onClick={() => void saveSelection()} disabled={saving || !ownerLoaded || !selectedPath || !selectedKey || !focusValid || requestedVersionUnavailable || !selectedPath.version.sections.some((section) => section.modules.some((module) => module.canStart))}>{saving ? 'Đang lưu…' : plan ? 'Xác nhận đổi lộ trình' : 'Lưu lộ trình'}</Button>
         {plan && <Button type="button" variant="outline" disabled={saving} onClick={() => { setEditing(false); setMessage(null); }}>Giữ lựa chọn hiện tại</Button>}
-        {!plan && selectedPath && <Button asChild variant="outline"><Link href={catalogPathHref(selectedPath.key, selectedPath.version.version, safeReturnTo, { mode: selectedPath.version.selection?.mode ?? mode, ...(selectedPath.version.selection?.topicKey ? { topicKey: selectedPath.version.selection.topicKey } : {}), ...(selectedPath.version.selection?.roleKey ? { roleKey: selectedPath.version.selection.roleKey } : {}), ...(focus ? { focus } : {}) })}>Xem lộ trình</Link></Button>}
+        {!plan && selectedPath && <Button asChild variant="outline"><Link href={catalogPathHref(selectedPath.key, selectedPath.version.version, safeReturnTo, { mode: selectedPath.version.selection?.mode ?? mode, ...(selectedPath.version.selection?.topicKey ? { topicKey: selectedPath.version.selection.topicKey } : {}), ...(selectedPath.version.selection?.roleKey ? { roleKey: selectedPath.version.selection.roleKey } : {}), ...(focus ? { focus } : {}), ...(selectedFocusModule ? { focusModuleKey: selectedFocusModule.key } : {}) })}>Xem lộ trình</Link></Button>}
         {message && <p className="text-sm text-muted-foreground" role="status">{message}</p>}
       </div>
       {historyError && <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800" role="status"><span>{historyError}</span><Button type="button" size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>Thử tải lịch sử</Button></div>}

@@ -20,6 +20,7 @@ import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
 import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -149,6 +150,8 @@ export class InternalController {
           slug: true,
           price: true,
           status: true,
+          saleStatus: true,
+          servingStatus: true,
           instructorId: true,
           totalLessons: true,
           totalDuration: true,
@@ -174,10 +177,25 @@ export class InternalController {
         return res.status(404).json(response);
       }
 
+      if (!['OPEN', 'STOPPED'].includes(course.saleStatus)) {
+        const unavailable: ApiResponse<null> = {
+          success: false, code: 503, message: 'Course sale status is unavailable', data: null, trace_id: traceId,
+        };
+        return res.status(503).json(unavailable);
+      }
+      if (!['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
+        const unavailable: ApiResponse<null> = {
+          success: false, code: 503, message: 'Course serving status is unavailable', data: null, trace_id: traceId,
+        };
+        return res.status(503).json(unavailable);
+      }
+
       const activeVersion = course.versions?.[0];
       const serializedCourse = {
         ...course,
         price: course.price.toNumber(),
+        saleStatus: course.saleStatus,
+        servingStatus: course.servingStatus,
         activeVersionId: activeVersion?.id ?? null,
         activeVersionNumber: activeVersion?.versionNumber ?? null,
       };
@@ -200,6 +218,103 @@ export class InternalController {
         trace_id: traceId,
       };
       return res.status(500).json(response);
+    }
+  }
+
+  /**
+   * Exact-version, sanitized Creator metadata for optional Learning path refs.
+   * This projection never grants access or exposes resource bodies.
+   */
+  @Get('internal/courses/:id/creator-resources/:versionId')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getCreatorResourceManifest(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id: courseId, versionId } = req.params;
+    try {
+      const version = await this.prisma.courseVersion.findFirst({
+        where: { id: versionId, courseId, status: { in: ['PUBLISHED', 'RETIRED'] } },
+        select: {
+          id: true, versionNumber: true, status: true, price: true, title: true, creatorContent: true,
+          course: { select: {
+            id: true, slug: true, instructorId: true, status: true,
+            discoveryStatus: true, saleStatus: true, servingStatus: true,
+          } },
+        },
+      });
+      if (!version?.course) {
+        return res.status(404).json({ success: false, code: 404, message: 'Published Course version not found', data: null, trace_id: traceId });
+      }
+      const { course } = version;
+      if (!['PUBLISHED', 'RETIRED'].includes(version.status)
+        || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(course.status)
+        || !['VISIBLE', 'REMOVED'].includes(course.discoveryStatus)
+        || !['OPEN', 'STOPPED'].includes(course.saleStatus)
+        || !['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource lifecycle is unavailable', data: null, trace_id: traceId });
+      }
+      if (version.creatorContent === null || version.creatorContent === undefined) {
+        return res.status(409).json({ success: false, code: 409, message: 'Course version does not support Creator resources', data: null, trace_id: traceId });
+      }
+      const rawPrice = version.price as unknown;
+      if (rawPrice === null || rawPrice === undefined || typeof rawPrice === 'boolean'
+        || (typeof rawPrice === 'string' && rawPrice.trim().length === 0)
+        || !Number.isFinite(Number(rawPrice)) || Number(rawPrice) < 0) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
+      }
+      const parsed = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
+      if (!parsed.success) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
+      }
+
+      const currentPublished = version.status === 'PUBLISHED'
+        ? await this.prisma.courseVersion.findFirst({
+            where: { courseId, status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, select: { id: true },
+          })
+        : null;
+      const courseCanServe = course.servingStatus === 'AVAILABLE';
+      const currentOffer = version.status === 'PUBLISHED'
+        && currentPublished?.id === version.id
+        && course.status === 'PUBLISHED'
+        && course.discoveryStatus === 'VISIBLE'
+        && course.saleStatus === 'OPEN'
+        && courseCanServe;
+      let creatorEligible = false;
+      let eligibilityUnavailable = false;
+      if (currentOffer) {
+        const eligibility = await checkCreatorMutationEligibility(course.instructorId, 'CREATOR', traceId);
+        creatorEligible = eligibility.allowed;
+        eligibilityUnavailable = !eligibility.allowed && eligibility.statusCode === 503;
+      }
+
+      const data = {
+        courseId: course.id,
+        slug: course.slug,
+        title: version.title,
+        courseVersionId: version.id,
+        versionNumber: version.versionNumber,
+        publicationStatus: version.status as 'PUBLISHED' | 'RETIRED',
+        saleStatus: course.saleStatus as 'OPEN' | 'STOPPED',
+        servingStatus: course.servingStatus as 'AVAILABLE' | 'UNAVAILABLE',
+        discoveryStatus: course.discoveryStatus as 'VISIBLE' | 'REMOVED',
+        price: Number(version.price),
+        access: Number(version.price) === 0 ? 'FREE' as const : 'ENROLLMENT_REQUIRED' as const,
+        newSelectable: currentOffer && creatorEligible,
+        retainedDeliverable: courseCanServe,
+        selectionReason: !currentOffer
+          ? courseCanServe ? 'VERSION_NOT_CURRENT_OR_OFFER_CLOSED' : 'COURSE_UNAVAILABLE'
+          : eligibilityUnavailable ? 'CREATOR_AUTH_UNAVAILABLE' : creatorEligible ? null : 'CREATOR_INELIGIBLE',
+        resources: parsed.data.resources.map((resource) => ({
+          resourceKey: resource.key,
+          kind: resource.kind,
+          title: resource.title,
+          summary: safeCreatorResourceSummary(resource.description),
+        })),
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Course resource manifest fetched', data, trace_id: traceId });
+    } catch (error) {
+      logger.warn({ error, courseId, versionId, traceId }, 'Course resource manifest unavailable');
+      return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is temporarily unavailable', data: null, trace_id: traceId });
     }
   }
 
@@ -1232,4 +1347,16 @@ export class InternalController {
       return res.status(500).json(response);
     }
   }
+}
+
+function safeCreatorResourceSummary(value: string | undefined): string | null {
+  if (!value) return null;
+  const summary = value
+    .replace(/\[[^\]]*\]\(\s*https?:\/\/[^)]+\)/gi, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+  return summary || null;
 }

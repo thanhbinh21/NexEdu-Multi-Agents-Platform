@@ -34,7 +34,7 @@ describe('Existing draft assistance Creator permission', () => {
     const res = response();
     await new DraftAssistanceController(service).applyProposal({ headers: { 'x-user-id': 'creator-a', 'x-user-role': 'CREATOR', 'x-trace-id': 'trace' }, params: { proposalId: 'proposal-a' }, body: {} } as any, res);
     expect(res.statusCode).toBe(200);
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-a', 'CREATOR', 'trace', { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-a', 'CREATOR', 'trace');
     expect(service.applyProposal).toHaveBeenCalledTimes(1);
   });
 });

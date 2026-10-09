@@ -167,8 +167,23 @@ export class LearningController {
         return res.status(404).json(response);
       }
 
+      if (course.servingStatus !== 'AVAILABLE' && course.servingStatus !== 'UNAVAILABLE') {
+        throw new ServiceUnavailableException('Course serving status is unavailable');
+      }
+
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      const canPreviewAsOwnerOrAdmin = actorRole === 'ADMIN' || course.instructorId === userId;
+      const hasActiveLearnerPin = Boolean(enrollment && !enrollment.revokedAt && enrollment.courseVersionId && course.servingStatus === 'AVAILABLE');
+      let canPreviewAsOwnerOrAdmin = actorRole === 'ADMIN';
+      if (!canPreviewAsOwnerOrAdmin
+        && !hasActiveLearnerPin
+        && course.instructorId === userId
+        && ['CREATOR', 'INSTRUCTOR'].includes(actorRole)) {
+        const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
+        if (!eligibility.allowed && eligibility.statusCode === 503) {
+          throw new ServiceUnavailableException(eligibility.message);
+        }
+        canPreviewAsOwnerOrAdmin = eligibility.allowed;
+      }
       if (!enrollment && !canPreviewAsOwnerOrAdmin) {
         const response: ApiResponse<null> = {
           success: false, code: 403, message: 'Bạn chưa được ghi danh khóa học này', data: null, trace_id: traceId,
@@ -178,6 +193,12 @@ export class LearningController {
       if (enrollment?.revokedAt && !canPreviewAsOwnerOrAdmin) {
         const response: ApiResponse<null> = {
           success: false, code: 403, message: 'Quyền truy cập khóa học đã bị thu hồi', data: null, trace_id: traceId,
+        };
+        return res.status(403).json(response);
+      }
+      if (!canPreviewAsOwnerOrAdmin && course.servingStatus === 'UNAVAILABLE') {
+        const response: ApiResponse<null> = {
+          success: false, code: 403, message: 'Course content is temporarily unavailable', data: null, trace_id: traceId,
         };
         return res.status(403).json(response);
       }
@@ -880,6 +901,7 @@ export class LearningController {
 
   @Post('internal/certificates/:certificateNumber/revoke')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:certificate:revoke')
   async revokeCertificate(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -929,6 +951,7 @@ export class LearningController {
 
   @Get('internal/courses/:courseId/completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:read')
   async internalGetCourseCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1000,6 +1023,7 @@ export class LearningController {
 
   @Get('internal/lessons/:lessonId/completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:read')
   async internalCheckLessonCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1437,6 +1461,7 @@ export class LearningController {
 
   @Post('internal/support/revoke-enrollment')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:enrollment:revoke')
   async internalRevokeEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1521,6 +1546,7 @@ export class LearningController {
    */
   @Post('internal/support/reconcile-completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:reconcile')
   async internalReconcileCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';

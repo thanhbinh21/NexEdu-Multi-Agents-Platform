@@ -11,13 +11,13 @@ function makeContext(request: Record<string, unknown>): ExecutionContext {
 function authUserResponse(
   id: string,
   status: string,
-  options: { httpStatus?: number; code?: number; success?: boolean } = {},
+  options: { httpStatus?: number; code?: number; success?: boolean; role?: string } = {},
 ): Response {
   const httpStatus = options.httpStatus ?? 200;
   return new Response(JSON.stringify({
     success: options.success ?? true,
     code: options.code ?? httpStatus,
-    data: { id, status, credentialStatus: 'REVOKED' },
+    data: { id, status, role: options.role ?? 'CREATOR', credentialStatus: 'REVOKED' },
   }), { status: httpStatus });
 }
 
@@ -71,6 +71,17 @@ describe('Payment ActiveAccountGuard', () => {
     await expect(guard.canActivate(makeContext({
       user: { userId: 'creator-1', userRole: 'CREATOR' },
       headers: { 'x-trace-id': 'trace-missing-account' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('denies an ACTIVE Admin whose current Auth role has been demoted', async () => {
+    fetchMock.mockResolvedValue(authUserResponse('admin-1', 'ACTIVE', { role: 'LEARNER' }));
+
+    await expect(guard.canActivate(makeContext({
+      userId: 'admin-1',
+      userRole: 'ADMIN',
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+      headers: { 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-demoted-admin' },
     }))).rejects.toMatchObject({ status: 403 });
   });
 

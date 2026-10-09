@@ -15,6 +15,7 @@ import {
   type SkillGapProjection,
 } from '@lms/types';
 import { AuthGuard, InstructorGuard, hashEvidence, internalHeaders } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCatalogSelectionSnapshot, getCurrentSkillFrameworkSnapshot, getGoalLearningPackVersionSnapshot, getGoalPackVersionLifecycle, getLearningPathVersionSnapshot } from '../lib/course-client.js';
@@ -28,6 +29,7 @@ import {
 } from './retrieval-policy.js';
 import { KNOWLEDGE_STATE_POLICY_VERSION, KnowledgeStateService } from './knowledge-state.service.js';
 import { GoalJourneyService } from './goal-journey.service.js';
+import { PersonalPathService } from './personal-path.service.js';
 
 const catalogSelectionInputSchema = z.object({
   catalogVersionId: z.string().trim().min(1).max(160),
@@ -35,6 +37,7 @@ const catalogSelectionInputSchema = z.object({
   topicKey: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
   roleKey: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,79}$/).optional(),
   focus: z.string().trim().min(1).max(300).optional(),
+  focusModuleKey: z.string().trim().min(1).max(160).optional(),
 }).strict().superRefine((selection, context) => {
   if (selection.mode === 'KNOWLEDGE' && selection.roleKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['roleKey'], message: 'Knowledge selection cannot include a role key' });
   if (selection.mode === 'INTERVIEW' && selection.topicKey) context.addIssue({ code: z.ZodIssueCode.custom, path: ['topicKey'], message: 'Interview selection must use a role key' });
@@ -137,6 +140,7 @@ const reviewAnswerSchema = z.object({
 });
 const foundationPracticeAttemptSchema = z.object({
   goalPlanId: z.string().max(160).nullable().optional(),
+  expectedPersonalPathRevision: z.number().int().min(0).max(2_147_483_647).optional(),
   packVersionId: z.string().trim().min(1).max(160),
   unitId: z.string().trim().min(1).max(160),
   unitKey: z.string().trim().min(2).max(120),
@@ -366,7 +370,7 @@ export class FoundationController {
   constructor(private readonly prisma: PrismaService, @Optional() private readonly knowledgeState?: KnowledgeStateService, @Optional() private readonly goalJourney?: GoalJourneyService) {}
 
   @Get('api/goal-plans/current')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getCurrentGoal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -378,7 +382,7 @@ export class FoundationController {
   }
 
   @Post('api/goal-plans')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async saveGoal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = goalSchema.safeParse(req.body);
@@ -421,18 +425,23 @@ export class FoundationController {
           || (selectionInput.mode === 'INTERVIEW' && ownerSnapshot.roleKey !== selectionInput.roleKey)) {
           return fail(res, trace, 400, 'Catalog selection mode or role does not match the owner version');
         }
+        if (selectionInput.focusModuleKey && !ownerSnapshot.modules.some((module) => module.key === selectionInput.focusModuleKey && module.canStart && module.references.length > 0)) {
+          return fail(res, trace, 400, 'Focused module does not match an actionable module in the owner version');
+        }
         if (ownerSnapshot.status !== 'PUBLISHED') return fail(res, trace, 409, `Catalog version is ${String(ownerSnapshot.status).toLowerCase()}; select a currently published version`);
         if (!ownerSnapshot.modules.some((module) => module.canStart && module.references.length > 0)) return fail(res, trace, 409, 'Catalog selection has no actionable NextEdu module yet');
-        catalogSnapshot = { ...ownerSnapshot, ...(selectionInput.focus ? { focus: selectionInput.focus } : {}) };
+        catalogSnapshot = {
+          ...ownerSnapshot,
+          ...(selectionInput.focus ? { focus: selectionInput.focus } : {}),
+          ...(selectionInput.focusModuleKey ? { focusModuleKey: selectionInput.focusModuleKey } : {}),
+        };
       }
       if (parsed.data.pathVersionId) {
         const path = await getLearningPathVersionSnapshot(parsed.data.pathVersionId);
         if (!path || path.status !== 'PUBLISHED' || path.goalId !== goalId) return fail(res, trace, 400, 'Goal plan phải pin published path cùng goal');
       }
       const plan = await this.prisma.$transaction(async (tx) => {
-        if (typeof (tx as any).$executeRawUnsafe === 'function') {
-          await (tx as any).$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
-        }
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
         const current = await tx.goalPlan.findFirst({ where: { userId: id, status: 'ACTIVE' }, orderBy: { updatedAt: 'desc' } });
         const dedupeKey = parsed.data.idempotencyKey ? `${id}:M3_GOAL:${parsed.data.idempotencyKey}` : null;
         const payloadHash = crypto.createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex');
@@ -503,13 +512,13 @@ export class FoundationController {
   }
 
   @Post('api/journey-events')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async recordJourneyEvent(@Req() req: Request, @Res() res: Response): Promise<Response> {
     return fail(res, traceId(req), 410, 'Browser journey events are deprecated; events are recorded by server-owned boundaries');
   }
 
   @Post('api/skill-gaps/project')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async projectGaps(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = skillGapSchema.safeParse(req.body);
@@ -552,7 +561,7 @@ export class FoundationController {
   }
 
   @Get('api/skill-gaps/current')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async currentGaps(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -592,7 +601,7 @@ export class FoundationController {
   }
 
   @Post('api/learner-paths')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createLearnerPath(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = learnerPathSchema.safeParse(req.body);
@@ -643,7 +652,7 @@ export class FoundationController {
   }
 
   @Get('api/learning-plan/current')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async currentLearningPlan(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -655,7 +664,7 @@ export class FoundationController {
   }
 
   @Get('api/recommendations/next')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async nextRecommendation(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const id = userId(req);
@@ -691,7 +700,7 @@ export class FoundationController {
   }
 
   @Get('api/goal-plans/history')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async goalHistory(@Req() req: Request, @Res() res: Response): Promise<Response> {
     try {
       const plans = await this.prisma.goalPlan.findMany({ where: { userId: userId(req) }, orderBy: { updatedAt: 'desc' } });
@@ -699,6 +708,7 @@ export class FoundationController {
       const lifecycleEntries = await Promise.all(versionIds.map(async (id) => [id, await getGoalPackVersionLifecycle(id)] as const));
       const lifecycleByVersionId = new Map(lifecycleEntries);
       const catalogVersionIds = [...new Set(plans.flatMap((plan) => {
+        if (plan.personalPath !== null && plan.personalPath !== undefined) return [];
         const selection = readSavedCatalogSelection(plan.catalogSelection);
         return selection ? [selection.catalogVersionId] : [];
       }))];
@@ -706,6 +716,14 @@ export class FoundationController {
       const catalogByVersionId = new Map(catalogEntries);
       const history = plans.map((plan) => {
         const selection = readSavedCatalogSelection(plan.catalogSelection);
+        if (plan.personalPath !== null && plan.personalPath !== undefined) {
+          const validPersonalPath = PersonalPathService.isValidSnapshot(plan.personalPath);
+          return {
+            ...plan,
+            catalogLifecycle: { status: 'PERSONALIZED' as const, notice: 'Mẫu gốc chỉ là tham chiếu; quyền phục vụ được kiểm tra riêng cho từng mục.' },
+            resumeAllowed: validPersonalPath,
+          };
+        }
         if (plan.catalogSelection && !selection) {
           return { ...plan, catalogLifecycle: { status: 'UNAVAILABLE' as const, notice: 'Saved catalog snapshot is malformed.' }, resumeAllowed: false };
         }
@@ -737,7 +755,7 @@ export class FoundationController {
   }
 
   @Post('api/goal-plans/:planId/resume')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async resumeGoal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const command = z.object({ expectedActivePlanId: z.string().max(160).nullable(), idempotencyKey: z.string().min(8).max(160) }).safeParse(req.body);
     if (!command.success) return fail(res, traceId(req), 400, 'Expected active context and logical key required');
@@ -780,7 +798,12 @@ export class FoundationController {
             throw new Error(ownerDenial.current.code);
           }
         }
-        if (target.catalogSelection) {
+      if (target.personalPath !== null && target.personalPath !== undefined) {
+        if (!PersonalPathService.isValidSnapshot(target.personalPath)) {
+          ownerDenial.current = { code: 'PERSONAL_PATH_INVALID', message: 'Personal path snapshot unavailable; history retained' };
+          throw new Error(ownerDenial.current.code);
+        }
+      } else if (target.catalogSelection) {
           const selection = readSavedCatalogSelection(target.catalogSelection);
           const catalog = selection
             ? await getCatalogSelectionSnapshot(selection.catalogVersionId, { throwOnUnavailable: true })
@@ -814,7 +837,7 @@ export class FoundationController {
   }
 
   @Get('api/mastery')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getMastery(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -857,7 +880,7 @@ export class FoundationController {
   }
 
   @Get('api/knowledge-state/current')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async currentKnowledgeState(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     if (!this.knowledgeState) return fail(res, trace, 503, 'Knowledge state capability is unavailable');
@@ -870,7 +893,7 @@ export class FoundationController {
   }
 
   @Get('api/learning-journey/current')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async currentLearningJourney(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     if (!this.goalJourney) return fail(res, trace, 503, 'Learning journey capability is unavailable');
@@ -879,7 +902,9 @@ export class FoundationController {
       if (typeof req.query.goalPlanId === 'string') {
         const current = await this.prisma.goalPlan.findFirst({ where: { userId: userId(req), status: 'ACTIVE', id: req.query.goalPlanId } });
         if (!current) return fail(res, trace, 409, 'Goal context changed; return to the current journey');
-        if (versionId && current.catalogSelection) {
+        if (versionId && current.personalPath !== null && current.personalPath !== undefined) {
+          if (!PersonalPathService.isPackMember(current.personalPath, versionId)) return fail(res, trace, 409, 'Pack is outside the active personal path; return to the current journey');
+        } else if (versionId && current.catalogSelection) {
           const selection = readSavedCatalogSelection(current.catalogSelection);
           const containsPack = selection?.modules.some((module) => module.references.some((reference) => reference.packVersionId === versionId));
           if (!containsPack) return fail(res, trace, 409, 'Pack is outside the active catalog selection; return to the current journey');
@@ -906,7 +931,7 @@ export class FoundationController {
   }
 
   @Get('api/creator/practical-tasks')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
   async listCreatorTasks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     if (role(req) !== 'CREATOR' && role(req) !== 'INSTRUCTOR' && role(req) !== 'ADMIN') {
@@ -946,7 +971,7 @@ export class FoundationController {
   }
 
   @Get('api/practical-tasks')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listTasks(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const goalId = typeof req.query.goalId === 'string' ? req.query.goalId : undefined;
@@ -996,7 +1021,7 @@ export class FoundationController {
   }
 
   @Get('api/practical-tasks/:taskId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getTask(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -1009,7 +1034,7 @@ export class FoundationController {
   }
 
   @Post('api/practical-tasks')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
   async createTask(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = taskSchema.safeParse(req.body);
@@ -1025,7 +1050,7 @@ export class FoundationController {
   }
 
   @Post('api/practical-tasks/:taskId/submissions')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async submitTask(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = submissionSchema.safeParse(req.body);
@@ -1094,7 +1119,7 @@ export class FoundationController {
   }
 
   @Post('api/practical-submissions/:submissionId/review')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
   async reviewSubmission(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = reviewSchema.safeParse(req.body);
@@ -1177,7 +1202,7 @@ export class FoundationController {
   }
 
   @Post('api/practical-submissions/:submissionId/disputes')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createPracticalDispute(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = disputeSchema.safeParse(req.body);
@@ -1196,20 +1221,21 @@ export class FoundationController {
   }
 
   @Get('api/foundation/practice-attempts')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listFoundationPracticeAttempts(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
       const rows = await this.prisma.foundationPracticeAttempt.findMany({
         where: {
           userId: userId(req),
+          ...(typeof req.query.goalPlanId === 'string' ? { goalPlanId: req.query.goalPlanId } : {}),
           ...(typeof req.query.attemptId === 'string' ? { id: req.query.attemptId } : {}),
           ...(typeof req.query.packVersionId === 'string' ? { packVersionId: req.query.packVersionId } : {}),
           ...(typeof req.query.unitKey === 'string' ? { unitKey: req.query.unitKey } : {}),
         },
         orderBy: { attemptedAt: 'desc' },
         take: 100,
-        select: { id: true, goalPlanId: true, packVersionId: true, unitId: true, unitKey: true, practiceKey: true, response: true, isCorrect: true, attemptedAt: true },
+        select: { id: true, goalPlanId: true, personalPathRevision: true, packVersionId: true, unitId: true, unitKey: true, practiceKey: true, response: true, isCorrect: true, attemptedAt: true },
       });
       return ok(res, trace, rows.map((row) => ({ ...row, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false })));
     } catch {
@@ -1218,7 +1244,7 @@ export class FoundationController {
   }
 
   @Post('api/foundation/practice-attempts')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async recordFoundationPracticeAttempt(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = foundationPracticeAttemptSchema.safeParse(req.body);
@@ -1229,17 +1255,31 @@ export class FoundationController {
     try {
       const prior = await this.prisma.foundationPracticeAttempt.findFirst({ where: { userId: id, idempotencyKey: input.idempotencyKey } });
       if (prior) {
-        if (prior.packVersionId !== input.packVersionId || prior.unitId !== input.unitId || prior.unitKey !== input.unitKey || prior.practiceKey !== input.practiceKey || prior.response !== input.response || prior.isCorrect !== input.selfReportedCorrect || (input.goalPlanId !== undefined && prior.goalPlanId !== input.goalPlanId)) {
+        const samePathRevision = prior.personalPathRevision === null
+          ? input.expectedPersonalPathRevision === undefined
+          : input.expectedPersonalPathRevision === prior.personalPathRevision;
+        if (prior.packVersionId !== input.packVersionId || prior.unitId !== input.unitId || prior.unitKey !== input.unitKey || prior.practiceKey !== input.practiceKey || prior.response !== input.response || prior.isCorrect !== input.selfReportedCorrect || (input.goalPlanId !== undefined && prior.goalPlanId !== input.goalPlanId) || !samePathRevision) {
           return fail(res, trace, 409, 'Idempotency key đã được dùng cho một self-check khác');
         }
         return ok(res, trace, { ...prior, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Practice attempt already recorded');
       }
       const requestedPlan = input.goalPlanId
-        ? await this.prisma.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id }, select: { id: true, catalogSelection: true } })
+        ? await this.prisma.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id }, select: { id: true, status: true, catalogSelection: true, personalPath: true, personalPathRevision: true } })
         : null;
+      const isPersonalPath = Boolean(requestedPlan && requestedPlan.personalPath !== null && requestedPlan.personalPath !== undefined);
+      if (isPersonalPath) {
+        if (input.expectedPersonalPathRevision === undefined || requestedPlan!.personalPathRevision !== input.expectedPersonalPathRevision) {
+          return fail(res, trace, 409, 'Personal path revision changed; reload before submitting practice');
+        }
+        if (!PersonalPathService.isKnowledgeMember(requestedPlan!.personalPath, input)) {
+          return fail(res, trace, 409, 'Unit is no longer in this personal path; reload before submitting practice');
+        }
+      } else if (input.expectedPersonalPathRevision !== undefined) {
+        return fail(res, trace, 409, 'Personal path revision does not match this learning path');
+      }
       let savedCatalogSelection: CatalogSelectionSnapshot | null = null;
       let currentCatalog: CatalogSelectionSnapshot | null = null;
-      if (requestedPlan?.catalogSelection) {
+      if (requestedPlan?.catalogSelection && !isPersonalPath) {
         savedCatalogSelection = readSavedCatalogSelection(requestedPlan.catalogSelection);
         if (!savedCatalogSelection) return fail(res, trace, 409, 'Saved catalog selection is unavailable; reload before saving');
         currentCatalog = await getCatalogSelectionSnapshot(savedCatalogSelection.catalogVersionId, { throwOnUnavailable: true });
@@ -1273,7 +1313,7 @@ export class FoundationController {
       if (!unit || !hasPracticeItem) return fail(res, trace, 400, 'Practice attempt phải khớp unit và item trong Foundation version đã pin');
 
       let goalPlanId: string | null = null;
-      if (pack.status === 'RETIRED' && !savedCatalogSelection) {
+      if (pack.status === 'RETIRED' && !savedCatalogSelection && !isPersonalPath) {
         const priorPin = await this.prisma.goalPlan.findFirst({
           where: { userId: id, goalId: pack.goalId, packVersionId: pack.id },
           orderBy: { updatedAt: 'desc' },
@@ -1285,11 +1325,19 @@ export class FoundationController {
       if (savedCatalogSelection) goalPlanId = input.goalPlanId ?? null;
       else if (input.goalPlanId !== undefined) goalPlanId = input.goalPlanId;
       const attempt = await this.prisma.$transaction(async tx => {
-        if (typeof (tx as any).$executeRawUnsafe === 'function') await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', id);
         if (input.goalPlanId) {
-          const expectedPlan = await tx.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id, status: 'ACTIVE' }, select: { id: true, packVersionId: true, catalogSelection: true } });
+          const expectedPlan = await tx.goalPlan.findFirst({ where: { id: input.goalPlanId, userId: id, status: 'ACTIVE' }, select: { id: true, packVersionId: true, catalogSelection: true, personalPath: true, personalPathRevision: true } });
           if (!expectedPlan) throw new Error('JOURNEY_CONTEXT_CONFLICT');
-          if (savedCatalogSelection) {
+          if (expectedPlan.personalPath !== null && expectedPlan.personalPath !== undefined) {
+            if (!isPersonalPath || input.expectedPersonalPathRevision !== expectedPlan.personalPathRevision
+              || !PersonalPathService.isKnowledgeMember(expectedPlan.personalPath, input)) {
+              throw new Error('JOURNEY_CONTEXT_CONFLICT');
+            }
+            goalPlanId = expectedPlan.id;
+          } else if (isPersonalPath || input.expectedPersonalPathRevision !== undefined) {
+            throw new Error('JOURNEY_CONTEXT_CONFLICT');
+          } else if (savedCatalogSelection) {
             const lockedSelection = readSavedCatalogSelection(expectedPlan.catalogSelection);
             if (!lockedSelection || lockedSelection.catalogVersionId !== savedCatalogSelection.catalogVersionId
               || lockedSelection.compositionHash !== savedCatalogSelection.compositionHash
@@ -1313,6 +1361,7 @@ export class FoundationController {
         return tx.foundationPracticeAttempt.create({ data: {
         userId: id,
         goalPlanId,
+        personalPathRevision: isPersonalPath ? input.expectedPersonalPathRevision! : null,
         packVersionId: pack.id,
         unitId: input.unitId,
         unitKey: input.unitKey,
@@ -1328,7 +1377,10 @@ export class FoundationController {
       if (error instanceof ServiceUnavailableException) return fail(res, trace, 503, 'Chưa xác minh được phiên bản do dịch vụ nội dung gián đoạn; thử lưu lại cùng lượt');
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
         const prior = await this.prisma.foundationPracticeAttempt.findFirst({ where: { userId: id, idempotencyKey: input.idempotencyKey } });
-        if (prior && prior.packVersionId === input.packVersionId && prior.unitId === input.unitId && prior.unitKey === input.unitKey && prior.practiceKey === input.practiceKey && prior.response === input.response && prior.isCorrect === input.selfReportedCorrect && (input.goalPlanId === undefined || prior.goalPlanId === input.goalPlanId)) {
+        const samePathRevision = prior?.personalPathRevision === null
+          ? input.expectedPersonalPathRevision === undefined
+          : input.expectedPersonalPathRevision === prior?.personalPathRevision;
+        if (prior && prior.packVersionId === input.packVersionId && prior.unitId === input.unitId && prior.unitKey === input.unitKey && prior.practiceKey === input.practiceKey && prior.response === input.response && prior.isCorrect === input.selfReportedCorrect && (input.goalPlanId === undefined || prior.goalPlanId === input.goalPlanId) && samePathRevision) {
           return ok(res, trace, { ...prior, kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false }, 'Practice attempt already recorded');
         }
         return fail(res, trace, 409, 'Practice attempt conflicted with an existing request');
@@ -1338,7 +1390,7 @@ export class FoundationController {
   }
 
   @Get('api/admin/practical-disputes')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listPracticalDisputes(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     if (role(req) !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
@@ -1352,7 +1404,7 @@ export class FoundationController {
   }
 
   @Patch('api/admin/practical-disputes/:disputeId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async resolvePracticalDispute(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     if (role(req) !== 'ADMIN') return fail(res, trace, 403, 'Admin only');
@@ -1370,7 +1422,7 @@ export class FoundationController {
   }
 
   @Get('api/instructor/practical-reviews/queue')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
   async practicalReviewQueue(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const limitRaw = Number(req.query.limit || 25);
@@ -1400,7 +1452,7 @@ export class FoundationController {
   }
 
   @Get('api/spaced-review/queue')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async reviewQueue(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const limitRaw = Number(req.query.limit || 10);
@@ -1458,7 +1510,7 @@ export class FoundationController {
   }
 
   @Post('api/spaced-review/items')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createReviewItem(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = reviewItemSchema.safeParse(req.body);
@@ -1476,7 +1528,7 @@ export class FoundationController {
   }
 
   @Post('api/spaced-review/:itemId/review')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async answerReview(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = reviewAnswerSchema.safeParse(req.body);

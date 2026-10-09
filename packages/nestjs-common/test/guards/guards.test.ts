@@ -137,6 +137,58 @@ describe('InternalGuard', () => {
     expect(req.internalScopes).toContain('auth:user:read');
   });
 
+  it.each([
+    'learning:assessment:read',
+    'learning:producer:preflight',
+    'learning:completion:read',
+    'learning:enrollment:check',
+  ])('allows course-service to call Learning operation %s through its default caller scopes', (scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const learningGuard = new InternalGuard(scopeReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+    });
+
+    expect(learningGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain(scope);
+  });
+
+  it.each([
+    ['payment-service', 'learning:enrollment:check'],
+    ['payment-service', 'learning:enrollment:reconcile'],
+  ])('keeps the existing Payment caller grant for %s operation %s', (caller, scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const learningGuard = new InternalGuard(scopeReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': caller,
+      'x-internal-token': createInternalToken(caller, 'test-internal-secret'),
+    });
+
+    expect(learningGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain(scope);
+  });
+
+  it('does not give course-service default access to Learning support mutations', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const supportMutationReflector = { getAllAndOverride: () => ['learning:enrollment:revoke'] } as any;
+    const learningGuard = new InternalGuard(supportMutationReflector);
+    const { context } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+    });
+
+    expect(() => learningGuard.canActivate(context)).toThrow('internal scope is not allowed');
+  });
+
   it('rejects a spoofed caller without its scoped token', () => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     const { context } = createHttpContext({

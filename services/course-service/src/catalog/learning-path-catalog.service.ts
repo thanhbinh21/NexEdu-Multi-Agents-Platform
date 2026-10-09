@@ -32,6 +32,37 @@ const COVERAGE_COPY = {
 } as const;
 
 type CatalogVersionRecord = PrismaTypes.PlatformLearningPathVersionGetPayload<{ include: { path: true; replacementVersion: true } }>;
+export interface AdminLearningPathCatalogVersionSummary {
+  id: string;
+  version: number;
+  status: string;
+  title: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  reviewStatus: string;
+  reviewedBy: string | null;
+  reviewNote: string | null;
+}
+
+export interface AdminLearningPathCatalogDto {
+  key: string;
+  versions: AdminLearningPathCatalogVersionSummary[];
+}
+
+export interface AdminLearningPathCatalogVersionDto extends LearningPathCatalogInput {
+  id: string;
+  version: number;
+  status: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  ownerId: string;
+  reviewStatus: string;
+  reviewedBy: string | null;
+  reviewNote: string | null;
+  reviewContentHash: string | null;
+  contentHash: string | null;
+  lifecycleNotice: string | null;
+}
 type PackReferenceState = {
   status: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN' | 'UNAVAILABLE';
   notice: string | null;
@@ -52,6 +83,50 @@ export class LearningPathCatalogError extends Error {
 @Injectable()
 export class LearningPathCatalogService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async listAdmin(): Promise<AdminLearningPathCatalogDto[]> {
+    const paths = await this.prisma.platformLearningPath.findMany({
+      orderBy: { key: 'asc' },
+      include: { versions: { orderBy: { version: 'desc' } } },
+    });
+    return paths.map((path) => ({
+      key: path.key,
+      versions: path.versions.map((version) => ({
+        id: version.id,
+        version: version.version,
+        status: version.status,
+        title: version.title,
+        updatedAt: version.updatedAt.toISOString(),
+        publishedAt: version.publishedAt?.toISOString() ?? null,
+        reviewStatus: version.reviewStatus,
+        reviewedBy: version.reviewedBy,
+        reviewNote: version.reviewNote,
+      })),
+    }));
+  }
+
+  async getAdminVersion(key: string, versionId: string): Promise<AdminLearningPathCatalogVersionDto | null> {
+    const version = await this.prisma.platformLearningPathVersion.findFirst({
+      where: { id: versionId, path: { key } },
+      include: { path: true },
+    });
+    if (!version) return null;
+    return {
+      ...this.readVersionInput(key, version),
+      id: version.id,
+      version: version.version,
+      status: version.status,
+      updatedAt: version.updatedAt.toISOString(),
+      publishedAt: version.publishedAt?.toISOString() ?? null,
+      ownerId: version.ownerId,
+      reviewStatus: version.reviewStatus,
+      reviewedBy: version.reviewedBy,
+      reviewNote: version.reviewNote,
+      reviewContentHash: version.reviewContentHash,
+      contentHash: version.contentHash,
+      lifecycleNotice: version.lifecycleNotice,
+    };
+  }
 
   async list(traceId?: string): Promise<LearningPathCatalogDto[]> {
     const paths = await this.prisma.platformLearningPath.findMany({

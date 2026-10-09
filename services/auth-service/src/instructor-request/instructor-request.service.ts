@@ -1,11 +1,50 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { z } from 'zod';
-import axios from 'axios';
+import { isIP } from 'node:net';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
+
+const EXTERNAL_EVIDENCE_PREFIX = 'EXTERNAL_REFERENCE:';
+const SENSITIVE_REFERENCE_QUERY_KEYS = new Set([
+  'token', 'access_token', 'auth_token', 'signature', 'sig', 'key-pair-id', 'policy', 'expires',
+  'awsaccesskeyid', 'googleaccessid', 'sv', 'se', 'sp', 'sr', 'sip', 'spr', 'st', 'skoid',
+  'sktid', 'skt', 'ske', 'sks', 'skv', 'sdd', 'saoid', 'suoid', 'scid', 'rscc', 'rscd', 'rsce', 'rscl', 'rsct',
+]);
+
+function isSafeExternalEvidenceReference(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    return url.protocol === 'https:'
+      && !url.username
+      && !url.password
+      && !isIP(hostname.replace(/^\[|\]$/g, ''))
+      && hostname !== 'localhost'
+      && !hostname.endsWith('.localhost')
+      && !hostname.endsWith('.local')
+      && ![...url.searchParams.keys()].some((key) => {
+        const normalized = key.toLowerCase();
+        return SENSITIVE_REFERENCE_QUERY_KEYS.has(normalized)
+          || normalized.startsWith('x-amz-')
+          || normalized.startsWith('x-goog-')
+          || normalized.startsWith('cloudfront-');
+      });
+  } catch {
+    return false;
+  }
+}
+
+const optionalExternalEvidenceReference = z.preprocess(
+  (value) => typeof value === 'string' && !value.trim() ? undefined : value,
+  z.string().trim().url().max(2_048).refine(isSafeExternalEvidenceReference, 'Liên kết tham chiếu phải dùng HTTPS, không chứa thông tin đăng nhập hoặc mã truy cập.').optional(),
+);
+
+function storeExternalEvidenceReference(value: string | undefined): string | null {
+  return value ? `${EXTERNAL_EVIDENCE_PREFIX}${value}` : null;
+}
 
 const createRequestSchema = z.object({
   submissionType: z.enum(['APPLICATION', 'EVIDENCE_UPDATE']).default('APPLICATION'),
@@ -26,10 +65,10 @@ const createRequestSchema = z.object({
   linkedin: z.string().url().optional().or(z.literal('')),
   website: z.string().url().optional().or(z.literal('')),
   youtube: z.string().url().optional().or(z.literal('')),
-  cvFile: z.string().optional(),
-  certificateFile: z.string().optional(),
-  identityCard: z.string().optional(),
-  avatar: z.string().optional(),
+  cvFile: optionalExternalEvidenceReference,
+  certificateFile: optionalExternalEvidenceReference,
+  identityCard: optionalExternalEvidenceReference,
+  avatar: optionalExternalEvidenceReference,
   targetStudents: z.string().optional(),
 }).superRefine((value, context) => {
   const hasCourseProposal = Boolean(value.courseTitle || value.courseCategory || value.courseDescription);
@@ -48,23 +87,6 @@ const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
-
-function getMediaServiceUrl(): string {
-  return (process.env.MEDIA_SERVICE_URL || 'http://localhost:3004').replace(/\/$/, '');
-}
-
-async function uploadMediaIfProvided(fieldValue: string | undefined): Promise<string | null> {
-  if (!fieldValue) return null;
-  const base = getMediaServiceUrl();
-  if (!base) return fieldValue;
-  try {
-    const response = await axios.post<{ success?: boolean; data?: { url?: string } }>(
-      `${base}/api/upload/external`, { sourceUrl: fieldValue }, { timeout: 10_000 },
-    );
-    if (response.data?.success) return response.data?.data?.url || fieldValue;
-  } catch { /* fallback */ }
-  return fieldValue;
-}
 
 @Injectable()
 export class InstructorRequestService {
@@ -101,13 +123,12 @@ export class InstructorRequestService {
       throw new HttpException({ success: false, code: 409, message: 'Hồ sơ Creator của tài khoản này đã được duyệt', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }
 
-    const [cvFile, certificateFile, identityCard, avatar] = await Promise.all([
-      uploadMediaIfProvided(v.cvFile), uploadMediaIfProvided(v.certificateFile),
-      uploadMediaIfProvided(v.identityCard), uploadMediaIfProvided(v.avatar),
-    ]);
+    const cvFile = storeExternalEvidenceReference(v.cvFile);
+    const certificateFile = storeExternalEvidenceReference(v.certificateFile);
+    const identityCard = storeExternalEvidenceReference(v.identityCard);
+    const avatar = storeExternalEvidenceReference(v.avatar);
 
-    const request = await (typeof (this.prisma as any).$transaction === 'function'
-      ? this.prisma.$transaction(async (tx) => {
+    const request = await this.prisma.$transaction(async (tx) => {
         const created = await tx.instructorRequest.create({
           data: {
             userId, requestType: v.submissionType, fullName: v.fullName, phone: v.phone, email: user.email,
@@ -151,30 +172,13 @@ export class InstructorRequestService {
           traceId,
         })));
         return created;
-      })
-      : (async () => {
-        const created = await this.prisma.instructorRequest.create({
-          data: {
-            userId, requestType: v.submissionType, fullName: v.fullName, phone: v.phone, email: user.email,
-            dateOfBirth: v.dateOfBirth ? new Date(v.dateOfBirth) : null,
-            address: v.address || null, expertise: v.expertise,
-            specialization: v.specialization || v.expertise,
-            experienceYears: v.experienceYears,
-            currentJob: v.currentJob || null, bio: v.bio,
-            github: v.github || null, linkedin: v.linkedin || null,
-            website: v.website || null, youtube: v.youtube || null,
-            cvFile, certificateFile, identityCard, avatar,
-            courseTitle: v.courseTitle || null, courseCategory: v.courseCategory || null,
-            courseDescription: v.courseDescription || null,
-            targetStudents: v.targetStudents || null,
-            status: 'pending', rejectionReason: null,
-          },
-        });
-        await writeAuditLog({ actorId: userId, actorRole: String(user.role), action: v.submissionType === 'EVIDENCE_UPDATE' ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_SUBMITTED' : 'CREATOR_APPLICATION_SUBMITTED', resourceType: 'CREATOR_APPLICATION', resourceId: created.id, targetLabel: created.fullName, payload: { submissionType: v.submissionType, expertise: created.expertise, courseTitle: created.courseTitle }, traceId }, this.prisma);
-        return created;
-      })());
+      });
 
-    return { success: true, code: 201, message: 'Hồ sơ Creator đã được gửi thành công', data: request, trace_id: traceId } as ApiResponse<any>;
+    const evidenceReferenceCount = [cvFile, certificateFile, identityCard, avatar].filter(Boolean).length;
+    const message = evidenceReferenceCount > 0
+      ? `Hồ sơ Creator đã được gửi. ${evidenceReferenceCount} tham chiếu bên ngoài đã ghi nhận; đây không phải tệp đã tải lên hoặc lưu trữ.`
+      : 'Hồ sơ Creator đã được gửi thành công.';
+    return { success: true, code: 201, message, data: request, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getMyRequest(userId: string, traceId: string) {
@@ -218,8 +222,7 @@ export class InstructorRequestService {
     if (found.status !== 'pending') throw new HttpException({ success: false, code: 400, message: 'Đơn này đã được xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
 
     // Same identity acquires contribution capability; Learning history remains owned by userId.
-    const request = await (typeof (this.prisma as any).$transaction === 'function'
-      ? this.prisma.$transaction(async (tx) => {
+    const request = await this.prisma.$transaction(async (tx) => {
         const transition = await tx.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() } });
         if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         const updated = await tx.instructorRequest.findUnique({ where: { id } });
@@ -246,15 +249,7 @@ export class InstructorRequestService {
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;
-      })
-      : (async () => {
-        const transition = await this.prisma.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'approved', rejectionReason: null, reviewedBy: adminId, reviewedAt: new Date() } });
-        if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
-        const updated = await this.prisma.instructorRequest.findUnique({ where: { id } });
-        if (!updated) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy hồ sơ Creator', data: null, trace_id: traceId }, HttpStatus.NOT_FOUND);
-        await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'CREATOR_APPLICATION_APPROVED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId }, traceId }, this.prisma);
-        return updated;
-      })());
+      });
 
     const isEvidenceUpdate = request.requestType === 'EVIDENCE_UPDATE';
     return {
@@ -276,8 +271,7 @@ export class InstructorRequestService {
     if (!found) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy đơn đăng ký', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (found.status !== 'pending') throw new HttpException({ success: false, code: 400, message: 'Đơn này đã được xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
 
-    const request = await (typeof (this.prisma as any).$transaction === 'function'
-      ? this.prisma.$transaction(async (tx) => {
+    const request = await this.prisma.$transaction(async (tx) => {
         const transition = await tx.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'rejected', rejectionReason: parsed.data.reason, reviewedBy: adminId, reviewedAt: new Date() } });
         if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
         const updated = await tx.instructorRequest.findUnique({ where: { id } });
@@ -292,16 +286,7 @@ export class InstructorRequestService {
           sourceResourceType: 'CREATOR_APPLICATION', sourceResourceId: updated.id, traceId,
         });
         return updated;
-      })
-      : (async () => {
-        const transition = await this.prisma.instructorRequest.updateMany({ where: { id, status: 'pending' }, data: { status: 'rejected', rejectionReason: parsed.data.reason, reviewedBy: adminId, reviewedAt: new Date() } });
-        if (transition.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Hồ sơ đã được Admin khác xử lý', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
-        const updated = await this.prisma.instructorRequest.findUnique({ where: { id } });
-        if (!updated) throw new HttpException({ success: false, code: 404, message: 'Không tìm thấy hồ sơ Creator', data: null, trace_id: traceId }, HttpStatus.NOT_FOUND);
-        const isEvidenceUpdate = found.requestType === 'EVIDENCE_UPDATE';
-        await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: isEvidenceUpdate ? 'CREATOR_PROFESSIONAL_EVIDENCE_UPDATE_REJECTED' : 'CREATOR_APPLICATION_REJECTED', resourceType: 'CREATOR_APPLICATION', resourceId: id, targetLabel: found.fullName, payload: { userId: found.userId, reason: parsed.data.reason }, traceId }, this.prisma);
-        return updated;
-      })());
+      });
 
     return { success: true, code: 200, message: 'Đã từ chối đơn đăng ký', data: request, trace_id: traceId } as ApiResponse<any>;
   }

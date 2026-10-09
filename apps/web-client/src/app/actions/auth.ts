@@ -107,10 +107,11 @@ async function clearAuthCookies() {
   clearAuthCookie(cookieStore, 'userName');
   clearAuthCookie(cookieStore, 'userUsername');
   clearAuthCookie(cookieStore, 'userAvatar');
+  clearAuthCookie(cookieStore, 'userAvatarOwnerId');
   clearAuthCookie(cookieStore, 'authPersistence');
 }
 
-async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null; rememberMe?: boolean }) {
+async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null; userAvatarOwnerId?: string; rememberMe?: boolean }) {
   const cookieStore = await cookies();
   const rememberMe = params.rememberMe ?? cookieStore.get('authPersistence')?.value !== 'session';
   const maxAge = rememberMe ? 7 * 24 * 60 * 60 : undefined;
@@ -139,12 +140,25 @@ async function writeAuthCookies(params: { accessToken?: string; refreshToken?: s
   }
 
   if (params.userAvatar !== undefined) {
-    if (params.userAvatar) {
+    if (params.userAvatar && params.userAvatarOwnerId) {
       setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, maxAge);
+      setAuthCookie(cookieStore, 'userAvatarOwnerId', params.userAvatarOwnerId, maxAge);
     } else {
       clearAuthCookie(cookieStore, 'userAvatar');
+      clearAuthCookie(cookieStore, 'userAvatarOwnerId');
     }
   }
+}
+
+function readOwnedAvatar(cookieStore: CookieStore, userId: string): string | null {
+  const avatar = cookieStore.get('userAvatar')?.value;
+  const ownerId = cookieStore.get('userAvatarOwnerId')?.value;
+  if (avatar && ownerId === userId) return avatar;
+  if (avatar || ownerId) {
+    clearAuthCookie(cookieStore, 'userAvatar');
+    clearAuthCookie(cookieStore, 'userAvatarOwnerId');
+  }
+  return null;
 }
 
 async function refreshWithToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null> {
@@ -219,6 +233,8 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
       refreshToken,
       userName: user?.name,
       userUsername: user?.username,
+      userAvatar: user?.avatar ?? null,
+      userAvatarOwnerId: user?.id,
       rememberMe: validated.rememberMe,
     });
 
@@ -271,7 +287,9 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
       accessToken, 
       refreshToken, 
       userName: user?.name,
-      userUsername: user?.username
+      userUsername: user?.username,
+      userAvatar: user?.avatar ?? null,
+      userAvatarOwnerId: user?.id,
     });
 
     return {
@@ -296,7 +314,6 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
     const currentRefreshToken = cookieStore.get('refreshToken')?.value;
     const savedUserName = cookieStore.get('userName')?.value;
     const savedUserUsername = cookieStore.get('userUsername')?.value;
-    const savedUserAvatar = cookieStore.get('userAvatar')?.value;
 
     if (!currentAccessToken && !currentRefreshToken) {
       return { success: false, code: 401, message: 'Khong tim thay phien dang nhap' };
@@ -347,6 +364,7 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
       return { success: false, code: 401, message: 'Phien dang nhap da het han' };
     }
 
+    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
     const userName = savedUserName?.trim() || payload.email.split('@')[0] || 'User';
 
     return {
@@ -379,7 +397,6 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
     const currentRefreshToken = cookieStore.get('refreshToken')?.value;
     const savedUserName = cookieStore.get('userName')?.value;
     const savedUserUsername = cookieStore.get('userUsername')?.value;
-    const savedUserAvatar = cookieStore.get('userAvatar')?.value;
 
     if (!currentRefreshToken) {
       return { success: false, code: 401, message: 'Không tìm thấy refresh token' };
@@ -398,6 +415,7 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
       return { success: false, code: 401, message: 'Token không hợp lệ' };
     }
 
+    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
     return {
       success: true,
       code: 200,
@@ -421,16 +439,19 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
   }
 }
 
-export async function updateProfileAvatarAction(avatarUrl: string | null) {
+export async function updateProfileAvatarAction(avatarUrl: string | null, expectedUserId?: string) {
   try {
     const result = await callApi<{ user: { avatar: string | null } }>('/auth/profile/avatar', {
       method: 'PATCH',
       body: JSON.stringify({ avatarUrl }),
-    }, true);
+    }, true, undefined, expectedUserId);
     if (!result.success || !result.data) {
       return { success: false, code: result.code, message: result.message || 'Không thể cập nhật ảnh đại diện' };
     }
-    await writeAuthCookies({ userAvatar: result.data.user.avatar });
+    if (result.data.user.avatar !== avatarUrl || !expectedUserId) {
+      return { success: false, code: 502, message: 'Avatar owner confirmation did not match the requested update.' };
+    }
+    await writeAuthCookies({ userAvatar: result.data.user.avatar, userAvatarOwnerId: expectedUserId });
     return {
       success: true,
       code: 200,

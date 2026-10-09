@@ -59,7 +59,7 @@ export async function requestCourseThumbnailUploadAction(params: {
   });
 }
 
-export async function requestMediaUploadAction(params: MediaUploadRequestInput) {
+export async function requestMediaUploadAction(params: MediaUploadRequestInput, expectedUserId?: string) {
   const payload: Record<string, string | number> = {
     filename: params.filename,
     mimeType: params.mimeType,
@@ -86,6 +86,8 @@ export async function requestMediaUploadAction(params: MediaUploadRequestInput) 
       body: JSON.stringify(payload),
     },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -93,7 +95,7 @@ export async function confirmLessonUploadAction(mediaId: string) {
   return confirmMediaUploadAction(mediaId);
 }
 
-export async function confirmMediaUploadAction(mediaId: string) {
+export async function confirmMediaUploadAction(mediaId: string, expectedUserId?: string) {
   return callApi<MediaUploadDto>(
     `/media/api/upload/complete`,
     {
@@ -101,6 +103,8 @@ export async function confirmMediaUploadAction(mediaId: string) {
       body: JSON.stringify({ mediaId }),
     },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 

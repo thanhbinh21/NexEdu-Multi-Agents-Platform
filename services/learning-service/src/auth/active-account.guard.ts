@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
-import { internalHeaders } from '@lms/nestjs-common';
+import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { readHeaderValue, type Request } from '../common/http.js';
 import { fetchWithTimeout } from '../lib/http.js';
@@ -29,6 +29,7 @@ export class ActiveAccountGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const traceId = readHeaderValue(request.headers['x-trace-id']);
     const userId = request.user?.userId?.trim() || readHeaderValue(request.headers['x-user-id']).trim();
+    const gatewayRole = request.user?.userRole?.trim() || readHeaderValue(request.headers['x-user-role']).trim();
 
     if (!userId) {
       throw authorizationError(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
@@ -51,6 +52,8 @@ export class ActiveAccountGuard implements CanActivate {
       const payload: unknown = await response.json();
       const data = isRecord(payload) && payload.success === true && isRecord(payload.data) ? payload.data : null;
       const accountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+      const currentRole = data && typeof data.role === 'string' ? canonicalRole(data.role) : '';
+      const accountRoles = ['learner', 'creator', 'admin'];
       if (
         !isRecord(payload)
         || payload.code !== response.status
@@ -58,11 +61,15 @@ export class ActiveAccountGuard implements CanActivate {
         || data.id !== userId
         || typeof data.status !== 'string'
         || !accountStatuses.includes(data.status)
+        || !accountRoles.includes(currentRole)
       ) {
         throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization data is unavailable', traceId);
       }
       if (data.status !== 'ACTIVE') {
         throw authorizationError(HttpStatus.FORBIDDEN, 'Account restricted; Learning access is unavailable', traceId);
+      }
+      if (!gatewayRole || canonicalRole(gatewayRole) !== currentRole) {
+        throw authorizationError(HttpStatus.FORBIDDEN, 'Account role changed; Learning access is restricted', traceId);
       }
 
       return true;

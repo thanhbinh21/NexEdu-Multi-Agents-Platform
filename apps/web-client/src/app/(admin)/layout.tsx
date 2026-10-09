@@ -75,6 +75,7 @@ const navGroups: NavGroup[] = [
         { label: 'Cập nhật công nghệ', description: 'Biên tập learning opportunities', href: '/admin/technology', icon: Sparkles },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
+      { label: 'Learning path catalog', description: 'Soạn, review và publish catalog học tập', href: '/admin/learning-path-catalog', icon: BookOpen },
       { label: 'Learning foundation', description: 'Taxonomy, path version và freshness', href: '/admin/learning-foundation', icon: GitBranch },
     ],
   },
@@ -206,8 +207,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <>
           <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
             <Link href="/" className="flex items-center gap-2">
-              <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={28} height={28} />
-              <span className="text-sm font-bold">NEXT Edu Admin</span>
+              <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={28} height={28} />
+              <span className="text-sm font-bold">NEXEDU Admin</span>
             </Link>
             <Button variant="ghost" size="icon" aria-label="Mở menu quản trị" aria-expanded={mobileOpen} aria-controls="admin-navigation" onClick={() => setMobileOpen((prev) => !prev)}>
               {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -225,9 +226,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           >
             <div className="flex h-full flex-col p-5 pt-20 md:pt-5">
               <Link href="/" className="mb-6 flex items-center gap-2" onClick={() => setMobileOpen(false)}>
-                <Image src="/nexedu-logo.svg" alt="NEXT Edu Logo" width={32} height={32} />
+                <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={32} height={32} />
                 <div className="min-w-0">
-                  <p className="truncate text-base font-bold">NEXT Edu Admin</p>
+                  <p className="truncate text-base font-bold">NEXEDU Admin</p>
                   <p className="text-xs text-muted-foreground">Bảng vận hành LMS</p>
                 </div>
               </Link>

@@ -16,7 +16,9 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
+import { resolveCreatorCourseEntry } from '@/lib/creator-course-entry';
 import { resolveLessonVideoSource, type LessonVideoSource } from '@/lib/lesson-media-delivery';
+import { useAppSelector } from '@/lib/redux/hooks';
 
 type MediaDeliveryState =
   | { key: string; status: 'loading' }
@@ -47,9 +49,13 @@ export default function LessonPage() {
   const courseId = params.courseId as string;
   const lessonId = params.lessonId as string;
   const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const requestedCreatorResourceKey = searchParams.get('creatorResourceKey');
+  const requestedCreatorVersionId = searchParams.get('creatorVersionId');
+  const userId = useAppSelector((state) => state.auth.user?.id);
 
   const [data, setData] = useState<LearnDataDto | null>(null);
   const [lesson, setLesson] = useState<LearnLessonDto | null>(null);
+  const [entryError, setEntryError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingComplete, setTogglingComplete] = useState(false);
   const [completionError, setCompletionError] = useState('');
@@ -57,6 +63,7 @@ export default function LessonPage() {
   const [mediaDelivery, setMediaDelivery] = useState<MediaDeliveryState>({ key: '', status: 'loading' });
   const [showShortcuts, setShowShortcuts] = useState(false);
   const deliveryRequestId = useRef(0);
+  const loadRequestId = useRef(0);
   const courseVersionId = data?.course.courseVersionId;
 
   const normalizedLessonId = useMemo(() => {
@@ -68,28 +75,75 @@ export default function LessonPage() {
   }, [lessonId]);
 
   const fetchData = useCallback(async () => {
-    const res = await getLearnDataAction(courseId);
-    if (res.success && res.data) {
+    const requestId = ++loadRequestId.current;
+    try {
+      const res = await getLearnDataAction(courseId);
+      if (requestId !== loadRequestId.current) return;
+      if (!res.success || !res.data) {
+        setData(null);
+        setLesson(null);
+        setEntryError(res.message || 'Không thể kiểm tra quyền truy cập theo phiên bản đã chọn.');
+        setLoading(false);
+        return;
+      }
+
+      const creatorEntry = resolveCreatorCourseEntry({
+        courseVersionId: res.data.course.courseVersionId,
+        requestedCreatorVersionId,
+        requestedCreatorResourceKey,
+        creatorContent: res.data.course.creatorContent,
+      });
+      if (creatorEntry.status === 'invalid') {
+        setData(null);
+        setLesson(null);
+        setEntryError('Tài nguyên đã chọn không khớp với phiên bản Course bạn đã ghi danh. Hãy thử kiểm tra lại hoặc quay lại lộ trình.');
+        setLoading(false);
+        return;
+      }
+      if (creatorEntry.status === 'redirect' && creatorEntry.lessonId !== normalizedLessonId) {
+        const query = new URLSearchParams({ creatorResourceKey: requestedCreatorResourceKey!, creatorVersionId: requestedCreatorVersionId! });
+        router.replace(withNestedReturnIntent(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`, origin));
+        return;
+      }
+
+      setEntryError(null);
       setData(res.data);
       const allLessons = res.data.chapters.flatMap((ch) => ch.lessons);
       const found = allLessons.find((l) => l.id === lessonId || l.id === normalizedLessonId);
       if (!found && allLessons.length > 0) {
+        if (creatorEntry.status === 'redirect') {
+          setData(null);
+          setLesson(null);
+          setEntryError('Tài nguyên không còn gắn với bài học trong phiên bản đã ghim. Hãy thử lại hoặc quay lại lộ trình.');
+          setLoading(false);
+          return;
+        }
         router.replace(withNestedReturnIntent(`/learn/${courseId}/lesson/${allLessons[0].id}`, origin));
         return;
       }
       setLesson(found || null);
+      setLoading(false);
+    } catch {
+      if (requestId !== loadRequestId.current) return;
+      setData(null);
+      setLesson(null);
+      setEntryError('Chưa thể kiểm tra quyền truy cập theo phiên bản đã chọn. Hãy thử lại hoặc quay lại lộ trình.');
+      setLoading(false);
     }
-    setLoading(false);
-  }, [courseId, lessonId, normalizedLessonId, origin, router]);
+  }, [courseId, lessonId, normalizedLessonId, origin, requestedCreatorResourceKey, requestedCreatorVersionId, router, userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoading(true);
       setCurrentTimeSec(undefined);
       setCompletionError('');
+      setEntryError(null);
       void fetchData();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      loadRequestId.current += 1;
+    };
   }, [fetchData]);
 
   const mediaDeliveryKey = useMemo(() => lesson
@@ -209,10 +263,16 @@ export default function LessonPage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50">
         <BookOpen className="size-12 text-slate-300" />
-        <p className="text-lg font-semibold text-slate-500">Bài học không tồn tại</p>
-        <Link href={withNestedReturnIntent('/courses', origin)}>
-          <Button variant="outline" className="rounded-xl">Về khóa học của tôi</Button>
-        </Link>
+        {entryError ? <p role="alert" className="max-w-xl text-center text-sm font-semibold text-slate-700">{entryError}</p> : <p className="text-lg font-semibold text-slate-500">Bài học không tồn tại</p>}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {entryError && <Button type="button" variant="outline" className="rounded-xl" onClick={() => { setLoading(true); void fetchData(); }}>Thử lại</Button>}
+          <Link href={withNestedReturnIntent('/dashboard?resume=goal', origin)}>
+            <Button variant="outline" className="rounded-xl">Quay lại lộ trình</Button>
+          </Link>
+          <Link href={withNestedReturnIntent('/courses', origin)}>
+            <Button variant="ghost" className="rounded-xl">Về khóa học của tôi</Button>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -338,7 +398,11 @@ export default function LessonPage() {
         )}
 
         {creatorContent ? (
-          <CreatorContentPanel creatorContent={creatorContent} courseVersionNumber={data.course.courseVersionNumber} />
+          <CreatorContentPanel
+            creatorContent={creatorContent}
+            courseVersionNumber={data.course.courseVersionNumber}
+            focusedResourceKey={requestedCreatorVersionId === data.course.courseVersionId ? requestedCreatorResourceKey : null}
+          />
         ) : null}
 
         <section className="rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm" aria-labelledby="completion-checklist-title">

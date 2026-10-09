@@ -123,7 +123,7 @@ describe('FoundationController', () => {
     };
     vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(snapshot as any);
     const input = {
-      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'INTERVIEW', roleKey: 'java-backend', focus: 'ownership' },
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'INTERVIEW', roleKey: 'java-backend', focus: 'ownership', focusModuleKey: 'java-basics' },
       expectedActivePlanId: null,
       idempotencyKey: 'catalog-save-001',
     };
@@ -132,10 +132,11 @@ describe('FoundationController', () => {
     await controller.saveGoal(request(input), res);
 
     expect(res.statusCode).toBe(201);
+    expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext($1))', 'student-1');
     expect(getCatalogSelectionSnapshot).toHaveBeenCalledWith('catalog-v1', { throwOnUnavailable: true });
     expect(getGoalLearningPackVersionSnapshot).not.toHaveBeenCalled();
     expect(prisma.goalPlan.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      goalId: 'INTERVIEW', catalogSelection: { ...snapshot, focus: 'ownership' },
+      goalId: 'INTERVIEW', catalogSelection: { ...snapshot, focus: 'ownership', focusModuleKey: 'java-basics' },
     }) }));
     const saved = prisma.goalPlan.create.mock.calls[0]?.[0].data;
     expect(saved).not.toHaveProperty('packVersionId');
@@ -146,6 +147,24 @@ describe('FoundationController', () => {
     expect(prisma.learningJourneyEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
       eventType: 'GOAL_SELECTED', dedupeKey: 'student-1:M3_GOAL:catalog-save-001',
     }) }));
+  });
+
+  it('rejects a focus module that is not actionable in the exact owner snapshot', async () => {
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue({
+      schemaVersion: 1, catalogVersionId: 'catalog-v1', catalogKey: 'java-backend', catalogVersion: 1,
+      title: 'Java Backend', mode: 'KNOWLEDGE', compositionHash: 'hash-catalog-v1', status: 'PUBLISHED',
+      modules: [{ key: 'java-basics', title: 'Java basics', order: 0, prerequisites: [], references: [{ packVersionId: 'foundation-v6', unitId: 'java-unit-1', unitKey: 'JAVA_TYPES' }], canStart: true }],
+    } as any);
+    const res = response();
+
+    await controller.saveGoal(request({
+      catalogSelection: { catalogVersionId: 'catalog-v1', mode: 'KNOWLEDGE', topicKey: 'java', focusModuleKey: 'forged-module' },
+      expectedActivePlanId: null,
+      idempotencyKey: 'catalog-invalid-focus-001',
+    }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(prisma.goalPlan.create).not.toHaveBeenCalled();
   });
 
   it('returns the saved plan on a retry with the same catalog idempotency key', async () => {
@@ -1406,6 +1425,17 @@ describe('FoundationController', () => {
     });
     expect(res.body.data).toMatchObject({ authority: 'SELF_REPORTED', affectsMastery: false, kind: 'SELF_CHECK' });
     expect(prisma.masteryEvidence.create).not.toHaveBeenCalled();
+  });
+
+  it('does not create a self-check attempt when the user lock fails', async () => {
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockResolvedValue(foundationPracticePack() as any);
+    prisma.$executeRawUnsafe.mockRejectedValueOnce(new Error('user lock unavailable'));
+    const res = response();
+
+    await controller.recordFoundationPracticeAttempt(request(foundationPracticeAttemptInput()), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(prisma.foundationPracticeAttempt.create).not.toHaveBeenCalled();
   });
 
   it('records catalog self-checks against exact referenced Units and the active catalog plan', async () => {

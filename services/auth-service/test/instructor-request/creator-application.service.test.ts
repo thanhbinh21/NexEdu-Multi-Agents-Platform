@@ -12,10 +12,13 @@ vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: v
 vi.mock('../../src/lib/audit', () => ({ writeAuditLog: mocks.writeAuditLog }));
 
 function prismaMock() {
-  return {
-    user: { findUnique: vi.fn(), findMany: vi.fn() },
+  const prisma: any = {
+    user: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     instructorRequest: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    notificationOutbox: { upsert: vi.fn().mockResolvedValue({}) },
   };
+  prisma.$transaction = vi.fn(async (work: (client: typeof prisma) => unknown) => work(prisma));
+  return prisma;
 }
 
 describe('Creator application lifecycle', () => {
@@ -46,6 +49,43 @@ describe('Creator application lifecycle', () => {
         status: 'pending',
       }),
     }));
+  });
+
+  it('stores validated professional evidence as private external references without dispatching Media imports', async () => {
+    const prisma = prismaMock();
+    prisma.user.findUnique.mockResolvedValue({ id: 'creator-1', email: 'creator@example.test', role: 'CREATOR' });
+    prisma.instructorRequest.findFirst.mockResolvedValue(null);
+    prisma.instructorRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'application-1', ...data }));
+    const service = new InstructorRequestService(prisma as any);
+
+    const result = await service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.', cvFile: 'https://portfolio.example.test/cv.pdf',
+    }, 'creator-1', 'trace-reference');
+
+    expect(result.data.cvFile).toBe('EXTERNAL_REFERENCE:https://portfolio.example.test/cv.pdf');
+    expect(result.message).toContain('tham chiếu bên ngoài');
+    expect(result.message).toContain('không phải tệp đã tải lên hoặc lưu trữ');
+    expect(prisma.instructorRequest.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ cvFile: 'EXTERNAL_REFERENCE:https://portfolio.example.test/cv.pdf' }),
+    }));
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['non-HTTPS reference', 'http://portfolio.example.test/cv.pdf'],
+    ['credential-bearing reference', 'https://user:pass@portfolio.example.test/cv.pdf'],
+    ['signed reference', 'https://portfolio.example.test/cv.pdf?token=secret'],
+  ])('rejects a %s without persisting an application', async (_label, cvFile) => {
+    const prisma = prismaMock();
+    const service = new InstructorRequestService(prisma as any);
+
+    await expect(service.create({
+      fullName: 'Public Contributor', phone: '0901234567', expertise: 'Web accessibility', experienceYears: 3,
+      bio: 'I write practical accessibility guides.', cvFile,
+    }, 'creator-1', 'trace-invalid-reference')).rejects.toMatchObject({ status: 400 });
+    expect(prisma.instructorRequest.create).not.toHaveBeenCalled();
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
   });
 
   it('does not direct an existing Learner to create a second account', async () => {

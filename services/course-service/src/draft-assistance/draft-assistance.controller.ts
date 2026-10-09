@@ -125,7 +125,7 @@ export class DraftAssistanceController {
 
   private async requireDraftPermission(req: Request): Promise<void> {
     const user = actor(req);
-    const decision = await checkCreatorMutationEligibility(user.userId, user.role, traceId(req), { allowDraftPreparation: true });
+    const decision = await checkCreatorMutationEligibility(user.userId, user.role, traceId(req));
     if (!decision.allowed) throw new DraftAssistanceError(decision.statusCode, 'DRAFT_PERMISSION_UNAVAILABLE', decision.message);
   }
 }

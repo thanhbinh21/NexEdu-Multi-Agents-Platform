@@ -1,0 +1,747 @@
+{
+    "capturedAt":  "2026-10-08",
+    "scope":  "Course Service test import/setup review; 82 maintained test files. This is not a full-file or runtime side-effect audit.",
+    "files":  82,
+    "rows":  [
+                 {
+                     "file":  "services/course-service/test/admin/course-moderation.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/admin/course-moderation.test.ts",
+                                      "course-test-map.json#services/course-service/test/admin/course-moderation.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/admin/review-moderation.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/admin/review-moderation.test.ts",
+                                      "course-test-map.json#services/course-service/test/admin/review-moderation.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/auth/active-account.guard.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. beforeEach stubs fetch and AUTH_SERVICE_URL; afterEach restores globals and ENV.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/auth/active-account.guard.test.ts",
+                                      "course-test-map.json#services/course-service/test/auth/active-account.guard.test.ts"
+                                  ],
+                     "limits":  "The captured hooks isolate the Auth lookup dependency for test execution. They do not demonstrate live Auth or route behavior."
+                 },
+                 {
+                     "file":  "services/course-service/test/auth/active-account-routes.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/auth/active-account-routes.test.ts",
+                                      "course-test-map.json#services/course-service/test/auth/active-account-routes.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/catalog/learning-path-catalog.service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/catalog/learning-path-catalog.service.test.ts",
+                                      "course-test-map.json#services/course-service/test/catalog/learning-path-catalog.service.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/catalog/learning-path-catalog.validation.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/catalog/learning-path-catalog.validation.test.ts",
+                                      "course-test-map.json#services/course-service/test/catalog/learning-path-catalog.validation.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/catalog/learning-path-catalog-course-availability.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/catalog/learning-path-catalog-course-availability.test.ts",
+                                      "course-test-map.json#services/course-service/test/catalog/learning-path-catalog-course-availability.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/common/course-exception.filter.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/common/course-exception.filter.test.ts",
+                                      "course-test-map.json#services/course-service/test/common/course-exception.filter.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/common/middleware/fault-injection.middleware.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/common/middleware/fault-injection.middleware.test.ts",
+                                      "course-test-map.json#services/course-service/test/common/middleware/fault-injection.middleware.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-backfill.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-backfill.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-backfill.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-discovery-visibility.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-discovery-visibility.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-discovery-visibility.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-draft-revision.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-draft-revision.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-draft-revision.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-offer-price.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-offer-price.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-offer-price.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-publish.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-publish.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-publish.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-publish-controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-publish-controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-publish-controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-publish-preflight.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-publish-preflight.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-publish-preflight.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-version.service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-version.service.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-version.service.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-version.validator.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-version.validator.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-version.validator.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/course-version-price.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/course-version-price.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/course-version-price.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/creator-eligibility-writes.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/creator-eligibility-writes.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/creator-eligibility-writes.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/course/publishing.database.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Database work is guarded by RUN_DATABASE_TESTS=true; beforeAll requires NODE_ENV=test/development and rejects targets whose host/path contains prod, production, shared, staging, or main. It creates UUID-scoped Course/Pack fixtures; afterAll deletes those IDs and disconnects Prisma.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/course/publishing.database.test.ts",
+                                      "course-test-map.json#services/course-service/test/course/publishing.database.test.ts"
+                                  ],
+                     "limits":  "The guard and cleanup were read from captured hooks; no database mutation is performed merely by importing this test. Recorded database PASS covers only these bounded fixtures/assertions; it is not production evidence and does not establish absence of test-body network/provider calls."
+                 },
+                 {
+                     "file":  "services/course-service/test/discovery/public-discovery.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/discovery/public-discovery.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/discovery/public-discovery.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/discovery/public-discovery.query.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/discovery/public-discovery.query.test.ts",
+                                      "course-test-map.json#services/course-service/test/discovery/public-discovery.query.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/discovery/public-discovery.service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/discovery/public-discovery.service.test.ts",
+                                      "course-test-map.json#services/course-service/test/discovery/public-discovery.service.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/discovery/public-discovery-v2.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/discovery/public-discovery-v2.test.ts",
+                                      "course-test-map.json#services/course-service/test/discovery/public-discovery-v2.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/creator-permission.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/creator-permission.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/creator-permission.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/draft-assistance.schema.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/draft-assistance.schema.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/draft-assistance.schema.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/draft-assistance.service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Captured hooks stub and/or restore process ENV for test execution.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/draft-assistance.service.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/draft-assistance.service.test.ts"
+                                  ],
+                     "limits":  "ENV mutation is visible in the captured hooks; exact test-body values/assertions and transitive import-time effects were not dynamically measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/grounded-entailment-v4.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/grounded-entailment-v4.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/grounded-entailment-v4.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/m5-public-source.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/m5-public-source.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/m5-public-source.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/m5-trusted-context.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Captured hooks stub and/or restore process ENV for test execution.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/m5-trusted-context.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/m5-trusted-context.test.ts"
+                                  ],
+                     "limits":  "ENV mutation is visible in the captured hooks; exact test-body values/assertions and transitive import-time effects were not dynamically measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/phase23-benchmark-core.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/phase23-benchmark-core.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/phase23-benchmark-core.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/rejected-output-diagnostics.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Captured hooks stub and/or restore process ENV for test execution.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/rejected-output-diagnostics.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/rejected-output-diagnostics.test.ts"
+                                  ],
+                     "limits":  "ENV mutation is visible in the captured hooks; exact test-body values/assertions and transitive import-time effects were not dynamically measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/s2-operations.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/s2-operations.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/s2-operations.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/s2-service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Captured hooks stub and/or restore process ENV for test execution.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/s2-service.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/s2-service.test.ts"
+                                  ],
+                     "limits":  "ENV mutation is visible in the captured hooks; exact test-body values/assertions and transitive import-time effects were not dynamically measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/source-policy.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Captured hooks stub and/or restore process ENV for test execution.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/source-policy.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/source-policy.test.ts"
+                                  ],
+                     "limits":  "ENV mutation is visible in the captured hooks; exact test-body values/assertions and transitive import-time effects were not dynamically measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/source-quote-spans.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/source-quote-spans.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/source-quote-spans.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/text-provider.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/text-provider.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/text-provider.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/text-provider-v4.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/text-provider-v4.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/text-provider-v4.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/unit-explanation.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/unit-explanation.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/unit-explanation.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/unit-explanation.domain.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/unit-explanation.domain.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/unit-explanation.domain.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/draft-assistance/unit-explanation.service.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. beforeEach resets modules, dynamically imports the service after stubbing feature/provider ENV, and stubs fetch to throw UNMOCKED_PROVIDER_CALL; afterEach restores ENV and globals.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/draft-assistance/unit-explanation.service.test.ts",
+                                      "course-test-map.json#services/course-service/test/draft-assistance/unit-explanation.service.test.ts"
+                                  ],
+                     "limits":  "The observed test hook blocks an unmocked fetch during the exercised test setup and restores its stubs. Other transitive import-time effects were not measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/foundation/foundation.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/foundation/foundation.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/foundation/foundation.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/canonical-content.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/canonical-content.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/canonical-content.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-continuity.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-continuity.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-continuity.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-lifecycle.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-lifecycle.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-lifecycle.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-metadata.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-metadata.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-metadata.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-publication.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-publication.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-publication.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-publish.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-publish.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-publish.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/contribution-review.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/contribution-review.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/contribution-review.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/goal-pack.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/goal-pack.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/goal-pack.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/goal-pack-contribution.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/goal-pack-contribution.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/goal-pack-contribution.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/goal-pack-draft.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/goal-pack-draft.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/goal-pack-draft.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/goal-pack-preflight.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/goal-pack-preflight.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/goal-pack-preflight.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/goal-pack/simplified-java-content.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/goal-pack/simplified-java-content.test.ts",
+                                      "course-test-map.json#services/course-service/test/goal-pack/simplified-java-content.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/health/health.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/health/health.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/health/health.controller.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/contribution-support-evidence.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/contribution-support-evidence.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/contribution-support-evidence.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/creator-resource-membership.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/creator-resource-membership.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/creator-resource-membership.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/goal-pack-contribution-snapshot.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/goal-pack-contribution-snapshot.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/goal-pack-contribution-snapshot.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/goal-pack-lifecycle.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/goal-pack-lifecycle.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/goal-pack-lifecycle.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/technology-opportunity-identity.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/technology-opportunity-identity.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/technology-opportunity-identity.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/internal/transcript-entitlement.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/internal/transcript-entitlement.test.ts",
+                                      "course-test-map.json#services/course-service/test/internal/transcript-entitlement.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/lib/auth-client.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. beforeEach stubs global fetch in the two captured setup groups; afterEach unstubs globals.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/lib/auth-client.test.ts",
+                                      "course-test-map.json#services/course-service/test/lib/auth-client.test.ts"
+                                  ],
+                     "limits":  "The captured hooks restore global fetch after test execution. They do not establish production Auth availability or route behavior."
+                 },
+                 {
+                     "file":  "services/course-service/test/lib/kafka-consumer.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/lib/kafka-consumer.test.ts",
+                                      "course-test-map.json#services/course-service/test/lib/kafka-consumer.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/lib/lesson-ai-context.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/lib/lesson-ai-context.test.ts",
+                                      "course-test-map.json#services/course-service/test/lib/lesson-ai-context.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/lib/transcript-verbatim.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/lib/transcript-verbatim.test.ts",
+                                      "course-test-map.json#services/course-service/test/lib/transcript-verbatim.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/scripts/java-backend-foundation.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/scripts/java-backend-foundation.test.ts",
+                                      "course-test-map.json#services/course-service/test/scripts/java-backend-foundation.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/scripts/learning-path-manifests.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/scripts/learning-path-manifests.test.ts",
+                                      "course-test-map.json#services/course-service/test/scripts/learning-path-manifests.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/scripts/pre-m6-learning-path-population.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/scripts/pre-m6-learning-path-population.test.ts",
+                                      "course-test-map.json#services/course-service/test/scripts/pre-m6-learning-path-population.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/adapters.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/adapters.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/adapters.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/deduplicator.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/deduplicator.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/deduplicator.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/enhanced-radar.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Prior bounded source inspection observed a direct ENV toggle restored on the normal path; import-time effects remain UNKNOWN.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/enhanced-radar.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/enhanced-radar.test.ts"
+                                  ],
+                     "limits":  "Exception-path ENV restoration and transitive import effects were not dynamically observed."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/feed-cache.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/feed-cache.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/feed-cache.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/feed-policy.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/feed-policy.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/feed-policy.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/ingestion-http.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. afterEach calls vi.unstubAllGlobals(); individual test-body stub values were not captured in the setup inventory.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/ingestion-http.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/ingestion-http.test.ts"
+                                  ],
+                     "limits":  "Restoration hook is present, but the exact per-case global mutations and import-time effects were not measured."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/ranking.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/ranking.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/ranking.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/retention.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Prior bounded source inspection observed an ENV toggle restored in try/finally; import-time effects remain UNKNOWN.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/retention.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/retention.test.ts"
+                                  ],
+                     "limits":  "This is source-level setup evidence only; it does not measure module-import or transitive effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/semantic-presentation.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/semantic-presentation.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/semantic-presentation.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/technology.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/technology.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/technology.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/technology-ingestion.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. No registered setup hooks appear in the captured setup inventory; test-body and import-time side effects remain unobserved.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/technology-ingestion.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/technology-ingestion.test.ts"
+                                  ],
+                     "limits":  "Captured imports/hooks only; no claim about transitive import purity, unobserved per-case setup, provider/network absence, or test correctness. Runner results do not measure import-time effects."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/technology-internal.controller.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/technology-internal.controller.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/technology-internal.controller.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 },
+                 {
+                     "file":  "services/course-service/test/technology/upsert-pipeline.test.ts",
+                     "moduleSideEffects":  "UNKNOWN: module-import-time and transitive import effects were not dynamically observed. Registered setup hooks are captured; their runtime side effects were not dynamically observed.",
+                     "evidence":  [
+                                      "test-setup-inventory.json#services/course-service/test/technology/upsert-pipeline.test.ts",
+                                      "course-test-map.json#services/course-service/test/technology/upsert-pipeline.test.ts"
+                                  ],
+                     "limits":  "The artifact retains captured hook text but does not claim module import purity, provider/network absence, or isolation beyond the registered hook code."
+                 }
+             ],
+    "limits":  "Static captured imports and hooks plus bounded source observations named per row. Import-time and transitive effects remain UNKNOWN unless directly bounded; no absence claim is made from runner output."
+}
+

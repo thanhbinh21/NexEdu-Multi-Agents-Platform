@@ -274,4 +274,92 @@ describe('Course publish command', () => {
     });
     expect(prisma.course.findUnique).toHaveBeenCalledTimes(2);
   });
+
+  it('rejects generic lifecycle status changes so ARCHIVED cannot hide published history from deletion guards', async () => {
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', slug: 'retry-safely', status: 'DRAFT', draftRevision: 0,
+    });
+    prisma.course.update = vi.fn();
+    const res = response();
+
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-generic-archive' }, params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' }, body: { status: 'ARCHIVED' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(prisma.course.update).not.toHaveBeenCalled();
+  });
+
+  it('preserves an archived Course root and its immutable snapshots on hard-delete attempts', async () => {
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'course-1', instructorId: 'owner-1', status: 'ARCHIVED',
+    });
+    prisma.course.delete = vi.fn();
+    const res = response();
+
+    await controller.deleteCourse({
+      headers: { 'x-trace-id': 'trace-archived-delete' }, params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(prisma.course.delete).not.toHaveBeenCalled();
+  });
+
+  it('rechecks retained versions under the Course row lock before deleting a draft root', async () => {
+    const courseDelete = vi.fn();
+    const tx = {
+      course: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'course-1', instructorId: 'owner-1', status: 'DRAFT',
+          versions: [{ id: 'retired-version-1' }], enrollmentSignals: [], reviews: [],
+          certificateTemplates: [], learningPathVersionItems: [],
+        }),
+        delete: courseDelete,
+      },
+    };
+    const rowLock = vi.fn().mockResolvedValue([{ id: 'course-1' }]);
+    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', instructorId: 'owner-1', status: 'DRAFT' });
+    prisma.$transaction = vi.fn(async (operation: (value: typeof tx) => unknown) => operation({
+      ...tx,
+      $queryRaw: rowLock,
+    } as any));
+    const res = response();
+
+    await controller.deleteCourse({
+      headers: { 'x-trace-id': 'trace-retired-delete' }, params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(rowLock).toHaveBeenCalledOnce();
+    expect(courseDelete).not.toHaveBeenCalled();
+  });
+
+  it('deletes a never-published draft when no local history or obligation exists', async () => {
+    const courseDelete = vi.fn();
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
+      course: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'course-1', instructorId: 'owner-1', status: 'DRAFT', versions: [], enrollmentSignals: [],
+          reviews: [], certificateTemplates: [], learningPathVersionItems: [],
+        }),
+        delete: courseDelete,
+      },
+    };
+    prisma.course.findUnique.mockResolvedValue({ id: 'course-1', instructorId: 'owner-1', status: 'DRAFT' });
+    prisma.$transaction = vi.fn(async (operation: (value: typeof tx) => unknown) => operation(tx));
+    const res = response();
+
+    await controller.deleteCourse({
+      headers: { 'x-trace-id': 'trace-disposable-draft-delete' }, params: { id: 'course-1' },
+      user: { userId: 'owner-1', userRole: 'CREATOR' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(courseDelete).toHaveBeenCalledWith({ where: { id: 'course-1' } });
+  });
 });

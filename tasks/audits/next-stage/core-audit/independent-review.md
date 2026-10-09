@@ -1,0 +1,24 @@
+# Independent review — core audit gate
+
+**Historical review snapshot, retained unchanged below.** The later root register accounts for1263files/F01–F25 and closes the metadata join; setup artifacts remain boundedSECTION/UNKNOWN. The user subsequently stopped audit expansion, accepted current evidence for five-lane planning and then explicitly requested PLANONLY. This earlier review is not a new review of that plan and does not override the latest user instruction. Original§12 remainsPENDING.
+
+Reviewed the current root register against audit plan §§12–13 on 2026-10-08. Review only: no source, test, schema, ENV, runtime, or data changes.
+
+**Verdict: §12 may pass with explicit, bounded evidence gaps, but the reviewed register snapshot is not ready to claim PASS. Keep the gate PENDING and derive no lanes until its gate reconciliation is corrected.** The plan does not require every authored file or every external integration to receive semantic review. It does require evidence sufficient to decide dispositions, or an explicit account of which grouping remains provisional. The register currently mixes stale blockers with real unresolved limits.
+
+The test inventory reconciliation is now strong: the five overlays contain 1,512 unique IDs, exactly matching the 1,512-case/250-file inventory; the consolidated register has zero missing/duplicate IDs, preserves file/line/title and raw-callback pointers, and reports no E2E collection joins unresolved. The identity/commerce/media overlay independently reconciles all 322 service variants. The 78 maintained E2E variants and four frozen declarations are distinguished. Root report links resolve (51 checked). These facts supersede §10 claims that all-ID/variant reconciliation is still pending; they do not turn test assertions into product acceptance.
+
+The source-count evidence is also honestly scoped: `source-accounting.json` accounts for 1,216 authored files and parses 960 source files, but labels itself static accounting, not semantic review. The register acknowledges this and does not qualify all source as reviewed. Findings F01–F20 are generally bounded to cited routes/consumers and avoid inferring provider, human, or production outcomes. F19 correctly records that Auth's direct Media request lacks identity headers and is rejected by `AuthGuard` before Media validates its incompatible body. F20 is scoped to repository-visible consumers, with external/dynamic readers unknown. No source-line, link, or finding-ID defect was found in the current F19/F20 additions.
+
+Concrete gate reconciliation still needed:
+
+- Replace stale §10 case-coverage text with the current exact-join evidence above. In particular, `audit-case-register.json` records zero reconciliation errors and zero unresolved E2E joins. Its `moduleSideEffects: PENDING review` field remains on 997 case rows; keep that as a bounded setup limitation and say whether it could alter any disposition. Do not describe complete case reconciliation as pending.
+- Remove F13's resolved public-404 issue from the pending queue. Current F13 source and guarded owner-read evidence show the development fixture is intentionally hidden while its published version remains present.
+- Name the actual remaining source-coverage gaps rather than “full-file review” generally: B29's route-by-route current-account/internal-scope matrix; B28's semantic index/FK/default/collation and SQL-consumer reconciliation; B32's dynamic/external script and export consumers; and normal Admin editorial lifecycle runtime. Keep external callers unknown and do not authorize removals from repository search alone.
+- Keep F14's old GoalPlan hash residual explicitly unexplained. State whether the data/history disposition is KEEP-with-no-repair and which finding cluster could change if the original semantic row becomes available. Do not call the residual corruption or dismiss it as harmless.
+- For F18 and REMOVE candidates, retain “no DDL/no removal” until migration intent, raw-SQL consumers, and query need are established. A diff artifact is not a cleanup authorization.
+- Reconcile F19/F20 into §10 and the capability/persona matrix. F19 has source proof but no direct runtime reproduction; F20 has repository search evidence but no effective-toggle runtime proof. Preserve these limits.
+
+Once those items are recorded as concrete non-acceptance limits or provisional finding groupings, §12 can pass without waiting for human studies, provider-money operations, or semantic review of every inventoried file. If the root cannot show the open limits do not change lane boundaries, keep §12 PENDING. §13's exactly-five lanes must follow that decision; this review proposes none.
+
+Checks: JSON inventories parsed; overlay counts and stable IDs reconciled; root register's 51 Markdown links resolved; no tests rerun and no runtime/data mutation performed.

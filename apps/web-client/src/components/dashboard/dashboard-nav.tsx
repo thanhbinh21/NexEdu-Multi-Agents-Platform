@@ -77,7 +77,7 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
   return (
     <>
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
-        <Link href="/dashboard" className="text-sm font-bold text-foreground">NEXT Edu Dashboard</Link>
+        <Link href="/dashboard" className="text-sm font-bold text-foreground">NEXEDU Dashboard</Link>
         <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>

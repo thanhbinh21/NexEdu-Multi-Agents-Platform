@@ -67,7 +67,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
         try { clearGoogleRegisterDraft(window.sessionStorage); } catch { /* registration remains successful when storage is unavailable */ }
         const user = result.user;
         dispatch(setUser({ user, accessToken: result.accessToken }));
-        toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NEXT Edu!');
+        toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NEXEDU!');
         navigationStarted = true;
         router.replace(loginDestination(user.role, searchParams.get('returnTo')));
       } else {

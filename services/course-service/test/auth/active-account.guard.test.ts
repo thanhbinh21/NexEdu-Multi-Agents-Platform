@@ -48,6 +48,17 @@ describe('Course ActiveAccountGuard', () => {
     );
   });
 
+  it('rejects a stale gateway Creator role after Auth changes the current account role', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      success: true, code: 200, data: { id: 'creator-1', role: 'LEARNER', status: 'ACTIVE' },
+    }), { status: 200 }));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+      headers: { 'x-user-id': 'creator-1', 'x-user-role': 'CREATOR', 'x-trace-id': 'trace-stale-role' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
   it('denies a missing Auth identity without making a request', async () => {
     await expect(guard.canActivate(makeContext({ headers: { 'x-trace-id': 'trace-no-identity' } })))
       .rejects.toMatchObject({ status: 401 });

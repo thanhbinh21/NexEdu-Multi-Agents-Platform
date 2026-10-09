@@ -162,11 +162,8 @@ export const UpdateAssessmentDraftSchema = z.object({
   });
 });
 
-// Optional for older clients; when supplied, publish is pinned to the revision
-// the author reviewed. The service still uses its loaded timestamp as a CAS for
-// compatibility with clients that have not sent this field yet.
 export const PublishAssessmentSchema = z.object({
-  expectedUpdatedAt: z.string().datetime().optional(),
+  expectedUpdatedAt: z.string().datetime(),
 });
 
 const GoalPackPracticalReferenceSchema = z.object({

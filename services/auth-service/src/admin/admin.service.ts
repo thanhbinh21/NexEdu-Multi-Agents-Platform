@@ -10,6 +10,7 @@ import { writeAuditLog } from '../lib/audit';
 import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
+import { lockUserSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -47,6 +48,7 @@ const updateTicketSchema = z.object({
 });
 
 const replySchema = z.object({
+  commandId: z.string().uuid().optional(),
   message: z.string().trim().min(2, 'Noi dung phan hoi can it nhat 2 ky tu').max(5000),
 });
 
@@ -229,6 +231,7 @@ export class AdminService {
     });
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, id);
       if (creatorAccount) {
         await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', `creator-credential:user:${id}`);
       }
@@ -437,14 +440,28 @@ export class AdminService {
     if (!validated.success) {
       throw new HttpException({ success: false, code: 400, message: validated.error.errors[0]?.message || 'Invalid request', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const existing = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
-    if (!existing) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-    if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
-
     const hashedPassword = await bcrypt.hash(validated.data.password, BCRYPT_SALT_ROUNDS);
-    await this.prisma.user.update({ where: { id }, data: { password: hashedPassword }, select: { id: true } });
+    const updated = await this.prisma.$transaction(async (tx) => updatePasswordAndRevokeSessions(tx, {
+      userId: id,
+      hashedPassword,
+      audit: {
+        actorId: adminId,
+        actorRole: 'ADMIN',
+        action: 'USER_PASSWORD_RESET',
+        targetLabel: id,
+        payload: { passwordReset: true, method: 'ADMIN_RESET' },
+        traceId,
+      },
+      validateUser: (user) => {
+        if (user.role === 'ADMIN') throw new HttpException(
+          { success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.FORBIDDEN,
+        );
+      },
+    }));
+    if (!updated) throw new HttpException({ success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
+    await deleteSession(id);
     logger.info({ userId: id, adminId }, 'User password updated by admin');
-    await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'USER_PASSWORD_RESET', resourceType: 'USER', resourceId: id, targetLabel: existing.id, payload: { passwordReset: true }, traceId }, this.prisma);
     return { success: true, code: 200, message: 'User password updated successfully', data: { id }, trace_id: traceId } as ApiResponse<any>;
   }
 
@@ -745,17 +762,31 @@ export class AdminService {
     }
     const ticket = await this.prisma.supportTicket.findUnique({ where: { id } });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
-    if (ticket.status === 'CLOSED') {
-      throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
-    }
-    const [reply, updated] = await this.prisma.$transaction(async (tx) => {
+    const [reply, updated, replayed] = await this.prisma.$transaction(async (tx) => {
+      if (parsed.data.commandId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${parsed.data.commandId}, 0))`;
+      }
+      await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${id} FOR UPDATE`;
+      if (parsed.data.commandId) {
+        const existingReply = await tx.supportTicketReply.findUnique({ where: { id: parsed.data.commandId } });
+        if (existingReply) {
+          if (existingReply.ticketId !== id || existingReply.authorId !== adminId || existingReply.message !== parsed.data.message) {
+            throw new HttpException({ success: false, code: 409, message: 'Reply command ID was already used for a different support reply', data: null, trace_id: traceId }, HttpStatus.CONFLICT);
+          }
+          const currentTicket = await tx.supportTicket.findUniqueOrThrow({ where: { id }, select: SUPPORT_TICKET_SELECT });
+          return [existingReply, currentTicket, true] as const;
+        }
+      }
+      if (ticket.status === 'CLOSED') {
+        throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      }
       const changed = await tx.supportTicket.updateMany({
         where: { id, caseVersion: ticket.caseVersion, status: ticket.status },
         data: { ...(ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}), caseVersion: { increment: 1 } },
       });
       if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload before replying', data: null, trace_id: traceId }, 409);
       const createdReply = await tx.supportTicketReply.create({
-        data: { ticketId: id, authorId: adminId, authorRole: 'ADMIN', message: parsed.data.message },
+        data: { ...(parsed.data.commandId ? { id: parsed.data.commandId } : {}), ticketId: id, authorId: adminId, authorRole: 'ADMIN', message: parsed.data.message },
       });
       const updatedTicket = await tx.supportTicket.findUniqueOrThrow({
         where: { id },
@@ -781,9 +812,9 @@ export class AdminService {
         sourceResourceId: ticket.id,
         traceId,
       });
-      return [createdReply, updatedTicket] as const;
+      return [createdReply, updatedTicket, false] as const;
     });
-    await writeAuditLog({
+    if (!replayed) await writeAuditLog({
       actorId: adminId,
       actorRole: 'ADMIN',
       action: 'SUPPORT_TICKET_REPLIED',
@@ -794,6 +825,6 @@ export class AdminService {
       traceId,
     }, this.prisma);
     const userMap = await this.fetchUsers([updated.userId, ...updated.replies.map((item) => item.authorId)]);
-    return { success: true, code: 201, message: 'Da gui phan hoi', data: enrichTicket(updated, userMap), trace_id: traceId } as ApiResponse<any>;
+    return { success: true, code: replayed ? 200 : 201, message: replayed ? 'Support reply already recorded' : 'Da gui phan hoi', data: enrichTicket(updated, userMap), trace_id: traceId } as ApiResponse<any>;
   }
 }

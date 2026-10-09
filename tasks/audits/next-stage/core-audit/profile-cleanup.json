@@ -1,0 +1,13 @@
+{
+  "capturedAt": "2026-10-07T17:37:09.329Z",
+  "scenario": "Exact task-owned profile fixture cleanup",
+  "userId": "d6a7a6a9-fdae-4eac-ac44-f72dde71376b",
+  "guard": "UUID + exact email, existing allowlisted development owner targets",
+  "counts": {
+    "authOutbox": 0,
+    "authAudit": 0,
+    "authUser": 1,
+    "notifications": 0
+  },
+  "cleanupComplete": true
+}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorageService } from '../../src/storage/storage.service.js';
 import { LocalStorageProvider } from '../../src/storage/local.storage.js';
 
@@ -26,12 +26,25 @@ vi.mock('@lms/logger', () => {
 
 describe('StorageService', () => {
   let storageService: StorageService;
+  let originalStorageProvider: string | undefined;
+  let originalCloudinaryUrl: string | undefined;
 
   beforeEach(() => {
+    originalStorageProvider = process.env.STORAGE_PROVIDER;
+    originalCloudinaryUrl = process.env.CLOUDINARY_URL;
     vi.clearAllMocks();
     // Clear process.env settings we modify
     delete process.env.STORAGE_PROVIDER;
     delete process.env.CLOUDINARY_URL;
+  });
+
+  afterEach(() => {
+    if (originalStorageProvider === undefined) delete process.env.STORAGE_PROVIDER;
+    else process.env.STORAGE_PROVIDER = originalStorageProvider;
+    if (originalCloudinaryUrl === undefined) delete process.env.CLOUDINARY_URL;
+    else process.env.CLOUDINARY_URL = originalCloudinaryUrl;
+    expect(process.env.STORAGE_PROVIDER === originalStorageProvider).toBe(true);
+    expect(process.env.CLOUDINARY_URL === originalCloudinaryUrl).toBe(true);
   });
 
   it('should initialize with provider resolved from resolveStorageProvider', async () => {

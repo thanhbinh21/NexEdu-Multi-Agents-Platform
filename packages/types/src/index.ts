@@ -133,6 +133,7 @@ export * from './reconciliation.js';
 export * from './phase2.js';
 export * from './learning-foundation.js';
 export * from './foundation-practice.js';
+export * from './personal-learning-path.js';
 export * from './knowledge-state.js';
 export * from './goal-journey.js';
 export * from './goal-resource-discovery.js';

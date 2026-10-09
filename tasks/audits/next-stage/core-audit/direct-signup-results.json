@@ -1,0 +1,39 @@
+{
+  "capturedAt": "2026-10-07T17:09:08.721Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "scenario": "Direct credentials signup requests CREATOR; checks owner boundaries; unique actor cleanup",
+  "registration": {
+    "status": 201,
+    "success": true,
+    "role": "CREATOR"
+  },
+  "login": {
+    "status": 200,
+    "role": "CREATOR"
+  },
+  "workspaceRead": {
+    "status": 200,
+    "success": true
+  },
+  "create": {
+    "status": 403,
+    "success": false
+  },
+  "restriction": {
+    "status": 200,
+    "success": true
+  },
+  "staleTokenReads": {
+    "quiz": {
+      "status": 200,
+      "success": true
+    },
+    "foundation": {
+      "status": 403,
+      "success": false
+    }
+  },
+  "cleanup": {
+    "deletedUsers": 1
+  }
+}

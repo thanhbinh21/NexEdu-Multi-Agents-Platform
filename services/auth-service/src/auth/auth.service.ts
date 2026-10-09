@@ -11,6 +11,7 @@ import { generateTokenPair, verifyToken } from '../lib/jwt';
 import { setSession, deleteSession } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
+import { lockUserSessions, updatePasswordAndRevokeSessions } from './session-security';
 import { withRetry } from '@lms/db-prisma';
 import { randomBytes } from 'node:crypto';
 import {
@@ -105,7 +106,7 @@ export class AuthService {
       user = await withRetry(() => this.prisma.user.create({
         data: {
           email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
-          username, role: parsed.data.accountType as any, sourceType: 'CREDENTIALS',
+          username, role: 'LEARNER', sourceType: 'CREDENTIALS',
         },
         select: { id: true, email: true, name: true, username: true, avatar: true, role: true, createdAt: true },
       }));
@@ -120,24 +121,39 @@ export class AuthService {
     }
 
     const env = getEnv();
-    const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, env.JWT_SECRET);
+    const issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
+      });
+      if (!currentUser || currentUser.password !== hashedPassword) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Registration account credentials changed before session creation', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
+      this.assertActiveAccount(currentUser.status, traceId);
 
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
-
-    await withRetry(() => this.prisma.refreshToken.create({
-      data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
+      const tokens = generateTokenPair({ userId: currentUser.id, email: currentUser.email, role: currentUser.role }, env.JWT_SECRET);
+      const loginAt = new Date();
+      const refreshTokenExpiry = new Date(loginAt);
+      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+      await tx.refreshToken.create({
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
+      });
+      return { user: currentUser, tokens, loginAt };
     }));
 
-    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
+    await setSession(issued.user.id, { email: issued.user.email, role: issued.user.role, loginAt: issued.loginAt.toISOString() });
 
     logger.info({ userId: user.id }, 'User registered successfully');
 
     return {
       success: true, code: 201, message: 'Đăng ký thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username, avatar: user.avatar, role: user.role },
-        accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+        user: { id: issued.user.id, email: issued.user.email, name: issued.user.name, username: issued.user.username, avatar: issued.user.avatar, role: issued.user.role },
+        accessToken: issued.tokens.accessToken, refreshToken: issued.tokens.refreshToken,
       },
       trace_id: traceId,
     } as ApiResponse<any>;
@@ -181,27 +197,46 @@ export class AuthService {
     }
 
     const env = getEnv();
-    const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, env.JWT_SECRET);
+    const issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
+      });
+      if (!currentUser) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Invalid email or password', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
+      this.assertActiveAccount(currentUser.status, traceId);
+      if (currentUser.password !== user.password) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Invalid email or password', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
 
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + (parsed.data.rememberMe ? REFRESH_TOKEN_DAYS : 1));
+      const tokens = generateTokenPair({ userId: currentUser.id, email: currentUser.email, role: currentUser.role }, env.JWT_SECRET);
+      const refreshTokenExpiry = new Date();
+      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + (parsed.data.rememberMe ? REFRESH_TOKEN_DAYS : 1));
+      const now = new Date();
+      await tx.user.update({ where: { id: currentUser.id }, data: { lastLoginAt: now } });
+      await tx.refreshToken.create({
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
+      });
+      return { user: currentUser, tokens, loginAt: now };
+    }));
 
-    await withRetry(() => this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
-      this.prisma.refreshToken.create({
-        data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
-      }),
-    ]));
+    await setSession(issued.user.id, { email: issued.user.email, role: issued.user.role, loginAt: issued.loginAt.toISOString() }, parsed.data.rememberMe ? REFRESH_TOKEN_DAYS * 24 * 60 * 60 : 24 * 60 * 60);
 
-    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() }, parsed.data.rememberMe ? REFRESH_TOKEN_DAYS * 24 * 60 * 60 : 24 * 60 * 60);
-
-    logger.info({ userId: user.id }, 'User logged in successfully');
+    logger.info({ userId: issued.user.id }, 'User logged in successfully');
 
     return {
       success: true, code: 200, message: 'Đăng nhập thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username ?? null, avatar: user.avatar, role: user.role },
-        accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+        user: { id: issued.user.id, email: issued.user.email, name: issued.user.name, username: issued.user.username ?? null, avatar: issued.user.avatar, role: issued.user.role },
+        accessToken: issued.tokens.accessToken, refreshToken: issued.tokens.refreshToken,
       },
       trace_id: traceId,
     } as ApiResponse<any>;
@@ -237,12 +272,6 @@ export class AuthService {
       );
     }
 
-    if (storedToken.user.status !== 'ACTIVE') {
-      await this.prisma.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
-      await deleteSession(storedToken.user.id);
-      this.assertActiveAccount(storedToken.user.status, traceId);
-    }
-
     const env = getEnv();
     const payload = verifyToken(parsed.data.refreshToken, env.JWT_SECRET);
 
@@ -255,22 +284,27 @@ export class AuthService {
     }
 
     const now = new Date();
-    if (storedToken.expiresAt < now) {
-      await this.prisma.refreshToken.deleteMany({ where: { id: storedToken.id } });
-      throw new HttpException(
-        { success: false, code: 401, message: 'Refresh token has expired', data: null, trace_id: traceId } as ApiResponse<null>,
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
 
     const rotated = await this.prisma.$transaction(async (tx) => {
-      const deleted = await tx.refreshToken.deleteMany({
-        where: { id: storedToken.id, token: storedToken.token },
+      await lockUserSessions(tx, storedToken.user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: storedToken.user.id },
+        select: { id: true, email: true, role: true, status: true },
       });
-      if (deleted.count === 0) return null;
+      if (!currentUser || currentUser.status !== 'ACTIVE') {
+        await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+        return { kind: 'RESTRICTED' as const, status: currentUser?.status ?? 'DELETED' };
+      }
+      if (storedToken.expiresAt <= new Date()) {
+        await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
+        return { kind: 'EXPIRED' as const };
+      }
+
+      const deleted = await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
+      if (deleted.count === 0) return { kind: 'ALREADY_ROTATED' as const };
 
       const nextTokens = generateTokenPair(
-        { userId: storedToken.user.id, email: storedToken.user.email, role: storedToken.user.role },
+        { userId: currentUser.id, email: currentUser.email, role: currentUser.role },
         env.JWT_SECRET,
       );
 
@@ -279,13 +313,24 @@ export class AuthService {
       const refreshTokenExpiry = storedToken.expiresAt;
 
       await tx.refreshToken.create({
-        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: storedToken.user.id, expiresAt: refreshTokenExpiry },
+        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
       });
 
-      return nextTokens;
+      return { kind: 'ROTATED' as const, tokens: nextTokens, user: currentUser };
     });
 
-    if (!rotated) {
+    if (rotated.kind === 'RESTRICTED') {
+      await deleteSession(storedToken.user.id);
+      this.assertActiveAccount(rotated.status, traceId);
+      return;
+    }
+    if (rotated.kind === 'EXPIRED') {
+      throw new HttpException(
+        { success: false, code: 401, message: 'Refresh token has expired', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    if (rotated.kind === 'ALREADY_ROTATED') {
       throw new HttpException(
         { success: false, code: 409, message: 'Refresh token already rotated — concurrent refresh detected', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.CONFLICT,
@@ -293,15 +338,15 @@ export class AuthService {
     }
 
     const remainingSessionSeconds = Math.max(1, Math.floor((storedToken.expiresAt.getTime() - now.getTime()) / 1000));
-    await setSession(storedToken.user.id, {
-      email: storedToken.user.email, role: storedToken.user.role, refreshedAt: new Date().toISOString(),
+    await setSession(rotated.user.id, {
+      email: rotated.user.email, role: rotated.user.role, refreshedAt: new Date().toISOString(),
     }, remainingSessionSeconds);
 
-    logger.info({ userId: storedToken.user.id }, 'Token refreshed successfully');
+    logger.info({ userId: rotated.user.id }, 'Token refreshed successfully');
 
     return {
       success: true, code: 200, message: 'Token refreshed successfully',
-      data: { accessToken: rotated.accessToken, refreshToken: rotated.refreshToken },
+      data: { accessToken: rotated.tokens.accessToken, refreshToken: rotated.tokens.refreshToken },
       trace_id: traceId,
     } as ApiResponse<any>;
   }
@@ -432,7 +477,16 @@ export class AuthService {
           where: { tokenHash, usedAt: null },
           data: { usedAt: new Date() },
         }));
-        logger.error({ err, userId: user.id, traceId }, 'Password reset email delivery failed');
+        const providerError = typeof err === 'object' && err !== null
+          ? err as { code?: unknown; response?: { status?: unknown } }
+          : {};
+        const errorCode = typeof providerError.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(providerError.code)
+          ? providerError.code
+          : undefined;
+        const httpStatus = typeof providerError.response?.status === 'number' && Number.isInteger(providerError.response.status)
+          ? providerError.response.status
+          : undefined;
+        logger.error({ httpStatus, errorCode, userId: user.id, traceId }, 'Password reset email delivery failed');
       }
     } else {
       logger.info({ traceId }, 'Password reset requested for unknown or inactive email (non-enumerated)');
@@ -442,7 +496,7 @@ export class AuthService {
     return {
       success: true,
       code: 200,
-      message: 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
+      message: 'Yêu cầu đặt lại mật khẩu đã được tiếp nhận. Kiểm tra email; nếu chưa nhận được hướng dẫn, thử lại sau.',
       data: null,
       trace_id: traceId,
     } as ApiResponse<null>;
@@ -487,15 +541,23 @@ export class AuthService {
         );
       }
 
-      await tx.user.update({
-        where: { id: resetRecord.userId },
-        data: { password: hashedPassword },
+      const user = await updatePasswordAndRevokeSessions(tx, {
+        userId: resetRecord.userId,
+        hashedPassword,
+        lockAlreadyHeld: false,
+        audit: (currentUser) => ({
+          actorId: currentUser.id,
+          actorRole: currentUser.role,
+          action: 'USER_PASSWORD_RESET',
+          targetLabel: currentUser.id,
+          payload: { passwordReset: true, method: 'PUBLIC_RESET' },
+          traceId,
+        }),
       });
-
-      // Revoke all existing sessions and refresh tokens
-      await tx.refreshToken.deleteMany({
-        where: { userId: resetRecord.userId },
-      });
+      if (!user) throw new HttpException(
+        { success: false, code: 400, message: 'Password reset target no longer exists', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
     }));
 
     await deleteSession(resetRecord.userId);
@@ -712,6 +774,7 @@ export class AuthService {
       if (claimed.count !== 1) {
         throw this.oauthException(409, 'Google sign-in handoff was already used', params.traceId);
       }
+      await lockUserSessions(tx, handoff.userId);
       const user = await tx.user.findUnique({ where: { id: handoff.userId } }) as OAuthUser | null;
       if (!user) throw this.oauthException(404, 'User not found', params.traceId);
       this.assertActiveAccount(user.status, params.traceId);

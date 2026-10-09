@@ -1,0 +1,38 @@
+{
+  "capturedAt": "2026-10-07T16:15:48.262Z",
+  "method": "Explicit additive migration columns only; retain raw baseline/hash mismatch; no timestamp normalization",
+  "comparisons": [
+    {
+      "owner": "course",
+      "table": "learning_units",
+      "field": "study_guide",
+      "rawHashStatus": "DRIFT retained",
+      "matchesAfterExplicitAddedColumnRemoval": 82,
+      "residual": [],
+      "limit": "Matches prove old row fields identical to stored hash; new column itself must be assessed separately. Residual semantic cause UNKNOWN without old full row."
+    },
+    {
+      "owner": "course",
+      "table": "course_versions",
+      "field": "creator_content",
+      "rawHashStatus": "DRIFT retained",
+      "matchesAfterExplicitAddedColumnRemoval": 43,
+      "residual": [],
+      "limit": "Matches prove old row fields identical to stored hash; new column itself must be assessed separately. Residual semantic cause UNKNOWN without old full row."
+    },
+    {
+      "owner": "learning",
+      "table": "goal_plans",
+      "field": "catalog_selection",
+      "rawHashStatus": "DRIFT retained",
+      "matchesAfterExplicitAddedColumnRemoval": 22,
+      "residual": [
+        {
+          "id": "5ee279f7-4981-4a95-852b-7f9586d9c086",
+          "additiveColumnIsNull": true
+        }
+      ],
+      "limit": "Matches prove old row fields identical to stored hash; new column itself must be assessed separately. Residual semantic cause UNKNOWN without old full row."
+    }
+  ]
+}

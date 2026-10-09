@@ -83,10 +83,10 @@ export async function getSupportTicketAction(ticketId: string, expectedUserId?: 
   );
 }
 
-export async function replySupportTicketAction(ticketId: string, message: string, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function replySupportTicketAction(ticketId: string, message: string, expectedUserId?: string, commandId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets/${ticketId}/replies`,
-    { method: 'POST', body: JSON.stringify({ message }) },
+    { method: 'POST', body: JSON.stringify({ message, ...(commandId ? { commandId } : {}) }) },
     true,
     undefined,
     expectedUserId,
@@ -139,10 +139,10 @@ export async function updateAdminSupportTicketAction(
   return result;
 }
 
-export async function replyAdminSupportTicketAction(ticketId: string, message: string, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function replyAdminSupportTicketAction(ticketId: string, message: string, expectedUserId?: string, commandId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/admin/support/tickets/${ticketId}/replies`,
-    { method: 'POST', body: JSON.stringify({ message }) },
+    { method: 'POST', body: JSON.stringify({ message, ...(commandId ? { commandId } : {}) }) },
     true,
     undefined,
     expectedUserId,

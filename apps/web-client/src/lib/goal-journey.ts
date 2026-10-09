@@ -36,10 +36,15 @@ export function getSafeJourneyReturnPath(value: string | null | undefined): stri
   return isSafeJourneyReturnPath(value) ? value : DEFAULT_RETURN_PATH;
 }
 
-export function buildLearningUnitHref(unitId: string, returnTo = DEFAULT_RETURN_PATH, goalPlanId?: string | null): string {
+export function buildLearningUnitHref(unitId: string, returnTo = DEFAULT_RETURN_PATH, goalPlanId?: string | null, expectedPersonalPathRevision?: number): string {
   const safeUnitId = encodeURIComponent(unitId);
   const safeReturnTo = normalizeReturnIntent(returnTo) ?? DEFAULT_RETURN_PATH;
-  return `/learn/unit/${safeUnitId}?returnTo=${encodeURIComponent(safeReturnTo)}${goalPlanId ? `&goalPlanId=${encodeURIComponent(goalPlanId)}` : ''}`;
+  const params = new URLSearchParams({ returnTo: safeReturnTo });
+  if (goalPlanId) params.set('goalPlanId', goalPlanId);
+  if (Number.isSafeInteger(expectedPersonalPathRevision) && expectedPersonalPathRevision! >= 0) {
+    params.set('personalPathRevision', String(expectedPersonalPathRevision));
+  }
+  return `/learn/unit/${safeUnitId}?${params.toString()}`;
 }
 
 export function getJourneyStatusCopy(journey: GoalJourneyDto): string {

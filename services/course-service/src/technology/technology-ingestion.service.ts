@@ -121,6 +121,8 @@ export class TechnologyIngestionService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
+    if (process.env.TECH_RADAR_BOOTSTRAP_DEFAULTS !== 'true') return;
+
     try {
       for (const def of SEED_SOURCES) {
         await this.prisma.technologySource.upsert({
@@ -135,13 +137,7 @@ export class TechnologyIngestionService implements OnModuleInit {
             refreshIntervalMinutes: def.refreshIntervalMinutes,
             enabled: true,
           },
-          update: {
-            name: def.name,
-            kind: def.kind,
-            endpoint: def.endpoint,
-            trustLevel: def.trustLevel,
-            refreshIntervalMinutes: def.refreshIntervalMinutes,
-          },
+          update: {},
         });
       }
     } catch (error) {

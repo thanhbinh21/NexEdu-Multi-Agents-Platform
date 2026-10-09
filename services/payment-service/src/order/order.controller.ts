@@ -7,7 +7,7 @@ import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import { buildSePayPaymentInfo, loadSePayConfig } from '../lib/sepay.js';
-import { fetchCourseById, type CourseLite } from '../lib/course-client.js';
+import { fetchCourseByIdWithStatus, type CourseLite } from '../lib/course-client.js';
 import { checkEnrollmentStatus } from '../lib/learning-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
@@ -15,6 +15,9 @@ import { ensureActiveCommercialPolicy, validateCommercialPolicyRatios } from '..
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
 import { writeAuditLog } from '../lib/audit.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { canonicalRole } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const createOrderSchema = z.object({
   courseId: z.string().min(1),
@@ -322,7 +325,7 @@ export class OrderController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Post('api/orders')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createOrder(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = res.locals.userId as string;
@@ -336,10 +339,14 @@ export class OrderController {
 
     try {
       // 1) Verify course (price, status) tu course-service.
-      const course = await fetchCourseById(courseId, traceId);
-      if (!course) {
+      const courseLookup = await fetchCourseByIdWithStatus(courseId, traceId);
+      if (courseLookup.kind === 'NOT_FOUND') {
         return apiError(res, 404, 'Course not found', traceId);
       }
+      if (courseLookup.kind === 'UNAVAILABLE') {
+        return apiError(res, 503, 'Course sale availability could not be verified. Try again before paying.', traceId);
+      }
+      const course = courseLookup.course;
       if (course.status !== 'PUBLISHED') {
         return apiError(res, 400, 'Course is not published', traceId);
       }
@@ -353,6 +360,9 @@ export class OrderController {
           'Course is free — dung endpoint enroll-free cua course-service',
           traceId,
         );
+      }
+      if (course.servingStatus !== 'AVAILABLE') {
+        return apiError(res, 503, 'Course content is temporarily unavailable. Try again before paying.', traceId);
       }
       const now = new Date();
       const order = await this.prisma.$transaction(async (tx) => {
@@ -371,6 +381,7 @@ export class OrderController {
         if (alreadyPaid) {
           return { kind: 'ALREADY_PAID' as const, order: alreadyPaid };
         }
+        if (course.saleStatus !== 'OPEN') return { kind: 'COURSE_SALES_STOPPED' as const };
         if (!isPricedCheckoutEnabled()) return { kind: 'CHECKOUT_DISABLED' as const };
 
         await expireStalePendingOrders(tx, userId, courseId, traceId, now);
@@ -416,6 +427,9 @@ export class OrderController {
       if (order.kind === 'ALREADY_PAID') {
         return apiError(res, 409, 'You have already purchased this course', traceId);
       }
+      if (order.kind === 'COURSE_SALES_STOPPED') {
+        return apiError(res, 409, 'Course sales are stopped. You can keep using existing access.', traceId);
+      }
       if (order.kind === 'CHECKOUT_DISABLED') return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
 
       logger.info({ orderId: order.order.id, courseId, userId, traceId, created: order.created }, 'Order ready');
@@ -436,7 +450,7 @@ export class OrderController {
   }
 
   @Post('api/orders/:id/continue')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async continuePayment(
     @Req() req: Request,
     @Res() res: Response,
@@ -473,8 +487,12 @@ export class OrderController {
         });
         if (alreadyPaid) return { kind: 'PAID_ACCESS_MISSING' as const };
 
-        const course = await fetchCourseById(currentTarget.courseId, traceId);
-        if (!course) return { kind: 'COURSE_NOT_FOUND' as const };
+        const courseLookup = await fetchCourseByIdWithStatus(currentTarget.courseId, traceId);
+        if (courseLookup.kind === 'UNAVAILABLE') return { kind: 'COURSE_UNAVAILABLE' as const };
+        if (courseLookup.kind === 'NOT_FOUND') return { kind: 'COURSE_NOT_FOUND' as const };
+        const course = courseLookup.course;
+        if (course.servingStatus !== 'AVAILABLE') return { kind: 'COURSE_SERVING_UNAVAILABLE' as const };
+        if (course.saleStatus !== 'OPEN') return { kind: 'COURSE_SALES_STOPPED' as const };
         if (course.status !== 'PUBLISHED') return { kind: 'COURSE_NOT_PUBLISHED' as const };
         if (course.price <= 0) return { kind: 'COURSE_FREE' as const };
         if (!isPricedCheckoutEnabled()) return { kind: 'CHECKOUT_DISABLED' as const };
@@ -528,6 +546,9 @@ export class OrderController {
         return apiError(res, 409, 'Payment was completed, but current course access is not active. Contact support instead of paying again.', traceId);
       }
       if (outcome.kind === 'COURSE_NOT_FOUND') return apiError(res, 404, 'Course not found', traceId);
+      if (outcome.kind === 'COURSE_UNAVAILABLE') return apiError(res, 503, 'Course sale availability could not be verified. Try again before paying.', traceId);
+      if (outcome.kind === 'COURSE_SERVING_UNAVAILABLE') return apiError(res, 503, 'Course content is temporarily unavailable. Try again before paying.', traceId);
+      if (outcome.kind === 'COURSE_SALES_STOPPED') return apiError(res, 409, 'Course sales are stopped. You can keep using existing access.', traceId);
       if (outcome.kind === 'COURSE_NOT_PUBLISHED') return apiError(res, 400, 'Course is not published', traceId);
       if (outcome.kind === 'COURSE_FREE') return apiError(res, 400, 'Course is free', traceId);
       if (outcome.kind === 'CHECKOUT_DISABLED') return apiError(res, 503, DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE, traceId);
@@ -549,7 +570,7 @@ export class OrderController {
   }
 
   @Get('api/orders/my')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getMyOrders(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = res.locals.userId as string;
@@ -576,7 +597,7 @@ export class OrderController {
   }
 
   @Get('api/orders/:id')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getOrder(
     @Req() req: Request,
     @Res() res: Response,
@@ -695,13 +716,34 @@ export class OrderController {
   }
 
   @Post('api/orders/analytics/revenue')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getRevenueAnalytics(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
 
     try {
-      const { courseIds } = req.body as { courseIds: string[] };
-      if (!Array.isArray(courseIds) || courseIds.length === 0) {
+      const actorId = String((req as any).user?.userId || res.locals?.userId || '').trim();
+      const tokenRole = String((req as any).user?.userRole || res.locals?.userRole || '').trim();
+      if (!actorId) return apiError(res, 401, 'Unauthorized', traceId);
+
+      const role = canonicalRole(tokenRole);
+      const isAdmin = role === 'admin';
+      const isCreator = role === 'creator';
+      if (!isAdmin && !isCreator) return apiError(res, 403, 'Revenue analytics is only available to approved Creators', traceId);
+      if (isCreator) {
+        const eligibility = await checkCreatorMutationEligibility(actorId, tokenRole, traceId);
+        if (!eligibility.allowed) return apiError(res, eligibility.statusCode, eligibility.message, traceId);
+      }
+
+      const body = req.body as { courseIds?: unknown } | undefined;
+      const rawCourseIds = body?.courseIds;
+      if (rawCourseIds !== undefined && !Array.isArray(rawCourseIds)) return apiError(res, 400, 'courseIds must be an array', traceId);
+      const requestedCourseIds = Array.isArray(rawCourseIds) ? rawCourseIds : [];
+      if (requestedCourseIds.length > 25) return apiError(res, 400, 'A maximum of 25 courses may be queried at once', traceId);
+      if (requestedCourseIds.some((id) => typeof id !== 'string' || !id.trim() || id.trim().length > 200)) {
+        return apiError(res, 400, 'courseIds contains an invalid course ID', traceId);
+      }
+      const courseIds = [...new Set((requestedCourseIds as string[]).map((id) => id.trim()))];
+      if (courseIds.length === 0) {
         const response: ApiResponse<{ totalRevenue: number }> = {
           success: true,
           code: 200,
@@ -712,9 +754,24 @@ export class OrderController {
         return res.status(200).json(response);
       }
 
+      if (isCreator) {
+        const ownership = await Promise.all(courseIds.map(async (courseId) => ({
+          courseId,
+          result: await fetchCourseByIdWithStatus(courseId, traceId),
+        })));
+        if (ownership.some(({ result }) => result.kind === 'UNAVAILABLE')) {
+          return apiError(res, 503, 'Course ownership authorization is unavailable', traceId);
+        }
+        if (ownership.some(({ courseId, result }) => result.kind !== 'FOUND'
+          || result.course.id !== courseId || result.course.instructorId !== actorId)) {
+          return apiError(res, 403, 'One or more courses are not owned by the current Creator', traceId);
+        }
+      }
+
       const aggregate = await this.prisma.order.aggregate({
         where: {
           courseId: { in: courseIds },
+          ...(isCreator ? { instructorId: actorId } : {}),
           status: 'COMPLETED',
         },
         _sum: {
@@ -737,7 +794,7 @@ export class OrderController {
   }
 
   @Get('api/admin/revenue-analytics')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async getAdminRevenueAnalytics(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const fromRaw = req.query.from as string | undefined;
@@ -847,7 +904,7 @@ export class OrderController {
   }
 
   @Get('api/admin/orders')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async getAdminOrders(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const page = Math.max(1, parseInt((req.query.page as string) || '1', 10));
@@ -914,7 +971,7 @@ export class OrderController {
   }
 
   @Get('api/admin/commercial-policy')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async getCommercialPolicy(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     try {
@@ -929,7 +986,7 @@ export class OrderController {
   }
 
   @Post('api/admin/commercial-policy')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async createCommercialPolicy(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const parsed = commercialPolicySchema.safeParse(req.body);
@@ -964,7 +1021,7 @@ export class OrderController {
   }
 
   @Get('api/admin/payment-reconciliation')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async listPaymentReconciliation(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -993,7 +1050,7 @@ export class OrderController {
   }
 
   @Post('api/admin/payment-reconciliation/import')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async importPaymentReconciliation(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const parsed = reconciliationImportSchema.safeParse(req.body);
@@ -1047,7 +1104,7 @@ export class OrderController {
   }
 
   @Post('api/admin/payment-reconciliation/:id/resolve')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async resolvePaymentReconciliation(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const parsed = reconciliationResolveSchema.safeParse(req.body);
@@ -1070,7 +1127,7 @@ export class OrderController {
   }
 
   @Post('api/admin/orders/:orderId/refund')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async refundOrderAdmin(
     @Param('orderId') orderId: string,
     @Req() req: Request,
@@ -1197,7 +1254,7 @@ export class OrderController {
   }
 
   @Post('api/admin/refunds/:refundId/confirm')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async confirmRefund(@Param('refundId') refundId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     if (!isDevelopmentRefundConfirmationEnabled()) {
@@ -1295,7 +1352,7 @@ export class OrderController {
   }
 
   @Post('api/admin/refunds/:refundId/fail')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async failRefund(@Param('refundId') refundId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const adminId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || 'admin';

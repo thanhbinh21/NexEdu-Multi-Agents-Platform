@@ -7,6 +7,6 @@ import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 @Module({
   controllers: [LearningController],
   providers: [AdminGuard, AuthGuard, InternalGuard, ActiveAccountGuard, CompletionService],
-  exports: [CompletionService],
+  exports: [ActiveAccountGuard, CompletionService],
 })
 export class LearningModule {}

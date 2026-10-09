@@ -43,10 +43,14 @@ export default function LearningPacksPage() {
   const topicParam = searchParams.get('topic');
   const roleParam = searchParams.get('role');
   const focusParam = searchParams.get('focus');
+  const catalogVersionParam = searchParams.get('catalogVersion');
+  const focusModuleKeyParam = searchParams.get('focusModuleKey');
   const mode = isLearningMode(modeParam) ? modeParam : '';
   const topic = isTaxonomyKey(topicParam) ? topicParam : '';
   const role = isTaxonomyKey(roleParam) ? roleParam : '';
   const focus = isFocusValue(focusParam) ? focusParam!.trim() : '';
+  const catalogVersion = catalogVersionParam && /^[1-9]\d{0,8}$/.test(catalogVersionParam) ? catalogVersionParam : '';
+  const focusModuleKey = isTaxonomyKey(focusModuleKeyParam) ? focusModuleKeyParam : '';
   const [paths, setPaths] = useState<LearningPathCatalogDto[] | null>(null);
   const [pathsError, setPathsError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -72,10 +76,12 @@ export default function LearningPacksPage() {
     if (topic) params.set('topic', topic);
     if (role) params.set('role', role);
     if (focus) params.set('focus', focus);
+    if (catalogVersion) params.set('catalogVersion', catalogVersion);
+    if (focusModuleKey) params.set('focusModuleKey', focusModuleKey);
     if (rawOrigin) params.set('returnTo', rawOrigin);
     const query = params.toString();
     return `/learning-packs${query ? `?${query}` : ''}`;
-  }, [focus, mode, rawOrigin, role, topic]);
+  }, [catalogVersion, focus, focusModuleKey, mode, rawOrigin, role, topic]);
   const supportedPaths = (paths ?? []).filter((path) => path.version.selection?.mode === 'KNOWLEDGE' || path.version.selection?.mode === 'INTERVIEW');
   const modePaths = supportedPaths.filter((path) => path.version.status === 'PUBLISHED' && (!mode || path.version.selection?.mode === mode));
   const topicOptions = [...new Set(modePaths.flatMap((path) => path.version.selection?.topicKey ? [path.version.selection.topicKey] : []))].sort();
@@ -93,7 +99,7 @@ export default function LearningPacksPage() {
     catalogPaths={paths ?? undefined}
     returnTo={routeReturnTo}
     initialCatalogSelection={(() => {
-      const versionNumber = searchParams.get('catalogVersion');
+      const versionNumber = catalogVersion;
       const matches = versionNumber && /^[1-9]\d{0,8}$/.test(versionNumber)
         ? visiblePaths.filter((candidate) => candidate.version.version === Number(versionNumber))
         : [];
@@ -105,6 +111,7 @@ export default function LearningPacksPage() {
         ...(metadata.topicKey ? { topicKey: metadata.topicKey } : {}),
         ...(metadata.roleKey ? { roleKey: metadata.roleKey } : {}),
         ...(focus ? { focus } : {}),
+        ...(focusModuleKey ? { focusModuleKey } : {}),
       } : undefined;
     })()}
   /> : null;
@@ -114,7 +121,7 @@ export default function LearningPacksPage() {
       <div className="space-y-8">
         <Link href={rawOrigin || '/'} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {rawOrigin ? 'Quay lại nhu cầu trước' : 'Trang chủ'}</Link>
         <header className="max-w-4xl">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">NEXT Edu Learning</p>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">NEXEDU Learning</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Lộ trình học</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">Chọn học và ôn kiến thức hoặc luyện phỏng vấn theo chủ đề hay vai trò. Nội dung nền miễn phí; khóa học của Creator là lựa chọn học sâu riêng.</p>
         </header>

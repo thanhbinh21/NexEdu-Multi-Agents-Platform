@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, FileText, Search, UserRound } from 'lucide-react'
 import { getPublicLearningPathCatalogAction } from '@/app/actions/learning';
 import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
+import { HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Badge } from '@/components/ui/badge';
@@ -249,15 +250,13 @@ export default function Home() {
       </Suspense>
       <section className="grid gap-7 border-b border-border/70 pb-10 md:pb-12 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
         <div className="max-w-3xl space-y-4">
-          <h1 className="text-display font-extrabold tracking-tight text-foreground">Học theo lộ trình NEXT Edu</h1>
+          <h1 className="text-display font-extrabold tracking-tight text-foreground">Học theo lộ trình NEXEDU</h1>
           <p className="max-w-2xl text-body font-medium leading-relaxed text-muted-foreground">
             Chọn chủ đề và lộ trình phù hợp với điều bạn muốn học. Kiến thức nền được cung cấp miễn phí; nội dung Creator là lựa chọn học sâu hơn, có thể miễn phí hoặc trả phí.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <Button asChild size="lg" className="font-semibold">
-            <Link href="/learning-packs">Chọn lộ trình học</Link>
-          </Button>
+          <HomeLearningCta />
           <Link href="/courses" className="inline-flex min-h-11 items-center gap-2 rounded-lg font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
             Khám phá nội dung Creator
             <ArrowRight aria-hidden="true" />

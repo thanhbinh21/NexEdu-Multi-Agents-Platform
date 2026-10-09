@@ -30,8 +30,8 @@ test('A01/A19 public Home presents learning before Creator on narrow screens', a
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await expect(page).toHaveTitle(/NEXT Edu/);
-    await expect(page.getByRole('heading', { name: 'Học theo lộ trình NEXT Edu', exact: true })).toBeVisible();
+    await expect(page).toHaveTitle(/NEXEDU/);
+    await expect(page.getByRole('heading', { name: 'Học theo lộ trình NEXEDU', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Học kinh nghiệm thực tế từ Creator', exact: true })).toBeVisible();
     const headings = await page.locator('main h1, main h2').allTextContents();
     expect(headings.indexOf('Lộ trình học theo chủ đề')).toBeLessThan(headings.indexOf('Học kinh nghiệm thực tế từ Creator'));

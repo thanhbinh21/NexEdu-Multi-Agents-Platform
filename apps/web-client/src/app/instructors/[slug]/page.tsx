@@ -72,7 +72,7 @@ export default async function InstructorProfilePublicPage({
             <PublicPageHeader
               eyebrow="Hồ sơ Creator"
               title={profile.displayName}
-              description={profile.headline || 'Creator tại NEXT Edu'}
+              description={profile.headline || 'Creator tại NEXEDU'}
               className="py-0"
             />
 
@@ -182,7 +182,7 @@ export default async function InstructorProfilePublicPage({
                 <p className="mt-2 text-xs text-muted-foreground">{contribution.publishedAt ? `Xuất bản ${new Date(contribution.publishedAt).toLocaleDateString('vi-VN')}` : 'Ngày xuất bản chưa có trong hồ sơ.'}</p>
                 {contribution.metadata ? (
                   <div className="mt-4 space-y-2 border-t border-border/50 pt-3 text-sm">
-                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NEXT Edu'})</span></p>
+                    <p><span className="font-semibold">Tác giả:</span> {contribution.metadata.author.displayName} <span className="text-xs text-muted-foreground">({contribution.metadata.author.kind === 'CREATOR' ? 'Creator' : 'NEXEDU'})</span></p>
                     <p className="whitespace-pre-wrap text-muted-foreground"><span className="font-semibold text-foreground">Phạm vi đóng góp:</span> {contribution.metadata.scopeSummary || 'Chưa có tóm tắt phạm vi.'}</p>
                   </div>
                 ) : (
@@ -198,7 +198,7 @@ export default async function InstructorProfilePublicPage({
         <section className="space-y-4">
           <div>
             <h2 className="text-xl font-bold">Hoạt động Community công khai</h2>
-            <p className="text-sm font-medium text-muted-foreground">Các thảo luận được Creator này chia sẻ công khai trên NEXT Edu.</p>
+            <p className="text-sm font-medium text-muted-foreground">Các thảo luận được Creator này chia sẻ công khai trên NEXEDU.</p>
           </div>
           {activity.data.threads.length === 0 ? (
             <PublicState icon={UserCircle} title="Chưa có hoạt động công khai" description="Hoạt động Community mới sẽ xuất hiện ở đây khi Creator chia sẻ bài viết công khai." />

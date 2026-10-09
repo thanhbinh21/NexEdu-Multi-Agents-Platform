@@ -36,6 +36,10 @@ export class NotificationEventsService implements OnModuleInit, OnApplicationShu
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit(): void {
+    if (process.env.NOTIFICATION_EMBEDDED_WORKERS === 'false') {
+      logger.info('[NOTIFICATION-SERVICE] Embedded workers disabled for this process');
+      return;
+    }
     if (!process.env.KAFKA_BROKER) return;
     this.startWithRetry();
   }

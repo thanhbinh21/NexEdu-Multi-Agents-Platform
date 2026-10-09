@@ -1195,21 +1195,22 @@ export default function CourseWizardPage() {
   };
 
   const handlePublish = async () => {
-    if (!course) return;
+    if (!course) return false;
     const readiness = await handleCheckPublisherReadiness();
-    if (!readiness?.ready || !readiness.sourceFingerprint) return;
+    if (!readiness?.ready || !readiness.sourceFingerprint) return false;
     setPublishing(true);
     const result = await publishCourseAction(course.id, {
       ...publishInput,
       expectedSourceFingerprint: readiness.sourceFingerprint,
     });
     setPublishing(false);
-    if (!result.success) { setStatus('error', result.message || 'Không thể publish.'); await loadWizardData(); return; }
+    if (!result.success) { setStatus('error', result.message || 'Không thể publish.'); await loadWizardData(); return false; }
     const publicSlug = result.data?.slug || course.slug;
-    if (publicSlug) { router.push(`/courses/${publicSlug}`); return; }
+    if (publicSlug) { router.push(`/courses/${publicSlug}`); return true; }
     await loadWizardData();
     setLastSavedAt(new Date());
     setStatus('success', 'Publish thành công.');
+    return true;
   };
 
   // ── Category/Cert handlers ──────────────────────────────────────────────────
@@ -1416,7 +1417,7 @@ export default function CourseWizardPage() {
                   <label className="mb-1.5 block text-sm font-semibold">Ảnh bìa</label>
                   <div className="flex aspect-video max-w-sm items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50">
                     {thumbnail ? (
-                      <Image src={thumbnail} alt="thumbnail" width={640} height={360} className="h-full w-full object-cover" />
+                      <Image src={thumbnail} alt="thumbnail" width={640} height={360} unoptimized className="h-full w-full object-cover" />
                     ) : (
                       <div className="flex flex-col items-center text-sm font-semibold text-slate-500">
                         <ImageIcon className="mb-2 size-10 text-slate-300" />

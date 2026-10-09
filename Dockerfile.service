@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 
 RUN corepack enable
 WORKDIR /app
@@ -16,7 +16,7 @@ ARG NEXT_PUBLIC_GATEWAY_URL
 ENV NEXT_PUBLIC_GATEWAY_URL="${NEXT_PUBLIC_GATEWAY_URL}"
 RUN pnpm exec turbo run build --filter="${SERVICE_FILTER}"
 
-FROM node:20-alpine AS runtime
+FROM node:24-alpine AS runtime
 
 RUN corepack enable
 WORKDIR /app

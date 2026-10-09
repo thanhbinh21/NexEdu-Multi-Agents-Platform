@@ -2,6 +2,36 @@ import { describe, expect, it, vi } from 'vitest';
 import { InternalController } from '../../src/internal/internal.controller.js';
 
 describe('Creator resource immutable version membership', () => {
+  it('projects the current serving state with Course access data', async () => {
+    const course = {
+      id: 'course-1', title: 'Course', slug: 'course', price: { toNumber: () => 0 }, status: 'PUBLISHED',
+      saleStatus: 'OPEN', servingStatus: 'UNAVAILABLE', instructorId: 'creator-1', totalLessons: 1,
+      totalDuration: 1, level: 'BEGINNER', thumbnail: null, versions: [],
+    };
+    const prisma = { course: { findUnique: vi.fn().mockResolvedValue(course) } };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await new InternalController(prisma as never).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
+
+    expect(prisma.course.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ servingStatus: true }) }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ servingStatus: 'UNAVAILABLE' }) }));
+  });
+
+  it('fails closed when the internal Course projection has an unknown serving state', async () => {
+    const course = {
+      id: 'course-1', title: 'Course', slug: 'course', price: { toNumber: () => 0 }, status: 'PUBLISHED',
+      saleStatus: 'OPEN', servingStatus: 'QUARANTINED', instructorId: 'creator-1', totalLessons: 1,
+      totalDuration: 1, level: 'BEGINNER', thumbnail: null, versions: [],
+    };
+    const prisma = { course: { findUnique: vi.fn().mockResolvedValue(course) } };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await new InternalController(prisma as never).getCourseByIdInternal({ headers: {}, params: { id: 'course-1' } } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 503, data: null }));
+  });
+
   it('returns the creator manifest in the exact CourseVersion response', async () => {
     const creatorContent = {
       schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:video', tips: ['Keep retries bounded.'],

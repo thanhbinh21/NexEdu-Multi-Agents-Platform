@@ -17,6 +17,7 @@ validatePaymentServiceEnv();
 loadSePayConfig();
 
 const PORT = process.env.PORT || 3003;
+const embeddedWorkersEnabled = process.env.PAYMENT_EMBEDDED_WORKERS !== 'false';
 
 async function bootstrap(): Promise<void> {
   // SePay signs the exact raw webhook bytes. Mount its parser before the JSON
@@ -34,11 +35,16 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new PaymentExceptionFilter());
 
   await app.listen(PORT);
-  startPaymentNotificationOutboxWorker();
   logger.info(`[PAYMENT-SERVICE] Listening on port ${PORT}`);
   logger.info(`NODE_ENV: ${process.env.NODE_ENV}`);
 
-  if (process.env.KAFKA_BROKER) {
+  if (embeddedWorkersEnabled) {
+    startPaymentNotificationOutboxWorker();
+  } else {
+    logger.info('[PAYMENT-SERVICE] Embedded workers disabled for this process');
+  }
+
+  if (embeddedWorkersEnabled && process.env.KAFKA_BROKER) {
     await startPaymentOutboxWorker();
     startKafkaConsumers().catch((err) => {
       logger.error({ err }, '[PAYMENT-SERVICE] Kafka consumer failed to start');

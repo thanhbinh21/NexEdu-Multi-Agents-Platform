@@ -90,7 +90,12 @@ function readCallerScopes(caller: string): { explicit: boolean; scopes: Set<stri
 function defaultCallerScopes(caller: string): Set<InternalScope> {
   const map: Record<string, InternalScope[]> = {
     'auth-service': ['notification:write', 'auth:audit:write', 'payment:order:read', 'learning:enrollment:check', 'course:read'],
-    'course-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'learning:read', 'course:read', 'course:reconciliation:read'],
+    'course-service': [
+      'auth:user:read', 'auth:creator:read', 'auth:audit:write',
+      'learning:read', 'learning:assessment:read', 'learning:producer:preflight',
+      'learning:completion:read', 'learning:enrollment:check',
+      'course:read', 'course:reconciliation:read',
+    ],
     'learning-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'course:reconciliation:read', 'payment:order:read', 'dlq:replay', 'learning:reconciliation:read'],
     'payment-service': ['auth:user:read', 'auth:creator:read', 'auth:audit:write', 'course:read', 'payment:order:read', 'learning:enrollment:check', 'learning:enrollment:reconcile', 'learning:reconciliation:read', 'course:reconciliation:read', 'course:reconciliation:repair', 'notification:write', 'dlq:replay'],
     'media-service': ['auth:user:read', 'auth:creator:read', 'course:read', 'learning:enrollment:check', 'media:storage:remediate'],

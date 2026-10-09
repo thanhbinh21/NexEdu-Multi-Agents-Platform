@@ -557,6 +557,8 @@ model CommunityModerationAction {
 // Phase 2 learning foundation: learner goal, practice evidence and retention.
 model GoalPlan {
   catalogSelection            Json?     @map("catalog_selection")
+  personalPath                Json?     @map("personal_path")
+  personalPathRevision        Int       @default(0) @map("personal_path_revision")
   id                          String    @id @default(uuid())
   userId                      String    @map("user_id")
   goalId                      String    @map("goal_id")
@@ -618,6 +620,7 @@ model FoundationPracticeAttempt {
   id              String   @id @default(uuid())
   userId          String   @map("user_id")
   goalPlanId      String?  @map("goal_plan_id")
+  personalPathRevision Int? @map("personal_path_revision")
   packVersionId   String   @map("pack_version_id")
   unitId          String   @map("unit_id")
   unitKey         String   @map("unit_key")

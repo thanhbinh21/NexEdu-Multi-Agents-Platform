@@ -1,5 +1,7 @@
 # NextEdu Product Simplification & Reconciliation Plan
 
+> **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là implementation plans hiện hành theo Cover Note mới. Knowledge/path/Creator/compatibility findings được reuse; selection-only target mở rộng thành editable personal paths. Rebrand/all-catalog population/pending-policy wording bên dưới là historical proposal; source đã có catalogSelection/studyGuide/creatorContent và policy dispatch được verify/finish theo M6 plans. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.** Historical evidence/acceptance không rewrite.
+
 Ngày audit/research: **2026-10-07**. Trạng thái: **PROPOSAL — READY FOR PO REVIEW**.
 
 Đây là **một master plan duy nhất** cho direction mới trong yêu cầu PO: scope reduction trước M6. Chỉ audit source, research và đề xuất. Không implementation, seed, migration, sửa source/ENV/runtime, commit hoặc mở stage. Tài liệu này không tự cập nhật product authority, không authorize execution và không thay acceptance lịch sử.

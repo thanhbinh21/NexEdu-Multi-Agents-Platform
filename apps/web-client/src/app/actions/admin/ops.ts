@@ -29,6 +29,25 @@ export async function getAdminRevenueAnalyticsAction(params?: {
   );
 }
 
+export interface AdminCommercialPolicyDto {
+  id: string;
+  version: string;
+  status: string;
+  revenueSharePct: number;
+  platformFeePct: number;
+  currency: string;
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+}
+
+export async function getAdminCommercialPolicyAction(): Promise<ApiResponse<AdminCommercialPolicyDto | null>> {
+  return callApi<AdminCommercialPolicyDto | null>(
+    '/payment/api/admin/commercial-policy',
+    { method: 'GET' },
+    true,
+  );
+}
+
 export async function getAdminNotificationHistoryAction(params?: {
   page?: number;
   limit?: number;

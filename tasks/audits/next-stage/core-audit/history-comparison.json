@@ -1,0 +1,685 @@
+{
+  "capturedAt": "2026-10-07T16:11:31.008Z",
+  "baseline": "scripts/fixtures/pre-m6-history-local.json",
+  "comparison": [
+    {
+      "key": "course.goal_learning_pack_versions",
+      "oldRows": 44,
+      "currentRows": 50,
+      "changed": [],
+      "newRows": 6
+    },
+    {
+      "key": "course.learning_units",
+      "oldRows": 82,
+      "currentRows": 118,
+      "changed": [
+        {
+          "id": "0539bb4a-4900-426f-a75c-e5d48ca0d666",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "07f2d202-0603-4685-9a58-e17cd71fdbbe",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "09e975c7-d497-4389-9574-8e06aefde2b5",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "0a0cba85-ae50-4306-a777-cfad0ef59ba6",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "0a7b3eb6-186a-4d9a-ac9f-73f8a082eac2",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "0c8407fc-beb6-49df-88fa-c7d3c8e0bb8c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "0fc2d946-d831-4054-a68f-018d4175d27b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "119ab560-8140-47cc-b6a6-1e49c782219a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1410d302-b5ad-4654-b71e-ecfef3a0b58d",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1852fecd-4df4-4800-b07f-069b69c5ca91",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "19d20454-aafc-4149-95bf-c4879c381f2c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1b77cfc8-b498-49b3-8e14-8a869631373c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1b8155bc-1aaa-433b-9e46-34906eb565a2",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1d906536-eb30-47f1-ac09-eb79273b31e3",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1e22ce07-1dc6-4a1b-b227-d8bd902df0ac",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1e4267ec-8f3a-4a81-8a69-a9febfe95d9c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2128409c-ed09-487b-8873-265e3913f0bb",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "23f99d90-2ce4-4dc8-81c6-f3b33891734a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "29bf2ebe-4e6c-4cef-bca3-1bcae1d1c993",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "30fd0cff-c93e-463d-8c8d-5089568da00e",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "3bf9fa01-d373-45b6-a473-8da0e09af7a9",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "44ab1e2f-0978-435b-965d-6f53698cbf58",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "45522545-9310-4c02-b4da-03d0872238e5",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "4b085eb3-7aa9-48a2-a1ae-e3890684794f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "4c1f4d7f-d38b-4c50-997f-793dae2ffd50",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "506e8dbd-9587-4e16-9566-c9e1c0c2e02b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "506f3a5e-0f93-45fc-937d-4ec655d07a25",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "53129a74-43ea-4865-853c-d5e668f250be",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "596fee0f-bb46-437b-ab99-a3cf7f9e687a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "5fdf0062-03e8-4e1f-ae88-549c0cf5d2f0",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "603bc151-0318-4c83-ae34-1f126c8868da",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "64814622-8640-400a-a9f3-abff1b455f87",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "6bd6a1c3-2c6b-473a-b40c-3d3656ea7419",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "6d37204e-7dee-4600-82e9-550cb6af0e48",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "7406ad0c-fc61-453b-be85-e1cbae49de4b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "79942872-1229-4636-9f53-3584c0fe3cdf",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "7f8599e1-46fc-4fe8-ae59-967181409b1e",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "80a7eb98-ed65-43f4-9f4a-dcb0530a3717",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "81e90e3b-2ea8-4042-8b64-c9216312121c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "89c7cce4-a939-410c-a378-d53db12d5f43",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "909ac146-a9ab-4d4b-98c2-aae38d4461b0",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "911892d3-1fe4-4af3-9c82-0c08adf228f1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9723a70b-4141-4114-bcea-e7122af75080",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9c6e8f26-3ee3-4616-ada8-cfdca074ede0",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9ee91f3f-85ca-4690-8d4a-2c2d1881c709",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9f202a0f-adc3-4146-90ca-a85b480f860c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a2fc69a7-87b5-48ca-9c44-89effb1fccc3",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a3c40c73-7127-4d26-9bb1-2b548aad727b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a40ab709-202e-409e-bfe9-df14b98865ed",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a56b7409-78ef-4d6d-ada2-9e9ee03cfd08",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "acd7721e-d581-419f-b2b7-dfbc29d6ad2a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "b0ff0671-e2f9-4727-8800-b67d25b21459",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "b2e1e36a-947b-46e8-b85b-07f3fb2e3c2c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "b98ea344-b543-4891-b93a-e1a7639127bd",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "bde26ce6-4623-4973-8a7a-03f68be1dd97",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "bf203f6d-7eb5-4f49-a348-724232530f2c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c159c585-fa15-429b-8574-1a06a8cba010",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c2fac69d-4629-4d67-997b-c83ac1e7880a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c3227fa9-74f6-4d6c-aab3-8bd26531467e",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c54366d0-7c4a-4cf1-972b-2c1177bd17e4",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c88faab0-68e1-4957-a30f-3d88d6f2e96c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c890714a-bf4b-4560-8795-a1ff69c0660d",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "ca2a83d6-1e0a-4dce-bf49-5fcdda9b1b24",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "ccb2ca51-56d0-4a5c-b3b3-dcf6ec23efa1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "ce093d9f-713b-49ee-a3e8-574c88f5e574",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d62ea592-eff8-4590-a4b0-f182759e63a6",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d70c1222-a026-41f8-b5e7-d65a2106c62b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "de7b68a3-d6f4-4b40-82b9-3058293ff490",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "dff3154b-717a-42d8-8798-bd7f55adf5ed",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "e0eb0164-853f-4210-b0ae-c52d83423962",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "e12de47b-75f8-4b67-832a-408456876892",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "e23f4030-694e-4999-9160-ee7f033a4a9f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "e4093296-b27e-4f17-aa6f-12f4c444b443",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "e5de1a9d-ee90-46e6-97ab-d1b9332143c2",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f1d78f94-88e6-491f-bee8-7cf5b3e2a1d6",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f4f6f187-2a03-4420-84fe-1348200b5ae6",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f8e8fa88-dcbf-4bc3-8501-0ae9aa9a4b0a",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "fccdf6c8-297c-4ec5-93e2-d77b4110f222",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "fee8df39-1f3a-40cb-87e7-4c0e236a8491",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-unit-foundation",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-unit-interview",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-unit-technology-update",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        }
+      ],
+      "newRows": 36
+    },
+    {
+      "key": "course.course_versions",
+      "oldRows": 43,
+      "currentRows": 52,
+      "changed": [
+        {
+          "id": "0f9200a2-5530-429d-81da-3c6fc8b03010",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "13f841c3-a293-4340-9bce-c3a1dbea7e03",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "1fc1efd6-2d06-4c0a-8bda-5f8c90d26f6c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2744ab72-57ea-4ce6-910a-3686da1c7e69",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2ca4fd6d-a5f3-48e3-83d9-104f654b68db",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2cadb170-34bf-5e0c-840e-d13299cb9408",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2cb22304-172c-422c-8239-7a7a0a773ec7",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "32ea6534-8e25-59ac-bc65-1e13dab561a9",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "3331351f-4999-4af6-90c3-0f3ed1811998",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "396756ee-8da7-4db7-a9d7-a9465032398f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "3c2a43dc-a9d5-45d2-993d-d53378358e78",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "484107c0-d112-4339-9d2c-c0655681cd51",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "48ca4f63-f41e-4fd7-81d0-d40a18e71013",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "5912db4c-33c9-4d13-ad45-fff3aad8789f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "62ce3422-1a43-4015-b29e-ca7959e25e21",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "652dfced-1f0b-4dd1-945e-d8abed138c32",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "6649f3dd-fd14-4325-acb2-3ad48fe69e80",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "686100c3-954f-5f94-9871-503afb0b191f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "6b1bf6e7-03c0-4c36-8957-e1525e109ff5",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "6d21ccd4-7918-5d22-be82-a95aee77234b",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "76a7c335-3518-5242-a497-0f725759cadd",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "77422514-0102-442a-9a83-f750dd58be63",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "79842f1b-053e-4756-b706-9ee6e5c788d2",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "7ae0a64e-e475-459d-8e66-243724c7bbca",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "8d7920a9-3c6b-45f1-9209-38042c0328fc",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "8ed8cd8d-9d12-41ab-aa89-c0ef0a3b5637",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "8f606b67-022d-46d3-9b26-049288f63ba8",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "978a5823-592b-4a08-9007-e417a884c3e1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9af0884c-5b5f-48e2-9fd6-2fedd763fa4f",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9c8f3e8c-9072-47f7-91e8-74d148da99ab",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "9ca14181-e95e-49fa-8f20-494ceb862a13",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a3deda02-3961-5cc2-b015-d88357641746",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "adb40d17-67c9-42a4-9f2b-f4fcf03a549d",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "b106a694-7f95-4252-bab3-3e5c4c7e4ad1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "bfdd7601-e93c-4f6c-a16e-fcf2f409fdc2",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "c881fae9-dd56-45c7-b010-d21696fb0248",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "ca758c8e-c05f-5c30-9ba5-6700e9a69ec1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "cb69970f-bbb8-52ac-9965-5491f26e5018",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "ccfa4cc9-fb07-4715-a36e-bab9c8e90af3",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d38821c5-5dba-4d98-8967-7aed4634b002",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d4c6e4fa-4d44-43cb-8353-91eaa366a0fc",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d6012260-89d6-5b3c-8b13-278acd40162c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f03f9239-46f1-5a8b-8dcf-70fc7837bcbe",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        }
+      ],
+      "newRows": 9
+    },
+    {
+      "key": "course.section_versions",
+      "oldRows": 103,
+      "currentRows": 118,
+      "changed": [],
+      "newRows": 15
+    },
+    {
+      "key": "course.lesson_versions",
+      "oldRows": 253,
+      "currentRows": 292,
+      "changed": [],
+      "newRows": 39
+    },
+    {
+      "key": "learning.goal_plans",
+      "oldRows": 23,
+      "currentRows": 26,
+      "changed": [
+        {
+          "id": "05075fcb-17af-4d8d-9639-33d473d5a3d9",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2483865e-8892-47f3-be9d-84c5ddb16a9c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "2789ac04-488b-4a5c-92be-e23fbda63d06",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "371477a4-e1c4-4312-af13-2d7b23313147",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "39d71af7-610a-420a-aa9d-ddf0aeaabfd0",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "3df036cc-b2bc-4eb5-8845-e55619daf110",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "59646065-95be-4072-b828-e9a9b2aa00ca",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "5b4a67cd-05f1-4c3f-bc20-076d91939310",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "5ee279f7-4981-4a95-852b-7f9586d9c086",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "8ec6425a-de14-4d7f-8972-b33347cbb3d9",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "a845569e-563f-4e4e-b8aa-bc5a818a72b6",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "befa75ea-4d12-45a1-9fad-0a34ae341d4c",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "cbd5a528-4acc-4494-96a3-f1b2f64a4e45",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d311149e-3d12-467d-9730-58c0abd5d843",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "d8b4d890-bb74-4473-905d-ff4189ae3c24",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "dbdd1c02-a269-4342-8a60-0f9273b01672",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "eebe2f5d-59f7-4089-a44e-145cbdd70d09",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f2732270-df6e-4920-9a1b-5711fb32fbb1",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "f81cb350-9902-4f39-9962-3f6f575c6e78",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "fe646836-5260-453d-ac39-3f1eadca2695",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-goal-plan-foundation",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-goal-plan-interview",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        },
+        {
+          "id": "nexedu-canonical-goal-plan-technology-update",
+          "state": "HASH DRIFT semantic cause UNKNOWN"
+        }
+      ],
+      "newRows": 3
+    },
+    {
+      "key": "learning.foundation_practice_attempts",
+      "oldRows": 27,
+      "currentRows": 28,
+      "changed": [],
+      "newRows": 1
+    },
+    {
+      "key": "learning.assessment_attempts",
+      "oldRows": 8,
+      "currentRows": 8,
+      "changed": [],
+      "newRows": 0
+    },
+    {
+      "key": "learning.completion_decisions",
+      "oldRows": 4,
+      "currentRows": 12,
+      "changed": [],
+      "newRows": 8
+    },
+    {
+      "key": "learning.certificates",
+      "oldRows": 4,
+      "currentRows": 5,
+      "changed": [],
+      "newRows": 1
+    },
+    {
+      "key": "learning.mastery_evidence",
+      "oldRows": 2,
+      "currentRows": 2,
+      "changed": [],
+      "newRows": 0
+    },
+    {
+      "key": "payment.orders",
+      "oldRows": 14,
+      "currentRows": 14,
+      "changed": [],
+      "newRows": 0
+    }
+  ]
+}

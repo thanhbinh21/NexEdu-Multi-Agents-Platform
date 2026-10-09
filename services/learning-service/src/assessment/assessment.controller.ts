@@ -11,10 +11,11 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import {
   SubmitQuizDtoSchema,
   QuizHistoryQuerySchema,
@@ -33,7 +34,7 @@ import {
 } from './assessment.dto.js';
 
 @Controller('api/assessment-attempts')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class AssessmentAttemptController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
@@ -93,7 +94,7 @@ export class AssessmentAttemptController {
 }
 
 @Controller('api/assessments')
-@UseGuards(AuthGuard, InstructorGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
 export class AssessmentAuthoringController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
@@ -187,7 +188,7 @@ export class AssessmentAuthoringController {
 }
 
 @Controller(['api/quiz', 'ai/api/quiz'])
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class AssessmentQuizController {
   constructor(private readonly assessmentService: AssessmentService) {}
 
@@ -249,6 +250,7 @@ export class InternalAssessmentVersionController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
   @Get(':id')
+  @InternalScopes('learning:assessment:read')
   async getAssessmentVersion(
     @Param('id') id: string,
     @TraceId() traceId: string,
@@ -264,6 +266,7 @@ export class InternalGoalPackProducerController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
   @Post('preflight')
+  @InternalScopes('learning:producer:preflight')
   async preflight(@Body() body: unknown, @TraceId() traceId: string) {
     const parsed = GoalPackProducerPreflightSchema.safeParse(body);
     if (!parsed.success) {
@@ -279,6 +282,7 @@ export class InternalAssessmentQuizController {
   constructor(private readonly assessmentService: AssessmentService) {}
 
   @Get('check')
+  @InternalScopes('learning:quiz:check')
   async checkQuizPassed(
     @Query() query: unknown,
     @TraceId() traceId: string,
@@ -297,6 +301,7 @@ export class InternalAssessmentQuizController {
    * Support Case 3: Regrade Attempt Dispute (P3-11)
    */
   @Post('regrade')
+  @InternalScopes('learning:quiz:regrade')
   @HttpCode(200)
   async regradeAttempt(
     @Body() body: any,
@@ -318,7 +323,7 @@ export class InternalAssessmentQuizController {
 }
 
 @Controller('api/admin/support/assessment')
-@UseGuards(AdminGuard)
+@UseGuards(AdminGuard, ActiveAccountGuard)
 export class AdminAssessmentSupportController {
   constructor(private readonly assessmentService: AssessmentService) {}
 

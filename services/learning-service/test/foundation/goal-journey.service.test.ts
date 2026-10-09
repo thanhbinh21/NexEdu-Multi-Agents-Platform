@@ -70,6 +70,34 @@ describe('GoalJourneyService', () => {
     expect(prisma.enrollment.findMany).not.toHaveBeenCalled();
   });
 
+  it('recommends the exact selected actionable focus module while retaining prose as a separate note', async () => {
+    const selection = {
+      schemaVersion: 1, catalogVersionId: 'catalog-focus-v1', catalogKey: 'api-reliability', catalogVersion: 1,
+      title: 'API reliability', mode: 'KNOWLEDGE', topicKey: 'api-reliability', focus: 'retry safely after a timeout',
+      focusModuleKey: 'idempotency', compositionHash: 'catalog-focus-hash', status: 'PUBLISHED', notice: null,
+      modules: [
+        { key: 'timeouts', title: 'Timeouts', order: 0, prerequisites: [], references: [{ packVersionId: 'pack-timeout', unitId: 'unit-timeout', unitKey: 'TIMEOUTS' }], canStart: true },
+        { key: 'idempotency', title: 'Idempotency', order: 1, prerequisites: ['timeouts'], references: [{ packVersionId: 'pack-idempotency', unitId: 'unit-idempotency', unitKey: 'IDEMPOTENCY' }], canStart: true },
+      ],
+    };
+    prisma.goalPlan.findFirst.mockResolvedValue({ id: 'focused-plan', goalId: 'FOUNDATION', status: 'ACTIVE', catalogSelection: selection });
+    vi.mocked(getCatalogSelectionSnapshot).mockResolvedValue(selection as any);
+    vi.mocked(getGoalLearningPackVersionSnapshot).mockImplementation(async (id) => ({
+      id, isFoundation: true, status: 'PUBLISHED', units: [{
+        id: id === 'pack-timeout' ? 'unit-timeout' : 'unit-idempotency',
+        key: id === 'pack-timeout' ? 'TIMEOUTS' : 'IDEMPOTENCY',
+        courseId: null, courseVersionId: null, lessonVersionId: null, practiceItems: [],
+      }],
+    } as any));
+
+    const result = await service.getCurrent('learner');
+
+    expect(result).toMatchObject({
+      catalogSelection: { focus: 'retry safely after a timeout', focusModuleKey: 'idempotency' },
+      nextAction: { action: 'START_MODULE', targetType: 'CATALOG_MODULE', targetId: 'idempotency', reasonCode: 'SELF_REPORTED_FOCUS' },
+    });
+  });
+
   it('keeps a missing exact catalog version unavailable without resolving a newer version', async () => {
     prisma.goalPlan.findFirst.mockResolvedValue({ id: 'catalog-plan', goalId: 'FOUNDATION', status: 'ACTIVE', catalogSelection: {
       schemaVersion: 1, catalogVersionId: 'missing-v1', catalogKey: 'java', catalogVersion: 1, title: 'Java', mode: 'KNOWLEDGE',

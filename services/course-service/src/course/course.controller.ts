@@ -1926,7 +1926,7 @@ export class CourseController {
       const validated = updateCourseSchema.parse(req.body);
       const { expectedRevision, ...validatedChanges } = validated;
 
-      // P2-03 & ADR-006: Direct publish via generic update is forbidden.
+      // Direct publish via generic update is forbidden.
       if (validated.status === 'PUBLISHED') {
         const conflict: ApiResponse<null> = {
           success: false,
@@ -1944,6 +1944,15 @@ export class CourseController {
           success: false, code: 404, message: 'Khong tim thay khoa hoc', data: null, trace_id: traceId,
         };
         return res.status(404).json(notFound);
+      }
+
+      // Archive and restore transitions require the reasoned moderation command.
+      if (validated.status !== undefined && validated.status !== course.status) {
+        return res.status(409).json({
+          success: false, code: 409,
+          message: 'Direct Course status changes are forbidden. Use the moderation lifecycle command.',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') {
@@ -2022,12 +2031,11 @@ export class CourseController {
         });
       }
 
-      const statusChanged = courseChanges.status !== undefined && courseChanges.status !== course.status;
       const categoryChanged = courseChanges.categoryId !== undefined && courseChanges.categoryId !== course.categoryId;
 
       await invalidateCourseDiscoveryCaches({
-        includePriceRange: statusChanged || publicPriceChanged,
-        includeCategories: statusChanged || categoryChanged,
+        includePriceRange: publicPriceChanged,
+        includeCategories: categoryChanged,
       });
 
       const response: ApiResponse<unknown> = {
@@ -2177,16 +2185,54 @@ export class CourseController {
       }
       const blocked = await this.creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
-      if (course.status === 'PUBLISHED') {
+      if (course.status !== 'DRAFT') {
         const bad: ApiResponse<null> = {
-          success: false, code: 400,
-          message: 'Khong the xoa khoa hoc da xuat ban. Hay luu tru truoc.',
+          success: false, code: 409,
+          message: 'Only never-published draft Courses can be deleted; use the lifecycle command to hide published content.',
           data: null, trace_id: traceId,
         };
-        return res.status(400).json(bad);
+        return res.status(409).json(bad);
       }
 
-      await this.prisma.course.delete({ where: { id: req.params.id } });
+      const deletion = await this.prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM courses WHERE id = ${req.params.id} FOR UPDATE`;
+        if (locked.length !== 1) return 'NOT_FOUND' as const;
+
+        const current = await tx.course.findUnique({
+          where: { id: req.params.id },
+          select: {
+            id: true,
+            instructorId: true,
+            status: true,
+            versions: { where: { publishedAt: { not: null } }, take: 1, select: { id: true } },
+            enrollmentSignals: { take: 1, select: { id: true } },
+            reviews: { take: 1, select: { id: true } },
+            certificateTemplates: { take: 1, select: { id: true } },
+            learningPathVersionItems: { take: 1, select: { id: true } },
+          },
+        });
+        if (!current) return 'NOT_FOUND' as const;
+        if (current.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') return 'FORBIDDEN' as const;
+        if (current.status !== 'DRAFT'
+          || current.versions.length > 0
+          || current.enrollmentSignals.length > 0
+          || current.reviews.length > 0
+          || current.certificateTemplates.length > 0
+          || current.learningPathVersionItems.length > 0) return 'RETAINED' as const;
+
+        await tx.course.delete({ where: { id: req.params.id } });
+        return 'DELETED' as const;
+      });
+
+      if (deletion === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
+      }
+      if (deletion === 'FORBIDDEN') {
+        return res.status(403).json({ success: false, code: 403, message: 'Course ownership changed; delete is forbidden', data: null, trace_id: traceId });
+      }
+      if (deletion === 'RETAINED') {
+        return res.status(409).json({ success: false, code: 409, message: 'Course history or retained references prevent hard deletion', data: null, trace_id: traceId });
+      }
 
       await invalidateCourseDiscoveryCaches();
 

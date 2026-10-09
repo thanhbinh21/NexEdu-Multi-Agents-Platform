@@ -47,7 +47,12 @@ type InstructorRequestForm = {
   website: string;
   linkedin: string;
   youtube: string;
+  cvFile: string;
+  certificateFile: string;
+  identityCard: string;
 };
+
+const EXTERNAL_REFERENCE_PREFIX = 'EXTERNAL_REFERENCE:';
 
 const defaultForm: InstructorRequestForm = {
   fullName: '',
@@ -64,6 +69,9 @@ const defaultForm: InstructorRequestForm = {
   website: '',
   linkedin: '',
   youtube: '',
+  cvFile: '',
+  certificateFile: '',
+  identityCard: '',
 };
 
 function optionalUrl(value: string) {
@@ -84,6 +92,36 @@ function normalizeStatus(status?: string | null) {
   return (status || '').toUpperCase();
 }
 
+function externalReferenceInput(value?: string | null) {
+  if (!value) return '';
+  return value.startsWith(EXTERNAL_REFERENCE_PREFIX) ? value.slice(EXTERNAL_REFERENCE_PREFIX.length) : value;
+}
+
+function isValidEvidenceReference(value: string) {
+  if (!value.trim()) return true;
+  try {
+    const url = new URL(value.trim());
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+    const looksLikeIpAddress = hostname.includes(':') || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+    return url.protocol === 'https:'
+      && !url.username
+      && !url.password
+      && !looksLikeIpAddress
+      && hostname !== 'localhost'
+      && !hostname.endsWith('.localhost')
+      && !hostname.endsWith('.local')
+      && ![...url.searchParams.keys()].some((key) => {
+        const normalized = key.toLowerCase();
+        return ['token', 'access_token', 'auth_token', 'signature', 'sig', 'policy', 'expires', 'awsaccesskeyid', 'googleaccessid'].includes(normalized)
+          || normalized.startsWith('x-amz-')
+          || normalized.startsWith('x-goog-')
+          || normalized.startsWith('cloudfront-');
+      });
+  } catch {
+    return false;
+  }
+}
+
 function formFromRequest(request: InstructorRequestDto): InstructorRequestForm {
   return {
     fullName: request.fullName || '',
@@ -100,6 +138,9 @@ function formFromRequest(request: InstructorRequestDto): InstructorRequestForm {
     website: request.website || '',
     linkedin: request.linkedin || '',
     youtube: request.youtube || '',
+    cvFile: externalReferenceInput(request.cvFile),
+    certificateFile: externalReferenceInput(request.certificateFile),
+    identityCard: externalReferenceInput(request.identityCard),
   };
 }
 
@@ -167,6 +208,9 @@ export default function BecomeInstructorForm() {
     if (!isValidOptionalUrl(form.website) || !isValidOptionalUrl(form.linkedin) || !isValidOptionalUrl(form.youtube)) {
       return 'Các liên kết phải bắt đầu bằng http:// hoặc https://.';
     }
+    if (![form.cvFile, form.certificateFile, form.identityCard].every(isValidEvidenceReference)) {
+      return 'Tham chiếu tài liệu phải là liên kết HTTPS công khai, không chứa thông tin đăng nhập hoặc mã truy cập.';
+    }
     return '';
   };
 
@@ -199,10 +243,13 @@ export default function BecomeInstructorForm() {
       website: optionalUrl(form.website),
       linkedin: optionalUrl(form.linkedin),
       youtube: optionalUrl(form.youtube),
+      cvFile: optionalUrl(form.cvFile),
+      certificateFile: optionalUrl(form.certificateFile),
+      identityCard: optionalUrl(form.identityCard),
     });
 
     if (result.success) {
-      toast('success', 'Đã gửi hồ sơ Creator');
+      toast('success', 'Đã gửi hồ sơ Creator', result.message);
       const statusRes = await getMyPendingInstructorRequestAction();
       setExistingRequest(statusRes.request);
       setIsEvidenceUpdate(false);
@@ -379,6 +426,13 @@ export default function BecomeInstructorForm() {
               <Field id="instructor-website" label="Website cá nhân" value={form.website} onChange={(value) => updateField('website', value)} placeholder="https://..." />
               <Field id="instructor-linkedin" label="LinkedIn" value={form.linkedin} onChange={(value) => updateField('linkedin', value)} placeholder="https://linkedin.com/in/..." />
               <Field id="instructor-youtube" label="YouTube hoặc kênh demo" value={form.youtube} onChange={(value) => updateField('youtube', value)} placeholder="https://..." className="md:col-span-2" />
+              <div className="md:col-span-2 rounded-xl border border-primary/15 bg-primary/5 p-4">
+                <p className="text-sm font-semibold text-foreground">Tham chiếu tài liệu chuyên môn (tùy chọn)</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Chỉ gửi liên kết HTTPS công khai. NexEdu không tải hoặc lưu tài liệu từ URL; Admin mở liên kết để xem xét. Không dùng liên kết có mã truy cập hoặc yêu cầu đăng nhập.</p>
+              </div>
+              <Field id="instructor-cv-reference" label="Tham chiếu CV" value={form.cvFile} onChange={(value) => updateField('cvFile', value)} placeholder="https://example.com/cv" className="md:col-span-2" />
+              <Field id="instructor-certificate-reference" label="Tham chiếu chứng chỉ chuyên môn" value={form.certificateFile} onChange={(value) => updateField('certificateFile', value)} placeholder="https://example.com/certificate" className="md:col-span-2" />
+              <Field id="instructor-identity-reference" label="Tham chiếu giấy tờ chuyên môn" value={form.identityCard} onChange={(value) => updateField('identityCard', value)} placeholder="https://example.com/evidence" className="md:col-span-2" />
             </div>
 
             <div className="flex flex-wrap gap-3">

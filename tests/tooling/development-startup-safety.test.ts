@@ -1,0 +1,123 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { spawnSyncMock } = vi.hoisted(() => ({ spawnSyncMock: vi.fn() }));
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawnSync: spawnSyncMock };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  spawnSyncMock.mockReset();
+});
+
+const servicePorts = [3001, 3002, 3003, 3004, 3005, 3006];
+const m64FixtureEnvNames = [
+  'M6_4_CREATOR_COURSE_ID',
+  'M6_4_EXISTING_LEARNER_ID',
+  'M6_4_OLD_COURSE_VERSION_ID',
+  'M6_4_PRIVATE_MEDIA_ASSET_ID',
+];
+const packageManifest = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8')) as {
+  scripts: Record<string, string>;
+};
+
+async function startOwnedListener(port: number): Promise<ChildProcess> {
+  const source = [
+    "const http = require('node:http');",
+    'const server = http.createServer((_request, response) => response.end("owned"));',
+    'server.on("error", (error) => { console.log(`ERROR:${error.code}`); process.exit(2); });',
+    'server.listen(Number(process.argv[1]), "127.0.0.1", () => console.log("READY"));',
+    'setInterval(() => {}, 1000);',
+  ].join('\n');
+  const child = spawn(process.execPath, ['-e', source, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout?.on('data', (chunk) => { output += chunk.toString(); });
+  child.stderr?.on('data', (chunk) => { output += chunk.toString(); });
+  const deadline = Date.now() + 4_000;
+  while (!output.includes('READY') && !output.includes('ERROR:') && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  let startupError: string | undefined;
+  if (output.includes('ERROR:')) startupError = output.trim();
+  else if (!output.includes('READY')) startupError = `Timed out waiting for port ${port}`;
+  if (startupError) {
+    await stopOwnedListener(child);
+    throw new Error(startupError);
+  }
+  return child;
+}
+
+async function stopOwnedListener(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.killed) return;
+  child.kill();
+  await once(child, 'exit');
+}
+
+describe('development startup process ownership', () => {
+  it('starts and stops only the required development containers without orphan removal', () => {
+    expect(packageManifest.scripts['docker:up']).toContain('docker compose up -d kafka kong');
+    expect(packageManifest.scripts['docker:up']).not.toContain('--remove-orphans');
+    expect(packageManifest.scripts['docker:down']).toContain('docker compose stop kafka kong');
+    expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
+  });
+
+  it('fails closed when a service port belongs to an existing process and leaves it running', async () => {
+    const port = servicePorts[0]!;
+    const owner = await startOwnedListener(port);
+    try {
+      const result = spawn(process.execPath, ['scripts/prepare-dev.mjs', '--scope', 'services'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      result.stdout?.on('data', (chunk) => { output += chunk.toString(); });
+      result.stderr?.on('data', (chunk) => { output += chunk.toString(); });
+      const [code] = await once(result, 'exit') as [number | null];
+      const response = await fetch(`http://127.0.0.1:${port}`);
+
+      expect(code).toBe(1);
+      expect(output).toContain(`Port ${port}`);
+      expect(output).toContain('Existing processes own requested ports; startup did not stop them.');
+      expect(await response.text()).toBe('owned');
+    } finally {
+      await stopOwnedListener(owner);
+    }
+  }, 10_000);
+});
+
+describe('E2E global setup fixture safety', () => {
+  it.each([
+    'M6_4_CREATOR_COURSE_ID',
+    'M6_4_EXISTING_LEARNER_ID',
+    'M6_4_OLD_COURSE_VERSION_ID',
+    'M6_4_PRIVATE_MEDIA_ASSET_ID',
+  ])('refuses to seed when %s is configured without E2E_SKIP_SEED=true', async (fixtureEnv) => {
+    vi.stubEnv('E2E_SKIP_SEED', 'false');
+    for (const name of m64FixtureEnvNames) vi.stubEnv(name, '');
+    vi.stubEnv(fixtureEnv, 'fixture-id');
+    spawnSyncMock.mockReturnValue({ status: 0 });
+
+    const { default: globalSetup } = await import('../e2e/global-setup');
+
+    expect(() => globalSetup()).toThrow('M6-4 fixture IDs require E2E_SKIP_SEED=true');
+    expect(spawnSyncMock).not.toHaveBeenCalled();
+  });
+
+  it('honors E2E_SKIP_SEED=true when an M6-4 fixture is configured', async () => {
+    vi.stubEnv('E2E_SKIP_SEED', 'true');
+    for (const name of m64FixtureEnvNames) vi.stubEnv(name, '');
+    vi.stubEnv('M6_4_CREATOR_COURSE_ID', 'fixture-id');
+    spawnSyncMock.mockReturnValue({ status: 0 });
+
+    const { default: globalSetup } = await import('../e2e/global-setup');
+
+    expect(() => globalSetup()).not.toThrow();
+    expect(spawnSyncMock).toHaveBeenCalledOnce();
+    expect(spawnSyncMock.mock.calls[0]?.[1]).toEqual(['scripts/assert-development-env.mjs', '--connect']);
+  });
+});

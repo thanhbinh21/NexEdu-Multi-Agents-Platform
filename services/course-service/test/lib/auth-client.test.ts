@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkCreatorMutationEligibility, fetchCreatorEligibility, fetchPublicCreators } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, checkCurrentAccountAccess, fetchCreatorEligibility, fetchPublicCreators } from '../../src/lib/auth-client.js';
 
 function authResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
@@ -32,7 +32,7 @@ describe('Creator eligibility response contract', () => {
     await expect(fetchCreatorEligibility('creator-1')).resolves.toEqual(eligibility);
   });
 
-  it.each(['CREATOR', 'INSTRUCTOR'])('allows %s applicants to retain draft preparation before approval', async (role) => {
+  it.each(['CREATOR', 'INSTRUCTOR'])('denies %s applicants from preparing Creator drafts before approval', async (role) => {
     const eligibility = {
       eligible: false,
       role,
@@ -44,8 +44,8 @@ describe('Creator eligibility response contract', () => {
     };
     fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: eligibility }));
 
-    await expect(checkCreatorMutationEligibility('creator-1', role, 'trace-draft', { allowDraftPreparation: true }))
-      .resolves.toEqual({ allowed: true, eligibility });
+    await expect(checkCreatorMutationEligibility('creator-1', role, 'trace-draft'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
   });
 
   it('allows a currently eligible Creator using the authoritative eligibility response', async () => {
@@ -154,7 +154,7 @@ describe('Creator eligibility response contract', () => {
       applicationId: 'application-1',
     } }));
 
-    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-revoked-draft', { allowDraftPreparation: true }))
+    await expect(checkCreatorMutationEligibility('creator-1', 'CREATOR', 'trace-revoked-draft'))
       .resolves.toMatchObject({ allowed: false, statusCode: 403 });
   });
 });
@@ -219,5 +219,46 @@ describe('public Creator projection response contract', () => {
     await expect(fetchPublicCreators('trace-outage')).resolves.toEqual({
       available: false, reason: 'AUTH_ELIGIBILITY_PROJECTION_UNAVAILABLE',
     });
+  });
+});
+
+describe('conditional Course playback account authorization', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('allows only the active current identity matching the gateway role', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data: {
+      id: 'learner-1', role: 'LEARNER', status: 'ACTIVE',
+    } }));
+
+    await expect(checkCurrentAccountAccess('learner-1', 'STUDENT', 'trace-playback-active'))
+      .resolves.toEqual({ allowed: true });
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:3001/internal/users/learner-1', expect.objectContaining({
+      headers: expect.objectContaining({ 'x-internal-call': 'course-service', 'x-trace-id': 'trace-playback-active' }),
+    }));
+  });
+
+  it.each([
+    ['suspended account', { id: 'learner-1', role: 'LEARNER', status: 'SUSPENDED' }, 'STUDENT', 403],
+    ['stale Admin role', { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }, 'ADMIN', 403],
+    ['wrong account ID', { id: 'another-learner', role: 'LEARNER', status: 'ACTIVE' }, 'STUDENT', 503],
+  ])('denies playback for %s', async (_scenario, data, gatewayRole, expectedStatus) => {
+    fetchMock.mockResolvedValueOnce(authResponse({ success: true, code: 200, data }));
+
+    await expect(checkCurrentAccountAccess('learner-1', gatewayRole, 'trace-playback-restricted'))
+      .resolves.toMatchObject({ allowed: false, statusCode: expectedStatus });
+  });
+
+  it('returns retryable authorization failure for an Auth outage', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({}, 503));
+
+    await expect(checkCurrentAccountAccess('learner-1', 'STUDENT', 'trace-playback-auth-outage'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 503 });
   });
 });

@@ -120,19 +120,19 @@ export function SupportEvidencePanel({
         {message && <StatusMessage type={message.type} message={message.text} />}
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" aria-label="Support case context" aria-busy={loading}>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-muted-foreground">Người dùng</p>
+            <p className="text-xs text-slate-700">Người dùng</p>
             <p className="break-all font-mono text-xs">{userId || 'Chưa có context'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-muted-foreground">Khóa học</p>
+            <p className="text-xs text-slate-700">Khóa học</p>
             <p className="break-all font-mono text-xs">{courseId || 'Chưa có context'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-muted-foreground">Order / version</p>
+            <p className="text-xs text-slate-700">Order / version</p>
             <p className="break-all font-mono text-xs">{orderId || 'MISSING'} / {courseVersionId || 'MISSING'}</p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-            <p className="text-xs text-muted-foreground">Assessment attempt</p>
+            <p className="text-xs text-slate-700">Assessment attempt</p>
             <p className="break-all font-mono text-xs">{attemptId || 'MISSING'}</p>
           </div>
           <Input className="md:col-span-2" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Lý do có thể audit (tối thiểu 5 ký tự)" aria-label="Command reason" />

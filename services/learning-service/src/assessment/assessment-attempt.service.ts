@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  BadRequestException,
   ForbiddenException,
   GoneException,
   Injectable,
@@ -237,7 +238,10 @@ export class AssessmentAttemptService {
     return saved;
   }
 
-  async publishAssessment(userId: string, userRole: string, assessmentId: string, expectedUpdatedAt?: string) {
+  async publishAssessment(userId: string, userRole: string, assessmentId: string, expectedUpdatedAt: string) {
+    if (typeof expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
+      throw new BadRequestException('A valid expectedUpdatedAt revision is required to publish this assessment.');
+    }
     const assessment = await this.prisma.assessment.findUnique({
       where: { id: assessmentId },
       include: { versions: { where: { status: { in: ['DRAFT', 'PUBLISHED'] } }, orderBy: { versionNumber: 'desc' }, take: 1, include: { items: true } } },
@@ -250,7 +254,7 @@ export class AssessmentAttemptService {
     }
     const version = assessment.versions[0];
     if (!version) throw new ConflictException('No assessment version is available');
-    if (expectedUpdatedAt && new Date(expectedUpdatedAt).getTime() !== version.updatedAt.getTime()) {
+    if (new Date(expectedUpdatedAt).getTime() !== version.updatedAt.getTime()) {
       throw new ConflictException('Assessment draft changed since it was reviewed. Reload before publishing.');
     }
     if (version.status === 'PUBLISHED') return version;
@@ -264,7 +268,7 @@ export class AssessmentAttemptService {
       }
     }
     const published = await this.prisma.assessmentVersion.updateMany({
-      where: { id: version.id, status: 'DRAFT', updatedAt: expectedUpdatedAt ? new Date(expectedUpdatedAt) : version.updatedAt },
+      where: { id: version.id, status: 'DRAFT', updatedAt: new Date(expectedUpdatedAt) },
       // Keep the reviewed revision timestamp stable so a repeat of this pinned
       // publish command remains idempotent after the status transition.
       data: { status: 'PUBLISHED', updatedAt: version.updatedAt },

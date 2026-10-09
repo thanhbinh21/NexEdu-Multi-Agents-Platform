@@ -1,9 +1,11 @@
-import { Controller, Get, Post, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Param, Body, UseGuards, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { SupportService } from './support.service';
+import { CurrentAccountGuard } from '../auth/current-account.guard';
 
 @Controller('support')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, CurrentAccountGuard)
 export class SupportController {
   constructor(private readonly supportService: SupportService) {}
 
@@ -34,7 +36,10 @@ export class SupportController {
     @UserId() userId: string,
     @UserRole() userRole: string,
     @TraceId() traceId: string,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.supportService.reply(id, body, userId, userRole, traceId);
+    const result = await this.supportService.reply(id, body, userId, userRole, traceId);
+    response.status(result.code);
+    return result;
   }
 }

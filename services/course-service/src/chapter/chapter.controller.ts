@@ -6,6 +6,8 @@ import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 const createChapterSchema = z.object({
   title: z.string().min(2, 'Chapter title must be at least 2 characters'),
@@ -20,9 +22,23 @@ const reorderSchema = z.object({
   chapters: z.array(z.object({ id: z.string().uuid(), order: z.number().int().min(0) })),
 });
 
+async function creatorMutationBlock(req: Request, res: Response, traceId: string): Promise<Response | null> {
+  const userId = req.user?.userId || String(req.headers['x-user-id'] || '');
+  const userRole = req.user?.userRole || String(req.headers['x-user-role'] || '');
+  const decision = await checkCreatorMutationEligibility(userId, userRole, traceId);
+  if (decision.allowed) return null;
+  return res.status(decision.statusCode).json({
+    success: false,
+    code: decision.statusCode,
+    message: decision.message,
+    data: null,
+    trace_id: traceId,
+  } satisfies ApiResponse<null>);
+}
+
 @Controller('api/courses/:courseId/chapters')
 @Roles('instructor', 'admin')
-@UseGuards(AuthGuard, RoleGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class ChapterController {
   constructor(private readonly prisma: PrismaService) {}
 
@@ -49,6 +65,8 @@ export class ChapterController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const validated = createChapterSchema.parse(req.body);
 
@@ -93,6 +111,8 @@ export class ChapterController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const validated = updateChapterSchema.parse(req.body);
 
@@ -127,6 +147,8 @@ export class ChapterController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       await this.prisma.chapter.delete({
         where: { id: req.params.chapterId, courseId: req.params.courseId },
@@ -154,6 +176,8 @@ export class ChapterController {
         const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
         return res.status(status!).json(response);
       }
+      const blocked = await creatorMutationBlock(req, res, traceId);
+      if (blocked) return blocked;
 
       const { chapters } = reorderSchema.parse(req.body);
 

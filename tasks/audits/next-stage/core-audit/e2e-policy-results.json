@@ -1,0 +1,333 @@
+﻿[development-env] auth: project=square-violet-23854542 branch=br-flat-night-a1du0npf endpoint=ep-odd-dew-a1dd5hjf (direct) database=neondb schema=public read-only verified
+[development-env] course: project=dawn-tooth-70396865 branch=br-raspy-shadow-a1pugygt endpoint=ep-nameless-star-a1z0mm2l (direct) database=neondb schema=public read-only verified
+[development-env] learning: project=purple-silence-92746698 branch=br-cool-wave-aomwg864 endpoint=ep-delicate-recipe-aofisngl (direct) database=neondb schema=public read-only verified
+[development-env] payment: project=twilight-silence-40516889 branch=br-steep-night-a1z3qqaq endpoint=ep-wandering-voice-a1z3qqaq (direct) database=neondb schema=public read-only verified
+[development-env] media: project=falling-king-59735451 branch=br-bitter-cell-a1os48o3 endpoint=ep-crimson-cake-a1f3018y (direct) database=neondb schema=public read-only verified
+[development-env] notification: project=spring-night-94402267 branch=br-gentle-wind-a1rem290 endpoint=ep-winter-frost-a1bhgaxo (direct) database=neondb schema=public read-only verified
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "tests/e2e/nextedu-simplification-policy.spec.ts",
+      "--reporter=json",
+      "--output=tasks/audits/next-stage/core-audit/e2e-policy-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-policy-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "nextedu-simplification-policy.spec.ts",
+      "file": "nextedu-simplification-policy.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "A03-A06 catalog selections preserve mode, exact practice references, retries, CAS and old pins",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 150000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 15162,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [
+                    {
+                      "text": "(node:18992) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.\nIn the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.\n\nTo prepare for this change:\n- If you want the current behavior, explicitly use 'sslmode=verify-full'\n- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'\n\nSee https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.\n"
+                    }
+                  ],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:20:55.663Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-9d42cc5d37f2662f971a",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 144,
+          "column": 5
+        },
+        {
+          "title": "A10-A12 NONE support stays separate from voluntary Community and safe-off paid access",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 12772,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:21:10.860Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-c47970fce80d1e197da6",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 245,
+          "column": 5
+        },
+        {
+          "title": "A11 legacy Course retains enrolled learner Q&A create, list, reply and history",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 10328,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:21:23.655Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-080b3c4a6f081afae831",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 323,
+          "column": 5
+        },
+        {
+          "title": "A13 private paid Course files stay inaccessible before entitlement",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 7171,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:21:33.999Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-d59d0c97e3ebb283deda",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 353,
+          "column": 5
+        },
+        {
+          "title": "A13 revoked enrollment denies previously accessible private resources without removing its version pin",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 11266,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:21:41.183Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-ef52ae1ef8ccbb4afcad",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 371,
+          "column": 5
+        },
+        {
+          "title": "A14 exact course-version resources honor the old enrollment pin and reject v2 leakage",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 13042,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:21:52.469Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-f2ef67e7d880ef49541e",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 408,
+          "column": 5
+        },
+        {
+          "title": "A17 same-ID Creator credential exit preserves new learner history and blocks authoring",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 15925,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:22:05.535Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "e5890c043651b2ff5342-f10ea10142a052b596b2",
+          "file": "nextedu-simplification-policy.spec.ts",
+          "line": 447,
+          "column": 5
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:20:50.655Z",
+    "duration": 90859.374,
+    "expected": 7,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

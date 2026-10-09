@@ -81,7 +81,7 @@ describe('Creator goal pack draft lifecycle', () => {
 
     expect(res.statusCode).toBe(201);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-a', 'CREATOR', 'trace-draft', { allowDraftPreparation: true });
+    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-a', 'CREATOR', 'trace-draft');
   });
 
   it('blocks revoked Creator draft create and update before any database access', async () => {

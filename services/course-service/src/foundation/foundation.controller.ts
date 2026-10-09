@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { validateRequiresDag, type ApiResponse, type SkillAssociationInput } from '@lms/types';
 import type { Request, Response } from '../common/http.js';
 import { AuthGuard, InternalGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const GOALS = ['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE'] as const;
@@ -415,8 +416,8 @@ export class FoundationController {
   }
 
   @Post('api/skill-frameworks')
-  @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
   async createFramework(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = frameworkSchema.safeParse(req.body);
@@ -455,8 +456,8 @@ export class FoundationController {
   }
 
   @Post('api/skill-frameworks/:versionId/publish')
-  @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
   async publishFramework(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {
@@ -480,8 +481,8 @@ export class FoundationController {
   }
 
   @Post('api/learning-path-versions')
-  @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
   async createPathVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = pathVersionSchema.safeParse(req.body);
@@ -527,8 +528,8 @@ export class FoundationController {
   }
 
   @Post('api/learning-path-versions/:versionId/publish')
-  @UseGuards(AuthGuard, RoleGuard)
-  @Roles('INSTRUCTOR', 'ADMIN')
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
+  @Roles('ADMIN')
   async publishPathVersion(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     try {

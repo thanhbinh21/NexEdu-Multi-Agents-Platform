@@ -39,7 +39,7 @@ import {
   type CourseDto,
   type CreatorGoalPackLifecycleCommandInput,
 } from '@/app/actions/instructor';
-import { draftToEditorState, editorStateToInput, GoalPackStructuredEditor, type GoalPackEditorState } from '@/components/instructor/goal-pack-structured-editor';
+import { draftToEditorState, editorStateToInput, firstUnitMissingConceptKeyIndex, GoalPackStructuredEditor, type GoalPackEditorState } from '@/components/instructor/goal-pack-structured-editor';
 import { DraftAssistancePanel } from '@/components/instructor/draft-assistance-panel';
 import { useAppSelector } from '@/lib/redux/hooks';
 import {
@@ -432,6 +432,13 @@ export default function CreatorLearningPacksPage() {
 
   const handleSave = async () => {
     if (!user?.id || !selectedDraftMatchesRoute || saving || publishing) return;
+    const missingConceptKeyIndex = firstUnitMissingConceptKeyIndex(editor);
+    if (missingConceptKeyIndex !== null) {
+      setErrorMessage(`Unit ${missingConceptKeyIndex + 1}: mở Ánh xạ kỹ thuật và nhập Concept key (ít nhất 2 ký tự).`);
+      document.getElementById(`goal-pack-unit-mapping-${missingConceptKeyIndex}`)?.setAttribute('open', '');
+      document.getElementById(`goal-pack-unit-concept-key-${missingConceptKeyIndex}`)?.focus();
+      return;
+    }
     const requestedVersionId = versionId;
     const requestGeneration = draftLoadGeneration.current;
     const requestActorIdentity = actorIdentity;
@@ -717,7 +724,7 @@ export default function CreatorLearningPacksPage() {
       <PageHeader
         eyebrow="Public knowledge"
         title="Chia sẻ kiến thức"
-        description="Đóng góp cách giải thích, ví dụ hoặc câu tự luyện miễn phí để bổ sung nội dung nền. Đóng góp không tự xác nhận năng lực; NEXT Edu vẫn duy trì nội dung và quy tắc đánh giá nền tảng."
+        description="Đóng góp cách giải thích, ví dụ hoặc câu tự luyện miễn phí để bổ sung nội dung nền. Đóng góp không tự xác nhận năng lực; NEXEDU vẫn duy trì nội dung và quy tắc đánh giá nền tảng."
         variant="workspace"
         actions={
           <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={startNewDraft}>
@@ -957,7 +964,7 @@ export default function CreatorLearningPacksPage() {
               <DialogDescription id="creator-lifecycle-description" className="mt-2">
                 {lifecycleActionToConfirm === 'WITHDRAW'
                   ? 'Nội dung sẽ không còn được phục vụ mới. Lịch sử Goal và learner đã dùng nội dung vẫn được giữ.'
-                  : 'NEXT Edu tạo phiên bản nháp mới để kiểm tra và chỉnh sửa. Phiên bản hiện tại vẫn được giữ nguyên.'}
+                  : 'NEXEDU tạo phiên bản nháp mới để kiểm tra và chỉnh sửa. Phiên bản hiện tại vẫn được giữ nguyên.'}
               </DialogDescription>
               <div className="mt-5 space-y-2">
                 <Label htmlFor="creator-lifecycle-reason">Lý do (tối thiểu 10 ký tự)</Label>

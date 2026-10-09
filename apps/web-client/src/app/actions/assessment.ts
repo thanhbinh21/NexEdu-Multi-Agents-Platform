@@ -157,9 +157,9 @@ export async function listKnowledgeChecksAction(courseId: string, contentUnitKey
   return callApi(`/learning/api/assessment-attempts/knowledge-checks?${query.toString()}`, { method: 'GET' }, true);
 }
 
-export async function publishAssessmentAction(assessmentId: string, expectedUpdatedAt?: string): Promise<ApiResponse<AssessmentVersionResult>> {
+export async function publishAssessmentAction(assessmentId: string, expectedUpdatedAt: string): Promise<ApiResponse<AssessmentVersionResult>> {
   return callApi(`/learning/api/assessments/${assessmentId}/publish`, {
-    method: 'POST', ...(expectedUpdatedAt ? { body: JSON.stringify({ expectedUpdatedAt }) } : {}),
+    method: 'POST', body: JSON.stringify({ expectedUpdatedAt }),
   }, true);
 }
 

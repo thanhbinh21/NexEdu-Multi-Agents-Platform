@@ -44,6 +44,7 @@ describe('Course offer price versioning', () => {
   it('commits the pending price with the published version and clears only the pending value', async () => {
     const version = { id: 'version-2', versionNumber: 2, status: 'PUBLISHED', price: 450, sections: [{ lessons: [] }] };
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'course-1' }]),
       courseVersion: {
         findFirst: vi.fn().mockResolvedValue(null),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -63,6 +64,7 @@ describe('Course offer price versioning', () => {
     const published = await service.publish('course-1', input);
 
     expect(published).toBe(version);
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
     expect(tx.courseVersion.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ price: 450, versionNumber: 2 }),
     }));

@@ -1,5 +1,5 @@
 import { Controller, Get, Req, UseGuards } from '@nestjs/common';
-import { InternalGuard, readHeaderValue } from '@lms/nestjs-common';
+import { InternalGuard, InternalScopes, readHeaderValue } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -17,6 +17,7 @@ export class OperationsMetricsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('outbox')
+  @InternalScopes('learning:ops-metrics:read')
   async outbox(@Req() request: Request, now = new Date()): Promise<ApiResponse<OwnerMetric[]>> {
     const where = { status: { in: [...OPEN_OUTBOX_STATUSES] } };
     const [openCount, oldest, byStatus] = await Promise.all([

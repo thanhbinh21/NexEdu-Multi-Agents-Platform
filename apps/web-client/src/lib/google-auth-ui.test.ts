@@ -8,7 +8,7 @@ describe('googleOAuthErrorMessage', () => {
   });
 
   it('explains a link conflict without suggesting account transfer', () => {
-    expect(googleOAuthErrorMessage('google_link_conflict')).toContain('đã liên kết với tài khoản NEXT Edu khác');
+    expect(googleOAuthErrorMessage('google_link_conflict')).toContain('đã liên kết với tài khoản NEXEDU khác');
   });
 
   it('does not render unknown provider error values', () => {
@@ -17,7 +17,7 @@ describe('googleOAuthErrorMessage', () => {
   });
 
   it('confirms that Google was linked to the existing account', () => {
-    expect(googleOAuthSuccessMessage('google_linked')).toContain('đã liên kết với tài khoản NEXT Edu hiện tại');
+    expect(googleOAuthSuccessMessage('google_linked')).toContain('đã liên kết với tài khoản NEXEDU hiện tại');
     expect(googleOAuthSuccessMessage('unknown')).toBeNull();
   });
 });

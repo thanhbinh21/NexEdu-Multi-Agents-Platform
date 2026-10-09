@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { catalogContainsPinnedPack, catalogPathHref, catalogUnitHref, learningPathCoverageLabel, matchesCatalogPlanContext } from './learning-path-catalog-ui';
 import { buildLearningUnitHref } from './goal-journey';
+import { normalizeReturnIntent } from './return-intent';
 import type { LearningPathCatalogDto } from '@lms/types';
 
 describe('Learning Path catalog navigation and coverage', () => {
@@ -14,6 +15,7 @@ describe('Learning Path catalog navigation and coverage', () => {
       { ...expected, mode: 'KNOWLEDGE' as const },
       { ...expected, roleKey: 'web-frontend' },
       { ...expected, focus: 'api-design' },
+      { ...expected, focusModuleKey: 'java-basics' },
     ]) expect(matchesCatalogPlanContext(mismatch, expected)).toBe(false);
     expect(matchesCatalogPlanContext(null, expected)).toBe(false);
   });
@@ -59,8 +61,27 @@ describe('Learning Path catalog navigation and coverage', () => {
     expect(returnTo.searchParams.get('returnTo')).toBe('/learning-packs?mode=INTERVIEW&role=java-backend&focus=%C3%94n%20API%2FAuth%20v%C3%A0%20retry');
   });
 
+  it('preserves an exact selected focus module through catalog deep links and return intent', () => {
+    const detail = catalogPathHref('java-backend', 3, '/learning-packs?mode=INTERVIEW&role=java-backend', {
+      mode: 'INTERVIEW', roleKey: 'java-backend', focus: 'API reliability', focusModuleKey: 'idempotent-reconciliation',
+    });
+    const url = new URL(detail, 'https://nexedu.test');
+    const nestedReturn = url.searchParams.get('returnTo');
+
+    expect(url.searchParams.get('focusModuleKey')).toBe('idempotent-reconciliation');
+    expect(normalizeReturnIntent(detail)).toBe(detail);
+    expect(nestedReturn).toBe('/learning-packs?mode=INTERVIEW&role=java-backend');
+  });
+
+  it('carries the personal-path revision to Unit practice links', () => {
+    const url = new URL(buildLearningUnitHref('unit-1', '/dashboard?resume=goal', 'plan-1', 4), 'https://nexedu.test');
+
+    expect(url.searchParams.get('goalPlanId')).toBe('plan-1');
+    expect(url.searchParams.get('personalPathRevision')).toBe('4');
+  });
+
   it('uses scope-qualified coverage copy', () => {
-    expect(learningPathCoverageLabel('SUPPORTED_LIVE', 1, 1)).toContain('NEXT Edu');
+    expect(learningPathCoverageLabel('SUPPORTED_LIVE', 1, 1)).toContain('NEXEDU');
     expect(learningPathCoverageLabel('SUPPORTED_LIVE', 1, 1)).toContain('1/1');
     expect(learningPathCoverageLabel('PARTIAL', 2, 6)).toContain('2/6');
     expect(learningPathCoverageLabel('EXPLORATION', 0, 4)).toContain('khám phá');

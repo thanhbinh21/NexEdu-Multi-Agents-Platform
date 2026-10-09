@@ -47,7 +47,7 @@ export function GuestGoalPrompt({ triggerLabel = 'Nói mục tiêu của bạn' 
             <span>Mục tiêu ngắn của bạn</span>
             <textarea id={outcomeFieldId} value={outcome} onChange={(event) => setOutcome(event.target.value)} maxLength={2000} autoFocus placeholder="Ví dụ: Tôi muốn xây một API Node.js có thể retry an toàn." className="min-h-32 w-full rounded-2xl border border-border/70 bg-white/80 p-3 text-sm font-normal leading-6 outline-none focus:ring-2 focus:ring-primary/30" />
           </label>
-          <p className="text-xs leading-5 text-muted-foreground">Bạn có thể viết trước. Sau khi đăng nhập, NEXT Edu sẽ khôi phục nguyên văn để bạn chọn nội dung phù hợp trước khi lưu.</p>
+          <p className="text-xs leading-5 text-muted-foreground">Bạn có thể viết trước. Sau khi đăng nhập, NEXEDU sẽ khôi phục nguyên văn để bạn chọn nội dung phù hợp trước khi lưu.</p>
           <div className="flex justify-end gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={() => dialogRef.current?.close()}>Để sau</Button><Button type="button" className="rounded-xl" disabled={outcome.trim().length < 3} onClick={continueToAuth}>Tiếp tục đăng nhập</Button></div>
         </div>
       </dialog>
