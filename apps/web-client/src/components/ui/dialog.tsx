@@ -130,6 +130,8 @@ export interface ConfirmDialogProps {
     value: string;
     onChange: (value: string) => void;
     label?: string;
+    minLength?: number;
+    maxLength?: number;
   };
 }
 
@@ -149,6 +151,8 @@ export function ConfirmDialog({
   const pendingRef = React.useRef(false);
   const [confirmationError, setConfirmationError] = React.useState<string | null>(null);
   const busy = loading || pending;
+  const reasonMinLength = confirmationReason?.minLength ?? 5;
+  const reasonMaxLength = confirmationReason?.maxLength ?? 1000;
   const close = () => {
     setConfirmationError(null);
     onClose();
@@ -185,7 +189,8 @@ export function ConfirmDialog({
               onChange={(e) => confirmationReason.onChange(e.target.value)}
               disabled={busy}
               placeholder="Nhập lý do để lưu lịch sử kiểm duyệt"
-              maxLength={1000}
+              minLength={reasonMinLength}
+              maxLength={reasonMaxLength}
             />
           </div>
         )}
@@ -202,7 +207,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant={variant === 'danger' ? 'destructive' : 'default'}
-            disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < 5)}
+            disabled={busy || Boolean(confirmationReason && confirmationReason.value.trim().length < reasonMinLength)}
             className="rounded-xl shadow-xs"
             onClick={async () => {
               if (loading || pendingRef.current) return;

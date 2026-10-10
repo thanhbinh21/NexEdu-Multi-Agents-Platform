@@ -11,8 +11,8 @@ export function HomeLearningCta() {
 
   return (
     <Button asChild size="lg" className="font-semibold">
-      <Link href={isLearner ? '/dashboard' : '/learning-packs'}>
-        {isLearner ? 'Tiếp tục học' : 'Chọn lộ trình học'}
+      <Link href={'/roadmaps'}>
+        {isLearner ? 'Tiếp tục học' : 'Khám phá kiến thức nền'}
       </Link>
     </Button>
   );

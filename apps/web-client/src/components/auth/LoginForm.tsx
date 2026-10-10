@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { loginAction } from '@/app/actions/auth';
 import { loginSchema, type LoginFormInput, type LoginInput } from '@/lib/schemas/auth.schema';
 import { useAppDispatch } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { setUser } from '@/lib/redux/authSlice';
 import { Loader2, LogIn } from 'lucide-react';
 import Link from 'next/link';
@@ -34,6 +35,7 @@ export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
+  const isHydrated = useHydrated();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
   const queryReturnTo = normalizeReturnIntent(searchParams.get('returnTo'));
@@ -115,7 +117,7 @@ export default function LoginForm() {
       <CardContent className="px-8 flex flex-col gap-6">
         {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={!isHydrated || isLoading}>
             <FormField
               control={form.control}
               name="email"
@@ -128,7 +130,7 @@ export default function LoginForm() {
                       placeholder="nhapemail@domain.com"
                       className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
                       {...field}
-                      disabled={isLoading}
+                      disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
                   <FormMessage className="text-xs text-destructive font-medium" />
@@ -153,7 +155,7 @@ export default function LoginForm() {
                       placeholder="Nhập mật khẩu của bạn"
                       className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
                       {...field}
-                      disabled={isLoading}
+                      disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
                   <FormMessage className="text-xs text-destructive font-medium" />
@@ -169,7 +171,7 @@ export default function LoginForm() {
                   <label className="flex cursor-pointer items-center gap-2 group">
                     <input
                       type="checkbox"
-                      disabled={isLoading}
+                      disabled={isLoading || !isHydrated}
                       checked={field.value}
                       onChange={(event) => field.onChange(event.target.checked)}
                       className="h-4 w-4 rounded border-2 border-primary/30 transition-all checked:border-primary checked:bg-primary disabled:opacity-50"
@@ -186,7 +188,7 @@ export default function LoginForm() {
             <Button
               type="submit"
               className="w-full h-12 rounded-xl text-base font-bold shadow-lg shadow-primary/20 hover:shadow-primary/30 transition-all hover:-translate-y-0.5 mt-2"
-              disabled={isLoading}
+              disabled={isLoading || !isHydrated}
             >
               {isLoading ? (
                 <>

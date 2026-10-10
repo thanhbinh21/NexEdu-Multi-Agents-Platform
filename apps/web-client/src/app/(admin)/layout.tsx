@@ -69,14 +69,26 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: 'Nội dung học tập',
+    label: 'Tri thức chuẩn',
     links: [
-        { label: 'Nội dung', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
-        { label: 'Cập nhật công nghệ', description: 'Biên tập learning opportunities', href: '/admin/technology', icon: Sparkles },
+      { label: 'Roadmap & Item', description: 'Quản lý roadmap, item, content và resources', href: '/admin/roadmaps', icon: GitBranch },
+      { label: 'Knowledge registry cũ', description: 'Dữ liệu và liên kết Creator lịch sử', href: '/admin/knowledge', icon: GitBranch },
+    ],
+  },
+  {
+    label: 'Bảo trì mục tiêu đã có',
+    links: [
+      { label: 'Learning foundation', description: 'Taxonomy, phiên bản lộ trình và freshness', href: '/admin/learning-foundation', icon: GitBranch },
+      { label: 'Learning path catalog', description: 'Soạn, review và publish các phiên bản lộ trình', href: '/admin/learning-path-catalog', icon: BookOpen },
+    ],
+  },
+  {
+    label: 'Nội dung & chất lượng',
+    links: [
+      { label: 'Nội dung Creator', description: 'Theo dõi và ẩn nội dung khi cần', href: '/admin/courses', icon: BookOpen },
+      { label: 'Cập nhật công nghệ', description: 'Biên tập learning opportunities', href: '/admin/technology', icon: Sparkles },
       { label: 'Danh mục', description: 'Nhóm chủ đề và thứ tự hiển thị', href: '/admin/categories', icon: Shapes },
       { label: 'Đánh giá', description: 'Gắn cờ và xử lý review vi phạm', href: '/admin/reviews', icon: Star },
-      { label: 'Learning path catalog', description: 'Soạn, review và publish catalog học tập', href: '/admin/learning-path-catalog', icon: BookOpen },
-      { label: 'Learning foundation', description: 'Taxonomy, path version và freshness', href: '/admin/learning-foundation', icon: GitBranch },
     ],
   },
   {

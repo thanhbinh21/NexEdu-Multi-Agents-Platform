@@ -1,5 +1,8 @@
 # M6-6 — Runtime, Regression & Cleanup Implementation Plan
 
+> **STATUS: HISTORICAL EVIDENCE & RUNTIME ACCEPTANCE (SUPERSEDED FOR PRODUCT DIRECTION)**  
+> **Lưu ý:** Ghi nhận bằng chứng kiểm thử tích hợp và kiểm soát an toàn runtime. Target product direction chuyển sang **Roadmap-Centric Product Direction**. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** Normal development/test path kiểm chứng các M6 flows thật, operator config ổn định qua restart và cleanup giảm complexity có chứng cứ mà giữ history/compatibility.

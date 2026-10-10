@@ -74,7 +74,9 @@ function startEmbeddedBackgroundServices(): void {
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false });
 
-  // Source-backed Foundation drafts can exceed Express's 100 KB default; keep a finite service limit.
+  // Roadmap teaching bodies are bounded to 8 MB by the catalog validator; apply that finite limit only to draft replacement.
+  app.use('/api/admin/roadmaps/draft', express.json({ limit: '8mb' }));
+  // Other Source-backed Foundation drafts keep the existing service-wide bound.
   app.use(express.json({ limit: '512kb' }));
   app.use(express.urlencoded({ extended: true, limit: '100kb' }));
   app.use(helmet());

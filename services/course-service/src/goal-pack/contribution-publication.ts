@@ -49,9 +49,11 @@ export function contributionReviewIssue(version: ContentVersion, value: unknown)
 }
 
 export async function contributionRelationIssue(
-  tx: Pick<Prisma.TransactionClient, 'goalLearningPackVersion'>,
+  tx: Pick<Prisma.TransactionClient, 'goalLearningPackVersion' | 'knowledgeGraphState' | 'knowledgeNode' | 'knowledgeNodePublication'>,
   metadata: CreatorContributionMetadata,
 ): Promise<string | null> {
+  const knowledgeTargetIssue = await contributionKnowledgeTargetIssue(tx, metadata);
+  if (knowledgeTargetIssue) return knowledgeTargetIssue;
   const ids = [...new Set(metadata.relations.flatMap((relation) => relation.foundationPackVersionId ? [relation.foundationPackVersionId] : []))];
   if (!ids.length) return null;
   const targets = await tx.goalLearningPackVersion.findMany({
@@ -67,4 +69,52 @@ export async function contributionRelationIssue(
     }
   }
   return null;
+}
+
+/** A canonical target must remain public and match both the current graph and its pinned snapshot. */
+export async function contributionKnowledgeTargetIssue(
+  tx: Pick<Prisma.TransactionClient, 'knowledgeGraphState' | 'knowledgeNode' | 'knowledgeNodePublication'>,
+  metadata: CreatorContributionMetadata,
+): Promise<string | null> {
+  const targets = metadata.relations.flatMap((relation) => relation.knowledgeTarget ? [relation.knowledgeTarget] : []);
+  if (!targets.length) return null;
+
+  for (const target of targets) {
+    const graph = await tx.knowledgeGraphState.findUnique({
+      where: { id: 'canonical' },
+      select: { publishedRevision: true },
+    });
+    const currentNode = await tx.knowledgeNode.findUnique({
+      where: { id: target.nodeId },
+      select: { status: true, kind: true },
+    });
+    const currentRevision = graph?.publishedRevision;
+    if (!currentRevision || !currentNode || currentNode.status === 'ARCHIVED' || currentNode.kind !== target.nodeKind) {
+      return 'Knowledge target is not currently published or its kind no longer matches';
+    }
+
+    const currentPublication = await tx.knowledgeNodePublication.findFirst({
+      where: { nodeId: target.nodeId, graphRevision: currentRevision },
+      select: { snapshot: true },
+    });
+    if (!matchesKnowledgeTargetSnapshot(currentPublication?.snapshot, target.nodeId, target.nodeKind, currentRevision)) {
+      return 'Knowledge target does not match its current published snapshot';
+    }
+
+    const pinnedPublication = await tx.knowledgeNodePublication.findFirst({
+      where: { nodeId: target.nodeId, graphRevision: target.graphRevision },
+      select: { snapshot: true },
+    });
+    if (!matchesKnowledgeTargetSnapshot(pinnedPublication?.snapshot, target.nodeId, target.nodeKind, target.graphRevision)) {
+      return 'Knowledge target pinned snapshot is unavailable or does not match';
+    }
+  }
+  return null;
+}
+
+function matchesKnowledgeTargetSnapshot(value: unknown, nodeId: string, nodeKind: string, graphRevision: number): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const snapshot = value as Record<string, unknown>;
+  return snapshot.id === nodeId && snapshot.kind === nodeKind && snapshot.status === 'PUBLISHED'
+    && snapshot.graphRevision === graphRevision;
 }

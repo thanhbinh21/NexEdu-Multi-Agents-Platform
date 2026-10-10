@@ -4,6 +4,14 @@ import { loginDestination, normalizeReturnIntent, withNestedReturnIntent } from 
 describe('return intent policy', () => {
   it.each([
     '/',
+    '/knowledge?kind=UNIT&q=SQL&technology=PostgreSQL&language=en',
+    '/knowledge?kind=UNIT&q=Java%2FSpring',
+    '/search?q=CI%2FCD&kind=UNIT',
+    '/knowledge/unit.sql',
+    '/knowledge/unit.sql?returnTo=%2Fsearch%3Fq%3DSQL',
+    '/dashboard/knowledge-paths?entryNodeId=unit.sql',
+    '/dashboard/knowledge-paths/123e4567-e89b-12d3-a456-426614174000?unit=unit.sql',
+    '/dashboard/knowledge-paths/123e4567-e89b-12d3-a456-426614174000/review?unit=unit.sql',
     '/learning-packs?mode=INTERVIEW&role=java-backend&focus=testing',
     '/learning-packs?mode=INTERVIEW&role=java-backend&focus=Thi%E1%BA%BFt%20k%E1%BA%BF%20API%2Ftr%C3%A1nh%20retry',
     '/learning-packs/java-backend?catalogVersion=2&mode=INTERVIEW&role=java-backend',
@@ -34,6 +42,7 @@ describe('return intent policy', () => {
     '/instructors/mai-phuong?returnTo=%2Fsearch%3Fq%3DHTTP',
     '/creator/apply',
     '/admin/instructor-requests',
+    '/admin/roadmaps',
     '/admin/instructor-requests/request_123',
   ])('preserves an allowed internal destination exactly: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBe(value);
@@ -41,6 +50,15 @@ describe('return intent policy', () => {
 
   it.each([
     'https://evil.example/path',
+    '/knowledge?kind=COURSE',
+    '/knowledge/unit.sql?kind=UNIT',
+    '/knowledge/unit.sql?returnTo=https%3A%2F%2Fevil.example',
+    '/dashboard/knowledge-paths?entryNodeId=unit.sql&entryNodeId=unit.python',
+    '/dashboard/knowledge-paths?entryNodeId=bad%2Fnode',
+    '/dashboard/knowledge-paths?entryNodeId=',
+    '/dashboard/knowledge-paths?unit=unit.sql',
+    '/dashboard/knowledge-paths/admin/review',
+    '/dashboard/knowledge-paths/123e4567-e89b-12d3-a456-426614174000?entryNodeId=unit.sql',
     '/learning-packs?mode=MASTERY&role=java-backend',
     '/learning-packs?mode=INTERVIEW&role=javascript%3Aalert(1)',
     '/search?mode=INTERVIEW&focus=%00',
@@ -117,4 +135,9 @@ describe('role-aware login destination', () => {
   it.each(['LEARNER', 'CREATOR', undefined])('does not send a non-Admin account to an Admin destination (%s)', (role) => {
     expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
   });
+});
+it('preserves roadmap and pinned item continuation', () => {
+  expect(normalizeReturnIntent('/roadmaps/java?catalogRevision=2')).toBe('/roadmaps/java?catalogRevision=2');
+  expect(normalizeReturnIntent('/roadmaps/java/items/item.sql?catalogRevision=2')).toBe('/roadmaps/java/items/item.sql?catalogRevision=2');
+  expect(normalizeReturnIntent('/roadmaps/java?catalogRevision=-1')).toBeNull();
 });

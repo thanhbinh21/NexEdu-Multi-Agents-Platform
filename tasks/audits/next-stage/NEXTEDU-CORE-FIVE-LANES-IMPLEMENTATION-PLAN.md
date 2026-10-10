@@ -1,5 +1,9 @@
 # NexEdu Core — Five Lanes Implementation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch 5 lanes này đã bị **SUPERSEDED** bởi định hướng Roadmap-Centric. Giữ lại như **HISTORICAL EVIDENCE**.
+
 > **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 thay five-lane grouping làm execution backlog hiện hành. F01–F25/value/invariants carry-forward ở register §§3–5; exactly-five-lanes assignments bên dưới giữ checkpoint trước Cover Note mới. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.**
 
 > **PLAN ONLY — NO IMPLEMENTATION IN THIS TURN.** The user's latest instruction stops execution at the plans. A later explicit implementation request is required before source/test/schema/ENV changes. When executing, apply `subagent-driven-development` or `executing-plans` task-by-task; do not commit automatically.

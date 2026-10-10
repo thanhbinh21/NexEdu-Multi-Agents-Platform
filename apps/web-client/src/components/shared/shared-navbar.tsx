@@ -27,7 +27,7 @@ import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
 
 const primaryNavItems = [
-  { label: 'Lộ trình học', href: '/learning-packs' },
+  { label: 'Roadmap', href: '/roadmaps' },
   { label: 'Nội dung Creator', href: '/courses' },
 ];
 
@@ -69,6 +69,7 @@ export function SharedNavbar() {
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
   const showRoleAware = mounted && isAuthenticated && user;
   const returnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
+  const searchHref = pathname === '/search' && searchParams.size ? `/search?${searchParams.toString()}` : '/search';
   const loginHref = withReturnIntent('/login', returnTo);
   const registerHref = withReturnIntent('/register', returnTo);
 
@@ -137,7 +138,7 @@ export function SharedNavbar() {
             </Link>
           ))}
           <Button asChild variant="ghost" size="icon" aria-label="Tìm kiếm nội dung">
-            <Link href="/search">
+            <Link href={searchHref}>
               <Search aria-hidden="true" />
             </Link>
           </Button>
@@ -265,7 +266,7 @@ export function SharedNavbar() {
               </Link>
             ))}
             <Link
-              href="/search"
+              href={searchHref}
               onClick={closeMobileMenu}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               aria-current={isActive(pathname, '/search') ? 'page' : undefined}

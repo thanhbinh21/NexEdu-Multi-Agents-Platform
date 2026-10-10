@@ -1,0 +1,118 @@
+{
+  "observed_at": "2026-10-10",
+  "method": "Playwright browser navigation, public page body, and roadmap item drawer inspection; no login or status mutation",
+  "roadmap_item_flows": [
+    {
+      "roadmap": "https://roadmap.sh/backend",
+      "item": "What is HTTP?",
+      "result": "drawer",
+      "visible_sections": ["Resources", "Learning status", "Item summary", "Learn with AI", "Free Resources", "Premium Resources"],
+      "status_controls": ["Learning", "Done", "Skip"],
+      "free_resources": [
+        {"kind": "course", "url": "https://www.youtube.com/watch?v=2JYT5f2isg4"},
+        {"kind": "article", "url": "https://www.cloudflare.com/en-gb/learning/ddos/glossary/hypertext-transfer-protocol-http/"},
+        {"kind": "article", "url": "https://www.smashingmagazine.com/2021/08/http3-core-concepts-part1/"},
+        {"kind": "video", "url": "https://www.youtube.com/watch?v=a-sBfyiXysI"}
+      ],
+      "premium_resources": [
+        {"kind": "roadmap.sh lesson pack", "url": "https://roadmap.sh/packs/internet", "label": "Internet Fundamentals; Pro; 6 lessons; 46 minutes"},
+        {"kind": "course promotion", "url": "http://scrimba.com/the-backend-developer-path-c0tbi0l98f?via=roadmap"}
+      ],
+      "limits": "Drawer summary and resource links are visible anonymously. No progress state was changed. Cloudflare returned 403 in the previous research pass, so this link is not accepted as verified teaching evidence."
+    },
+    {
+      "roadmap": "https://roadmap.sh/backend",
+      "item": "Transactions",
+      "result": "drawer",
+      "status_controls": ["Learning", "Done", "Skip"],
+      "free_resources": [
+        {"kind": "article", "url": "https://www.sqlservertutorial.net/sql-server-basics/sql-server-transaction/"},
+        {"kind": "video", "url": "https://www.youtube.com/watch?v=wHUOeXbZCYA"},
+        {"kind": "video", "url": "https://www.youtube.com/watch?v=GAe5oB742dw"}
+      ],
+      "premium_resources": [
+        {"kind": "roadmap.sh course", "url": "https://roadmap.sh/courses/sql"},
+        {"kind": "course promotion", "url": "http://scrimba.com/the-backend-developer-path-c0tbi0l98f?via=roadmap"}
+      ],
+      "limits": "Drawer had a short authored summary and the same three status controls. Source links were visible without signup; destinations were not counted as verified teaching unless checked separately."
+    },
+    {
+      "roadmap": "https://roadmap.sh/sql",
+      "item": "JOINs",
+      "result": "drawer",
+      "status_controls": ["Learning", "Done", "Skip"],
+      "free_resources": [{"kind": "video", "url": "https://www.youtube.com/watch?v=0OQJDd3QqQM"}],
+      "premium_resources": [
+        {"kind": "course promotion", "url": "https://datacamp.pxf.io/ZVeXng"},
+        {"kind": "roadmap.sh course", "url": "https://roadmap.sh/courses/sql"}
+      ],
+      "limits": "Shows how a very small roadmap topic receives a short definition plus resources; title and video link alone do not prove lesson quality."
+    },
+    {
+      "roadmap": "https://roadmap.sh/backend",
+      "item": "Docker",
+      "result": "navigates to related skill roadmap in a new browser tab",
+      "destination": "https://roadmap.sh/docker",
+      "limits": "The backend node did not open the same resource drawer in this observed interaction."
+    },
+    {
+      "roadmap": "https://roadmap.sh/java",
+      "item": "Basic Syntax",
+      "result": "drawer",
+      "status_controls": ["Learning", "Done", "Skip"],
+      "free_resources": [
+        {"kind": "official", "url": "https://dev.java/learn/language-basics"},
+        {"kind": "video", "url": "https://www.youtube.com/watch?v=81piDKqPxjQ"},
+        {"kind": "video", "url": "https://www.youtube.com/watch?v=RRubcjpTkks"}
+      ],
+      "premium_resources": [{"kind": "course promotion", "url": "https://datacamp.pxf.io/GbYnP9"}],
+      "limits": "Short authored summary is shown alongside official and third-party resources. No signup needed to inspect the drawer."
+    }
+  ],
+  "premium_pack_observation": {
+    "url": "https://roadmap.sh/packs/internet",
+    "http_status": 200,
+    "title": "Internet Fundamentals",
+    "anonymous_preview": true,
+    "lesson_count": 6,
+    "lesson_access_labels": ["first two lessons marked FREE", "remaining four previewed but no FREE label"],
+    "page_gate": "Unlock with Pro",
+    "individual_preview_urls_tested": [
+      {"url": "https://roadmap.sh/packs/internet/how-does-the-internet-work", "result": "Not found"},
+      {"url": "https://roadmap.sh/packs/internet/what-is-http", "result": "Not found"}
+    ],
+    "general_premium_page": "https://roadmap.sh/premium",
+    "general_premium_observation": "Marketing page describes free one-time limits for AI features and Pro access to hand-crafted lesson packs; it showed $3/month at observation time. Prices and allowances are volatile."
+  },
+  "direct_learning_sources": [
+    {"topic": "Git and version control", "url": "https://git-scm.com/book/en/v2", "http_status": 200, "title": "Git", "body_check": "Book navigation and chapter body visible; second edition (2014) identified on page; link-only candidate."},
+    {"topic": "Linux IPv4 networking API", "url": "https://man7.org/linux/man-pages/man7/ip.7.html", "http_status": 200, "title": "ip(7) - Linux manual page", "body_check": "Linux manual page with IPv4 protocol implementation, synopsis and description."},
+    {"topic": "Linux DNS resolver config", "url": "https://man7.org/linux/man-pages/man5/resolv.conf.5.html", "http_status": 200, "title": "resolv.conf(5) - Linux manual page", "body_check": "Linux manual page for resolver configuration and DNS routines."},
+    {"topic": "DNS concepts", "url": "https://www.rfc-editor.org/rfc/rfc1034.html", "http_status": 200, "title": "", "body_check": "RFC 1034 HTML body identifies itself as DNS concepts/facilities and introductory specification."},
+    {"topic": "DNS implementation and specification", "url": "https://www.rfc-editor.org/rfc/rfc1035.html", "http_status": 200, "title": "", "body_check": "RFC 1035 HTML body identifies itself as DNS implementation/specification; protocol reference, not beginner lesson."},
+    {"topic": "JavaScript fundamentals", "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Introduction", "http_status": 200, "title": "Introduction - JavaScript | MDN", "body_check": "Guide intro and prerequisite list visible; points to JavaScript guide fundamentals."},
+    {"topic": "TypeScript fundamentals", "url": "https://www.typescriptlang.org/docs/handbook/intro.html", "http_status": 200, "title": "TypeScript: Handbook - The TypeScript Handbook", "body_check": "Handbook navigation and introductory body visible; covers basics, everyday types, narrowing and functions."},
+    {"topic": "HTML platform", "url": "https://html.spec.whatwg.org/multipage/", "http_status": 200, "title": "HTML Standard", "body_check": "Living standard contents visible; page says last updated 2026-10-09."},
+    {"topic": "CSS fundamentals", "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/Guides", "http_status": 200, "title": "CSS guides - CSS | MDN", "body_check": "CSS module overview and guide/reference navigation visible."},
+    {"topic": "Bash shell", "url": "https://www.gnu.org/software/bash/manual/bash.html", "http_status": 200, "title": "Bash Reference Manual", "body_check": "Manual content loaded despite a transient browser loading state; page identifies Bash 5.3 reference manual, updated 2025-05-18."},
+    {"topic": "Node.js runtime API", "url": "https://nodejs.org/docs/latest/api/", "http_status": 200, "title": "Index | Node.js v26.11.1 Documentation", "body_check": "Official API index loaded with runtime sections including async, file system, HTTP and process."},
+    {"topic": "Linux signal behavior", "navigation": "loaded", "url": "https://man7.org/linux/man-pages/man7/signal.7.html", "title": "signal(7) - Linux manual page", "body_check": "Linux manual page title loaded; used as a direct reference for process signal behavior."},
+    {"topic": "Linux file mode changes", "navigation": "loaded", "url": "https://man7.org/linux/man-pages/man2/chmod.2.html", "title": "chmod(2) - Linux manual page", "body_check": "Linux manual page title loaded; used as a direct reference for file mode behavior."},
+    {"topic": "Linux process inspection", "navigation": "loaded", "url": "https://man7.org/linux/man-pages/man1/ps.1.html", "title": "ps(1) - Linux manual page", "body_check": "Linux manual page title loaded; used as a direct reference for process inspection."},
+    {"topic": "TCP transport", "navigation": "loaded", "url": "https://www.rfc-editor.org/rfc/rfc9293.html", "title": "RFC 9293: Transmission Control Protocol (TCP)", "body_check": "RFC editor page title loaded for the current TCP specification."},
+    {"topic": "TLS 1.3 transport security", "navigation": "loaded", "url": "https://www.rfc-editor.org/rfc/rfc8446.html", "title": "RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3", "body_check": "RFC editor page loaded for the TLS 1.3 specification; browser did not expose a title in the captured navigation result."},
+    {"topic": "Data pipeline orchestration and backfills", "navigation": "loaded", "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html", "title": "Dag Runs — Airflow 3.3.2 Documentation", "body_check": "Official documentation title loaded; page describes DAG runs, scheduling, and backfill behavior."},
+    {"topic": "JavaScript language guide", "navigation": "loaded", "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide", "title": "JavaScript Guide", "body_check": "MDN guide page loaded for JavaScript language behavior; NexEdu prose and examples are independently authored."},
+    {"topic": "Spring Boot application foundations", "navigation": "loaded", "url": "https://docs.spring.io/spring-boot/reference/", "title": "Reference :: Spring Boot", "body_check": "Official Spring Boot reference landing page loaded; version-specific claims are bounded and cited as living documentation."},
+    {"topic": "WCAG 2.2 accessibility criteria", "navigation": "loaded", "url": "https://www.w3.org/TR/WCAG22/", "title": "Web Content Accessibility Guidelines (WCAG) 2.2", "body_check": "W3C Recommendation page loaded; used for semantic, keyboard and reflow guidance references."},
+    {"topic": "Web performance metrics", "navigation": "loaded", "url": "https://web.dev/articles/vitals", "title": "Web Vitals | Articles | web.dev", "body_check": "Google web.dev page loaded with Web Vitals overview; measurement limitations remain stated in the authored Item."},
+    {"topic": "Infrastructure as code language", "navigation": "loaded", "url": "https://developer.hashicorp.com/terraform/language", "title": "Overview - Configuration Language | Terraform | HashiCorp Developer", "body_check": "Official Terraform configuration language reference loaded; NexEdu Item presents provider-neutral concepts."},
+    {"topic": "Statistical methods", "navigation": "loaded", "url": "https://www.itl.nist.gov/div898/handbook/", "title": "NIST/SEMATECH e-Handbook of Statistical Methods", "body_check": "NIST e-Handbook landing page loaded as a direct methods reference; explanations/examples are independently authored."},
+    {"topic": "Exploratory analysis reference", "navigation": "loaded", "url": "https://pandas.pydata.org/docs/user_guide/", "title": "User Guide — pandas 3.0.6 documentation", "body_check": "Official pandas user guide page loaded; NexEdu Item explains analysis decisions independently."}
+  ],
+  "not_verified": [
+    {"url": "https://www.gnu.org/software/bash/manual/bash.html", "reason": "Direct navigation timed out on 2026-10-10; Bash reference is excluded from the accepted Linux Item."},
+    {"url": "https://roadmap.sh/packs/internet/how-does-the-internet-work", "reason": "Not found when opened directly from the displayed preview URL."},
+    {"url": "https://roadmap.sh/packs/internet/what-is-http", "reason": "Not found when opened directly from the displayed preview URL."}
+  ]
+}

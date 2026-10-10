@@ -1,5 +1,9 @@
 # NextEdu Product Simplification & Reconciliation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch tinh giản cũ, hiện đã được thay thế bởi **Roadmap-Centric Product Direction**. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là implementation plans hiện hành theo Cover Note mới. Knowledge/path/Creator/compatibility findings được reuse; selection-only target mở rộng thành editable personal paths. Rebrand/all-catalog population/pending-policy wording bên dưới là historical proposal; source đã có catalogSelection/studyGuide/creatorContent và policy dispatch được verify/finish theo M6 plans. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.** Historical evidence/acceptance không rewrite.
 
 Ngày audit/research: **2026-10-07**. Trạng thái: **PROPOSAL — READY FOR PO REVIEW**.

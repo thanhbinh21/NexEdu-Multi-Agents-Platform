@@ -1,5 +1,9 @@
 # Pre-M6 Product Audit & Reconciliation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch audit và reconciliation Pre-M6 cũ, hiện đã được thay thế bởi **Roadmap-Centric Product Direction**. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là implementation plans hiện hành. Checkpoint/research/proposal lịch sử bên dưới không authorize resume S0–S8, populate toàn catalog hoặc bind orchestration/model cũ. Knowledge/source/flow findings và partial work carry-forward ở register §§3–5. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.** Historical evidence/acceptance không rewrite.
 
 Hoàn thiện plan: **2026-10-07**. Source/runtime/DB và research được quan sát ngày **2026-10-06**, không phải runtime được kiểm lại ngày hoàn thiện. Phạm vi: toàn journey Guest/Learner sau M1–M5 và các owner/API/data liên quan. **AUDIT + RESEARCH + MỘT MASTER PLAN**, không phải authorization implementation hoặc mở stage.

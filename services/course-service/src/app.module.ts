@@ -18,6 +18,8 @@ import { GoalPackModule } from './goal-pack/goal-pack.module.js';
 import { TechnologyModule } from './technology/technology.module.js';
 import { DraftAssistanceModule } from './draft-assistance/draft-assistance.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
+import { KnowledgeModule } from './knowledge/knowledge.module.js';
+import { RoadmapModule } from './roadmap/roadmap.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
@@ -38,6 +40,8 @@ import { ScheduleModule } from '@nestjs/schedule';
     DraftAssistanceModule,
     PublicDiscoveryModule,
     CatalogModule,
+    KnowledgeModule,
+    RoadmapModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [HealthController],

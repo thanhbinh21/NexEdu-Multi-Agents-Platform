@@ -54,12 +54,12 @@ export async function getCourseCurriculumAction(courseId: string) {
   return callApi<CourseCurriculumDto>(`/course/api/courses/${courseId}/curriculum`, { method: 'GET' }, true);
 }
 
-export async function createCourseAction(title: string) {
+export async function createCourseAction(title: string, description: string) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, description }),
     },
     true,
   );

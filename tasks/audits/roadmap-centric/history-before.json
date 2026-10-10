@@ -1,0 +1,50 @@
+{
+  "capturedAt": "2026-10-10T08:00:58.850Z",
+  "algorithm": "SHA256 sorted PostgreSQL JSONB text",
+  "tables": {
+    "course.knowledge_graph_state": {
+      "rows": 1,
+      "hash": "77aeb26a66237bcf5fa23968086279f6f19fca679404bb396151b02f66f8f4fa"
+    },
+    "course.knowledge_nodes": {
+      "rows": 75,
+      "hash": "fbe00b19359fde917a6a277966eae347ada9844cc4e47728a2dde347ee8046e2"
+    },
+    "course.knowledge_relationships": {
+      "rows": 97,
+      "hash": "12b0741b8547f9a3d9ecb33a417df4f653cb1c06d2cf3349413dd8705e4d2dae"
+    },
+    "course.knowledge_node_publications": {
+      "rows": 1578,
+      "hash": "72d98822e155dd7c7f632dc518af0ff46f9b6ff9d94ac677c2cdaf9ea2e54adc"
+    },
+    "course.knowledge_resource_mappings": {
+      "rows": 7,
+      "hash": "67cd8de66dc5a3956c13dbb5c56c8f04a8f56010f899ea16a0945b8d686f8ece"
+    },
+    "course.platform_learning_paths": {
+      "rows": 12,
+      "hash": "060683019a6ad477e9a8cf180e732a663a59b94d2f578831c2024476dab9f218"
+    },
+    "course.platform_learning_path_versions": {
+      "rows": 16,
+      "hash": "197f52cc82d1591f4c5d6173a134f649d98cbddf693be8293e2dcb1cd29eb631"
+    },
+    "learning.knowledge_learning_paths": {
+      "rows": 62,
+      "hash": "f279e82d4368ca57631b0597cfe65360bb11b860b73bad3e8712b5bf476dd20a"
+    },
+    "learning.knowledge_review_attempts": {
+      "rows": 57,
+      "hash": "f1aef3a40e3ef5ab966daec8edb22cfc3519debef3dd46562bfa5c9d8e3f2896"
+    },
+    "learning.learner_path_snapshots": {
+      "rows": 3,
+      "hash": "9dc490201db6878d72cd48b72c0791ef364a1b43815bc98c04bd129f95984d81"
+    },
+    "learning.mastery_projections": {
+      "rows": 2,
+      "hash": "724ec6b90848b023a8541bd85faac40fe61d9df0e0e16882763e3fbd3ee0b091"
+    }
+  }
+}
