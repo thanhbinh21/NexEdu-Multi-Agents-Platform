@@ -48,4 +48,19 @@ describe('Foundation editorial draft editor round-trip', () => {
 
     expect(editorStateToInput(editor).units[0]).toMatchObject({ studyGuide: guide });
   });
+
+  it('preserves an exact canonical relation target through a metadata round trip', () => {
+    const knowledgeTarget = { nodeId: 'unit.java-types', nodeKind: 'UNIT', graphRevision: 8 };
+    const editor = draftToEditorState({
+      contributionMetadata: {
+        schemaVersion: 1,
+        author: { kind: 'CREATOR', id: 'creator-1', displayName: 'Creator One' },
+        scopeSummary: 'Supplementary explanation.',
+        rights: { basis: 'ORIGINAL_CREATOR_CONTENT', evidenceReference: 'attestation', hostingGranted: true, retainPublishedVersions: true, maintenanceAllowed: false, terms: 'Allowed.' },
+        relations: [{ kind: 'ALTERNATIVE_EXPLANATION', rationale: 'Alternative example.', knowledgeTarget }],
+      },
+    } as never);
+
+    expect(editorStateToInput(editor, { includeContributionMetadata: true }).contributionMetadata?.relations[0]).toMatchObject({ knowledgeTarget });
+  });
 });

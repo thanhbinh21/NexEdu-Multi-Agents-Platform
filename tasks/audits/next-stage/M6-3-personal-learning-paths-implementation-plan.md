@@ -1,5 +1,9 @@
 # M6-3 — Personal Learning Paths Implementation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch Personal Path cũ dựa trên GoalPlan overlay. Target product direction chuyển sang **Flexible Personal Roadmap (My Roadmap)** nhân bản từ Role/Skill Roadmap. Các nguyên tắc về thêm/bớt/sắp xếp/lưu cursor và resume được kế thừa sang My Roadmap. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** Learner nhận gợi ý cho học/ôn hoặc interview rồi thêm, bỏ, sắp xếp, lưu, tiếp tục và sửa path cá nhân, kể cả Creator resources, giữ knowledge chuẩn và learning history.

@@ -1,5 +1,9 @@
 # NexEdu M6 — Product Optimization & Implementation Register
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Register M6 này quản lý 6 plan tối ưu hóa cũ theo mô hình 4 tầng/taxonomy cũ. Target product direction hiện tại đã chuyển dịch sang **Roadmap-Centric Product Direction**. Các bằng chứng kỹ thuật đã đạt (M6-1–5 bounded technical DONE) được bảo toàn nguyên vẹn làm **HISTORICAL EVIDENCE**, nhưng M6 không còn là target product architecture.
+
 Ngày: **2026-10-09**. **IMPLEMENTATION AUTHORIZED; M6-1–5 DONE TRONG BOUNDED TECHNICAL SCOPE; M6-6 IMPLEMENTED / ACCEPTANCE PARTIAL; M6 NOT CLOSED; M7–M9 NOT OPENED.**
 
 Yêu cầu PO mới ngày 2026-10-08 “START IMPLEMENTATION NOW” authorize source, schema, UI, tests và development runtime cho toàn bộ M6-1 → M6-6. Authorization này thay giới hạn planning-only của Cover Note trước; không authorize production/real-money operations, M6 CLOSED hoặc M7. M1–M5 closure và limitations giữ nguyên. Runtime tuân thủ Start on demand → Execute → Verify → Stop → Cleanup; giữ process có sẵn của người dùng, phối hợp process dùng chung.

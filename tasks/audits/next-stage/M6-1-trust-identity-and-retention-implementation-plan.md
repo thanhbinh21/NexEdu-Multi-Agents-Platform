@@ -1,5 +1,8 @@
 # M6-1 — Trust, Identity & Retention Implementation Plan
 
+> **STATUS: HISTORICAL EVIDENCE & TECHNICAL RESTRAINT (SUPERSEDED FOR PRODUCT DIRECTION)**  
+> **Lưu ý:** Các ràng buộc bảo vệ session, phân quyền, published history và tài chính trong plan này vẫn có giá trị kỹ thuật (**STILL VALID TECHNICAL CONSTRAINT**). Định hướng sản phẩm tổng thể đã chuyển sang **Roadmap-Centric Product Direction**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** Learner/Creator/Admin dùng core với current authority; reset session, published history, referenced bytes và financial privacy được bảo vệ.

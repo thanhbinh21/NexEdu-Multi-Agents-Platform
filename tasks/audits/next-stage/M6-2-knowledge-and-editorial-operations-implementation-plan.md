@@ -1,5 +1,9 @@
 # M6-2 — Knowledge & Editorial Operations Implementation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch biên tập theo 4 tầng cũ. Target product direction đã chuyển sang **Roadmap-Centric**. Các công cụ biên tập Admin và nội dung soạn thảo được kế thừa cho Roadmap Items. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** NexEdu vận hành knowledge reusable có bài học/practice/lời giải/source qua normal Admin lifecycle; không phải catalog titles hoặc seed-only product.

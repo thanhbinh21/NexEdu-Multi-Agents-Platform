@@ -7,7 +7,7 @@ import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageC
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-type TabId = 'overview' | 'paths' | 'activity' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
+type TabId = 'overview' | 'knowledge' | 'custom-knowledge-paths' | 'activity' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
 
 interface NavItem {
   id: TabId;
@@ -32,7 +32,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Học tập',
     items: [
-      { id: 'paths', label: 'Lộ trình học', description: 'Chọn hoặc tiếp tục mục tiêu đã lưu', href: '/learning-packs', icon: BookOpen },
+      { id: 'knowledge', label: 'Roadmap', description: 'Khám phá Role-based và Skill-based', href: '/roadmaps', icon: BookOpen },
+      { id: 'custom-knowledge-paths', label: 'Lộ trình kiến thức cũ', description: 'Lịch sử Unit và ôn tập đã lưu', href: '/dashboard/knowledge-paths', icon: BookOpen },
       { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: BookOpen },
       { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: LayoutDashboard },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },

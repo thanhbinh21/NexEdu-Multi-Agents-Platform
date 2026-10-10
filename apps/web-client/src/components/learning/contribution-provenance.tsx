@@ -46,6 +46,12 @@ export function ContributionProvenance({ metadata, review, version, versionId, r
             return (
               <li key={index} className="border-l-2 border-border pl-3">
                 <p className="font-semibold">{relationLabels[relation.kind]}</p>
+                {relation.knowledgeTarget ? <div className="mt-1 text-sm">
+                  <Link href={withNestedReturnIntent(`/knowledge/${encodeURIComponent(relation.knowledgeTarget.nodeId)}`, returnTo)} className="font-semibold text-primary underline underline-offset-2">
+                    Knowledge {relation.knowledgeTarget.nodeKind} · {relation.knowledgeTarget.nodeId}
+                  </Link>
+                  <p className="mt-1 text-xs text-muted-foreground">Knowledge Graph revision r{relation.knowledgeTarget.graphRevision}</p>
+                </div> : null}
                 <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{relation.rationale}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{decision ? decisionLabels[decision.status] : 'Quan hệ chưa được xét cho revision này.'}</p>
                 {relation.foundationUnitId && <Link href={withNestedReturnIntent(`/learn/unit/${encodeURIComponent(relation.foundationUnitId)}`, returnTo)} className="mt-1 inline-block font-semibold text-primary underline underline-offset-2">Đối chiếu phần Foundation đã ghim</Link>}

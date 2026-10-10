@@ -6,7 +6,7 @@ const footerGroups = [
     title: 'Học tập',
     links: [
       { label: 'Giới thiệu', href: '/about' },
-      { label: 'Lộ trình học', href: '/learning-packs' },
+      { label: 'Roadmap', href: '/roadmaps' },
       { label: 'Nội dung Creator', href: '/courses' },
     ],
   },

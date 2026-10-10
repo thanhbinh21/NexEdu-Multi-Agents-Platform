@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,6 +16,8 @@ import type {
   CreatorContributionMetadata,
 } from '@lms/types';
 import type { CourseDto } from '@/app/actions/instructor/types';
+import { getPublicKnowledgeGraph } from '@/app/actions/knowledge-foundation';
+import type { KnowledgeNodeView } from '@lms/types';
 import type {
   CreatorAssessmentReferenceDto,
   CreatorGoalPackDraftDto,
@@ -289,6 +291,7 @@ function contributionMetadataDraftInput(value: CreatorContributionDraftMetadata,
       kind: relation.kind,
       ...(relation.foundationPackVersionId !== undefined ? { foundationPackVersionId: relation.foundationPackVersionId } : {}),
       ...(relation.foundationUnitId !== undefined ? { foundationUnitId: relation.foundationUnitId } : {}),
+      ...(relation.knowledgeTarget !== undefined ? { knowledgeTarget: { ...relation.knowledgeTarget } } : {}),
       rationale: relation.rationale,
     })),
   };
@@ -509,6 +512,27 @@ function ContributionMetadataFields({ value, onChange, disabled, authorKind, can
   authorKind: ContributionAuthorKind;
   canRemove: boolean;
 }) {
+  const [knowledgeNodes, setKnowledgeNodes] = useState<KnowledgeNodeView[]>([]);
+  const [graphRevision, setGraphRevision] = useState<number | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getPublicKnowledgeGraph().then((result) => {
+      if (!active) return;
+      if (!result.success || !result.data) {
+        setGraphError(result.message || 'Knowledge Graph chưa tải được.');
+        return;
+      }
+      setKnowledgeNodes(result.data.nodes.filter((node) => node.status === 'PUBLISHED' && (node.kind === 'MODULE' || node.kind === 'UNIT')));
+      setGraphRevision(result.data.graphRevision);
+      setGraphError(null);
+    }).catch(() => {
+      if (active) setGraphError('Knowledge Graph chưa tải được. Hãy tải lại trang để thử lại.');
+    });
+    return () => { active = false; };
+  }, []);
+
   const updateMetadata = (patch: Partial<CreatorContributionDraftMetadata>) => {
     if (!value) return;
     onChange({ ...value, ...patch, author: { kind: authorKind } });
@@ -555,15 +579,29 @@ function ContributionMetadataFields({ value, onChange, disabled, authorKind, can
             <div className="space-y-1.5"><Label htmlFor="contribution-rights-terms" className="text-xs">Điều khoản hoặc giới hạn quyền dùng</Label><Textarea id="contribution-rights-terms" disabled={disabled} value={value.rights.terms} onChange={(event) => updateRights({ terms: event.target.value })} placeholder="Ghi phạm vi cấp quyền, điều kiện lưu trữ hoặc giới hạn sửa đổi." /></div>
           </fieldset>
           <fieldset className="space-y-3 rounded-lg border border-border/60 bg-background/45 p-3">
-            <legend className="px-1 text-xs font-bold">Quan hệ với Foundation</legend>
+            <legend className="px-1 text-xs font-bold">Quan hệ Foundation / Knowledge</legend>
             <p className="text-[11px] text-muted-foreground">Ghim đúng version Foundation và Unit khi quan hệ cần đối chiếu. Ngoài phạm vi được hỗ trợ có thể không ghim version. Quan hệ không tự cấp coverage, mastery hay evidence tương đương.</p>
+            <p className="text-[11px] text-muted-foreground">Mỗi quan hệ chọn một target: version Foundation cũ hoặc Knowledge Module/Unit theo graph revision hiện tại.</p>
+            {graphError ? <p role="status" className="text-xs text-amber-800">{graphError} Bạn vẫn có thể dùng target Foundation version.</p> : null}
             {value.relations.map((relation, index) => (
               <div key={`contribution-relation-${index}`} className="space-y-2 rounded-lg border border-border/50 bg-background/60 p-3">
                 <div className="grid gap-2 md:grid-cols-[1fr_auto]">
                   <label className="space-y-1 text-xs"><span className="font-semibold">Loại quan hệ</span><select disabled={disabled} value={relation.kind} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, kind: event.target.value as ContributionFoundationRelationKind } : item) })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">{CONTRIBUTION_RELATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
                   <Button type="button" variant="ghost" size="icon" disabled={disabled} onClick={() => updateMetadata({ relations: value.relations.filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Xóa quan hệ Foundation ${index + 1}`}><Trash2 className="size-4" /></Button>
                 </div>
-                <div className="grid gap-2 md:grid-cols-2"><div className="space-y-1"><Label htmlFor={`contribution-foundation-version-${index}`} className="text-xs">Foundation version ID (tuỳ chọn khi ngoài phạm vi)</Label><Input id={`contribution-foundation-version-${index}`} disabled={disabled} value={relation.foundationPackVersionId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationPackVersionId: event.target.value || undefined } : item) })} placeholder="ID của version Foundation cụ thể" /></div><div className="space-y-1"><Label htmlFor={`contribution-foundation-unit-${index}`} className="text-xs">Foundation Unit ID (tuỳ chọn)</Label><Input id={`contribution-foundation-unit-${index}`} disabled={disabled} value={relation.foundationUnitId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationUnitId: event.target.value || undefined } : item) })} placeholder="ID của Unit thuộc version đã ghim" /></div></div>
+                <label className="block space-y-1 text-xs"><span className="font-semibold">Knowledge Module hoặc Unit (tuỳ chọn)</span><select aria-label={`Knowledge Module hoặc Unit của quan hệ ${index + 1}`} disabled={disabled || !graphRevision} value={relation.knowledgeTarget?.nodeId ?? ''} onChange={(event) => {
+                  const selectedNode = knowledgeNodes.find((node) => node.id === event.target.value);
+                  updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? {
+                    ...item,
+                    ...(selectedNode && graphRevision ? { knowledgeTarget: { nodeId: selectedNode.id, nodeKind: selectedNode.kind as 'MODULE' | 'UNIT', graphRevision } } : { knowledgeTarget: undefined }),
+                    ...(selectedNode ? { foundationPackVersionId: undefined, foundationUnitId: undefined } : {}),
+                  } : item) });
+                }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                  <option value="">Không ghim Knowledge target</option>
+                  {relation.knowledgeTarget && !knowledgeNodes.some((node) => node.id === relation.knowledgeTarget?.nodeId) ? <option value={relation.knowledgeTarget.nodeId}>{relation.knowledgeTarget.nodeKind} · {relation.knowledgeTarget.nodeId} · revision {relation.knowledgeTarget.graphRevision} (không còn trong graph hiện tại)</option> : null}
+                  {knowledgeNodes.map((node) => <option key={node.id} value={node.id}>{node.kind} · {node.title}</option>)}
+                </select><span className="block text-[11px] text-muted-foreground">Đã chọn Knowledge target thì các trường Foundation bên dưới được bỏ qua. Target được xác minh lại khi publish.</span></label>
+                <div className="grid gap-2 md:grid-cols-2"><div className="space-y-1"><Label htmlFor={`contribution-foundation-version-${index}`} className="text-xs">Foundation version ID (tuỳ chọn khi ngoài phạm vi)</Label><Input id={`contribution-foundation-version-${index}`} disabled={disabled || Boolean(relation.knowledgeTarget)} value={relation.foundationPackVersionId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationPackVersionId: event.target.value || undefined, knowledgeTarget: undefined } : item) })} placeholder="ID của version Foundation cụ thể" /></div><div className="space-y-1"><Label htmlFor={`contribution-foundation-unit-${index}`} className="text-xs">Foundation Unit ID (tuỳ chọn)</Label><Input id={`contribution-foundation-unit-${index}`} disabled={disabled || Boolean(relation.knowledgeTarget)} value={relation.foundationUnitId ?? ''} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, foundationUnitId: event.target.value || undefined, knowledgeTarget: undefined } : item) })} placeholder="ID của Unit thuộc version đã ghim" /></div></div>
                 <div className="space-y-1"><Label htmlFor={`contribution-relation-rationale-${index}`} className="text-xs">Lý do của quan hệ</Label><Textarea id={`contribution-relation-rationale-${index}`} disabled={disabled} value={relation.rationale} onChange={(event) => updateMetadata({ relations: value.relations.map((item, itemIndex) => itemIndex === index ? { ...item, rationale: event.target.value } : item) })} placeholder="Giải thích phần liên quan và giới hạn của đối chiếu." /></div>
               </div>
             ))}

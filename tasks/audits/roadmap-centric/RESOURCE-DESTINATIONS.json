@@ -1,0 +1,706 @@
+{
+  "checkedAt": "2026-10-10T09:40:51.111Z",
+  "method": "Direct HTTP destination/title verification; supports no pedagogical effectiveness claim",
+  "results": [
+    {
+      "id": "src.airflow",
+      "sourceUrl": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html",
+      "destination": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html",
+      "status": 200,
+      "title": "Dag Runs &mdash; Airflow 3.3.2 Documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.dns-rfc1034",
+      "sourceUrl": "https://www.rfc-editor.org/rfc/rfc1034.html",
+      "destination": "https://www.rfc-editor.org/rfc/rfc1034.html",
+      "status": 200,
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.docker",
+      "sourceUrl": "https://docs.docker.com/get-started/tutorials/run-an-app/",
+      "destination": "https://docs.docker.com/get-started/tutorials/run-an-app/",
+      "status": 200,
+      "title": "Build and share a containerized application | Docker Docs",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.git",
+      "sourceUrl": "https://git-scm.com/book/en/v2",
+      "destination": "https://git-scm.com/book/en/v2",
+      "status": 200,
+      "title": "Git",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.html-standard",
+      "sourceUrl": "https://html.spec.whatwg.org/multipage/",
+      "destination": "https://html.spec.whatwg.org/multipage/",
+      "status": 200,
+      "title": "HTML Standard",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.http",
+      "sourceUrl": "https://www.rfc-editor.org/rfc/rfc9110",
+      "destination": "https://www.rfc-editor.org/info/rfc9110/",
+      "status": 200,
+      "title": "RFC 9110: HTTP Semantics | RFC Editor",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.java",
+      "sourceUrl": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+      "destination": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+      "status": 200,
+      "title": "The Java&reg; Language Specification",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.js-guide",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide",
+      "destination": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide",
+      "status": 200,
+      "title": "JavaScript Guide - JavaScript | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.ci-fowler",
+      "sourceUrl": "https://martinfowler.com/articles/continuousIntegration.html",
+      "destination": "https://martinfowler.com/articles/continuousIntegration.html",
+      "status": 200,
+      "title": "Continuous Integration",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cicd-canary",
+      "sourceUrl": "https://martinfowler.com/bliki/CanaryRelease.html",
+      "destination": "https://martinfowler.com/bliki/CanaryRelease.html",
+      "status": 200,
+      "title": "Canary Release",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cicd-definitions",
+      "sourceUrl": "https://www.atlassian.com/continuous-delivery/principles/continuous-integration-vs-delivery-vs-deployment",
+      "destination": "https://www.atlassian.com/continuous-delivery/principles/continuous-integration-vs-delivery-vs-deployment",
+      "status": 200,
+      "title": "Continuous integration vs. delivery vs. deployment | Atlassian",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cicd-node",
+      "sourceUrl": "https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-nodejs",
+      "destination": "https://docs.github.com/en/actions/tutorials/build-and-test-code/nodejs",
+      "status": 200,
+      "title": "Building and testing Node.js - GitHub Docs",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cicd-security",
+      "sourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html",
+      "destination": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html",
+      "status": 200,
+      "title": "CI CD Security - OWASP Cheat Sheet Series",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cloud-responsibility",
+      "sourceUrl": "https://learn.microsoft.com/en-us/training/modules/describe-cloud-compute/4-describe-shared-responsibility-model",
+      "destination": "https://learn.microsoft.com/en-us/training/modules/describe-cloud-compute/4-describe-shared-responsibility-model",
+      "status": 200,
+      "title": "Describe the shared responsibility model - Training | Microsoft Learn",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.cloud-vi",
+      "sourceUrl": "https://learn.microsoft.com/vi-vn/training/modules/describe-cloud-compute/3-what-cloud-compute",
+      "destination": "https://learn.microsoft.com/vi-vn/training/modules/describe-cloud-compute/3-what-cloud-compute",
+      "status": 200,
+      "title": "Điện toán đám mây là gì - Training | Microsoft Learn",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.de-airflow",
+      "sourceUrl": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html#creating-a-task",
+      "destination": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+      "status": 200,
+      "title": "Best Practices &mdash; Airflow 3.3.2 Documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.de-backfill",
+      "sourceUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/02-workflow-orchestration/08-scheduling-and-backfills.md",
+      "destination": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/02-workflow-orchestration/08-scheduling-and-backfills.md",
+      "status": 200,
+      "title": "data-engineering-zoomcamp/02-workflow-orchestration/08-scheduling-and-backfills.md at 7f853724310d53efdf37a8d60f2abd0076d977d4 · DataTalksClub/data-engineering-zoomcamp · GitHub",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.de-ingestion",
+      "sourceUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/01-docker-terraform/05-data-ingestion.md",
+      "destination": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/01-docker-terraform/05-data-ingestion.md",
+      "status": 200,
+      "title": "data-engineering-zoomcamp/01-docker-terraform/05-data-ingestion.md at 7f853724310d53efdf37a8d60f2abd0076d977d4 · DataTalksClub/data-engineering-zoomcamp · GitHub",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.dl-mlp",
+      "sourceUrl": "https://d2l.ai/chapter_multilayer-perceptrons/mlp.html",
+      "destination": "https://d2l.ai/chapter_multilayer-perceptrons/mlp.html",
+      "status": 200,
+      "title": "5.1. Multilayer Perceptrons &#8212; Dive into Deep Learning 1.0.3 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.docker-build",
+      "sourceUrl": "https://docs.docker.com/build/building/best-practices/",
+      "destination": "https://docs.docker.com/build/building/best-practices/",
+      "status": 200,
+      "title": "Building best practices | Docker Docs",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.er-design",
+      "sourceUrl": "https://www.giraffeacademy.com/databases/sql/designing-an-er-diagram/",
+      "destination": "https://www.giraffeacademy.com/databases/sql/designing-an-er-diagram/",
+      "status": 200,
+      "title": "Designing An Er Diagram | SQL | 🦒",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.http-idempotency",
+      "sourceUrl": "https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2",
+      "destination": "https://www.rfc-editor.org/rfc/rfc9110.html",
+      "status": 200,
+      "title": "RFC 9110: HTTP Semantics",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.http-overview",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview",
+      "destination": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview",
+      "status": 200,
+      "title": "Overview of HTTP - HTTP | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.java-basics",
+      "sourceUrl": "https://java-programming.mooc.fi/part-1",
+      "destination": "https://java-programming.mooc.fi/part-1/",
+      "status": 200,
+      "title": "Part 1 - Java Programming",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.java-objects",
+      "sourceUrl": "https://java-programming.mooc.fi/part-4",
+      "destination": "https://java-programming.mooc.fi/part-4/",
+      "status": 200,
+      "title": "Part 4 - Java Programming",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.js-async",
+      "sourceUrl": "https://javascript.info/async-await",
+      "destination": "https://javascript.info/async-await",
+      "status": 200,
+      "title": "Async/await",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.k8s-deploy",
+      "sourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/",
+      "destination": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/",
+      "status": 200,
+      "title": "Using kubectl to Create a Deployment | Kubernetes",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.k8s-service",
+      "sourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/",
+      "destination": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/",
+      "status": 200,
+      "title": "Using a Service to Expose Your App | Kubernetes",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.llm-output",
+      "sourceUrl": "https://developers.openai.com/api/docs/guides/structured-outputs",
+      "destination": "https://developers.openai.com/api/docs/guides/structured-outputs",
+      "status": 200,
+      "title": "Structured model outputs | OpenAI API",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.llm-rag-eval",
+      "sourceUrl": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial",
+      "destination": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial",
+      "status": 200,
+      "title": "Evaluate a RAG application - Docs by LangChain",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.ml-generalization-vi",
+      "sourceUrl": "https://developers.google.com/machine-learning/crash-course/overfitting?hl=vi",
+      "destination": "https://developers.google.com/machine-learning/crash-course/overfitting?hl=vi",
+      "status": 200,
+      "title": "Tập dữ liệu, khái quát hoá và điều chỉnh quá mức &nbsp;|&nbsp; Machine Learning &nbsp;|&nbsp; Google for Developers",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.ml-metrics-vi",
+      "sourceUrl": "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall?hl=vi",
+      "destination": "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall?hl=vi",
+      "status": 200,
+      "title": "Phân loại: Độ chính xác, mức độ ghi nhớ, độ chính xác và các chỉ số liên quan &nbsp;|&nbsp; Machine Learning &nbsp;|&nbsp; Google for Developers",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.normalization",
+      "sourceUrl": "https://www.studytonight.com/dbms/database-normalization.php",
+      "destination": "https://www.guvi.in/hub/dbms-and-sql-tutorial/introduction-to-normalization/",
+      "status": 200,
+      "title": "Database Normalization in DBMS",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.obs-signals",
+      "sourceUrl": "https://opentelemetry.io/docs/concepts/signals/",
+      "destination": "https://opentelemetry.io/docs/concepts/signals/",
+      "status": 200,
+      "title": "Signals | OpenTelemetry",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.obs-slo",
+      "sourceUrl": "https://sre.google/sre-book/service-level-objectives/",
+      "destination": "https://sre.google/sre-book/service-level-objectives/",
+      "status": 200,
+      "title": "Google SRE - Defining slo: service level objective meaning",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.obs-use",
+      "sourceUrl": "https://www.brendangregg.com/usemethod.html",
+      "destination": "https://www.brendangregg.com/usemethod.html",
+      "status": 200,
+      "title": "The USE Method",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.python-cs50",
+      "sourceUrl": "https://www.youtube.com/watch?v=JP7ITIXGpHk",
+      "destination": "https://www.youtube.com/watch?v=JP7ITIXGpHk",
+      "status": 200,
+      "title": "CS50P - Lecture 0 - Functions, Variables - YouTube",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.react-component",
+      "sourceUrl": "https://react.dev/learn/your-first-component",
+      "destination": "https://react.dev/learn/your-first-component",
+      "status": 200,
+      "title": "Your First Component – React",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.react-effects",
+      "sourceUrl": "https://react.dev/learn/you-might-not-need-an-effect",
+      "destination": "https://react.dev/learn/you-might-not-need-an-effect",
+      "status": 200,
+      "title": "You Might Not Need an Effect – React",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.react-lists",
+      "sourceUrl": "https://react.dev/learn/rendering-lists",
+      "destination": "https://react.dev/learn/rendering-lists",
+      "status": 200,
+      "title": "Rendering Lists – React",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.react-state",
+      "sourceUrl": "https://react.dev/learn/state-a-components-memory",
+      "destination": "https://react.dev/learn/state-a-components-memory",
+      "status": 200,
+      "title": "State: A Component&#x27;s Memory – React",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.security-authz",
+      "sourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+      "destination": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+      "status": 200,
+      "title": "Authorization - OWASP Cheat Sheet Series",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.security-sqli",
+      "sourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+      "destination": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+      "status": 200,
+      "title": "SQL Injection Prevention - OWASP Cheat Sheet Series",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.sql-aggregate",
+      "sourceUrl": "https://www.postgresql.org/docs/18/tutorial-agg.html",
+      "destination": "https://www.postgresql.org/docs/18/tutorial-agg.html",
+      "status": 200,
+      "title": "PostgreSQL: Documentation: 18: 2.7. Aggregate Functions",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.sql-null",
+      "sourceUrl": "https://www.postgresql.org/docs/18/functions-comparison.html",
+      "destination": "https://www.postgresql.org/docs/18/functions-comparison.html",
+      "status": 200,
+      "title": "PostgreSQL: Documentation: 18: 9.2. Comparison Functions and Operators",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.sql-transaction",
+      "sourceUrl": "https://www.postgresql.org/docs/18/tutorial-transactions.html",
+      "destination": "https://www.postgresql.org/docs/18/tutorial-transactions.html",
+      "status": 200,
+      "title": "PostgreSQL: Documentation: 18: 3.4. Transactions",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.sqlbolt-joins",
+      "sourceUrl": "https://sqlbolt.com/lesson/select_queries_with_joins",
+      "destination": "https://sqlbolt.com/lesson/select_queries_with_joins",
+      "status": 200,
+      "title": "SQLBolt - Learn SQL - SQL Lesson 6: Multi-table queries with JOINs",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.sqlbolt-select",
+      "sourceUrl": "https://sqlbolt.com/lesson/select_queries_introduction",
+      "destination": "https://sqlbolt.com/lesson/select_queries_introduction",
+      "status": 200,
+      "title": "SQLBolt - Learn SQL - SQL Lesson 1: SELECT queries 101",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.test-e2e-cost",
+      "sourceUrl": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
+      "destination": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
+      "status": 200,
+      "title": "Google Testing Blog: Just Say No to More End-to-End Tests",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.test-pyramid",
+      "sourceUrl": "https://martinfowler.com/articles/practical-test-pyramid.html",
+      "destination": "https://martinfowler.com/articles/practical-test-pyramid.html",
+      "status": 200,
+      "title": "The Practical Test Pyramid",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.ts-everyday",
+      "sourceUrl": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html",
+      "destination": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html",
+      "status": 200,
+      "title": "TypeScript: Documentation - Everyday Types",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.web-accessibility",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility/HTML",
+      "destination": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility/HTML",
+      "status": 200,
+      "title": "HTML: A good basis for accessibility - Learn web development | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.web-fetch",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch",
+      "destination": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch",
+      "status": 200,
+      "title": "Using the Fetch API - Web APIs | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.learn.web-layout",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Introduction",
+      "destination": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Introduction",
+      "status": 200,
+      "title": "Introduction to CSS layout - Learn web development | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.linux-chmod",
+      "sourceUrl": "https://manpages.debian.org/bookworm/manpages-dev/chmod.2.en.html",
+      "destination": "https://manpages.debian.org/bookworm/manpages-dev/chmod.2.en.html",
+      "status": 200,
+      "title": "chmod(2) — manpages-dev — Debian bookworm — Debian Manpages",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.linux-ip",
+      "sourceUrl": "https://manpages.debian.org/bookworm/manpages/ip.7.en.html",
+      "destination": "https://manpages.debian.org/bookworm/manpages/ip.7.en.html",
+      "status": 200,
+      "title": "ip(7) — manpages — Debian bookworm — Debian Manpages",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.linux-ps",
+      "sourceUrl": "https://manpages.debian.org/bookworm/procps/ps.1.en.html",
+      "destination": "https://manpages.debian.org/bookworm/procps/ps.1.en.html",
+      "status": 200,
+      "title": "ps(1) — procps — Debian bookworm — Debian Manpages",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.linux-resolv",
+      "sourceUrl": "https://manpages.debian.org/bookworm/manpages/resolv.conf.5.en.html",
+      "destination": "https://manpages.debian.org/bookworm/manpages/resolv.conf.5.en.html",
+      "status": 200,
+      "title": "resolv.conf(5) — manpages — Debian bookworm — Debian Manpages",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.linux-signal",
+      "sourceUrl": "https://manpages.debian.org/bookworm/manpages/signal.7.en.html",
+      "destination": "https://manpages.debian.org/bookworm/manpages/signal.7.en.html",
+      "status": 200,
+      "title": "signal(7) — manpages — Debian bookworm — Debian Manpages",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.mdn",
+      "sourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling",
+      "destination": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling",
+      "status": 200,
+      "title": "Event bubbling - Learn web development | MDN",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.ml",
+      "sourceUrl": "https://scikit-learn.org/stable/common_pitfalls.html",
+      "destination": "https://scikit-learn.org/stable/common_pitfalls.html",
+      "status": 200,
+      "title": "12. Common pitfalls and recommended practices &#8212; scikit-learn 1.9.1 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.nist-stat",
+      "sourceUrl": "https://www.itl.nist.gov/div898/handbook/",
+      "destination": "https://www.itl.nist.gov/div898/handbook/",
+      "status": 200,
+      "title": "NIST/SEMATECH e-Handbook of Statistical Methods",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.node",
+      "sourceUrl": "https://nodejs.org/en/learn/http/anatomy-of-an-http-transaction",
+      "destination": "https://nodejs.org/learn/http/anatomy-of-an-http-transaction",
+      "status": 200,
+      "title": "Anatomy of an HTTP Transaction | Node.js Learn",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.pact-how-it-works",
+      "sourceUrl": "https://docs.pact.io/getting_started/how_pact_works",
+      "destination": "https://docs.pact.io/getting_started/how_pact_works",
+      "status": 200,
+      "title": "How Pact works | Pact Docs",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.pandas",
+      "sourceUrl": "https://pandas.pydata.org/docs/user_guide/",
+      "destination": "https://pandas.pydata.org/docs/user_guide/",
+      "status": 200,
+      "title": "User Guide &#8212; pandas 3.0.6 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.perf",
+      "sourceUrl": "https://sre.google/sre-book/monitoring-distributed-systems/",
+      "destination": "https://sre.google/sre-book/monitoring-distributed-systems/",
+      "status": 200,
+      "title": "Google SRE: SRE Responsibilities and Management Frameworks",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.python",
+      "sourceUrl": "https://docs.python.org/3.14/tutorial/datastructures.html",
+      "destination": "https://docs.python.org/3.14/tutorial/datastructures.html",
+      "status": 200,
+      "title": "5. Data Structures &#8212; Python 3.14.8 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.python-controlflow",
+      "sourceUrl": "https://docs.python.org/3.14/tutorial/controlflow.html",
+      "destination": "https://docs.python.org/3.14/tutorial/controlflow.html",
+      "status": 200,
+      "title": "4. More Control Flow Tools &#8212; Python 3.14.8 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.pytorch",
+      "sourceUrl": "https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html",
+      "destination": "https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html",
+      "status": 200,
+      "title": "Optimizing Model Parameters — PyTorch Tutorials 2.14.0+cu130 documentation",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.spring",
+      "sourceUrl": "https://docs.spring.io/spring-boot/reference/",
+      "destination": "https://docs.spring.io/spring-boot/reference/",
+      "status": 200,
+      "title": "Reference :: Spring Boot",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.sqlmodel",
+      "sourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html",
+      "destination": "https://www.postgresql.org/docs/18/ddl-constraints.html",
+      "status": 200,
+      "title": "PostgreSQL: Documentation: 18: 5.5. Constraints",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.tcp-rfc9293",
+      "sourceUrl": "https://www.rfc-editor.org/rfc/rfc9293.html",
+      "destination": "https://www.rfc-editor.org/rfc/rfc9293.html",
+      "status": 200,
+      "title": "RFC 9293: Transmission Control Protocol (TCP)",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.terraform",
+      "sourceUrl": "https://developer.hashicorp.com/terraform/language",
+      "destination": "https://developer.hashicorp.com/terraform/language",
+      "status": 200,
+      "title": "Overview - Configuration Language | Terraform | HashiCorp Developer",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.testing-syllabus-v4-0-1",
+      "sourceUrl": "https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf",
+      "destination": "https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf",
+      "status": 200,
+      "title": "ISTQB Certified Tester Foundation Level Syllabus v4.0.1",
+      "titleOrigin": "Original source metadata; PDF signature verified",
+      "verified": true
+    },
+    {
+      "id": "src.tls-rfc8446",
+      "sourceUrl": "https://www.rfc-editor.org/rfc/rfc8446.html",
+      "destination": "https://www.rfc-editor.org/rfc/rfc8446.html",
+      "status": 200,
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.typescript",
+      "sourceUrl": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+      "destination": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+      "status": 200,
+      "title": "TypeScript: Documentation - Narrowing",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.wcag",
+      "sourceUrl": "https://www.w3.org/TR/WCAG22/",
+      "destination": "https://www.w3.org/TR/WCAG22/",
+      "status": 200,
+      "title": "Web Content Accessibility Guidelines (WCAG) 2.2",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    },
+    {
+      "id": "src.web-vitals",
+      "sourceUrl": "https://web.dev/articles/vitals?hl=en",
+      "destination": "https://web.dev/articles/vitals?hl=en",
+      "status": 200,
+      "title": "Web Vitals &nbsp;|&nbsp; Articles &nbsp;|&nbsp; web.dev",
+      "titleOrigin": "Destination HTML title",
+      "verified": true
+    }
+  ]
+}

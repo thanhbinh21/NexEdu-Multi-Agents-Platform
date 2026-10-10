@@ -407,17 +407,17 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     const legacyUnitId = journey.mode === 'GUIDED_GOAL' && journey.nextAction.action === 'LEARN_UNIT' ? journey.nextAction.targetId : null;
     const legacyUnitHref = legacyUnitId ? buildLearningUnitHref(legacyUnitId, '/dashboard', journey.goalPlanId) : null;
     const copy = journey.mode === 'GUIDED_GOAL'
-      ? 'Lộ trình đã lưu từ trải nghiệm trước vẫn giữ phiên bản, tiến trình và lượt tự luyện. Mở lại bước còn dang dở hoặc xem lịch sử; lựa chọn mới bắt đầu trên catalog lộ trình.'
+      ? 'Lộ trình đã lưu trước đây vẫn giữ phiên bản, tiến trình và lượt tự luyện. Mở lại bước còn dang dở hoặc xem lịch sử; lựa chọn mới bắt đầu trên catalog hiện tại.'
       : 'Chọn một lộ trình để lưu nhu cầu và tiếp tục tự luyện theo đúng phiên bản.';
     if (compact) return <section className="glass-panel space-y-3 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
-      <h2 id="next-action-title" className="text-lg font-semibold">Lộ trình trước đây</h2>
+      <h2 id="next-action-title" className="text-lg font-semibold">Lộ trình đã lưu trước đây</h2>
       <p className="text-sm leading-relaxed">{copy}</p>
-      <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình</Link></Button></div>
+      <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình mới</Link></Button></div>
       <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
     </section>;
     return <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
-      <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
-      <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình học</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
+      <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình đã lưu trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
+      <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình mới</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
     </Card>;
   }
 

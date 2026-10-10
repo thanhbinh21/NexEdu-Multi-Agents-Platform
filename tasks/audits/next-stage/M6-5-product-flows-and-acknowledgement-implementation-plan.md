@@ -1,5 +1,9 @@
 # M6-5 — Cohesive & Truthful Product Flows Implementation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch luồng giao diện cũ. Target product direction chuyển sang **Core Roadmap Experience** (Explore/Catalog → Roadmap Viewer → Item Drawer → My Roadmap). Các cải tiến về Dialog recovery, returnTo và giữ ngữ cảnh lỗi được kế thừa. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** Learner, Creator và Admin tìm đúng việc cần làm; UI phản ánh capability/owner result thật và giữ input/context khi failure, conflict hoặc uncertain outcome.

@@ -43,4 +43,54 @@ describe('Contribution publication boundaries', () => {
     const tx: any = { goalLearningPackVersion: { findMany: vi.fn().mockResolvedValue(kind === 'withdrawn' ? [] : [{ id: 'foundation-v6', status: 'PUBLISHED', pack: { isFoundation: kind !== 'non-foundation' }, units: [{ id: kind === 'foreign-unit' ? 'other' : 'foundation-o3' }] }]) } };
     expect(await contributionRelationIssue(tx, v.contributionMetadata)).toEqual(kind === 'valid' ? null : expect.any(String));
   });
+
+  it.each([
+    ['current target at a different graph revision', 7, 8, true, 'UNIT', 'UNIT', null],
+    ['target absent from current graph', 7, 8, false, 'UNIT', 'UNIT', 'Knowledge target does not match its current published snapshot'],
+    ['target kind changed', 7, 8, true, 'MODULE', 'UNIT', 'Knowledge target is not currently published or its kind no longer matches'],
+    ['pinned target snapshot missing', 7, 8, true, 'UNIT', 'UNIT', 'Knowledge target pinned snapshot is unavailable or does not match'],
+  ] as const)('validates canonical target availability: %s', async (_name, pinnedRevision, currentRevision, currentExists, currentKind, pinnedKind, issue) => {
+    const v = version();
+    v.contributionMetadata.relations[0] = { kind: 'ALTERNATIVE_EXPLANATION', rationale: 'Exact canonical target.', knowledgeTarget: { nodeId: 'unit.java-types', nodeKind: 'UNIT', graphRevision: pinnedRevision } };
+    const currentPublication = currentExists ? [{ snapshot: { id: 'unit.java-types', kind: currentKind, status: 'PUBLISHED', graphRevision: currentRevision } }] : [];
+    const pinnedPublication = issue?.startsWith('Knowledge target pinned snapshot')
+      ? []
+      : [{ snapshot: { id: 'unit.java-types', kind: pinnedKind, status: 'PUBLISHED', graphRevision: pinnedRevision } }];
+    const tx: any = {
+      goalLearningPackVersion: { findMany: vi.fn().mockResolvedValue([{
+        id: 'foundation-v6', status: 'PUBLISHED', pack: { isFoundation: true }, units: [{ id: 'foundation-o3' }],
+      }]) },
+      knowledgeGraphState: { findUnique: vi.fn().mockResolvedValue({ publishedRevision: currentRevision }) },
+      knowledgeNode: { findUnique: vi.fn().mockResolvedValue({ status: 'PUBLISHED', kind: currentKind }) },
+      knowledgeNodePublication: { findFirst: vi.fn()
+        .mockResolvedValueOnce(currentPublication[0] ?? null)
+        .mockResolvedValueOnce(pinnedPublication[0] ?? null) },
+    };
+
+    expect(await contributionRelationIssue(tx, v.contributionMetadata)).toBe(issue);
+    if (currentKind === 'UNIT' && currentExists) {
+      expect(tx.knowledgeNodePublication.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { nodeId: 'unit.java-types', graphRevision: currentRevision },
+      }));
+      expect(tx.knowledgeNodePublication.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { nodeId: 'unit.java-types', graphRevision: pinnedRevision },
+      }));
+    }
+  });
+
+  it('fails closed for archived canonical targets and never writes canonical content', async () => {
+    const v = version();
+    v.contributionMetadata.relations[0] = { kind: 'ALTERNATIVE_EXPLANATION', rationale: 'Exact canonical target.', knowledgeTarget: { nodeId: 'unit.java-types', nodeKind: 'UNIT', graphRevision: 7 } };
+    const tx: any = {
+      goalLearningPackVersion: { findMany: vi.fn().mockResolvedValue([{ id: 'foundation-v6', status: 'PUBLISHED', pack: { isFoundation: true }, units: [{ id: 'foundation-o3' }] }]) },
+      knowledgeGraphState: { findUnique: vi.fn().mockResolvedValue({ publishedRevision: 8 }) },
+      knowledgeNode: { findUnique: vi.fn().mockResolvedValue({ status: 'ARCHIVED', kind: 'UNIT' }) },
+      knowledgeNodePublication: { findFirst: vi.fn().mockResolvedValue({ snapshot: { id: 'unit.java-types', kind: 'UNIT', status: 'PUBLISHED', graphRevision: 8 } }) },
+    };
+
+    expect(await contributionRelationIssue(tx, v.contributionMetadata)).toContain('not currently published');
+    expect(tx.knowledgeNode.create).toBeUndefined();
+    expect(tx.knowledgeNode.update).toBeUndefined();
+    expect(tx.knowledgeNodePublication.create).toBeUndefined();
+  });
 });

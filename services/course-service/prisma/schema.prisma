@@ -106,6 +106,8 @@ model Course {
   learningPathVersionItems LearningPathVersionItem[]
   learningUnits LearningUnit[]
 
+  knowledgeResourceMappings KnowledgeResourceMapping[]
+
   @@index([instructorId])
 
   @@index([status])
@@ -220,6 +222,8 @@ model CourseVersion {
   learningPathVersionItems LearningPathVersionItem[]
   learningUnits LearningUnit[]
 
+  knowledgeResourceMappings KnowledgeResourceMapping[]
+
   @@unique([courseId, versionNumber])
   @@unique([courseId, sourceFingerprint])
   @@index([courseId, status])
@@ -237,6 +241,8 @@ model SectionVersion {
 
   courseVersion    CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Cascade)
   lessons          LessonVersion[]
+
+  knowledgeResourceMappings KnowledgeResourceMapping[]
 
   @@index([courseVersionId])
   @@map("section_versions")
@@ -262,6 +268,8 @@ model LessonVersion {
 
   sectionVersion   SectionVersion  @relation(fields: [sectionVersionId], references: [id], onDelete: Cascade)
   learningUnits    LearningUnit[]
+
+  knowledgeResourceMappings KnowledgeResourceMapping[]
 
   @@index([sectionVersionId])
   @@map("lesson_versions")
@@ -990,6 +998,177 @@ model PlatformLearningPathVersion {
   @@index([status, publishedAt])
   @@index([replacementVersionId])
   @@map("platform_learning_path_versions")
+}
+
+// Canonical four-tier knowledge registry. Draft graph state is mutable only
+// through the knowledge operations; publications are immutable snapshots.
+model KnowledgeGraphState {
+  id                String   @id @default("canonical")
+  revision          Int      @default(0)
+  publishedRevision Int?     @map("published_revision")
+  reviewedRevision  Int?     @map("reviewed_revision")
+  reviewedBy        String?  @map("reviewed_by")
+  reviewNote        String?  @map("review_note") @db.Text
+  editedBy          Json     @default("[]") @map("edited_by")
+  sources           Json     @default("[]")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("knowledge_graph_state")
+}
+
+model KnowledgeNode {
+  id            String   @id
+  kind          String
+  document      Json
+  status        String   @default("DRAFT")
+  revision      Int      @default(1)
+  createdBy     String   @map("created_by")
+  updatedBy     String   @map("updated_by")
+  lifecycleNote String?  @map("lifecycle_note") @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  outgoing         KnowledgeRelationship[]    @relation("KnowledgeRelationshipSource")
+  incoming         KnowledgeRelationship[]    @relation("KnowledgeRelationshipTarget")
+  publications     KnowledgeNodePublication[]
+  resourceMappings KnowledgeResourceMapping[]
+
+  @@index([kind, status])
+  @@index([status, updatedAt])
+  @@map("knowledge_nodes")
+}
+
+model KnowledgeRelationship {
+  id                String   @id
+  sourceId          String   @map("source_id")
+  targetId          String   @map("target_id")
+  type              String
+  optional          Boolean  @default(false)
+  alternativeGroup  String?  @map("alternative_group")
+  prerequisiteGroup String?  @map("prerequisite_group")
+  order             Int      @default(0)
+  context           String   @db.Text
+  technologies      Json     @default("[]")
+  createdBy         String   @map("created_by")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  source KnowledgeNode @relation("KnowledgeRelationshipSource", fields: [sourceId], references: [id], onDelete: Restrict)
+  target KnowledgeNode @relation("KnowledgeRelationshipTarget", fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@unique([sourceId, targetId, type])
+  @@index([sourceId, type, order])
+  @@index([targetId, type])
+  @@map("knowledge_relationships")
+}
+
+model KnowledgeNodePublication {
+  id            String   @id @default(uuid())
+  nodeId        String   @map("node_id")
+  revision      Int
+  graphRevision Int      @map("graph_revision")
+  snapshot      Json
+  contentHash   String   @map("content_hash")
+  publishedAt   DateTime @default(now()) @map("published_at")
+
+  node KnowledgeNode @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+
+  @@unique([nodeId, graphRevision])
+  @@index([graphRevision, nodeId])
+  @@index([nodeId, publishedAt(sort: Desc)])
+  @@map("knowledge_node_publications")
+}
+
+// Creator resources complement the canonical graph. Mapping rows cannot
+// mutate canonical content or grant resource access/mastery.
+model KnowledgeResourceMapping {
+  id               String    @id @default(uuid())
+  courseId         String    @map("course_id")
+  courseVersionId  String    @map("course_version_id")
+  creatorId        String    @map("creator_id")
+  sourceKind       String    @map("source_kind")
+  sourceKey        String    @map("source_key")
+  sectionVersionId String?   @map("section_version_id")
+  lessonVersionId  String?   @map("lesson_version_id")
+  resourceKey      String?   @map("resource_key")
+  targetNodeId     String    @map("target_node_id")
+  targetKind       String    @map("target_kind")
+  coverage         String
+  context          String    @db.Text
+  revision         Int       @default(1)
+  status           String    @default("PROPOSED")
+  reviewReason     String?   @map("review_reason") @db.Text
+  reviewedBy       String?   @map("reviewed_by")
+  reviewedAt       DateTime? @map("reviewed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  course         Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseVersion  CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
+  sectionVersion SectionVersion? @relation(fields: [sectionVersionId], references: [id], onDelete: Restrict)
+  lessonVersion  LessonVersion?  @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
+  targetNode     KnowledgeNode   @relation(fields: [targetNodeId], references: [id], onDelete: Restrict)
+
+  @@unique([targetNodeId, sourceKey])
+  @@index([creatorId, courseVersionId, status])
+  @@index([targetNodeId, status])
+  @@map("knowledge_resource_mappings")
+}
+
+// Roadmap catalog owns curriculum composition independently from the older
+// Knowledge registry. Publications are immutable global snapshots so shared
+// Item bodies are stored once per publication.
+model RoadmapCatalogState {
+  id                String   @id @default("canonical")
+  catalogId         String   @default("nexedu-roadmaps") @map("catalog_id")
+  revision          Int      @default(0)
+  publishedRevision Int?     @map("published_revision")
+  reviewedRevision  Int?     @map("reviewed_revision")
+  reviewedBy        String?  @map("reviewed_by")
+  reviewNote        String?  @map("review_note") @db.Text
+  editedBy          Json     @default("[]") @map("edited_by")
+  sources           Json     @default("[]")
+  resources         Json     @default("[]")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("roadmap_catalog_state")
+}
+
+model Roadmap {
+  id        String   @id
+  slug      String
+  kind      String
+  document  Json
+  revision  Int      @default(1)
+  archived  Boolean  @default(false)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([kind, archived])
+  @@index([slug, archived])
+  @@map("roadmaps")
+}
+
+model RoadmapItem {
+  id        String   @id
+  document  Json
+  revision  Int      @default(1)
+  archived  Boolean  @default(false)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([archived, updatedAt])
+  @@map("roadmap_items")
+}
+
+model RoadmapCatalogPublication {
+  id             String   @id @default(uuid())
+  catalogRevision Int     @unique @map("catalog_revision")
+  dataset        Json
+  contentHash    String   @map("content_hash")
+  publishedBy    String   @map("published_by")
+  editorialAudit Json     @default("{}") @map("editorial_audit")
+  publishedAt    DateTime @default(now()) @map("published_at")
+
+  @@index([publishedAt(sort: Desc)])
+  @@map("roadmap_catalog_publications")
 }
 
 model TechnologyIngestionLease {

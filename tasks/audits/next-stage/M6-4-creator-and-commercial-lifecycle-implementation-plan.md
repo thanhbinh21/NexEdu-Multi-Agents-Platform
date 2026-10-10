@@ -1,5 +1,9 @@
 # M6-4 — Creator Resources & Commercial Lifecycle Implementation Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Authority mới:** [`docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md`](../../../docs/product/ROADMAP-CENTRIC-PRODUCT-DIRECTION.md) & [`tasks/audits/roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md`](../roadmap-centric/NEXEDU-ROADMAP-CENTRIC-MASTER-PLAN.md).  
+> **Lưu ý:** Kế hoạch Creator tài nguyên cũ. Target product direction chuyển sang **Premium Creator Resources** tích hợp trực tiếp vào Roadmap Items (không tạo catalog rườm rà). Quyền hạn kiểm duyệt của Admin, tính bất biến của nguồn và ranh giới thanh toán được kế thừa. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Implementation authorized 2026-10-08.** Current implementation/evidence/dispositions tại [M6 register §8](M6-product-optimization-register.md#8-authorized-implementation-tracking--2026-10-08). Checklist và các bảng PLANNED/NOT RUN bên dưới giữ baseline planning, không phải current acceptance. Không commit tự động, không M6 CLOSED/M7.
 
 **Goal:** Creator/Admin hoàn thành application→review→content/resource publication, Learner dùng exact Free/Paid resources theo policy, commercial recovery không mất history hoặc false-clear.

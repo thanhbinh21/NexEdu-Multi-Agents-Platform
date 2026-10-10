@@ -14,11 +14,21 @@ export type ContributionFoundationRelationKind =
   | 'OUTSIDE_SUPPORTED_SCOPE'
   | 'CORRECTION_PROPOSAL';
 
+export interface ContributionKnowledgeTarget {
+  nodeId: string;
+  nodeKind: 'MODULE' | 'UNIT';
+  /** Exact published Knowledge graph snapshot used when the relation was proposed. */
+  graphRevision: number;
+}
+
 /** A relation never grants supported coverage, mastery, or evidence equivalence. */
 export interface ContributionFoundationRelation {
   kind: ContributionFoundationRelationKind;
+  /** Legacy immutable Foundation pack/unit relation target. */
   foundationPackVersionId?: string;
   foundationUnitId?: string;
+  /** Optional exact canonical target; the existing review decision binds this relation. */
+  knowledgeTarget?: ContributionKnowledgeTarget;
   rationale: string;
 }
 

@@ -25,13 +25,25 @@ const relationSchema = z.object({
   ]),
   foundationPackVersionId: z.string().trim().min(1).max(160).optional(),
   foundationUnitId: z.string().trim().min(1).max(160).optional(),
+  knowledgeTarget: z.object({
+    nodeId: z.string().trim().min(3).max(120).regex(/^[a-z0-9][a-z0-9._-]{2,119}$/),
+    nodeKind: z.enum(['MODULE', 'UNIT']),
+    graphRevision: z.number().int().positive(),
+  }).strict().optional(),
   rationale: z.string().trim().max(2000),
 }).strict().superRefine((relation, context) => {
-  if (relation.kind !== 'OUTSIDE_SUPPORTED_SCOPE' && !relation.foundationPackVersionId) {
+  if (relation.kind !== 'OUTSIDE_SUPPORTED_SCOPE' && !relation.foundationPackVersionId && !relation.knowledgeTarget) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['foundationPackVersionId'],
-      message: 'Foundation relation requires an exact pack version',
+      message: 'A non-outside relation requires an exact Foundation version or canonical Knowledge target',
+    });
+  }
+  if (relation.foundationPackVersionId && relation.knowledgeTarget) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['knowledgeTarget'],
+      message: 'A relation must select either its exact Foundation version or canonical Knowledge target',
     });
   }
   if (relation.foundationUnitId && !relation.foundationPackVersionId) {

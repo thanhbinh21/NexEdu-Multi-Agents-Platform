@@ -986,3 +986,94 @@ model RecommendationSnapshot {
   @@index([goalPlanId, generatedAt])
   @@map("recommendation_snapshots")
 }
+
+// Knowledge-first paths and their self-check evidence are independent of
+// GoalPlan, formal assessment, commerce, and mastery projections.
+model KnowledgeLearningPath {
+  id                    String   @id @default(uuid())
+  ownerId               String   @map("owner_id")
+  createKey             String   @map("create_key")
+  createPayloadHash     String   @map("create_payload_hash")
+  title                 String
+  entryNodeId           String?  @map("entry_node_id")
+  technology            String?
+  includeOptional       Boolean  @default(false) @map("include_optional")
+  selectedChoices       Json     @default("{}") @map("selected_choices")
+  graphRevision         Int      @map("graph_revision")
+  revision              Int      @default(1)
+  status                String   @default("ACTIVE")
+  unitRefs              Json     @map("unit_refs")
+  missingPrerequisites  Json     @default("[]") @map("missing_prerequisites")
+  resumeUnitNodeId      String?  @map("resume_unit_node_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  reviews KnowledgeReviewAttempt[]
+
+  @@unique([ownerId, createKey])
+  @@index([ownerId, status, updatedAt(sort: Desc)])
+  @@map("knowledge_learning_paths")
+}
+
+// Roadmap progress is a learner's own report. It is revision-scoped and kept
+// outside assessment, GoalPlan, KnowledgeStateProjection and mastery evidence.
+model RoadmapProgressState {
+  userId          String   @map("user_id")
+  catalogRevision Int      @map("catalog_revision")
+  revision        Int      @default(0)
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@id([userId, catalogRevision])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("roadmap_progress_states")
+}
+
+model RoadmapItemProgress {
+  userId          String   @map("user_id")
+  catalogRevision Int      @map("catalog_revision")
+  itemId          String   @map("item_id")
+  status          String
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@id([userId, catalogRevision, itemId])
+  @@index([userId, catalogRevision, updatedAt(sort: Desc)])
+  @@map("roadmap_item_progress")
+}
+
+model RoadmapCursor {
+  userId          String   @map("user_id")
+  catalogRevision Int      @map("catalog_revision")
+  roadmapId       String   @map("roadmap_id")
+  cursorItemId    String?  @map("cursor_item_id")
+  choices         Json     @default("{}")
+  revision        Int      @default(0)
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@id([userId, catalogRevision, roadmapId])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("roadmap_cursors")
+}
+
+model KnowledgeReviewAttempt {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  pathId           String?  @map("path_id")
+  pathRevision     Int?     @map("path_revision")
+  graphRevision    Int      @map("graph_revision")
+  unitNodeId       String   @map("unit_node_id")
+  questionId       String   @map("question_id")
+  questionSnapshot Json     @map("question_snapshot")
+  selectedOption   Int?     @map("selected_option")
+  reflection       String?  @db.Text
+  correct          Boolean?
+  idempotencyKey   String   @map("idempotency_key")
+  payloadHash      String   @map("payload_hash")
+  attemptedAt      DateTime @default(now()) @map("attempted_at")
+
+  path KnowledgeLearningPath? @relation(fields: [pathId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, pathId, attemptedAt(sort: Desc)])
+  @@index([userId, unitNodeId, attemptedAt(sort: Desc)])
+  @@map("knowledge_review_attempts")
+}

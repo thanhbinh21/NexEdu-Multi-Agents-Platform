@@ -3,9 +3,14 @@ const MAX_RETURN_INTENT_DEPTH = 3;
 
 const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/$/, query: new Set() },
+  { path: /^\/roadmaps$/, query: new Set(['kind', 'q']) },
+  { path: /^\/admin\/roadmaps$/, query: new Set() },
+  { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set(['catalogRevision']) },
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
+  { path: /^\/knowledge$/, query: new Set(['q', 'kind', 'technology', 'language']) },
+  { path: /^\/knowledge\/[a-z0-9._-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learning-packs\/[a-z0-9_-]+$/i, query: new Set(['versionId', 'catalogVersion', 'returnTo', 'mode', 'topic', 'role', 'focus', 'focusModuleKey']) },
   { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId']) },
@@ -20,6 +25,8 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/creator\/apply$/, query: new Set() },
   { path: /^\/admin\/instructor-requests(?:\/[a-z0-9_-]{1,128})?$/i, query: new Set() },
   { path: /^\/dashboard$/, query: new Set(['resume', 'returnTo']) },
+  { path: /^\/dashboard\/knowledge-paths$/, query: new Set(['entryNodeId']) },
+  { path: /^\/dashboard\/knowledge-paths\/[0-9a-f-]{36}(?:\/review)?$/i, query: new Set(['unit']) },
   { path: /^\/dashboard\/courses$/, query: new Set(['tab', 'page', 'returnTo']) },
   { path: /^\/dashboard\/support$/, query: new Set(['ticketId', 'courseId', 'orderId', 'returnTo']) },
   { path: /^\/dashboard\/qa$/, query: new Set(['ticketId', 'courseId', 'orderId', 'page', 'returnTo']) },
@@ -65,7 +72,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     }
     const rawValue = separator < 0 ? '' : segment.slice(separator + 1);
     const isCreatorResourceKey = rawKey === 'resourceKey' || rawKey === 'creatorResourceKey';
-    if (rawKey !== 'returnTo' && rawKey !== 'focus' && !isCreatorResourceKey && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
+    const isKnowledgeQuery = rawKey === 'q' && (parsed.pathname === '/search' || parsed.pathname === '/knowledge');
+    if (isKnowledgeQuery ? /%(?:5c|2e)/i.test(rawValue) : rawKey !== 'returnTo' && rawKey !== 'focus' && !isCreatorResourceKey && /%(?:2f|5c|2e)/i.test(rawValue)) return null;
   }
 
   const counts = new Map<string, number>();
@@ -81,6 +89,10 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'reply' && (!/^\/community\/threads\/[a-z0-9_-]+$/i.test(parsed.pathname) || queryValue !== '1')) return null;
     if (key === 'resume' && (parsed.pathname !== '/dashboard' || queryValue !== 'goal')) return null;
     if (key === 'kind' && parsed.pathname === '/search' && queryValue !== '' && !['PATH', 'COURSE', 'PACK', 'UNIT', 'CREATOR', 'TECHNOLOGY'].includes(queryValue)) return null;
+    if (key === 'kind' && parsed.pathname === '/knowledge' && queryValue !== '' && !['ROLE', 'SKILL', 'MODULE', 'UNIT'].includes(queryValue)) return null;
+    if (key === 'kind' && parsed.pathname === '/roadmaps' && !['ROLE_BASED', 'SKILL_BASED'].includes(queryValue)) return null;
+    if (key === 'catalogRevision' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
+    if ((key === 'entryNodeId' || key === 'unit') && parsed.pathname.startsWith('/dashboard/knowledge-paths') && !/^[a-z0-9][a-z0-9._-]{2,119}$/.test(queryValue)) return null;
     if (key === 'level' && parsed.pathname === '/search' && queryValue !== '' && !['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(queryValue)) return null;
     if (key === 'price' && parsed.pathname === '/search' && queryValue !== '' && !['FREE', 'PAID'].includes(queryValue)) return null;
     if (key === 'availability' && parsed.pathname === '/search' && queryValue !== '' && !['SUPPORTED', 'EXPLORATION'].includes(queryValue)) return null;

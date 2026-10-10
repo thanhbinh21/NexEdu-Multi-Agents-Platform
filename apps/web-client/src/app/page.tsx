@@ -1,101 +1,19 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, FileText, Search, UserRound } from 'lucide-react';
-import { getPublicLearningPathCatalogAction } from '@/app/actions/learning';
+import { ArrowRight, BookOpen, FileText, UserRound } from 'lucide-react';
+import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
+
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import type { CourseCurriculumDto, CourseDto } from '@/app/actions/instructor/types';
-import type { LearningPathCatalogDto } from '@lms/types';
-import { catalogPathHref, learningPathCoverageLabel } from '@/lib/learning-path-catalog-ui';
 import { withNestedReturnIntent } from '@/lib/return-intent';
-
-const TERM_LABELS: Record<string, string> = {
-  'distributed-systems': 'Hệ thống phân tán',
-  html: 'HTML',
-  http: 'HTTP',
-  java: 'Java',
-  javascript: 'JavaScript',
-  jdk: 'JDK',
-  jvm: 'JVM',
-  microservices: 'Microservices',
-  operations: 'Vận hành',
-  postgresql: 'PostgreSQL',
-  programming: 'Lập trình',
-  rest: 'REST',
-  'relational-database': 'Cơ sở dữ liệu quan hệ',
-  'spring-boot': 'Spring Boot',
-  'spring-data-jpa': 'Spring Data JPA',
-  'spring-mvc': 'Spring MVC',
-  sql: 'SQL',
-  'system-design': 'Thiết kế hệ thống',
-  web: 'Web',
-  'web-apis': 'Web API',
-};
-
-function readableTerm(value: string): string {
-  return TERM_LABELS[value.toLowerCase()]
-    ?? value.replace(/[-_]+/g, ' ').replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase('vi-VN'));
-}
-
-function pathModeLabel(path: LearningPathCatalogDto): string | null {
-  const mode = path.version.selection?.mode;
-  if (mode === 'KNOWLEDGE') return 'Học và ôn';
-  if (mode === 'INTERVIEW') return 'Luyện phỏng vấn';
-  return null;
-}
-
-function hasAvailableContent(path: LearningPathCatalogDto): boolean {
-  return path.version.sections.some((section) => section.modules.some((module) =>
-    module.canStart || module.references.some((reference) => reference.status === 'PUBLISHED' || reference.status === 'RETIRED'),
-  ));
-}
-
-function LearningPathCard({ path }: { path: LearningPathCatalogDto }) {
-  const version = path.version;
-  const topics = version.selection?.topicKey
-    ? [readableTerm(version.selection.topicKey)]
-    : version.technologyKeys.slice(0, 3).map(readableTerm);
-  const audience = version.selection?.roleKey
-    ? readableTerm(version.selection.roleKey)
-    : version.audience[0];
-  const mode = pathModeLabel(path);
-
-  return (
-    <Card className="glass-panel glass-card-hover flex h-full flex-col rounded-2xl border-white/70 shadow-xs transition-all">
-      <CardHeader className="gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode ? <Badge variant="secondary">{mode}</Badge> : null}
-          {topics.map((topic) => <Badge key={topic} variant="outline">{topic}</Badge>)}
-        </div>
-        <CardTitle className="text-xl leading-snug">{version.titleVi || version.title}</CardTitle>
-        <CardDescription className="line-clamp-3 leading-relaxed">{version.description}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex-1 space-y-3">
-        {audience ? (
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            <span className="font-semibold text-foreground">Phù hợp với: </span>{audience}
-          </p>
-        ) : null}
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          {learningPathCoverageLabel(version.coverage.status, version.coverage.supportedModuleCount, version.coverage.totalModuleCount)}
-        </p>
-        {version.notice ? <p className="text-sm leading-relaxed text-amber-800">{version.notice}</p> : null}
-      </CardContent>
-      <CardFooter>
-        <Button asChild variant="outline" className="w-full">
-          <Link href={catalogPathHref(path.key, version.version, '/', version.selection ?? undefined)}>Xem lộ trình</Link>
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
 
 function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: CourseCurriculumDto }) {
   const availableTypes = new Set(
@@ -153,48 +71,9 @@ function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: Cours
   );
 }
 
-async function LearningPathSection() {
-  const result = await getPublicLearningPathCatalogAction().catch(() => null);
-  const paths = result?.success && result.data ? result.data.filter(hasAvailableContent) : null;
-  const error = !result
-    ? 'Không thể kết nối tới danh mục lộ trình học.'
-    : result.success
-      ? null
-      : result.message || 'Chưa tải được danh mục lộ trình học.';
-
-  return (
-    <section className="space-y-6" aria-labelledby="learning-paths-title">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <h2 id="learning-paths-title" className="text-h2">Lộ trình học theo chủ đề</h2>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Xem chủ đề, đối tượng phù hợp và phạm vi nội dung đã công bố trước khi chọn lộ trình.
-          </p>
-        </div>
-        <Button asChild variant="ghost" className="shrink-0">
-          <Link href="/search"><Search aria-hidden="true" />Tìm nội dung</Link>
-        </Button>
-      </div>
-
-      {paths === null ? (
-        <div className="space-y-3" role="alert">
-          <ErrorState compact title="Chưa tải được lộ trình học" description={error} />
-          <HomeRetryButton />
-        </div>
-      ) : paths.length === 0 ? (
-        <EmptyState
-          compact
-          title="Chưa có lộ trình với nội dung học khả dụng"
-          description="Danh mục sẽ hiển thị lộ trình khi có phần học công khai. Bạn vẫn có thể xem toàn bộ danh mục."
-          action={<Button asChild variant="outline"><Link href="/learning-packs">Xem danh mục lộ trình</Link></Button>}
-        />
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {paths.slice(0, 6).map((path) => <LearningPathCard key={`${path.key}-${path.version.version}`} path={path} />)}
-        </div>
-      )}
-    </section>
-  );
+async function KnowledgeSection() {
+  const result = await getRoadmapCatalog();
+  return <section className="space-y-5" aria-labelledby="knowledge-title"><h2 id="knowledge-title" className="text-h2">Khám phá Roadmap</h2><p>Chọn hướng nghề nghiệp hoặc một kỹ năng. Mở Item để học kiến thức cốt lõi và tài nguyên.</p><div className="flex flex-wrap gap-4"><Button asChild><Link href="/roadmaps?kind=ROLE_BASED">Role-based</Link></Button><Button asChild variant="outline"><Link href="/roadmaps?kind=SKILL_BASED">Skill-based</Link></Button></div>{result.success && result.data ? <ul className="grid gap-3 md:grid-cols-2">{result.data.dataset.roadmaps.filter(r => ['backend', 'frontend', 'java', 'python'].includes(r.slug)).map(r => <li key={r.id}><Link className="text-primary underline" href={`/roadmaps/${r.slug}?catalogRevision=${result.data!.catalogRevision}`}>{r.title}</Link></li>)}</ul> : <ErrorState compact title="Chưa tải được roadmap" description={result.message} />}</section>;
 }
 
 async function CreatorSection() {
@@ -250,9 +129,9 @@ export default function Home() {
       </Suspense>
       <section className="grid gap-7 border-b border-border/70 pb-10 md:pb-12 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
         <div className="max-w-3xl space-y-4">
-          <h1 className="text-display font-extrabold tracking-tight text-foreground">Học theo lộ trình NEXEDU</h1>
+          <h1 className="text-display font-extrabold tracking-tight text-foreground">Học kiến thức nền theo lộ trình</h1>
           <p className="max-w-2xl text-body font-medium leading-relaxed text-muted-foreground">
-            Chọn chủ đề và lộ trình phù hợp với điều bạn muốn học. Kiến thức nền được cung cấp miễn phí; nội dung Creator là lựa chọn học sâu hơn, có thể miễn phí hoặc trả phí.
+            Khám phá kiến thức nền miễn phí theo điều bạn muốn học. Nội dung Creator là lựa chọn học sâu hơn, có thể miễn phí hoặc trả phí.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -264,8 +143,8 @@ export default function Home() {
         </div>
       </section>
 
-      <Suspense fallback={<LoadingState compact title="Đang tải lộ trình học..." />}>
-        <LearningPathSection />
+      <Suspense fallback={<LoadingState compact title="Đang tải kiến thức nền..." />}>
+        <KnowledgeSection />
       </Suspense>
       <Suspense fallback={<LoadingState compact title="Đang tải nội dung Creator..." />}>
         <CreatorSection />

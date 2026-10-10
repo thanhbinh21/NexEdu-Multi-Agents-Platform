@@ -1,5 +1,8 @@
 # NexEdu Core Technical and Functional Audit Plan
 
+> **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  
+> **Lưu ý:** Kế hoạch audit kỹ thuật cũ, đã được thay thế bởi **Roadmap-Centric Product Direction**. Giữ lại làm **HISTORICAL EVIDENCE**.
+
 > **Forward reconciliation — 2026-10-08:** [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là bộ implementation plans hiện hành. Checkpoint audit bên dưới không mandate audit/inventory mới hoặc exactly five lanes. Findings/value/invariants carry-forward ở register §§3–5; original audit gate PENDING/evidence giữ nguyên. **M6 planning authorized; implementation NOT AUTHORIZED / NOT STARTED; STOP AFTER PLANS.**
 
 Ngày lập: **2026-10-07**. Trạng thái: **AUDIT PLAN ONLY — NO IMPLEMENTATION**.
