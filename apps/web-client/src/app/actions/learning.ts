@@ -1,5 +1,6 @@
 'use server';
 
+import type { CatalogSelectionInput, CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -31,7 +32,7 @@ export interface LearnLessonDto {
   duration: number;
   isFree: boolean;
   isRequired?: boolean;
-  completionRule?: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
+  completionRule: { type: 'WATCH_THRESHOLD' | 'ACKNOWLEDGE'; thresholdPercent?: number };
   progress: LessonProgressDto | null;
 }
 
@@ -54,7 +55,8 @@ export interface LearnDataDto {
     instructorId: string;
     courseVersionId?: string;
     courseVersionNumber?: number;
-    completionPolicy?: { requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    completionPolicy?: { schemaVersion?: number; certificateEligible?: boolean; requiredLessonKeys: string[]; requiredAssessmentKeys: string[]; minPassScore?: number };
+    creatorContent?: CreatorContentSnapshot | null;
   };
   enrolled: boolean;
   chapters: LearnChapterDto[];
@@ -78,23 +80,25 @@ export interface LearnerTranscriptDto {
 
 export interface MyCourseSummary {
   id: string;
-  title: string;
-  slug: string;
+  title: string | null;
+  slug: string | null;
   thumbnail: string | null;
-  totalLessons: number;
-  totalDuration: number;
-  level: string;
-  instructorId: string;
+  totalLessons: number | null;
+  totalDuration: number | null;
+  level: string | null;
+  instructorId: string | null;
   enrolledAt: string;
   enrollmentType: 'FREE' | 'PAID';
-  progressPercent: number;
-  completedLessons: number;
+  progressPercent: number | null;
+  completedLessons: number | null;
   totalWatchedSeconds: number;
   lastLessonId: string | null;
   lastAccessedAt: string;
   courseVersionId?: string | null;
   completionOutcome?: 'COMPLETED' | 'IN_PROGRESS' | 'INELIGIBLE' | 'REVOKED';
-  accessStatus?: 'ACTIVE' | 'REVOKED';
+  courseAvailability?: 'AVAILABLE' | 'UNAVAILABLE';
+  curriculumAvailability?: 'AVAILABLE' | 'UNAVAILABLE';
+  accessStatus?: 'ACTIVE' | 'REVOKED' | 'UNAVAILABLE';
   missingRequirements?: unknown[];
 }
 
@@ -119,6 +123,12 @@ export interface MyCertificateSummary {
 }
 
 export interface GoalPlanDto {
+  packLifecycle?: import('@lms/types').GoalPackLifecycleDto | null;
+  catalogLifecycle?: { status: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN' | 'MISSING' | 'UNAVAILABLE' | 'PERSONALIZED'; notice: string | null } | null;
+  catalogSelection?: CatalogSelectionSnapshot | null;
+  personalPath?: PersonalPathSnapshot | null;
+  personalPathRevision?: number;
+  resumeAllowed?: boolean;
   id: string;
   userId: string;
   goalId: 'FOUNDATION' | 'INTERVIEW' | 'TECHNOLOGY_UPDATE';
@@ -339,6 +349,7 @@ export interface NextLearningActionDto {
   targetType: string;
   targetId: string | null;
   reasonCode: string;
+  blockingClaimKeys: string[];
   blockingSkillIds: string[];
   estimatedMinutes: number;
   alternatives: Array<{ action: string; targetType: string; targetId: string | null; reasonCode: string }>;
@@ -350,8 +361,42 @@ export interface NextLearningActionDto {
 }
 
 export interface GoalJourneyDto {
-  status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED';
+  packLifecycle?: import('@lms/types').GoalPackLifecycleDto | null;
+  catalogSelection?: CatalogSelectionSnapshot | null;
+  catalogNotice?: string | null;
+  catalogProgression?: { recorded: number; total: number; completedSelfPractice: boolean; planned?: number };
+  personalPath?: PersonalPathSnapshot;
+  personalPathRevision?: number;
+  originalTemplate?: { catalogVersionId: string; compositionHash: string; title: string; mode: 'KNOWLEDGE' | 'INTERVIEW'; topicKey?: string; roleKey?: string; focus?: string; focusModuleKey?: string; status?: string; notice?: string };
+  items?: Array<PersonalPathItem & {
+    title: string; sourceTitle?: string; availability: 'AVAILABLE' | 'UNAVAILABLE' | 'UNKNOWN'; access?: 'AVAILABLE' | 'LOCKED' | 'UNKNOWN';
+    reason: string | null; estimatedMinutes?: number | null; missingPrerequisites?: string[]; resourceHref?: string; publicCourseHref?: string;
+    sourceModuleTitle?: string;
+    creator?: { courseSlug: string; courseTitle: string; courseVersionNumber: number; price: number; accessRequirement: 'FREE' | 'ENROLLMENT_REQUIRED'; resourceKind?: 'FILE' | 'CODE' | 'LINK'; resourceSummary?: string | null };
+    selfPractice: { attempted: number; total: number | null; needsRevisit: boolean; completed: boolean; historyCount: number } | null;
+  }>;
+  personalProgression?: { recorded: number; total: number; completedSelfPractice: boolean };
+  modules?: Array<{
+    key: string;
+    title: string;
+    order: number;
+    prerequisites: string[];
+    references: Array<{ packVersionId: string; unitId: string; unitKey: string }>;
+    canStart: boolean;
+    status: 'AVAILABLE' | 'PLANNED' | 'UNAVAILABLE';
+    progression: 'NOT_STARTED' | 'IN_PROGRESS' | 'NEEDS_REVISIT' | 'SELF_CHECK_RECORDED' | 'UNAVAILABLE';
+    attempted: number;
+    totalAttempts: number;
+  }>;
+  resumeAllowed?: boolean;
+  reason?: string;
+  recentExploration?: { unitId: string; unitKey: string; packVersionId: string; attemptedAt: string } | null;
+  status: 'READY' | 'NO_ACTIVE_GOAL' | 'NEEDS_PUBLISHED_PACK' | 'PACK_RETIRED' | 'CATALOG_UNAVAILABLE';
   goalPlanId: string | null;
+  mode?: 'GUIDED_GOAL' | 'EXPLORATION' | 'CATALOG_SELECTION' | 'PERSONAL_PATH';
+  availability?: import('@lms/types').JourneyAvailability;
+  progression?: import('@lms/types').FoundationProgression;
+  coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
   goalId?: string;
   packVersionId?: string | null;
   knowledgeStateRevision?: string | null;
@@ -369,13 +414,36 @@ export interface GoalJourneyDto {
       key: string;
       title: string;
       order: number;
+      conceptKey?: string | null;
+      prerequisiteKeys: string[];
       status: 'KEEP' | 'SKIP' | 'BLOCKED';
       reasonCodes: string[];
       coveredClaimKeys: string[];
       estimatedMinutes?: number;
       courseId?: string | null;
+      entitled: boolean;
+      lifecycleAllowed: boolean;
+      freshness: 'CURRENT' | 'STALE' | 'UNKNOWN';
     }>;
   } | null;
+  placement?: {
+    focus: {
+      status: 'PACK_SCOPE' | 'SUPPORTED' | 'OUTSIDE_COVERAGE';
+      requestedKey: string | null;
+      matchedUnitKey: string | null;
+      supportedUnitKeys: string[];
+      currentPackTitle: string;
+    };
+    entryMode: 'FOUNDATION_FIRST' | 'EVIDENCE_FIRST';
+    schedule: {
+      remainingUnitMinutes: number;
+      weeklyBudgetMinutes: number;
+      estimatedWeeksAtBudget: number;
+      timeframeWeeks: number | null;
+      requiredWeeklyBudgetMinutes: number | null;
+      meetsTimeframe: boolean | null;
+    };
+  };
   nextAction: {
     action: string;
     targetType: string;
@@ -397,29 +465,67 @@ export interface GoalLearningUnitSummaryDto {
   summary: string;
   estimatedMinutes: number;
   courseId: string | null;
+  courseVersionId?: string | null;
+  prerequisiteKeys?: string[];
+  access?: 'AVAILABLE' | 'ENROLLMENT_REQUIRED' | 'UNAVAILABLE';
 }
 
 export interface GoalLearningPackDto {
+  isFoundation?: boolean;
+  contributionReview?: PublicContributionEditorialReview | null;
+  coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
+  contributionMetadata?: CreatorContributionMetadata | null;
   versionId: string;
   key: string;
   title: string;
   description: string | null;
   goalId: string;
   version: number;
+  status?: 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN';
+  notice?: string;
+  replacementVersionId?: string | null;
   publishedAt: string | null;
   targetClaims: string[];
+  outcomes?: Array<{ claimKey: string; label: string }>;
   requirements?: Array<{ claimKey: string; description: string; conceptKeys: string[]; skillKeys: string[]; unitKeys: string[]; criteria: Array<{ key: string; source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL'; minScore?: number }>; verification?: { requiresDelayedRecall?: boolean } }>;
   prerequisites: string[];
   units: GoalLearningUnitSummaryDto[];
 }
 
+export interface FoundationPracticeQuestionDto {
+  key: string;
+  type: 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'TEXT';
+  prompt: string;
+  stimulus?: string;
+  choices?: Array<{ key: string; text: string }>;
+}
+
+export interface FoundationContinuityNoticeDto {
+  status: 'RETIRED' | 'WITHDRAWN';
+  contentAvailable: boolean;
+  reason: string;
+  replacement: { unitId: string; key: string; title: string; version: number; href: string | null; packVersionId: string; status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN'; contentAvailable: boolean } | null;
+}
+
+export interface GoalLearningUnitNoticeDto {
+  kind: 'CONTINUITY_NOTICE';
+  id: string;
+  packVersionId?: string;
+  key: string;
+  title: string;
+  pack: { key: string; title: string; version: number; isFoundation?: boolean; contributionMetadata?: CreatorContributionMetadata | null };
+  continuityNotice: FoundationContinuityNoticeDto;
+}
+
 export interface GoalLearningUnitDto {
+  kind?: 'LEARNING_UNIT';
   id: string;
   key: string;
   title: string;
   order: number;
   conceptKey: string;
   summary: string;
+  outcomes?: string[];
   mentalModel: string;
   examples: string[];
   counterexamples: string[];
@@ -427,8 +533,12 @@ export interface GoalLearningUnitDto {
   tradeoffs: string[];
   verificationCues: string[];
   prerequisiteKeys: string[];
-  assessmentBlueprint: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
-  sourceReferences: Array<{ title: string; uri: string; version: string; reviewedAt: string }>;
+  assessmentBlueprint?: { claims?: string[]; rubric?: Array<{ criterion: string; evidence: string }> };
+  workedExample?: { input: string; expectedOutput: string; explanation: string } | null;
+  practiceItems?: FoundationPracticeQuestionDto[];
+  studyGuide?: StudyGuide | null;
+  continuityNotice?: FoundationContinuityNoticeDto | null;
+  sourceReferences: Array<ContentSourceReference & { reviewedAt: string; useBasis?: string; attribution?: string }>;
   freshnessAt: string | null;
   estimatedMinutes: number;
   courseId: string | null;
@@ -436,15 +546,60 @@ export interface GoalLearningUnitDto {
   lessonVersionId: string | null;
   packVersionId?: string | null;
   pack: {
+    isFoundation?: boolean;
+    coverage?: ReturnType<typeof import('@lms/types').getFoundationCoverage>;
     key: string;
     title: string;
     version: number;
     goalId: string;
     id?: string;
     targetClaims?: string[];
+    contributionMetadata?: CreatorContributionMetadata | null;
+    contributionReview?: PublicContributionEditorialReview | null;
     requirements?: Array<{ claimKey: string; description: string; unitKeys: string[] }>;
   };
   courseVersion: { id: string; courseId: string; versionNumber: number; status: string; title: string } | null;
+}
+
+export type GoalLearningUnitResponseDto = GoalLearningUnitDto | GoalLearningUnitNoticeDto;
+
+export type UnitAssistanceIntent = 'SUMMARY' | 'EXPLAIN' | 'QA_MEANING' | 'QA_HOW' | 'QA_WHY' | 'QA_COMPARE';
+export type UnitAssistanceCitationDto = {
+  sourceId: string;
+  uri: string;
+  version: string;
+  locator?: string;
+  excerptHash: string;
+  quote: string;
+};
+export type UnitAssistanceClaimDto = {
+  text: string;
+  supports: UnitAssistanceCitationDto[];
+};
+export type UnitAssistanceGroundingDiagnosticDto = {
+  stage: 'OUTPUT_VALIDATION' | 'CITATION_VALIDATION' | 'LEXICAL_SUPPORT' | 'SEMANTIC_SUPPORT';
+  reason:
+    | 'INVALID_JSON' | 'UNSAFE_OUTPUT' | 'INVALID_SCHEMA' | 'DUPLICATE_CLAIM'
+    | 'EMPTY_CLAIMS' | 'SOURCE_NOT_FOUND' | 'VERSION_MISMATCH' | 'SOURCE_VERSION_MISMATCH'
+    | 'LOCATOR_MISMATCH' | 'QUOTE_NOT_IN_SOURCE' | 'QUOTE_SPAN_NOT_FOUND'
+    | 'QUOTE_SPAN_SOURCE_MISMATCH' | 'DUPLICATE_CITATION'
+    | 'NO_GROUNDED_TERMS' | 'LOW_CONTENT_TERM_OVERLAP' | 'UNSUPPORTED_QUANTITY'
+    | 'UNSUPPORTED_SCOPE' | 'UNSUPPORTED_NAME' | 'NEGATION_MISMATCH'
+    | 'CLAIMS_INVALID' | 'VERIFIER_OUTPUT_INVALID' | 'VERDICT_IDS_INVALID'
+    | 'VERIFIER_UNSUPPORTED' | 'VERIFIER_UNCERTAIN';
+};
+export interface UnitAssistanceResultDto {
+  intent: UnitAssistanceIntent;
+  question: string;
+  answer: string;
+  claims: UnitAssistanceClaimDto[];
+  status: 'PROPOSED' | 'DISABLED' | 'FALLBACK';
+  fallback: { kind: 'READ_UNIT'; unitId: string };
+  label?: string;
+  provider?: string;
+  model?: string;
+  reason?: string;
+  diagnostic?: UnitAssistanceGroundingDiagnosticDto;
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
@@ -458,7 +613,7 @@ export async function enrollFreeAction(courseId: string) {
 }
 
 export async function getEnrollmentStatusAction(courseId: string) {
-  return callApi<{ enrolled: boolean; enrollment: unknown }>(
+  return callApi<{ status: 'NOT_ENROLLED' | 'ACTIVE' | 'REVOKED'; enrolled: boolean; courseVersionId: string | null }>(
     `${LEARNING_API_PREFIX}/courses/${courseId}/enrollment-status`,
     { method: 'GET' },
     true,
@@ -473,8 +628,19 @@ export async function getLearnDataAction(courseId: string) {
   );
 }
 
+export interface CompletionDecisionSummary {
+  outcome: 'COMPLETED' | 'INELIGIBLE';
+  missingRequirements: string[];
+  evaluatedAt: string;
+}
+
+export interface CourseProgressResponse {
+  lessons: LessonProgressDto[];
+  completionDecision: CompletionDecisionSummary | null;
+}
+
 export async function getCourseProgressAction(courseId: string) {
-  return callApi<LessonProgressDto[]>(
+  return callApi<CourseProgressResponse>(
     `${LEARNING_API_PREFIX}/courses/${courseId}/progress`,
     { method: 'GET' },
     true,
@@ -483,7 +649,7 @@ export async function getCourseProgressAction(courseId: string) {
 
 export async function updateLessonProgressAction(
   lessonId: string,
-  data: { watchedDuration: number; lastPosition: number } | boolean,
+  data: { lastPosition: number; courseId: string } | boolean,
   lastPosition = 0,
 ) {
   const payload = typeof data === 'boolean'
@@ -492,11 +658,12 @@ export async function updateLessonProgressAction(
         lastWatched: Math.max(
           0,
           Math.floor(
-            Number.isFinite(data.watchedDuration)
-              ? data.watchedDuration
-              : data.lastPosition,
+            Number.isFinite(data.lastPosition)
+              ? data.lastPosition
+              : 0,
           ),
         ),
+        ...(data.courseId ? { courseId: data.courseId } : {}),
       };
 
   return callApi<LessonProgressDto>(
@@ -509,7 +676,7 @@ export async function updateLessonProgressAction(
   );
 }
 
-export async function completeLessonAction(lessonId: string, courseId?: string) {
+export async function completeLessonAction(lessonId: string, courseId?: string, mediaDurationSec?: number) {
   return callApi<LessonProgressDto & {
     courseCompleted: boolean;
     progressPercent: number;
@@ -537,24 +704,38 @@ export async function completeLessonAction(lessonId: string, courseId?: string) 
     }>;
   }>(
     `${LEARNING_API_PREFIX}/lessons/${lessonId}/complete`,
-    { method: 'POST', body: JSON.stringify({ courseId, acknowledged: true }) },
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        courseId,
+        acknowledged: true,
+        ...(typeof mediaDurationSec === 'number' && Number.isFinite(mediaDurationSec) && mediaDurationSec > 0
+          ? { mediaDurationSec: Math.floor(mediaDurationSec) }
+          : {}),
+      }),
+      signal: AbortSignal.timeout(45_000),
+    },
     true,
   );
 }
 
-export async function getMyCoursesAction() {
+export async function getMyCoursesAction(expectedUserId?: string) {
   return callApi<MyCourseSummary[]>(
     `${LEARNING_API_PREFIX}/my-enrollments`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getMyCertificatesAction() {
+export async function getMyCertificatesAction(expectedUserId?: string) {
   return callApi<MyCertificateSummary[]>(
     `${LEARNING_API_PREFIX}/certificates`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -571,15 +752,35 @@ export interface CertificateDetail {
   courseTitle: string | null;
 }
 
-export async function getCurrentGoalPlanAction() {
+export async function getCurrentGoalPlanAction(expectedUserId?: string) {
   return callApi<GoalPlanDto | null>(
     `${LEARNING_API_PREFIX}/goal-plans/current`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'> & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>>) {
+type LegacyGoalPlanSaveInput = Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'>
+  & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>>
+  & { expectedActivePlanId?: string | null; idempotencyKey?: string };
+
+type CatalogGoalPlanSaveInput = {
+  catalogSelection: CatalogSelectionInput;
+  timeframe?: GoalPlanDto['timeframe'];
+  experience?: GoalPlanDto['experience'];
+  targetOutcome?: string;
+  weeklyBudgetMinutes?: number;
+  implementationObstacle?: string;
+  implementationAction?: string;
+  expectedActivePlanId: string | null;
+  idempotencyKey: string;
+};
+
+export type GoalPlanSaveInput = LegacyGoalPlanSaveInput | CatalogGoalPlanSaveInput;
+
+export async function saveGoalPlanAction(input: GoalPlanSaveInput, expectedUserId?: string) {
   const { implementationObstacle, implementationAction, ...planInput } = input;
   return callApi<GoalPlanDto>(
     `${LEARNING_API_PREFIX}/goal-plans`,
@@ -593,10 +794,67 @@ export async function saveGoalPlanAction(input: Pick<GoalPlanDto, 'goalId' | 'ti
       }),
     },
     true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getGoalHistoryAction(expectedUserId?: string) {
+  return callApi<GoalPlanDto[]>(`${LEARNING_API_PREFIX}/goal-plans/history`, { method: 'GET' }, true, undefined, expectedUserId);
+}
+
+export async function resumeGoalAction(planId: string, expectedActivePlanId: string | null, idempotencyKey: string, expectedUserId?: string) {
+  return callApi<GoalPlanDto>(`${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/resume`, { method: 'POST', body: JSON.stringify({ expectedActivePlanId, idempotencyKey }) }, true, undefined, expectedUserId);
+}
+
+export interface CreatorCandidateDto {
+  status: 'AVAILABLE' | 'UNSUPPORTED' | 'MISSING';
+  selectable?: boolean;
+  manifest?: import('@lms/types').CreatorResourceManifest;
+  access?: 'AVAILABLE' | 'LOCKED';
+  accessReason?: string | null;
+}
+
+export interface PersonalPathProjectionDto {
+  planId: string;
+  status: string;
+  revision: number;
+  snapshot: PersonalPathSnapshot;
+  items: NonNullable<GoalJourneyDto['items']>;
+  originalTemplate: NonNullable<GoalJourneyDto['originalTemplate']>;
+  progression: { recorded: number; total: number; completedSelfPractice: boolean };
+  nextAction: { action: 'START_PERSONAL_ITEM' | 'NO_ACTION'; reasonCode: string; itemId: string | null };
+  isSaved: boolean;
+}
+
+export async function getPersonalPathAction(planId: string, expectedUserId?: string) {
+  return callApi<PersonalPathProjectionDto>(`${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path`, { method: 'GET' }, true, undefined, expectedUserId);
+}
+
+export async function getCreatorCandidateAction(planId: string, courseId: string, courseVersionId: string, expectedUserId?: string) {
+  const query = new URLSearchParams({ courseId, courseVersionId });
+  return callApi<CreatorCandidateDto>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path/creator-candidate?${query.toString()}`,
+    { method: 'GET' }, true, undefined, expectedUserId,
+  );
+}
+
+export async function savePersonalPathAction(planId: string, input: SavePersonalPathInput, expectedUserId?: string) {
+  return callApi<{ planId: string; revision: number; snapshot: PersonalPathSnapshot }>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path`,
+    { method: 'PUT', body: JSON.stringify(input) }, true, undefined, expectedUserId,
+  );
+}
+
+export async function getPersonalPathHistoryAction(planId: string, page = 1, pageSize = 20, expectedUserId?: string) {
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return callApi<{ items: Array<{ eventId: string; revision: number; occurredAt: string; snapshot: PersonalPathSnapshot }>; page: number; pageSize: number; hasMore: boolean }>(
+    `${LEARNING_API_PREFIX}/goal-plans/${encodeURIComponent(planId)}/personal-path/history?${query.toString()}`, { method: 'GET' }, true, undefined, expectedUserId,
   );
 }
 
 export async function getNextRecommendationAction() {
+  // Compatibility endpoint; server derives this payload from the canonical learning journey.
   return callApi<NextLearningActionDto>(
     `${LEARNING_API_PREFIX}/recommendations/next`,
     { method: 'GET' },
@@ -604,20 +862,24 @@ export async function getNextRecommendationAction() {
   );
 }
 
-export async function getCurrentLearningJourneyAction() {
+export async function getCurrentLearningJourneyAction(packVersionId?: string, publicRead = false, goalPlanId?: string, expectedUserId?: string) {
   return callApi<GoalJourneyDto>(
-    `${LEARNING_API_PREFIX}/learning-journey/current`,
+    `${LEARNING_API_PREFIX}/${publicRead ? 'public/learning-journey' : 'learning-journey/current'}${packVersionId ? `?packVersionId=${encodeURIComponent(packVersionId)}${goalPlanId ? `&goalPlanId=${encodeURIComponent(goalPlanId)}` : ''}` : ''}`,
     { method: 'GET' },
-    true,
+    !publicRead,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getCurrentKnowledgeStateAction(goalPlanId?: string) {
+export async function getCurrentKnowledgeStateAction(goalPlanId?: string, expectedUserId?: string) {
   const query = goalPlanId ? `?goalPlanId=${encodeURIComponent(goalPlanId)}` : '';
   return callApi<KnowledgeStateDto>(
     `${LEARNING_API_PREFIX}/knowledge-state/current${query}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -630,19 +892,95 @@ export async function getGoalLearningPacksAction(goalId?: string) {
   );
 }
 
-export async function getGoalLearningPackAction(key: string) {
+export async function getPublicGoalLearningPacksAction(goalId?: string) {
+  const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
+  return callApi<GoalLearningPackDto[]>(`/course/api/public/goal-packs${query}`, { method: 'GET' });
+}
+
+export async function getPublicLearningPathCatalogAction() {
+  return callApi<LearningPathCatalogDto[]>(`/course/api/public/learning-paths`, { method: 'GET' });
+}
+
+export async function getPublicLearningPathAction(key: string, version?: number) {
+  const query = version ? `?version=${encodeURIComponent(String(version))}` : '';
+  return callApi<LearningPathCatalogDto>(`/course/api/public/learning-paths/${encodeURIComponent(key)}${query}`, { method: 'GET' });
+}
+
+export async function getGoalLearningPackAction(key: string, versionId?: string) {
   return callApi<GoalLearningPackDto>(
-    `/course/api/goal-packs/${encodeURIComponent(key)}`,
+    `/course/api/goal-packs/${encodeURIComponent(key)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ''}`,
     { method: 'GET' },
     true,
   );
 }
 
-export async function getLearningUnitAction(unitId: string) {
-  return callApi<GoalLearningUnitDto>(
+export async function getPublicGoalLearningPackAction(key: string, versionId?: string) {
+  return callApi<GoalLearningPackDto>(`/course/api/public/goal-packs/${encodeURIComponent(key)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ''}`, { method: 'GET' });
+}
+
+export async function getLearningUnitAction(unitId: string, expectedUserId?: string) {
+  return callApi<GoalLearningUnitResponseDto>(
     `/course/api/learning-units/${encodeURIComponent(unitId)}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getPublicLearningUnitAction(unitId: string) {
+  return callApi<GoalLearningUnitResponseDto>(`/course/api/public/learning-units/${encodeURIComponent(unitId)}`, { method: 'GET' });
+}
+
+export async function requestLearningUnitAssistanceAction(unitId: string, intent: UnitAssistanceIntent, expectedUserId?: string) {
+  return callApi<UnitAssistanceResultDto>(
+    `/course/api/learning-units/${encodeURIComponent(unitId)}/assistance`,
+    { method: 'POST', body: JSON.stringify({ intent }) },
+    true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function gradeFoundationPracticeAction(unitId: string, itemKey: string, answer: string) {
+  return callApi<{ isCorrect: boolean; expectedAnswer: string; successFeedback: string; explanation: string; packVersionId: string; unitId: string; unitKey: string; practiceKey: string }>(
+    `/course/api/public/learning-units/${encodeURIComponent(unitId)}/practice/${encodeURIComponent(itemKey)}/answer`,
+    { method: 'POST', body: JSON.stringify({ itemKey, answer }) },
+  );
+}
+
+export async function saveFoundationPracticeAttemptAction(input: {
+  goalPlanId?: string | null;
+  expectedPersonalPathRevision?: number;
+  packVersionId: string;
+  unitId: string;
+  unitKey: string;
+  practiceKey: string;
+  response: string;
+  selfReportedCorrect: boolean;
+  idempotencyKey: string;
+}, expectedUserId?: string) {
+  return callApi<{ id: string; attemptedAt: string; isCorrect: boolean; authority: 'SELF_REPORTED'; affectsMastery: false }>(
+    `${LEARNING_API_PREFIX}/foundation/practice-attempts`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+    undefined,
+    expectedUserId,
+  );
+}
+
+export async function getFoundationPracticeAttemptsAction(packVersionId?: string, unitKey?: string, expectedUserId?: string, goalPlanId?: string) {
+  const query = new URLSearchParams();
+  if (packVersionId) query.set('packVersionId', packVersionId);
+  if (unitKey) query.set('unitKey', unitKey);
+  if (goalPlanId) query.set('goalPlanId', goalPlanId);
+  const queryString = query.toString();
+  return callApi<Array<{ id: string; goalPlanId: string | null; personalPathRevision: number | null; packVersionId: string; unitId: string; unitKey: string; practiceKey: string; response: string; isCorrect: boolean; attemptedAt: string; authority: 'SELF_REPORTED'; affectsMastery: false }>>(
+    `${LEARNING_API_PREFIX}/foundation/practice-attempts${queryString ? `?${queryString}` : ''}`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -690,12 +1028,14 @@ export async function getLearningPathsAction(goalId?: string, topicKey?: string)
   );
 }
 
-export async function getPracticalTasksAction(goalId?: string) {
+export async function getPracticalTasksAction(goalId?: string, expectedUserId?: string) {
   const query = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
   return callApi<PracticalTaskDto[]>(
     `${LEARNING_API_PREFIX}/practical-tasks${query}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -707,11 +1047,13 @@ export async function submitPracticalTaskAction(taskId: string, input: { textCon
   );
 }
 
-export async function getSpacedReviewQueueAction() {
+export async function getSpacedReviewQueueAction(expectedUserId?: string) {
   return callApi<SpacedReviewItemDto[]>(
     `${LEARNING_API_PREFIX}/spaced-review/queue?limit=5`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -752,7 +1094,7 @@ export async function reviewPracticalSubmissionAction(submissionId: string, inpu
 }
 
 export async function getMediaDeliveryAction(mediaAssetId: string) {
-  return callApi<{ mediaId: string; deliveryUrl: string; expiresAt: string }>(
+  return callApi<{ mediaId: string; deliveryUrl: string; expiresAt: string | null; deliveryPolicy: 'AUTHENTICATED_REQUEST' | 'PUBLIC_EXTERNAL_REFERENCE' | 'LOCAL_SIGNED_55_MIN' | 'PROVIDER_MANAGED' }>(
     `/media/api/media/${encodeURIComponent(mediaAssetId)}/delivery`,
     { method: 'GET' },
     true,

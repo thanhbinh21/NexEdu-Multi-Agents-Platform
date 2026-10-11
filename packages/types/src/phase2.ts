@@ -6,14 +6,37 @@ export type LessonType = 'VIDEO' | 'ARTICLE';
 
 export type VideoSource = 'UPLOAD' | 'YOUTUBE';
 
+export interface CourseWorkloadBreakdown {
+  mediaDurationSeconds: number;
+  mediaDurationSource: 'LESSON_VERSION_VIDEO_DURATION_SUM';
+  guidedLearningMinutes: number | null;
+  guidedLearningSource: 'CREATOR_ESTIMATE' | 'UNKNOWN';
+  optionalPracticeMinutes: number | null;
+  optionalPracticeSource: 'CREATOR_ESTIMATE' | 'UNKNOWN';
+}
+
+export type CourseSupportType = 'QA_QUESTION' | 'PRACTICAL_REVIEW' | 'COMMUNITY_DISCUSSION';
+
+export interface CourseSupportPromise {
+  hasDirectSupport: boolean;
+  supportedTypes?: CourseSupportType[];
+  expectedResponseWindowHours?: number | null;
+  supportTermsSummary?: string;
+  exclusions?: string[];
+}
+
 export interface CoursePromise {
   outcomes: string[];
   targetLearners: string[];
   prerequisites: string[];
   workload: string;
+  guidedLearningMinutes?: number | null;
+  optionalPracticeMinutes?: number | null;
   language: string;
   completionSummary: string;
   accessibilitySummary?: string;
+  supportPromise?: CourseSupportPromise | null;
+  instructorRelevanceStatement?: string | null;
 }
 
 export interface LessonCompletionRule {
@@ -21,12 +44,25 @@ export interface LessonCompletionRule {
   thresholdPercent?: number; // e.g. 80 for 80% video watched
 }
 
+export interface CourseOutcomeMapping {
+  outcome: string;
+  lessonKeys: string[];
+  /** Published COURSE_COMPLETION assessments; their pinned pass policy is the criterion. */
+  assessmentVersionIds: string[];
+  /** Exact assessment items that demonstrate this outcome, grouped by immutable version. */
+  assessmentEvidence?: Array<{ assessmentVersionId: string; itemKeys: string[] }>;
+}
+
 export interface CompletionPolicySnapshot {
+  /** New versioned consumption policy; absent keeps historical issuance semantics. */
+  certificateEligible?: boolean;
+  completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
   schemaVersion: number;
   evaluatorVersion: string;
   requiredLessonKeys: string[];
   requiredAssessmentKeys: string[];
   minPassScore?: number;
+  outcomeMappings?: CourseOutcomeMapping[];
 }
 
 export interface LessonVersionSnapshot {
@@ -54,6 +90,7 @@ export interface SectionVersionSnapshot {
 }
 
 export interface CourseVersionDto {
+  creatorContent?: import('./product-simplification.js').CreatorContentSnapshot | null;
   id: string;
   courseId: string;
   versionNumber: number;
@@ -104,6 +141,7 @@ export interface ItemGradingResult {
   selectedKey: string;
   isCorrect: boolean;
   pointsEarned: number;
+  maxPoints?: number;
   rationale?: string | null;
 }
 

@@ -22,6 +22,12 @@ export interface GoalJourneyRequirementInput {
   conceptKeys?: string[];
   skillKeys?: string[];
   verification?: { requiresDelayedRecall?: boolean };
+  criteria?: Array<{
+    key: string;
+    source: 'OBJECTIVE' | 'PRACTICAL' | 'RETRIEVAL';
+    producerVersionId?: string;
+    minScore?: number;
+  }>;
 }
 
 export interface GoalJourneyClaimInput {
@@ -174,6 +180,132 @@ export interface GoalJourneyActionDto {
   generatedAt: string;
 }
 
+export type JourneyAvailability = 'AVAILABLE' | 'ACCESS_REQUIRED' | 'WITHDRAWN' | 'MISSING' | 'DEPENDENCY_UNAVAILABLE';
+
+/** Content-free owner lifecycle metadata. Replacement never implies evidence equivalence. */
+export interface GoalPackLifecycleDto {
+  id: string;
+  packKey: string;
+  title: string;
+  version: number;
+  status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN';
+  contentAvailable: boolean;
+  reason: string | null;
+  replacement: {
+    id: string; version: number; title: string; packKey: string;
+    status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'WITHDRAWN';
+    contentAvailable: boolean;
+  } | null;
+}
+/** Product Owner accepted baseline; publication alone never promotes coverage. */
+export function getFoundationCoverage(packKey: string, version: number, foundationOwned: boolean) {
+  return { support: foundationOwned && packKey === 'GOAL_PUBLIC_WEB_API_FOUNDATION' && version === 6 ? 'SUPPORTED_LIVE' as const : 'EXPLORATION' as const, baseline: 'O1–O4 v6', free: true, masteryFromSelfCheck: false };
+}
+export interface FoundationProgression {
+  revision: string;
+  units: Array<{ unitId: string; unitKey: string; status: 'NOT_STARTED' | 'NEEDS_REVISIT' | 'SELF_CHECK_RECORDED'; attemptIds: string[] }>;
+  recorded: number;
+  total: number;
+  completedSelfPractice: boolean;
+}
+
+/** Exact selection plus transitive prerequisites; titles never grant scope. */
+export function selectJourneyScope<T extends { key: string; conceptKey?: string | null; prerequisiteKeys: string[] }>(units: T[], requestedKey?: string | null): T[] {
+  if (!requestedKey) return units;
+  const selected = units.filter(unit => unit.key === requestedKey || unit.conceptKey === requestedKey);
+  const keys = new Set(selected.map(unit => unit.key));
+  const visit = (key: string) => {
+    const unit = units.find(candidate => candidate.key === key);
+    for (const prerequisite of unit?.prerequisiteKeys ?? []) {
+      if (keys.has(prerequisite)) continue;
+      keys.add(prerequisite);
+      visit(prerequisite);
+    }
+  };
+  selected.forEach(unit => visit(unit.key));
+  return units.filter(unit => keys.has(unit.key));
+}
+
+/** Self-check changes instruction only; it never writes a formal claim. */
+export function resolveFoundationNextAction(input: {
+  path: GoalPathProjection;
+  progression: FoundationProgression;
+  entryMode: GoalPlacementEntryMode;
+  generatedAt?: string;
+}): GoalJourneyActionDto {
+  const generatedAt = input.generatedAt ?? new Date().toISOString();
+  const unit = input.path.units.find(candidate => candidate.status !== 'SKIP'
+    && (candidate.status === 'BLOCKED' || input.progression.units.find(progress => progress.unitId === candidate.id)?.status !== 'SELF_CHECK_RECORDED'));
+  if (!unit) return { action: 'NO_ACTION', targetType: 'FOUNDATION_SUMMARY', targetId: null, reasonCode: 'SELF_PRACTICE_RECORDED_NOT_MASTERY', estimatedMinutes: 0, blockingClaimKeys: [], generatedAt };
+  if (unit.status === 'BLOCKED') return { action: 'BLOCKED', targetType: 'LEARNING_UNIT', targetId: unit.id, reasonCode: unit.reasonCodes[0] ?? 'PATH_BLOCKED', estimatedMinutes: 0, blockingClaimKeys: unit.coveredClaimKeys, generatedAt };
+  const revisit = input.progression.units.find(progress => progress.unitId === unit.id)?.status === 'NEEDS_REVISIT';
+  return { action: 'LEARN_UNIT', targetType: 'LEARNING_UNIT', targetId: unit.id, reasonCode: revisit ? 'SELF_CHECK_NEEDS_REVISIT' : input.entryMode === 'EVIDENCE_FIRST' ? 'SELF_CHECK_TRY_FIRST' : 'FOUNDATION_READ_FIRST', estimatedMinutes: unit.estimatedMinutes ?? 15, blockingClaimKeys: [], generatedAt };
+}
+
+export type GoalPlacementEntryMode = 'FOUNDATION_FIRST' | 'EVIDENCE_FIRST';
+
+export interface GoalPlacementProjection {
+  focus: {
+    status: 'PACK_SCOPE' | 'SUPPORTED' | 'OUTSIDE_COVERAGE';
+    requestedKey: string | null;
+    matchedUnitKey: string | null;
+    supportedUnitKeys: string[];
+    currentPackTitle: string;
+  };
+  entryMode: GoalPlacementEntryMode;
+  schedule: {
+    remainingUnitMinutes: number;
+    weeklyBudgetMinutes: number;
+    estimatedWeeksAtBudget: number;
+    timeframeWeeks: number | null;
+    requiredWeeklyBudgetMinutes: number | null;
+    meetsTimeframe: boolean | null;
+  };
+}
+
+/** Exact pack keys express topic coverage; free-text labels never grant mastery or match by keyword. */
+export function projectGoalPlacement(input: {
+  topicKey?: string | null;
+  packTitle: string;
+  experience: string;
+  timeframe: string;
+  weeklyBudgetMinutes?: number | null;
+  path: GoalPathProjection;
+}): GoalPlacementProjection {
+  const requestedKey = input.topicKey?.trim() || null;
+  const supportedUnits = input.path.units;
+  const matchedUnit = requestedKey
+    ? supportedUnits.find((unit) => unit.key === requestedKey || unit.conceptKey === requestedKey)
+    : undefined;
+  const remainingUnitMinutes = supportedUnits
+    .filter((unit) => unit.status === 'KEEP')
+    .reduce((total, unit) => total + (unit.estimatedMinutes ?? 15), 0);
+  const weeklyBudgetMinutes = Math.max(15, input.weeklyBudgetMinutes ?? 120);
+  const timeframeWeeks = input.timeframe === 'ONE_MONTH' ? 4 : input.timeframe === 'THREE_MONTHS' ? 12 : null;
+  const requiredWeeklyBudgetMinutes = timeframeWeeks === null
+    ? null
+    : Math.ceil(remainingUnitMinutes / timeframeWeeks);
+
+  return {
+    focus: {
+      status: !requestedKey ? 'PACK_SCOPE' : matchedUnit ? 'SUPPORTED' : 'OUTSIDE_COVERAGE',
+      requestedKey,
+      matchedUnitKey: matchedUnit?.key ?? null,
+      supportedUnitKeys: supportedUnits.map((unit) => unit.key),
+      currentPackTitle: input.packTitle,
+    },
+    entryMode: input.experience === 'BEGINNER' ? 'FOUNDATION_FIRST' : 'EVIDENCE_FIRST',
+    schedule: {
+      remainingUnitMinutes,
+      weeklyBudgetMinutes,
+      estimatedWeeksAtBudget: remainingUnitMinutes === 0 ? 0 : Math.ceil(remainingUnitMinutes / weeklyBudgetMinutes),
+      timeframeWeeks,
+      requiredWeeklyBudgetMinutes,
+      meetsTimeframe: timeframeWeeks === null ? null : weeklyBudgetMinutes >= requiredWeeklyBudgetMinutes!,
+    },
+  };
+}
+
 /** Resolve the next executable action from the same path and knowledge context. */
 export function resolveGoalNextAction(input: {
   path: GoalPathProjection;
@@ -184,6 +316,7 @@ export function resolveGoalNextAction(input: {
   revisionSubmission?: { id: string; estimatedMinutes?: number };
   nextKnowledgeCheck?: { id: string; estimatedMinutes?: number };
   nextPractice?: { id: string; estimatedMinutes?: number };
+  entryMode?: GoalPlacementEntryMode;
   packReady: boolean;
   generatedAt?: string;
 }): GoalJourneyActionDto {
@@ -209,6 +342,19 @@ export function resolveGoalNextAction(input: {
   if (input.revisionSubmission) return { action: 'REVISE_PRACTICE', targetType: 'PRACTICAL_SUBMISSION', targetId: input.revisionSubmission.id, reasonCode: 'REVISION_REQUIRED', estimatedMinutes: input.revisionSubmission.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
   if (input.dueVerification) return { action: 'VERIFY_CLAIM', targetType: 'RETRIEVAL_ITEM', targetId: input.dueVerification.id, reasonCode: 'DELAYED_VERIFICATION_DUE', estimatedMinutes: input.dueVerification.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
   if (input.dueRetrieval) return { action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: input.dueRetrieval.id, reasonCode: 'RETRIEVAL_DUE', estimatedMinutes: input.dueRetrieval.estimatedMinutes ?? 5, blockingClaimKeys: missing, generatedAt };
+  if (input.entryMode === 'FOUNDATION_FIRST') {
+    const firstUnit = input.path.units.find((unit) => unit.status === 'KEEP');
+    const firstUnitRequirements = firstUnit
+      ? input.requirements.filter((requirement) => firstUnit.coveredClaimKeys.includes(requirement.claimKey))
+      : [];
+    const firstUnitUnassessed = firstUnitRequirements.length > 0 && firstUnitRequirements.every((requirement) => {
+      const claim = claimByKey.get(requirement.claimKey);
+      return !claim || claim.state === 'UNKNOWN';
+    });
+    if (firstUnit && firstUnitUnassessed) {
+      return { action: 'LEARN_UNIT', targetType: 'LEARNING_UNIT', targetId: firstUnit.id, reasonCode: 'BEGINNER_STARTS_WITH_FOUNDATION', estimatedMinutes: firstUnit.estimatedMinutes ?? 15, blockingClaimKeys: missing, generatedAt };
+    }
+  }
   if (input.nextKnowledgeCheck) return { action: 'TAKE_KNOWLEDGE_CHECK', targetType: 'KNOWLEDGE_CHECK', targetId: input.nextKnowledgeCheck.id, reasonCode: 'KNOWLEDGE_CHECK_REQUIRED', estimatedMinutes: input.nextKnowledgeCheck.estimatedMinutes ?? 10, blockingClaimKeys: missing, generatedAt };
   if (input.nextPractice) return { action: 'START_PRACTICE', targetType: 'PRACTICAL_TASK', targetId: input.nextPractice.id, reasonCode: 'PRACTICE_REQUIRED', estimatedMinutes: input.nextPractice.estimatedMinutes ?? 20, blockingClaimKeys: missing, generatedAt };
   const nextUnit = input.path.units.find((unit) => unit.status === 'KEEP');

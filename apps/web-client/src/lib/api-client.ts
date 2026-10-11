@@ -5,11 +5,15 @@ export type { ApiResponse };
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const REQUEST_TIMEOUT_MS = 12_000;
+const SERVICE_UNAVAILABLE_MESSAGE = 'Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại.';
+class AuthDependencyUnavailable extends Error {}
 
 interface AccessTokenPayload {
   userId: string;
   email: string;
   role: string;
+  exp?: number;
 }
 
 type CookieStore = Awaited<ReturnType<typeof cookies>>;
@@ -55,6 +59,51 @@ function decodeAccessToken(token: string): AccessTokenPayload | null {
   }
 }
 
+function canRetryAfterRefresh(init?: RequestInit): boolean {
+  const method = (init?.method || 'GET').toUpperCase();
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+}
+
+function authContextChanged<T>(): ApiResponse<T> {
+  return {
+    success: false,
+    code: 409,
+    message: 'The signed-in account changed. Reload this page before continuing.',
+    data: null,
+    trace_id: '',
+  };
+}
+
+function mutationRetryUncertain<T>(): ApiResponse<T> {
+  return {
+    success: false,
+    code: 409,
+    message: 'Authentication was refreshed. The request was not replayed; reload the owner state before retrying.',
+    data: null,
+    trace_id: '',
+  };
+}
+
+function isApiResponse<T>(value: unknown): value is ApiResponse<T> {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.success === 'boolean'
+    && typeof candidate.code === 'number'
+    && typeof candidate.message === 'string'
+    && 'data' in candidate
+    && typeof candidate.trace_id === 'string';
+}
+
+function serviceUnavailableResponse<T>(code: number): ApiResponse<T> {
+  return {
+    success: false,
+    code,
+    message: SERVICE_UNAVAILABLE_MESSAGE,
+    data: null,
+    trace_id: '',
+  };
+}
+
 async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string }) {
   const cookieStore = await cookies();
   if (params.accessToken) {
@@ -82,6 +131,7 @@ async function refreshAccessToken(): Promise<string | undefined> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -92,11 +142,11 @@ async function refreshAccessToken(): Promise<string | undefined> {
       if (newRefreshToken && newRefreshToken !== refreshToken) {
         return refreshAccessToken();
       }
-      await clearAuthCookies();
-      return undefined;
+      throw new AuthDependencyUnavailable('Concurrent session refresh; retry after the other request completes');
     }
 
     if (!response.ok || !result.success) {
+      if (response.status >= 500) throw new AuthDependencyUnavailable('Authentication temporarily unavailable');
       if (response.status === 401 || response.status === 403) {
         await clearAuthCookies();
       }
@@ -112,10 +162,65 @@ async function refreshAccessToken(): Promise<string | undefined> {
 
     await writeAuthCookies({ accessToken: nextAccessToken, refreshToken: nextRefreshToken });
     return nextAccessToken;
-  } catch {
-    // Khi Gateway/Auth tam thoi khong reachable, tra ve undefined de caller xu ly mem.
-    return undefined;
+  } catch (error) {
+    if (error instanceof AuthDependencyUnavailable) throw error;
+    throw new AuthDependencyUnavailable('Authentication temporarily unavailable');
   }
+}
+
+/** Binary delivery uses the same Gateway/session boundary as owner API reads. */
+export async function fetchAuthenticatedMedia(mediaId: string, range: string | null, signal: AbortSignal): Promise<Response> {
+  let token = await getAccessToken();
+  if (!token) token = await refreshAccessToken();
+  if (!token) return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+  const originalIdentity = decodeAccessToken(token);
+  const deliver = async (accessToken: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+      if (range) headers.set('Range', range);
+      return await fetch(`${GATEWAY_URL.replace(/\/$/, '')}/media/api/media/${encodeURIComponent(mediaId)}/content`, {
+        headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.any([controller.signal, signal]),
+      });
+    } finally { clearTimeout(timer); }
+  };
+  let response = await deliver(token);
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    const refreshedIdentity = refreshed ? decodeAccessToken(refreshed) : null;
+    if (refreshed && originalIdentity?.userId && refreshedIdentity?.userId === originalIdentity.userId && refreshedIdentity.role === originalIdentity.role) {
+      await response.body?.cancel();
+      response = await deliver(refreshed);
+    }
+  }
+  return response;
+}
+
+/** Upload bodies are single-use: refresh before sending and never replay a mutation. */
+export async function uploadAuthenticatedMedia(mediaId: string, request: Request): Promise<Response> {
+  let token = await getAccessToken();
+  const originalIdentity = token ? decodeAccessToken(token) : null;
+  if (!token || !originalIdentity?.exp || originalIdentity.exp <= Date.now() / 1000 + 60) {
+    token = await refreshAccessToken();
+    const refreshedIdentity = token ? decodeAccessToken(token) : null;
+    if (originalIdentity?.userId && refreshedIdentity
+      && (originalIdentity.userId !== refreshedIdentity.userId || originalIdentity.role !== refreshedIdentity.role)) {
+      return Response.json(authContextChanged(), { status: 409 });
+    }
+  }
+  if (!token || !decodeAccessToken(token)?.userId) {
+    return Response.json({ success: false, code: 401, message: 'Authentication required', data: null, trace_id: '' }, { status: 401 });
+  }
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  for (const name of ['content-type', 'content-length']) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return fetch(`${GATEWAY_URL.replace(/\/$/, '')}/media/api/upload/private/${encodeURIComponent(mediaId)}`, {
+    method: 'PUT', headers, body: request.body, duplex: 'half', cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+  } as RequestInit & { duplex: 'half' });
 }
 
 export async function callApi<T>(
@@ -123,14 +228,17 @@ export async function callApi<T>(
   init?: RequestInit,
   requireAuth = false,
   baseUrlOverride?: string,
+  expectedUserId?: string,
 ): Promise<ApiResponse<T>> {
   const baseUrl = (baseUrlOverride ?? GATEWAY_URL).replace(/\/$/, '');
   const headers = new Headers(init?.headers || {});
   headers.set('Content-Type', 'application/json');
+  let requestIdentity: AccessTokenPayload | null = null;
 
   if (requireAuth) {
     let token = await getAccessToken();
-    if (!token) token = await refreshAccessToken();
+    try { if (!token) token = await refreshAccessToken(); }
+    catch { return { success: false, code: 503, message: 'Authentication temporarily unavailable. Keep your draft and retry.', data: null, trace_id: '' }; }
     if (!token) {
       return { success: false, code: 401, message: 'Session expired. Please login again.', data: null, trace_id: '' };
     }
@@ -139,49 +247,48 @@ export async function callApi<T>(
     if (!decoded?.userId) {
       return { success: false, code: 401, message: 'Invalid access token payload.', data: null, trace_id: '' };
     }
+    if (expectedUserId && decoded.userId !== expectedUserId) return authContextChanged<T>();
+    requestIdentity = decoded;
 
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store' });
+    response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch {
-    return {
-      success: false,
-      code: 503,
-      message: 'Service temporarily unavailable. Please try again.',
-      data: null,
-      trace_id: '',
-    };
+    return serviceUnavailableResponse<T>(503);
   }
 
   if (requireAuth && response.status === 401) {
-    const refreshedToken = await refreshAccessToken();
+    let refreshedToken: string | undefined;
+    try { refreshedToken = await refreshAccessToken(); }
+    catch { return { success: false, code: 503, message: 'Authentication temporarily unavailable. Keep your draft and retry.', data: null, trace_id: '' }; }
     if (refreshedToken) {
       const decoded = decodeAccessToken(refreshedToken);
-      headers.set('Authorization', `Bearer ${refreshedToken}`);
       if (!decoded?.userId) {
         return { success: false, code: 401, message: 'Invalid access token payload.', data: null, trace_id: '' };
       }
+      const refreshedIdentity = decoded;
+      if (!requestIdentity?.userId || refreshedIdentity.userId !== requestIdentity.userId || refreshedIdentity.role !== requestIdentity.role || (expectedUserId && refreshedIdentity.userId !== expectedUserId)) {
+        return authContextChanged<T>();
+      }
+      if (!canRetryAfterRefresh(init)) return mutationRetryUncertain<T>();
+
+      headers.set('Authorization', `Bearer ${refreshedToken}`);
       try {
-        response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store' });
+        response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store', signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch {
-        return {
-          success: false,
-          code: 503,
-          message: 'Service temporarily unavailable. Please try again.',
-          data: null,
-          trace_id: '',
-        };
+        return serviceUnavailableResponse<T>(503);
       }
     }
   }
 
   const text = await response.text();
   try {
-    return JSON.parse(text) as ApiResponse<T>;
+    const payload: unknown = JSON.parse(text);
+    return isApiResponse<T>(payload) ? payload : serviceUnavailableResponse<T>(response.status);
   } catch {
-    return { success: false, code: response.status, message: text.slice(0, 200) || 'Invalid response from server', data: null, trace_id: '' };
+    return serviceUnavailableResponse<T>(response.status);
   }
 }

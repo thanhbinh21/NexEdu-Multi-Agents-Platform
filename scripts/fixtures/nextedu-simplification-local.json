@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "technicalEvidenceOnly": true,
+  "humanLearningValidation": "PENDING",
+  "javaPack": {
+    "versionId": "f99a2c72-2ce1-4879-9c1c-2acadc96bda8",
+    "unitIds": {
+      "JAVA_TYPES_CONTROL": "317c2302-bb18-416a-903a-2247ed744aea",
+      "JAVA_OBJECT_COLLECTIONS": "9a7fc318-818e-4852-aa71-0fb0fd7d2e45",
+      "JAVA_EXCEPTIONS": "bda0cb32-b18e-4466-970c-48742927f7cb",
+      "JAVA_HTTP_API": "7495f5fc-8909-44b7-86da-ea189004bd18",
+      "JAVA_SQL_RELATIONAL": "56f7160b-bbc5-4784-b195-a98e2e184b73",
+      "JAVA_SQL_JOINS_TRANSACTIONS": "19b7f9a4-5ea1-4062-992d-2e89e6c77ff0",
+      "JAVA_SPRING_DI_CONFIG": "c9aac5f9-1b64-47ea-98aa-145e43cc0da8",
+      "JAVA_SPRING_REST": "86841901-9cf5-47c2-a3bc-f88b50ea49ba",
+      "JAVA_VALIDATION_ERRORS": "45ea0aad-a14f-4df5-bd4c-563e6607bead",
+      "JAVA_JPA_PERSISTENCE": "1803f7b8-064f-4a2c-8d21-59504fe2a042",
+      "JAVA_TESTING": "49612473-4977-4c1b-b505-9f588d978167",
+      "JAVA_SECURITY": "855b14a3-df64-4dc5-a164-562904e9e467",
+      "JAVA_GIT": "bbcc463c-1f29-415a-b254-03a06b9a9eee",
+      "JAVA_DOCKER_DEPLOY": "2164b221-d70a-482f-8dc8-82ad1580cf02",
+      "JAVA_BACKEND_DISTRIBUTED_COMM": "390aac83-632c-4a0d-a6f8-38ebeb65a5e2",
+      "JAVA_BACKEND_OPERATIONS": "3935e31f-0abb-4daa-b3e9-8c6beb89bc8e"
+    }
+  },
+  "catalogs": {
+    "knowledge": {
+      "key": "java-foundations",
+      "versionId": "6d939d92-e329-444b-87ca-234cbee7ea1f",
+      "version": 2
+    },
+    "interview": {
+      "key": "java-backend-with-spring",
+      "versionId": "52cf65b9-e4b7-40dc-aee9-f1de9d431d5d",
+      "version": 2
+    }
+  },
+  "updatedAt": "2026-10-07T11:38:28.854Z",
+  "learner": {
+    "id": "8cba3323-7678-4d5d-bde2-2d87f971ce51",
+    "email": "nextedu-simplification-learner@nexedu.test"
+  },
+  "mediaAssets": {
+    "freeVideo": {
+      "id": "79920d46-0f97-489f-9924-9aedc2d05ecb",
+      "courseId": "d4ef0e0e-53d5-4a63-b027-43084b80b601",
+      "filename": "nextedu-simplification-free-primary-video.mp4",
+      "mimeType": "video/mp4",
+      "size": 364620,
+      "type": "VIDEO",
+      "status": "UPLOADED"
+    },
+    "freeResourceV1": {
+      "id": "250ed612-102b-4996-b786-7c5145b63bc5",
+      "courseId": "d4ef0e0e-53d5-4a63-b027-43084b80b601",
+      "filename": "nextedu-simplification-free-resource-v1.pdf",
+      "mimeType": "application/pdf",
+      "size": 1098,
+      "type": "DOCUMENT",
+      "status": "UPLOADED"
+    },
+    "freeResourceV2": {
+      "id": "c4e9ad44-d89a-40e1-8248-966415a530b8",
+      "courseId": "d4ef0e0e-53d5-4a63-b027-43084b80b601",
+      "filename": "nextedu-simplification-free-resource-v2.pdf",
+      "mimeType": "application/pdf",
+      "size": 1177,
+      "type": "DOCUMENT",
+      "status": "UPLOADED"
+    },
+    "paidVideo": {
+      "id": "7c58f589-17e9-4d4a-af76-12bc543cfd79",
+      "courseId": "d4ef0e0e-53d5-4a63-b027-43084b80b602",
+      "filename": "nextedu-simplification-paid-primary-video.mp4",
+      "mimeType": "video/mp4",
+      "size": 364620,
+      "type": "VIDEO",
+      "status": "UPLOADED"
+    },
+    "paidResourceV1": {
+      "id": "372167c0-248d-40c3-b1a0-0ac8b8dfac0e",
+      "courseId": "d4ef0e0e-53d5-4a63-b027-43084b80b602",
+      "filename": "nextedu-simplification-paid-resource-v1.pdf",
+      "mimeType": "application/pdf",
+      "size": 1098,
+      "type": "DOCUMENT",
+      "status": "UPLOADED"
+    }
+  },
+  "courses": {
+    "free": {
+      "id": "d4ef0e0e-53d5-4a63-b027-43084b80b601",
+      "slug": "timeout-http-xc-minh-trc-khi-th-li-demo-pht-trin",
+      "versionId": "fd943970-fa74-49f8-a08e-f37593c88a66",
+      "lessonId": "f7ae3ab1-ab27-4f55-ade8-b90ad9efe0be",
+      "mediaAssetId": "79920d46-0f97-489f-9924-9aedc2d05ecb",
+      "resourceAssetId": "c4e9ad44-d89a-40e1-8248-966415a530b8",
+      "legacy": {
+        "learnerId": "8cba3323-7678-4d5d-bde2-2d87f971ce51",
+        "enrollmentId": "b4a6418b-47af-42d6-bfd5-2b8ae53dbb4f",
+        "versionId": "e036b86d-6645-4c7d-bc29-97c4b60dff46",
+        "lessonId": "f7ae3ab1-ab27-4f55-ade8-b90ad9efe0be",
+        "resourceAssetId": "250ed612-102b-4996-b786-7c5145b63bc5"
+      }
+    },
+    "paid": {
+      "id": "d4ef0e0e-53d5-4a63-b027-43084b80b602",
+      "slug": "timeout-http-bn-thc-hnh-nng-cao-demo-pht-trin",
+      "versionId": "7026e1f6-5354-45ff-a71f-3b17ea88285a",
+      "lessonId": "7e9af225-913a-4046-acf1-30d06f30f9cb",
+      "mediaAssetId": "7c58f589-17e9-4d4a-af76-12bc543cfd79",
+      "resourceAssetId": "372167c0-248d-40c3-b1a0-0ac8b8dfac0e"
+    }
+  },
+  "populationStatus": "COMPLETE"
+}

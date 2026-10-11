@@ -49,30 +49,34 @@ export async function getMyNotificationsAction(options?: {
   unreadOnly?: boolean;
   limit?: number;
   cursor?: string | null;
-}) {
+}, expectedUserId?: string) {
   const params = new URLSearchParams();
   if (options?.unreadOnly) params.set('unread', '1');
   if (options?.limit) params.set('limit', String(options.limit));
   if (options?.cursor) params.set('cursor', options.cursor);
   const qs = params.toString();
   const path = `${NOTIFICATION_PREFIX}/api/my${qs ? `?${qs}` : ''}`;
-  return callApi<NotificationListResult>(path, { method: 'GET' }, true);
+  return callApi<NotificationListResult>(path, { method: 'GET' }, true, undefined, expectedUserId);
 }
 
 /** Danh dau 1 notification la da doc. */
-export async function markNotificationReadAction(id: string) {
+export async function markNotificationReadAction(id: string, expectedUserId?: string) {
   return callApi<{ updated: number }>(
-    `${NOTIFICATION_PREFIX}/api/${id}/read`,
+    `${NOTIFICATION_PREFIX}/api/${encodeURIComponent(id)}/read`,
     { method: 'POST' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
 /** Danh dau tat ca notification la da doc. */
-export async function markAllNotificationsReadAction() {
+export async function markAllNotificationsReadAction(expectedUserId?: string) {
   return callApi<{ updated: number }>(
     `${NOTIFICATION_PREFIX}/api/read-all`,
     { method: 'POST' },
     true,
+    undefined,
+    expectedUserId,
   );
 }

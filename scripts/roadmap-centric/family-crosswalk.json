@@ -1,0 +1,242 @@
+[
+  {
+    "id": "programming-foundations",
+    "researchFamily": "Programming foundations and problem decomposition",
+    "itemId": "programming-foundations",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "java-language",
+    "researchFamily": "Java language and core libraries",
+    "itemId": "java-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "python-language",
+    "researchFamily": "Python language and core libraries",
+    "itemId": "python-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "javascript-language",
+    "researchFamily": "JavaScript language/runtime fundamentals",
+    "itemId": "javascript-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "typescript-interop",
+    "researchFamily": "TypeScript type system and JS interop",
+    "itemId": "typescript-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "git-collaboration",
+    "researchFamily": "Git version control and collaboration",
+    "itemId": "git-collaboration",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "linux-foundations",
+    "researchFamily": "Linux shell, files, processes, and permissions",
+    "itemId": "linux-fundamentals",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "networking-dns-http-tls",
+    "researchFamily": "Computer networking, DNS, HTTP, and TLS",
+    "itemId": "networking-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "browser-platform",
+    "researchFamily": "Browser, HTML, CSS, and DOM platform",
+    "itemId": "web-platform-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "react-rendering",
+    "researchFamily": "React components, state, and rendering",
+    "itemId": "react-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "node-runtime",
+    "researchFamily": "Node.js runtime, async work, and packages",
+    "itemId": "nodejs-backend-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "java-spring-boot",
+    "researchFamily": "Java backend and Spring Boot application foundations",
+    "itemId": "spring-boot-foundations",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "http-api-semantics",
+    "researchFamily": "HTTP API design and error semantics",
+    "itemId": "http-api-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "web-security",
+    "researchFamily": "Authentication, authorization, and web security",
+    "itemId": "software-security-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "automated-testing",
+    "researchFamily": "Automated testing and test design",
+    "itemId": "software-testing",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "integration-contract-testing",
+    "researchFamily": "Integration, contract, and end-to-end testing",
+    "itemId": "integration-testing",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "qa-risk-exploration",
+    "researchFamily": "Quality assurance, risk, and exploratory testing",
+    "itemId": "qa-risk-testing",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "accessibility-responsive",
+    "researchFamily": "Frontend accessibility and responsive behavior",
+    "itemId": "web-accessibility-responsive",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "frontend-performance",
+    "researchFamily": "Frontend performance and delivery",
+    "itemId": "frontend-performance-delivery",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "cicd-release",
+    "researchFamily": "CI/CD and release workflow",
+    "itemId": "cicd-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "container-images",
+    "researchFamily": "Containers and image lifecycle",
+    "itemId": "docker",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "container-runtime",
+    "researchFamily": "Container configuration, storage, and networking",
+    "itemId": "docker",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "kubernetes-workloads",
+    "researchFamily": "Kubernetes workloads and service networking",
+    "itemId": "kubernetes-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "kubernetes-operations",
+    "researchFamily": "Kubernetes configuration, security, and operations",
+    "itemId": "kubernetes-fundamentals",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "cloud-deployment",
+    "researchFamily": "Cloud and deployment fundamentals",
+    "itemId": "cloud-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "infrastructure-as-code",
+    "researchFamily": "Infrastructure as code and configuration management",
+    "itemId": "infrastructure-as-code",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "observability",
+    "researchFamily": "Observability: logs, metrics, traces, and response",
+    "itemId": "observability-performance-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "data-ingestion",
+    "researchFamily": "Data lifecycle and ingestion",
+    "itemId": "data-engineering-fundamentals",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "data-modeling",
+    "researchFamily": "Data modeling and relational design",
+    "itemId": "data-modeling-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "sql-querying",
+    "researchFamily": "SQL querying, joins, nulls, and aggregation",
+    "itemId": "sql",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "sql-operations",
+    "researchFamily": "Transactions, integrity, indexes, and query plans",
+    "itemId": "sql",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "data-pipeline-quality",
+    "researchFamily": "Data pipeline orchestration and quality",
+    "itemId": "data-pipeline-quality",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "distributed-data",
+    "researchFamily": "Distributed systems and data processing foundations",
+    "itemId": null,
+    "previousDisposition": "DEFERRED"
+  },
+  {
+    "id": "statistics-experiments",
+    "researchFamily": "Statistics, probability, and experimental reasoning",
+    "itemId": "statistics-experimental-reasoning",
+    "previousDisposition": "PARTIAL"
+  },
+  {
+    "id": "eda-visualization",
+    "researchFamily": "Exploratory data analysis and visualization",
+    "itemId": "eda-visualization",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "machine-learning",
+    "researchFamily": "Machine learning workflow and evaluation",
+    "itemId": "machine-learning-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "deep-learning",
+    "researchFamily": "Deep learning foundations",
+    "itemId": "deep-learning-fundamentals",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "llm-applications",
+    "researchFamily": "LLM application patterns and structured outputs",
+    "itemId": "llm-applications",
+    "previousDisposition": "ACCEPTED_BOUNDED"
+  },
+  {
+    "id": "retrieval-grounding",
+    "researchFamily": "Retrieval, embeddings, and grounding concepts",
+    "itemId": null,
+    "previousDisposition": "DEFERRED"
+  },
+  {
+    "id": "ai-safety",
+    "researchFamily": "AI safety, evaluation, and production monitoring",
+    "itemId": "llm-applications",
+    "previousDisposition": "PARTIAL"
+  }
+]

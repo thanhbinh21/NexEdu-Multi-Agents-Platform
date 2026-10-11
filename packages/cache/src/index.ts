@@ -15,7 +15,6 @@ export async function initCache(redisUrl: string): Promise<void> {
     url: redisUrl,
     socket: {
       tls: redisUrl.startsWith('rediss://'),
-      rejectUnauthorized: false,
       reconnectStrategy: (retries) => {
         if (retries > 3) {
           logger.warn('[Cache Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');

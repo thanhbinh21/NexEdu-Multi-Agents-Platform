@@ -19,7 +19,6 @@ import type {
   InstructorCourseSummaryDto,
   InstructorPublicProfileDto,
   CertificateTemplateDto,
-  PublishGuardDto,
   InstructorEarningDto,
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,
@@ -55,17 +54,22 @@ export async function requestCourseThumbnailUploadAction(params: {
     mimeType: params.mimeType,
     size: params.size,
     type: 'IMAGE',
+    accessClass: 'PUBLIC_CATALOG',
     courseId: params.courseId,
   });
 }
 
-export async function requestMediaUploadAction(params: MediaUploadRequestInput) {
+export async function requestMediaUploadAction(params: MediaUploadRequestInput, expectedUserId?: string) {
   const payload: Record<string, string | number> = {
     filename: params.filename,
     mimeType: params.mimeType,
     size: params.size,
     type: params.type,
   };
+
+  if (params.accessClass) {
+    payload.accessClass = params.accessClass;
+  }
 
   if (params.courseId) {
     payload.courseId = params.courseId;
@@ -82,6 +86,8 @@ export async function requestMediaUploadAction(params: MediaUploadRequestInput) 
       body: JSON.stringify(payload),
     },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -89,7 +95,7 @@ export async function confirmLessonUploadAction(mediaId: string) {
   return confirmMediaUploadAction(mediaId);
 }
 
-export async function confirmMediaUploadAction(mediaId: string) {
+export async function confirmMediaUploadAction(mediaId: string, expectedUserId?: string) {
   return callApi<MediaUploadDto>(
     `/media/api/upload/complete`,
     {
@@ -97,6 +103,8 @@ export async function confirmMediaUploadAction(mediaId: string) {
       body: JSON.stringify({ mediaId }),
     },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
@@ -122,10 +130,10 @@ export async function registerYoutubeMediaAction(params: {
   );
 }
 
-export async function getLessonPlaybackAction(lessonId: string, requireAuth = false) {
-  return callApi<{ lessonId: string; courseId: string; videoUrl: string; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
-    `/course/api/lessons/${lessonId}/playback`,
+export async function getLessonPlaybackAction(courseVersionId: string, lessonVersionId: string) {
+  return callApi<{ lessonId: string; lessonVersionId: string; courseId: string; courseVersionId: string; videoUrl: string | null; mediaAssetId: string | null; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
+    `/course/api/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/playback`,
     { method: 'GET' },
-    requireAuth,
+    true,
   );
 }

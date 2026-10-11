@@ -1,124 +1,58 @@
-import { describe, expect, it, vi, afterEach } from 'vitest';
+﻿import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
-import { DraftAssistanceError, DraftAssistanceService } from '../../src/draft-assistance/draft-assistance.service.js';
-import { sourceIdForReference } from '../../src/draft-assistance/draft-assistance.schema.js';
+import { DraftAssistanceService } from '../../src/draft-assistance/draft-assistance.service.js';
 
-const source = { title: 'Approved source', uri: 'https://example.com/source', version: 'v1', excerpt: 'An approved source excerpt with enough detail for a bounded proposal.' };
-const now = new Date('2026-09-20T10:00:00.000Z');
+// Full-field generation was superseded by the accepted M5 dispositions.
+// Selected-field rewrite invariants remain in s2-service.test.ts.
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-function input(overrides: Record<string, unknown> = {}) {
-  return {
-    packVersionId: 'version-1',
-    unitId: 'unit-1',
-    expectedUpdatedAt: now.toISOString(),
-    claim: 'Explain the claim clearly',
-    learnerLevel: 'BEGINNER',
-    unitOutline: 'A short unit outline',
-    sourceBundle: [source],
-    ...overrides,
-  };
-}
-
-function version() {
-  return {
-    id: 'version-1',
-    status: 'DRAFT',
-    updatedAt: now,
-    pack: { ownerId: 'creator-a' },
-    units: [{ id: 'unit-1', title: 'Unit', conceptKey: 'concept', sourceReferences: [{ title: source.title, uri: source.uri, version: source.version }] }],
-  };
-}
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
-
-describe('DraftAssistanceService', () => {
-  it('keeps the kill switch safe and leaves the database untouched when disabled', async () => {
-    vi.stubEnv('DRAFT_ASSISTANCE_ENABLED', 'false');
-    const prisma: any = { draftAssistanceProposal: { findUnique: vi.fn(async () => null) } };
-    const service = new DraftAssistanceService(prisma as PrismaService);
-
-    await expect(service.createProposal(input(), { userId: 'creator-a', role: 'CREATOR', requestId: 'request-1' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'FEATURE_DISABLED', status: 409 });
-    expect(prisma.draftAssistanceProposal.findUnique).not.toHaveBeenCalled();
+describe('historical full-field draft assistance disposition', () => {
+  it.each(['true', 'false'])('never reserves or contacts a provider for draft generation when the feature flag is %s', async (enabled) => {
+    vi.stubEnv('DRAFT_ASSISTANCE_ENABLED', enabled);
+    const provider = vi.fn();
+    vi.stubGlobal('fetch', provider);
+    const db = { $transaction: vi.fn(), draftAssistanceProposal: { findUnique: vi.fn() } };
+    const service = new DraftAssistanceService(db as unknown as PrismaService);
+    await expect(service.createProposal({
+      packVersionId: 'version-1', unitId: 'unit-1',
+      expectedUpdatedAt: '2026-09-20T10:00:00.000Z',
+      claim: 'Explain an HTTP request boundary', learnerLevel: 'BEGINNER',
+      unitOutline: 'Request and response', sourceBundle: [{
+        title: 'HTTP Semantics', uri: 'https://www.rfc-editor.org/rfc/rfc9110',
+        version: 'RFC 9110', locator: 'Section 9', excerpt: 'HTTP methods describe request semantics.',
+      }],
+    }, { userId: 'creator-a', role: 'CREATOR', requestId: 'historical-draft' }))
+      .rejects.toMatchObject({ status: 409, code: 'S2_OPERATION_UNAVAILABLE' });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.draftAssistanceProposal.findUnique).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
   });
 
-  it('blocks a source bundle that is not pinned to the draft unit', async () => {
-    vi.stubEnv('DRAFT_ASSISTANCE_ENABLED', 'true');
-    vi.stubEnv('DRAFT_ASSISTANCE_PROVIDER', 'gemini');
-    vi.stubEnv('DRAFT_ASSISTANCE_GEMINI_API_KEY', 'test-key');
-    const prisma: any = {
-      draftAssistanceProposal: { findUnique: vi.fn(async () => null) },
-      goalLearningPackVersion: { findUnique: vi.fn(async () => version()) },
+  it('rejects full-field historical proposals before modifying a draft', async () => {
+    const db = {
+      draftAssistanceProposal: { findUnique: vi.fn(async () => ({
+        id: 'old-proposal', ownerId: 'creator-a', status: 'PROPOSED', usage: { operation: 'draft' },
+      })) },
+      $transaction: vi.fn(),
     };
-    const service = new DraftAssistanceService(prisma as PrismaService);
-
-    await expect(service.createProposal(input({ sourceBundle: [{ ...source, version: 'unapproved' }] }), { userId: 'creator-a', role: 'CREATOR', requestId: 'request-2' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'SOURCE_NOT_PINNED', status: 400 });
+    const service = new DraftAssistanceService(db as unknown as PrismaService);
+    await expect(service.applyProposal('old-proposal', { expectedUpdatedAt: '2026-09-20T10:00:00.000Z' }, { userId: 'creator-a', role: 'CREATOR' }))
+      .rejects.toMatchObject({ status: 409, code: 'S2_OPERATION_UNAVAILABLE' });
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('validates a provider response before persisting a normalized proposal', async () => {
-    vi.stubEnv('DRAFT_ASSISTANCE_ENABLED', 'true');
-    vi.stubEnv('DRAFT_ASSISTANCE_PROVIDER', 'gemini');
-    vi.stubEnv('DRAFT_ASSISTANCE_GEMINI_API_KEY', 'test-key');
-    const sourceId = sourceIdForReference(source.uri, source.version);
-    const created = {
-      id: 'proposal-1', requestId: 'request-4', packVersionId: 'version-1', unitId: 'unit-1', ownerId: 'creator-a', baseDraftUpdatedAt: now,
-      sourceBundleHash: 'hash', sourceBundle: [{ sourceId }], fields: {
-        summary: 'A concise summary grounded in the approved source excerpt.',
-        mentalModel: 'Use a bounded mental model that explains the main causal relationship.',
-        examples: ['A concrete example from the source.'], counterexamples: ['A case where the rule should not be applied.'],
-        misconceptions: ['A common misconception to check during review.'], tradeoffs: ['The main tradeoff a Creator should make explicit.'],
-        verificationCues: ['Ask the learner to verify the claim against the source.'],
-      }, citations: [{ sourceId }], status: 'PROPOSED', provider: 'gemini', model: 'gemini-test', promptVersion: 'p', schemaVersion: 's', usage: {},
-      appliedAt: null, appliedUpdatedAt: null, createdAt: now, updatedAt: now,
+  it('preserves compare-and-set rejection of historical owned proposals', async () => {
+    const tx = { $queryRaw: vi.fn(async () => [{ id: 'pack-1' }]), draftAssistanceProposal: {
+      updateMany: vi.fn(async () => ({ count: 0 })), findUniqueOrThrow: vi.fn(),
+    } };
+    const db = {
+      draftAssistanceProposal: { findUnique: vi.fn(async () => ({ id: 'old-proposal', ownerId: 'creator-a', status: 'PROPOSED' })) },
+      $transaction: vi.fn(async (callback: (value: typeof tx) => unknown) => callback(tx)),
     };
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ fields: created.fields, citations: created.citations }) }] } }], usageMetadata: { totalTokenCount: 12 } }) })));
-    const prisma: any = {
-      draftAssistanceProposal: { findUnique: vi.fn(async () => null), create: vi.fn(async () => created) },
-      goalLearningPackVersion: { findUnique: vi.fn(async () => version()) },
-    };
-    const service = new DraftAssistanceService(prisma as PrismaService);
-
-    const result = await service.createProposal(input(), { userId: 'creator-a', role: 'CREATOR', requestId: 'request-4' });
-
-    expect(result.id).toBe('proposal-1');
-    expect(prisma.draftAssistanceProposal.create).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const [requestUrl, requestInit] = vi.mocked(fetch).mock.calls[0] || [];
-    expect(String(requestUrl)).not.toContain('key=');
-    expect(new Headers((requestInit as RequestInit | undefined)?.headers).get('x-goog-api-key')).toBe('test-key');
-    expect(JSON.parse(String((requestInit as RequestInit | undefined)?.body)).generationConfig.maxOutputTokens).toBe(4000);
-  });
-
-  it('classifies provider project or credential access denial without exposing the credential', async () => {
-    vi.stubEnv('DRAFT_ASSISTANCE_ENABLED', 'true');
-    vi.stubEnv('DRAFT_ASSISTANCE_PROVIDER', 'gemini');
-    vi.stubEnv('DRAFT_ASSISTANCE_GEMINI_API_KEY', 'test-key');
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) })));
-    const prisma: any = {
-      draftAssistanceProposal: { findUnique: vi.fn(async () => null) },
-      goalLearningPackVersion: { findUnique: vi.fn(async () => version()) },
-    };
-    const service = new DraftAssistanceService(prisma as PrismaService);
-
-    await expect(service.createProposal(input(), { userId: 'creator-a', role: 'CREATOR', requestId: 'request-5' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'PROVIDER_ACCESS_DENIED', status: 502 });
-  });
-
-  it('does not apply a proposal against a stale draft revision', async () => {
-    const proposal = {
-      id: 'proposal-1', requestId: 'request-1', packVersionId: 'version-1', unitId: 'unit-1', ownerId: 'creator-a',
-      baseDraftUpdatedAt: now, sourceBundleHash: 'hash', sourceBundle: [], fields: {}, citations: [], status: 'PROPOSED',
-      provider: 'gemini', model: 'model', promptVersion: 'prompt', schemaVersion: 'schema', usage: {}, appliedAt: null, appliedUpdatedAt: null,
-      createdAt: now, updatedAt: now, packVersion: { status: 'DRAFT', description: 'draft' },
-    };
-    const prisma: any = { draftAssistanceProposal: { findUnique: vi.fn(async () => proposal) } };
-    const service = new DraftAssistanceService(prisma as PrismaService);
-
-    await expect(service.applyProposal('proposal-1', { expectedUpdatedAt: new Date(now.getTime() + 1000).toISOString() }, { userId: 'creator-a', role: 'CREATOR', requestId: 'request-3' })).rejects.toMatchObject<DraftAssistanceError>({ code: 'STALE_PROPOSAL', status: 409 });
-  });
-
-  it('uses the same source identity contract as the provider citation validator', () => {
-    expect(sourceIdForReference(source.uri, source.version)).toHaveLength(64);
+    const service = new DraftAssistanceService(db as unknown as PrismaService);
+    await expect(service.rejectProposal('old-proposal', { userId: 'creator-a', role: 'CREATOR' }))
+      .rejects.toMatchObject({ status: 409, code: 'PROPOSAL_NOT_REJECTABLE' });
+    expect(tx.draftAssistanceProposal.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'old-proposal', ownerId: 'creator-a', status: 'PROPOSED' } }));
+    expect(tx.draftAssistanceProposal.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });

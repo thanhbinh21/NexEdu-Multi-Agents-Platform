@@ -1,9 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { AdminGuard, TraceId, UserId } from '@lms/nestjs-common';
+import { CurrentAccountGuard } from '../auth/current-account.guard';
 import { AdminService } from './admin.service';
 
 @Controller('admin')
-@UseGuards(AdminGuard)
+@UseGuards(AdminGuard, CurrentAccountGuard)
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
@@ -25,6 +27,11 @@ export class AdminController {
   @Patch('users/:id/status')
   async updateStatus(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
     return this.adminService.updateUserStatus(id, body, adminId, traceId);
+  }
+
+  @Patch('users/:id/creator-credential')
+  async updateCreatorCredential(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
+    return this.adminService.updateCreatorCredential(id, body, adminId, traceId);
   }
 
   @Patch('users/:id/password')
@@ -69,7 +76,15 @@ export class AdminController {
   }
 
   @Post('support/tickets/:id/replies')
-  async replySupportTicket(@Param('id') id: string, @Body() body: any, @UserId() adminId: string, @TraceId() traceId: string) {
-    return this.adminService.replySupportTicket(id, body, adminId, traceId);
+  async replySupportTicket(
+    @Param('id') id: string,
+    @Body() body: any,
+    @UserId() adminId: string,
+    @TraceId() traceId: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.adminService.replySupportTicket(id, body, adminId, traceId);
+    response.status(result.code);
+    return result;
   }
 }

@@ -1,0 +1,172 @@
+{
+  "observedAt": "2026-10-06T14:57:41.387Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "rows": [
+    {
+      "id": "0a24f1d4-abbd-4198-a80a-655c575b09fe",
+      "status": "REJECTED",
+      "usage": {
+        "s2": {
+          "verifier": "same_provider_model_all_supported",
+          "claimCount": 1,
+          "reviewRequired": true
+        },
+        "attempts": [
+          {
+            "code": "OK",
+            "model": "openai/gpt-oss-120b",
+            "status": 200,
+            "provider": "groq",
+            "latencyMs": 1825,
+            "rateLimits": {
+              "tokenLimit": 8000,
+              "requestLimit": 1000,
+              "tokenRemaining": 5781,
+              "requestRemaining": 999
+            }
+          },
+          {
+            "code": "OK",
+            "model": "openai/gpt-oss-120b",
+            "status": 200,
+            "provider": "groq",
+            "latencyMs": 3571,
+            "rateLimits": {
+              "tokenLimit": 8000,
+              "requestLimit": 1000,
+              "tokenRemaining": 5065,
+              "requestRemaining": 998
+            }
+          }
+        ],
+        "dataClass": "PUBLIC_REVIEWED_RIGHTS_VERIFIED",
+        "operation": "rewrite",
+        "inputTokens": 1807,
+        "totalTokens": 2299,
+        "attemptCount": 2,
+        "outputTokens": 492,
+        "selectedFieldHash": "ef6dc96ec2af6b17ca0bcae219fbd45ba66de83c1d1b77685931e1f85402fccf",
+        "requestFingerprint": "685dce2c1556aef317229c2441408ef33103a16871261b47e335891880646422",
+        "selectedFieldConsent": true
+      },
+      "fields": {
+        "summary": "An HTTP request includes a method, target, headers, and optional body, and the server replies with a response containing a status code, headers, and optional body.",
+        "examples": [
+          "GET on an empty collection may succeed with an empty array."
+        ],
+        "tradeoffs": [
+          "Extra response detail can aid interpretation while making the message larger."
+        ],
+        "mentalModel": "Read the request as the client's message to the server and the response as the server's returned report.",
+        "misconceptions": [
+          "It is incorrect to infer that every successful response includes a record."
+        ],
+        "counterexamples": [
+          "A successful 200 response can still contain no record."
+        ],
+        "verificationCues": [
+          "Check status and parse the response body before displaying records."
+        ]
+      },
+      "citations": [
+        {
+          "claim": "An HTTP request includes a method, target, headers, and optional body, and the server replies with a response containing a status code, headers, and optional body.",
+          "field": "summary",
+          "quote": "An HTTP request has a method, target, headers, and optionally a body.",
+          "claimId": "c1",
+          "locator": "HTTP request and response",
+          "version": "m5-v4-synthetic-1",
+          "sourceId": "df02db5fe4c02fa3e22da6d04d65ecef94a8d06201dc21a369b2a2115f7aa529"
+        },
+        {
+          "claim": "An HTTP request includes a method, target, headers, and optional body, and the server replies with a response containing a status code, headers, and optional body.",
+          "field": "summary",
+          "quote": "An HTTP response reports a status code and headers, and may include a body.",
+          "claimId": "c1",
+          "locator": "HTTP request and response",
+          "version": "m5-v4-synthetic-1",
+          "sourceId": "df02db5fe4c02fa3e22da6d04d65ecef94a8d06201dc21a369b2a2115f7aa529"
+        }
+      ],
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "id": "05dc8776-9c4f-47f7-a246-858f50444879",
+      "status": "FAILED",
+      "usage": {
+        "attempts": [
+          {
+            "code": "OK",
+            "model": "openai/gpt-oss-120b",
+            "status": 200,
+            "provider": "groq",
+            "latencyMs": 1939,
+            "rateLimits": {
+              "tokenLimit": 8000,
+              "requestLimit": 1000,
+              "tokenRemaining": 5803,
+              "requestRemaining": 999
+            }
+          }
+        ],
+        "dataClass": "PUBLIC_REVIEWED_RIGHTS_VERIFIED",
+        "operation": "rewrite",
+        "failureCode": "S2_UNSUPPORTED_RELATION",
+        "attemptCount": 1,
+        "selectedField": "summary",
+        "selectedFieldHash": "ef6dc96ec2af6b17ca0bcae219fbd45ba66de83c1d1b77685931e1f85402fccf",
+        "requestFingerprint": "c354901c1a353fe11df22d909e3aad1477fa13e8454764e5af858a61359c497e",
+        "selectedFieldConsent": true
+      },
+      "fields": {},
+      "citations": [],
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "id": "97b7984f-0860-416d-b796-4f1a5c6393b4",
+      "status": "FAILED",
+      "usage": {
+        "attempts": [
+          {
+            "code": "OK",
+            "model": "qwen/qwen3.8-27b",
+            "status": 200,
+            "provider": "groq",
+            "latencyMs": 4029,
+            "rateLimits": {
+              "tokenLimit": 8000,
+              "requestLimit": 1000,
+              "tokenRemaining": 5291,
+              "requestRemaining": 999
+            }
+          },
+          {
+            "code": "PROVIDER_RATE_LIMIT",
+            "model": "qwen/qwen3.8-27b",
+            "status": 429,
+            "provider": "groq",
+            "latencyMs": 161,
+            "rateLimits": {
+              "tokenLimit": 8000,
+              "requestLimit": 1000,
+              "tokenRemaining": 4232,
+              "requestRemaining": 999,
+              "retryAfterSeconds": 15
+            }
+          }
+        ],
+        "dataClass": "PUBLIC_REVIEWED_RIGHTS_VERIFIED",
+        "operation": "rewrite",
+        "failureCode": "PROVIDER_RATE_LIMIT",
+        "attemptCount": 2,
+        "selectedField": "summary",
+        "selectedFieldHash": "ef6dc96ec2af6b17ca0bcae219fbd45ba66de83c1d1b77685931e1f85402fccf",
+        "requestFingerprint": "96e7fe8395afde4b2c20c191daa5e5c7669c46ddfdbdb6ecdc8756422a296de4",
+        "selectedFieldConsent": true
+      },
+      "fields": {},
+      "citations": [],
+      "model": "qwen/qwen3.8-27b"
+    }
+  ]
+}

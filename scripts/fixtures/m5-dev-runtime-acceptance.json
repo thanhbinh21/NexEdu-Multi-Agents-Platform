@@ -1,0 +1,110 @@
+{
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "observedAt": "2026-10-04T15:43:09.735Z",
+  "providerCalls": 0,
+  "humanValidation": "PENDING",
+  "checks": [
+    {
+      "name": "login-E2E_ADMIN_EMAIL",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "login-E2E_INSTRUCTOR_EMAIL",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "login-E2E_STUDENT_FREE_EMAIL",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "create-owner-draft",
+      "actual": 201,
+      "expected": 201,
+      "pass": true
+    },
+    {
+      "name": "non-admin-review-denied",
+      "actual": 403,
+      "expected": 403,
+      "pass": true
+    },
+    {
+      "name": "admin-review",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "review-does-not-grant-owner-consent",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "foreign-owner-grant-denied",
+      "actual": 403,
+      "expected": 403,
+      "pass": true
+    },
+    {
+      "name": "actual-owner-grant",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "creator-serving-safe-off",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "safe-off-keeps-provider-disabled",
+      "actual": 409,
+      "expected": 409,
+      "pass": true
+    },
+    {
+      "name": "synthetic-fixture-not-public",
+      "actual": 404,
+      "expected": 404,
+      "pass": true
+    },
+    {
+      "name": "public-discovery",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "learner-assistance-auth-required",
+      "actual": 401,
+      "expected": 401,
+      "pass": true
+    },
+    {
+      "name": "learner-safe-off-api",
+      "actual": 200,
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "name": "learner-safe-off-reading-fallback",
+      "actual": "DISABLED",
+      "expected": "DISABLED",
+      "pass": true
+    },
+    {
+      "name": "learner-manual-path",
+      "actual": "READ_UNIT",
+      "expected": "READ_UNIT",
+      "pass": true
+    }
+  ]
+}

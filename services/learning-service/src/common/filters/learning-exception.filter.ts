@@ -33,14 +33,20 @@ export class LearningExceptionFilter implements ExceptionFilter {
         return;
       }
 
-      if (status === HttpStatus.NOT_FOUND) {
-        this.adapterHost.httpAdapter.reply(
-          res,
-          { success: false, code: 404, message: 'Route not found', data: null, trace_id: traceId },
-          404,
-        );
-        return;
-      }
+      const exceptionMessage = typeof body === 'string'
+        ? body
+        : typeof body === 'object' && body !== null && 'message' in body
+          ? Array.isArray(body.message) ? body.message.join('; ') : String(body.message)
+          : exception.message;
+      const message = status >= HttpStatus.INTERNAL_SERVER_ERROR
+        ? 'Internal server error'
+        : exceptionMessage || HttpStatus[status] || 'Request failed';
+      this.adapterHost.httpAdapter.reply(
+        res,
+        { success: false, code: status, message, data: null, trace_id: traceId },
+        status,
+      );
+      return;
     }
 
     this.adapterHost.httpAdapter.reply(

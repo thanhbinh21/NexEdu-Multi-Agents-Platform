@@ -5,9 +5,11 @@ import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { createInternalNotification, fetchAdminUsers, fetchUsersByIds } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchAdminUsers, fetchUsersByIds } from '../lib/auth-client.js';
+import { enqueuePaymentNotificationIntent } from '../lib/notification-outbox.js';
 import { writeAuditLog } from '../lib/audit.js';
 import { AdminGuard, AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const listPayoutsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -17,8 +19,12 @@ const listPayoutsQuerySchema = z.object({
 });
 
 const updatePayoutSchema = z.object({
-  status: z.enum(['APPROVED', 'REJECTED', 'PAID']),
+  status: z.enum(['APPROVED', 'REJECTED']),
   adminNote: z.string().trim().max(1000).optional(),
+});
+
+const settlePayoutSchema = z.object({
+  settlementReference: z.string().trim().min(3).max(200),
 });
 
 const createPayoutSchema = z.object({
@@ -78,7 +84,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payouts/my')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async listMyPayouts(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -104,7 +110,7 @@ export class PayoutController {
   }
 
   @Get('api/instructor/payout-capability')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async getPayoutCapability(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const response: ApiResponse<{ enabled: boolean }> = {
@@ -118,7 +124,7 @@ export class PayoutController {
   }
 
   @Post('api/instructor/payouts')
-  @UseGuards(AuthGuard, InstructorGuard)
+  @UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
   async createPayout(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const instructorId = res.locals.userId as string;
@@ -132,6 +138,22 @@ export class PayoutController {
         trace_id: traceId,
       };
       return res.status(503).json(response);
+    }
+
+    const eligibility = await checkCreatorMutationEligibility(
+      instructorId,
+      res.locals.userRole as string | undefined,
+      traceId,
+    );
+    if (!eligibility.allowed) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: eligibility.statusCode,
+        message: eligibility.message,
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(eligibility.statusCode).json(response);
     }
 
     const parsed = createPayoutSchema.safeParse(req.body);
@@ -149,10 +171,13 @@ export class PayoutController {
 
     try {
       const amount = Math.round(parsed.data.amount);
-      const [profile, pending, availableBalance] = await Promise.all([
+      const [profile, pending, availableBalance, policy] = await Promise.all([
         this.prisma.instructorPayoutProfile.findUnique({ where: { instructorId } }),
         this.prisma.payout.findFirst({ where: { instructorId, status: 'PENDING' } }),
         this.getAvailableBalance(instructorId),
+        this.prisma.commercialPolicy?.findFirst
+          ? this.prisma.commercialPolicy.findFirst({ where: { status: 'ACTIVE' }, orderBy: { effectiveFrom: 'desc' } })
+          : Promise.resolve(null),
       ]);
 
       if (!profile) {
@@ -200,6 +225,7 @@ export class PayoutController {
         return res.status(400).json(response);
       }
 
+      const notificationAdmins = await fetchAdminUsers(traceId);
       const payout = await this.prisma.$transaction(async (tx) => {
         const reservation = await tx.instructorEarning.updateMany({
           where: { id: { in: selected.selected.map((earning) => earning.id) }, instructorId, status: 'AVAILABLE' },
@@ -209,17 +235,48 @@ export class PayoutController {
           throw new Error('Payout earning reservation changed concurrently');
         }
 
-        return tx.payout.create({
+        const created = await tx.payout.create({
           data: {
             instructorId,
             amount,
             bankAccountMasked: profile.bankAccountMasked,
             status: 'PENDING',
+            policyVersion: policy?.version || null,
+            destinationSnapshot: {
+              bankName: profile.bankName,
+              bankAccountMasked: profile.bankAccountMasked,
+              accountHolder: profile.accountHolder,
+            },
             allocations: {
               create: selected.selected.map((earning) => ({ earningId: earning.id, amount: earning.amount })),
             },
           },
         });
+        await Promise.all(notificationAdmins.map((admin) => enqueuePaymentNotificationIntent(tx, {
+          recipientUserId: admin.id,
+          recipientRole: 'ADMIN',
+          type: 'PAYOUT_UPDATED',
+          title: 'Có yêu cầu rút tiền mới',
+          body: 'Giảng viên vừa tạo yêu cầu rút tiền cần xử lý.',
+          eventId: `payout-request:${created.id}:${admin.id}`,
+          metadata: { payoutId: created.id, instructorId, amount, route: '/admin/payouts' },
+          sourceResourceType: 'PAYOUT',
+          sourceResourceId: created.id,
+          traceId,
+        })));
+        await enqueuePaymentNotificationIntent(tx, {
+          recipientUserId: instructorId,
+          recipientRole: 'CREATOR',
+          type: 'PAYOUT_UPDATED',
+          title: 'Yêu cầu rút tiền đã được tiếp nhận',
+          body: 'Yêu cầu rút tiền của bạn đã được ghi nhận và đang chờ Admin xử lý.',
+          eventId: `payout-request:${created.id}:creator`,
+          metadata: { payoutId: created.id, instructorId, amount, route: '/instructor/settings' },
+          sourceResourceType: 'PAYOUT',
+          sourceResourceId: created.id,
+          traceId,
+        });
+        return created;
       });
 
       await writeAuditLog({
@@ -232,20 +289,6 @@ export class PayoutController {
         payload: { amount, selectedEarningIds: selected.selected.map((earning) => earning.id) },
         traceId,
       });
-
-      const admins = await fetchAdminUsers(traceId);
-      await Promise.all(
-        admins.map((admin) =>
-          createInternalNotification({
-            userId: admin.id,
-            title: 'Có yêu cầu rút tiền mới',
-            body: 'Giảng viên vừa tạo yêu cầu rút tiền cần xử lý.',
-            eventId: `payout-request:${payout.id}:${admin.id}`,
-            metadata: { payoutId: payout.id, instructorId, amount, route: '/admin/payouts' },
-            traceId,
-          }),
-        ),
-      );
 
       const response: ApiResponse<ReturnType<typeof mapPayout>> = {
         success: true,
@@ -261,7 +304,7 @@ export class PayoutController {
   }
 
   @Get('api/admin/payouts')
-  @UseGuards(AdminGuard)
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async listPayouts(@Req() req: Request, @Res() res: Response) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const parsed = listPayoutsQuerySchema.safeParse(req.query);
@@ -329,7 +372,7 @@ export class PayoutController {
   }
 
   @Patch('api/admin/payouts/:id')
-  @UseGuards(AdminGuard)
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async updatePayout(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const parsed = updatePayoutSchema.safeParse(req.body);
@@ -382,9 +425,8 @@ export class PayoutController {
       const nextStatus = parsed.data.status;
       const payout = await this.prisma.$transaction(async (tx) => {
         const shouldRelease = nextStatus === 'REJECTED';
-        const shouldWithdraw = nextStatus === 'PAID';
 
-        if (shouldRelease || shouldWithdraw) {
+        if (shouldRelease) {
           const allocations = await tx.payoutAllocation.findMany({
             where: { payoutId: id },
             select: { earningId: true, amount: true },
@@ -396,14 +438,14 @@ export class PayoutController {
 
           const transition = await tx.instructorEarning.updateMany({
             where: { id: { in: allocations.map((allocation) => allocation.earningId) }, instructorId: existing.instructorId, status: 'PENDING' },
-            data: { status: shouldWithdraw ? 'WITHDRAWN' : 'AVAILABLE' },
+            data: { status: 'AVAILABLE' },
           });
           if (transition.count !== allocations.length) {
             throw new Error('Payout earning transition changed concurrently');
           }
         }
 
-        return tx.payout.update({
+        const updated = await tx.payout.update({
           where: { id },
           data: {
             status: nextStatus,
@@ -411,6 +453,21 @@ export class PayoutController {
             processedAt: new Date(),
           },
         });
+        await enqueuePaymentNotificationIntent(tx, {
+          recipientUserId: updated.instructorId,
+          recipientRole: 'CREATOR',
+          type: 'PAYOUT_UPDATED',
+          title: nextStatus === 'REJECTED' ? 'Yêu cầu rút tiền bị từ chối' : 'Yêu cầu rút tiền đã được duyệt',
+          body: nextStatus === 'REJECTED'
+            ? parsed.data.adminNote || 'Admin đã từ chối yêu cầu rút tiền của bạn.'
+            : 'Yêu cầu rút tiền của bạn đã được duyệt và đang chờ thanh toán.',
+          eventId: `payout-update:${updated.id}:${nextStatus}`,
+          metadata: { payoutId: updated.id, status: nextStatus, route: '/instructor/settings' },
+          sourceResourceType: 'PAYOUT',
+          sourceResourceId: updated.id,
+          traceId,
+        });
+        return updated;
       });
 
       await writeAuditLog({
@@ -424,25 +481,6 @@ export class PayoutController {
         traceId,
       });
 
-      await createInternalNotification({
-        userId: payout.instructorId,
-        title:
-          nextStatus === 'REJECTED'
-            ? 'Yêu cầu rút tiền bị từ chối'
-            : nextStatus === 'PAID'
-              ? 'Yêu cầu rút tiền đã thanh toán'
-              : 'Yêu cầu rút tiền đã được duyệt',
-        body:
-          nextStatus === 'REJECTED'
-            ? parsed.data.adminNote || 'Admin đã từ chối yêu cầu rút tiền của bạn.'
-            : nextStatus === 'PAID'
-              ? 'Khoản rút tiền của bạn đã được đánh dấu là đã thanh toán.'
-              : 'Yêu cầu rút tiền của bạn đã được duyệt và đang chờ thanh toán.',
-        eventId: `payout-update:${payout.id}:${nextStatus}`,
-        metadata: { payoutId: payout.id, status: nextStatus, route: '/instructor/settings' },
-        traceId,
-      });
-
       const response: ApiResponse<ReturnType<typeof mapPayout>> = {
         success: true,
         code: 200,
@@ -453,6 +491,67 @@ export class PayoutController {
       return res.status(200).json(response);
     } catch (err) {
       return handlePrismaError(err, res, traceId, 'updatePayout');
+    }
+  }
+
+  @Post('api/admin/payouts/:id/settle')
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
+  async settlePayout(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
+    const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const parsed = settlePayoutSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Settlement reference is required', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+    if (process.env.PAYOUT_SETTLEMENT_ENABLED !== 'true' || process.env.PAYOUT_SANDBOX_APPROVED !== 'true') {
+      return res.status(503).json({ success: false, code: 503, message: 'Payout settlement remains safe-off until sandbox evidence is approved', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+
+    try {
+      const adminId = res.locals.userId as string;
+      const payout = await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.payout.findUnique({ where: { id } });
+        if (!existing) throw new Error('PAYOUT_NOT_FOUND');
+        if (existing.status === 'PAID') return existing;
+        if (existing.status !== 'APPROVED') throw new Error(`PAYOUT_${existing.status}`);
+        const allocations = await tx.payoutAllocation.findMany({ where: { payoutId: id }, select: { earningId: true, amount: true } });
+        const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
+        if (allocations.length === 0 || total !== toAmount(existing.amount)) throw new Error('PAYOUT_ALLOCATION_MISMATCH');
+        const attemptNumber = existing.attemptCount + 1;
+        await tx.payoutAttempt.create({
+          data: {
+            payoutId: id,
+            attemptNumber,
+            status: 'SETTLED',
+            amount: existing.amount,
+            destinationSnapshot: existing.destinationSnapshot || {},
+            providerReference: parsed.data.settlementReference,
+            actorId: adminId,
+            settledAt: new Date(),
+          },
+        });
+        const earningUpdate = await tx.instructorEarning.updateMany({ where: { id: { in: allocations.map((allocation) => allocation.earningId) }, instructorId: existing.instructorId, status: 'PENDING' }, data: { status: 'WITHDRAWN' } });
+        if (earningUpdate.count !== allocations.length) throw new Error('PAYOUT_EARNING_STATE_MISMATCH');
+        const settled = await tx.payout.update({ where: { id }, data: { status: 'PAID', settlementReference: parsed.data.settlementReference, settledAt: new Date(), processedAt: new Date(), attemptCount: attemptNumber } });
+        await enqueuePaymentNotificationIntent(tx, {
+          recipientUserId: settled.instructorId,
+          recipientRole: 'CREATOR',
+          type: 'PAYOUT_UPDATED',
+          title: 'Yêu cầu rút tiền đã thanh toán',
+          body: 'Khoản rút tiền của bạn đã được xác nhận settlement.',
+          eventId: `payout-update:${settled.id}:PAID`,
+          metadata: { payoutId: settled.id, status: 'PAID', route: '/instructor/settings' },
+          sourceResourceType: 'PAYOUT',
+          sourceResourceId: settled.id,
+          traceId,
+        });
+        return settled;
+      });
+      await writeAuditLog({ actorId: res.locals.userId as string, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT', resourceId: payout.id, targetLabel: payout.instructorId, payload: { settlementReference: parsed.data.settlementReference }, traceId });
+      return res.status(200).json({ success: true, code: 200, message: 'Payout settlement confirmed', data: mapPayout(payout), trace_id: traceId } satisfies ApiResponse<any>);
+    } catch (err) {
+      const message = err instanceof Error && err.message === 'PAYOUT_NOT_FOUND' ? 'Payout not found' : 'Payout settlement failed or was not eligible';
+      const code = message === 'Payout not found' ? 404 : 409;
+      return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
   }
 }

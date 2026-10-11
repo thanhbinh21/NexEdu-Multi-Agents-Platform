@@ -1,177 +1,67 @@
-# AGENTS.md
+# Quy tắc Agent NexEdu
 
-## Repository Instructions
+## Dự án
 
-This repository is an LMS Microservices Platform.
+NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế thừa nền kỹ thuật LMS microservices. Trước khi sửa, đọc source liên quan; source code là nguồn chuẩn cho behavior hiện tại. Giữ thay đổi đúng phạm vi và bảo toàn API contract trừ khi task yêu cầu đổi.
 
-Before modifying files:
-- Inspect the current source code first.
-- Treat source code as the source of truth.
-- If `.agents` guidance conflicts with source code, follow source code and report the mismatch.
-- Make a short plan before changing files.
-- Keep changes minimal and scoped.
-- Preserve API contracts unless explicitly asked to change them.
-- Never print or commit real secrets. Do not invent, guess, or replace missing credentials.
-- Prefer `.env.example`, config schemas, and documentation when inspecting configuration. Local `.env` / `.env.local` may be edited only when needed for development or testing, without exposing secret values.
+## Quy trình
 
-## Local Development and Testing Authority
+Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ qua bước không tạo giá trị cho task. Plan ngắn, giữ trong phiên; chỉ viết spec chi tiết khi work item cần contract rõ. Không mặc định tạo recap, evidence, architecture hoặc disposable-environment document. Chỉ dùng skill/tool phù hợp; không bắt buộc chuỗi skill.
 
-By default, the agent is authorized to perform ordinary, local, reversible development and testing operations needed to reproduce, debug, implement, and verify work in this repository. Do not ask for confirmation for each command when the operation stays within this scope.
+## Global Working Rule — Technical acceptance và human/product validation
 
-Allowed local operations include:
+Áp dụng cho mọi Agent/subagent, M4 và các M-stage sau. Phân biệt development/technical acceptance với human/product validation:
 
-- Start, stop, and restart existing repository servers, services, containers, and processes.
-- Run existing tests, builds, lint, typecheck, validation, smoke, integration, E2E, browser, and API test commands.
-- For browser inspection and UI runtime verification, prioritize Playwright MCP configured for the project (`.codex/config.toml`). Do not create ad-hoc temporary browser runner scripts (e.g. `tmp-*.mjs` or custom `node` scripts with direct `chromium.launch()`) when Playwright MCP is available. Keep `@playwright/test` strictly for standard, deterministic E2E/regression test suites (e.g., `tests/e2e/`).
-- Run migration status or apply migrations, seed data, and reset test fixtures when the exact target is verified as local development, disposable, or test-only.
-- Edit `.env` / `.env.local` for local testing while preserving existing credentials and never printing or committing secret values.
-- Create, update, and delete test data or disposable local test resources used by the current task when the existing environment cannot provide the required isolation, clean-state, or reproducibility.
-- Restart local processes, clear local caches, and perform other routine reversible actions required to reproduce or debug an issue.
+- Khi task thuộc development, implementation, regression, E2E, runtime acceptance hoặc architecture verification, không hỏi Product Owner cung cấp người thật đóng vai learner, reviewer, Creator, support operator hoặc participant.
+- Agent được tự tạo/reuse development accounts, fixtures và bounded scenarios để kiểm tra flow kỹ thuật trong phạm vi task được authorize; giữ các giới hạn riêng của task về data, historical evidence, môi trường và credentials.
+- Các flow project → review → revision → Q&A, editorial workflow, support capacity và Creator contribution có thể được kiểm tra về contract, state transition, permission, recovery, UI và API bằng development scenario. Scenario phải được ghi rõ là technical/development evidence.
+- Development fixture hoặc Agent-generated review không phải human validation, usefulness, learning effectiveness, reviewer capacity thực tế hoặc willingness-to-pay evidence. Không claim human PASS từ test, fixture, seed, Agent review hoặc synthetic scenario.
+- Nếu spec/register yêu cầu bằng chứng người thật nhưng PO chưa explicitly authorize human study/rehearsal, ghi phần đó là `HUMAN VALIDATION PENDING` và tiếp tục hoàn thành technical scope có thể làm được.
+- Thiếu người thật không phải technical failure hoặc blocker cho implementation, trừ khi capability kỹ thuật thật sự phụ thuộc input bên ngoài không thể mô phỏng hợp lệ. Kiểm tra config/input hiện có theo development rules trước khi kết luận bị chặn.
+- Chỉ hỏi PO về người thật khi PO đã explicitly authorize human validation, real operational rehearsal hoặc real provider-money operation, hoặc khi quyết định đó không thể suy ra từ product spec. Spec nhắc tới human evidence tự nó không authorize tuyển người hoặc yêu cầu PO tham gia.
+- Code review độc lập bằng subagent vẫn được khuyến khích. Quy tắc này giới hạn yêu cầu người thật tham gia như learner/reviewer/operator/participant, không giới hạn technical review.
+- Actual human review/workload/SLA/usefulness/WTP là `HUMAN VALIDATION PENDING`; tiếp tục technical implementation/acceptance đã authorize mà không hỏi lại PO phải đóng vai reviewer/learner. M4 và các M-stage là lịch sử; phase hiện tại theo Master Plan. Technical PASS không tự authorize closure, real operations hoặc stage mới.
 
-Ask the user before any destructive, high-impact, shared, or difficult-to-reverse operation, including:
+## Authority theo task
 
-- Deleting a service or module.
-- Deleting a database, using destructive operations against a shared or non-disposable database, or deleting migration history.
-- Deleting or rewriting large amounts of source code or data outside the current task.
-- Changing machine-level environment settings or toolchains.
-- Installing new infrastructure or creating large stacks, containers, or resources outside the repository.
-- Modifying production or shared resources.
-- Making major architectural or dependency changes outside the requested scope.
+Đọc đầu tiên `docs/roadmap/MASTER-PRODUCT-PLAN.md`: đây là authority duy nhất cho product direction, canonical model, coverage, implementation phases và trạng thái tương lai. Phase tiếp theo và work package lấy từ chính Master Plan; không tiếp tục M-stage hoặc Phase 1–8 cũ theo suy luận. `MASTER-PRODUCT-ROADMAP.md`, product direction/master plan/target model cũ và M-register chỉ là lịch sử; các banner superseded ưu tiên hơn phát biểu authority trong body lịch sử. Không nạp toàn bộ ADR vào default context; dùng authority map trong Master Plan theo phạm vi. Plan không tự authorize implementation/stage/production operation. Source/config và runtime mới quyết định behavior hiện tại; nếu lệch target/ADR, nêu conflict trước khi đổi contract.
 
-Before any potentially destructive database or filesystem operation, resolve and verify the exact target. If the target cannot be confirmed as local and disposable, stop and ask. If an API key, secret, or credential is missing, report the exact item required; never fabricate or infer it.
+- Idea/problem, scope hoặc dependency: `nexedu-baseline-audit`; bắt đầu từ Master Plan duy nhất. M1/M2/M3 và các audit cũ chỉ đọc khi cần historical evidence cụ thể, không dùng làm hướng sản phẩm song song. Nếu skill còn trỏ roadmap cũ, theo redirect tới Master Plan.
+- UI: `nexedu-ui-system`, `apps/web-client/components.json`, `apps/web-client/src/app/globals.css`, component và route/layout liên quan. Nạp `design-taste-frontend` cho mọi task có bố cục hoặc style UI và phối hợp với `nexedu-ui-system` cùng skill UI/design/accessibility phù hợp. Taste Skill hiện tập trung vào landing page, portfolio và redesign; dùng nguyên tắc phù hợp theo ngữ cảnh ở dashboard, bảng dữ liệu và UI nhiều bước, không ép các cấu trúc marketing như AIDA/hero/bento vào đó. Khi có xung đột, source API/token, identity và component contract của NexEdu được ưu tiên. Dùng global Impeccable/design/accessibility skills theo nhu cầu; dùng `shadcn` từ thư mục `apps/web-client` và `vercel-react-best-practices` cho React/Next.js. Ưu tiên component NexEdu hiện hữu rồi shadcn, compose/customize, cuối cùng mới custom mới. Source API/token NexEdu ưu tiên hơn ví dụ upstream; shadcn không thay visual identity.
+- Publish/version, enrollment/evidence, assessment: ADR-006, ADR-007, ADR-008 trong `docs/decisions/` và source Course/Learning owner tương ứng.
+- Completion/certificate, media/transcript/caption: ADR-009, ADR-010 và source Learning/Course/Media tương ứng.
+- Payment/entitlement/OAuth, Kafka/outbox/DLQ/service ownership: ADR-004, ADR-011, ADR-003, ADR-001/002; `kong.yml`, owner-service schema/source và `packages/types`.
+- Retrieval, knowledge/mastery, AI draft: ADR-014, ADR-015, ADR-018; `packages/types/src/knowledge-state.ts`, Learning foundation và Course draft-assistance source. AI/Agent không sở hữu grading, mastery, payment, entitlement, certificate hoặc publish decision.
+- Review/acceptance: `nexedu-review-baseline`; baseline đã thống nhất, source, test và runtime mới. Claim evaluation/thesis cần ADR-016 và `docs/research/{CHARTER,PROTOCOL,MEASUREMENT}.md`; technical PASS không chứng minh human learning effectiveness hoặc real provider settlement.
 
-## Plan and Documentation Language
+Repo-local skills nằm tại `.agents/skills`; global skills/MCP không duplicate ở repo. Skill upstream `react-best-practices` có tên discovery `vercel-react-best-practices`. Không sửa Claude/Claude Code trong task Codex.
 
-- Write plans, technical explanations, audits, and learning-oriented documentation primarily in clear, natural Vietnamese.
-- Preserve the requested plan type, scope, and abstraction level; do not add explanatory sections that make a roadmap, reference map, or concise plan become an implementation guide.
-- Keep standard technical terms in English when translating would reduce precision or make code/searching harder.
-- Never translate code identifiers, API routes, CLI commands, configuration keys, schema/model names, or established protocol names solely for style.
+## Development Runtime
 
-## Phase Boundaries
+Ưu tiên normal development path: service hiện có, Docker/Compose, Kong và Neon serverless development database. Agent được phép start/stop/restart service; seed, sửa, reset hoặc xóa development data; apply, sửa, squash, xóa hoặc tạo lại migration khi task cần.
 
-- Treat `PLANNING/RESEARCH` and `IMPLEMENTATION/VERIFICATION` as separate phases. A request to plan, research, assess options, or write a roadmap does not authorize code changes or implementation.
-- In planning, inspect source code and repository configuration first, identify the real problem and constraints, research current techniques or official documentation when freshness matters, compare viable options and trade-offs, then recommend one direction with assumptions, acceptance criteria, dependencies, risks, and a verification strategy for the later implementation phase.
-- Planning may use lightweight read-only checks only when needed to validate a decision-critical assumption. Do not run tests, builds, lint, smoke, E2E, browser automation, servers, Docker, Kafka, databases, migrations, seeds, or other runtime evidence by default during planning.
-- In a plan, describe the checks that implementation/verification should run; do not execute them merely because they appear in acceptance criteria or checkpoints.
-- Enter implementation or deep verification only when the user explicitly requests a change, fix, build, execution, or verification, or clearly approves proceeding from the plan.
+Không tạo database, service, stack hoặc test harness riêng nếu development environment hiện tại đủ kiểm chứng. Hỏi trước khi tác động production/shared data, đổi machine-wide setting hoặc phá hủy dữ liệu ngoài development scope hiện tại.
 
-## Skill Selection Policy
+ENV / Credential rule: Khi integration bị chặn bởi ENV, API key, OAuth credential, webhook secret hoặc provider config, Agent phải tự kiểm tra config hiện có trước. Nếu vẫn cần giá trị bên ngoài thì hỏi người dùng trực tiếp; không tự bỏ qua integration chỉ vì lý do bảo mật. Development/test credential được phép cập nhật và sử dụng để test. Không commit, log hoặc ghi secret vào tài liệu. Chỉ đánh dấu BLOCKED sau khi đã hỏi mà chưa có credential/config phù hợp.
 
-Before starting a task, check whether a matching skill exists under `.agents/skills`.
+Reusable development test identities: Maintain stable Student/Instructor/Admin development accounts for common verification flows. The Agent may create or update local development/test ENV values, generate or reset development-only passwords, and seed/upsert these accounts idempotently without asking for approval. Reuse these identities across Playwright/manual regression runs; create scenario-specific users separately and clean them up afterward. Never modify production/shared credentials without approval, and never hard-code, commit, log or document secrets. Root local `.env` uses existing `E2E_STUDENT_FREE_EMAIL`, `E2E_INSTRUCTOR_EMAIL`, `E2E_ADMIN_EMAIL`, `E2E_PASSWORD`; synchronize with `pnpm dev:seed:accounts`.
+## Test và Browser
 
-For **every task**, load `resource-constrained-execution` first, then `using-agent-skills`. Keep the resource skill active alongside the selected domain workflow. The base skill controls process count, command scope, resource usage, artifact location, cleanup, and when user approval is required; the meta-skill selects the smallest applicable skill stack.
+Giữ ít test nhưng bảo vệ behavior, invariant và API contract quan trọng. Bỏ test obsolete, duplicate, trivial hoặc không thuộc normal test path. Ưu tiên chạy qua service, database, API và UI thật khi development runtime hỗ trợ.
 
-Repository-local skills can be invoked explicitly with either:
+Dùng Playwright MCP có sẵn trong phiên để kiểm tra UI/runtime trực tiếp. Giữ @playwright/test cho regression journey lâu dài. Không tạo ad-hoc browser runner hoặc temporary infrastructure khi MCP và development runtime đã đủ. Dọn test data và artifact do task tạo.
 
-- `$skill-name`
-- `[$skill-name](.agents/skills/<skill-name>/SKILL.md)`
-- `[$skill-name](absolute/path/to/.agents/skills/<skill-name>/SKILL.md)`
+Chạy check liên quan hẹp nhất trước; chỉ mở rộng khi risk hoặc lỗi cần thêm bằng chứng. Thiếu human participant không chặn technical development; ghi HUMAN VALIDATION PENDING chỉ khi tiêu chí thật sự cần con người.
 
-When a task explicitly invokes a repository-local skill, read that `SKILL.md` before planning or modifying files, then state which skill is being applied. If the requested skill path does not exist, inspect `.agents/skills` for the closest matching skill and report the mismatch.
+## Kiến trúc
 
-### Auto-Triggered Skills (read automatically based on context)
+- Client gọi backend qua Kong. Kong xác minh JWT và inject x-user-id, x-user-role.
+- Protected route tin identity header do Gateway inject. Route dưới /internal/* yêu cầu x-internal-secret.
+- Validate input không tin cậy; kiểm tra actor/resource ownership ở service và signature/idempotency cho payment webhook.
+- Service không đọc database của service khác. Mỗi service sở hữu Prisma schema và migration.
+- Kafka consumer phải idempotent. Payment-critical event dùng transactional outbox, retry và DLQ khi phù hợp.
+- API response giữ ApiResponse<T>: success, code, message, data và trace_id.
 
-These skills activate **without explicit invocation** when the task matches:
+## Secrets và Git
 
-| Context / Trigger | Skill to Auto-Apply |
-|---|---|
-| Every task, before any other skill | `resource-constrained-execution` |
-| Every task, after the resource guard | `using-agent-skills` |
-| Frontend or Next.js work | `frontend-ui-engineering` → `frontend-nextjs-workflow` |
-| Backend service work | `backend-service-workflow` |
-| Prisma or database work | `database-prisma-workflow` |
-| Kong, internal API, Kafka, outbox, DLQ, cache, cross-service | `service-integration-workflow` |
-| Security audit, authorization, IDOR, payment, secret handling | `security-and-hardening` → `security-hardening-audit` |
-| Tests, validation, CI quality gate, smoke test, load test | `test-driven-development` → `testing-quality-gate` |
-| Documentation, README, ADR, runbook, RCA, report | `documentation-and-adrs` → `documentation-output-workflow` |
-| Designing an API, module boundary, or public interface | `api-and-interface-design` |
-| New feature or project (requirements unclear or new) | `spec-driven-development` |
-| Any multi-file implementation task | `incremental-implementation` |
-| Planning phase, breaking down tasks | `planning-and-task-breakdown` |
-| Tests fail, build breaks, unexpected errors | `debugging-and-error-recovery` |
-| Code review before merging | `code-review-and-quality` |
-| Performance complaints or Core Web Vitals issues | `performance-optimization` |
-| Git workflow, committing, branching, releases | `git-workflow-and-versioning` |
-| Deploying to production, launch checklist | `shipping-and-launch` |
-| Express/Fastify to NestJS migration | `express-to-nestjs-migration` |
-| Mixed or unclear task | `general-task-workflow` |
-
-### Default Skill Stack for Any Non-Trivial Implementation Task
-
-For an authorized implementation expected to touch more than 1-2 files, apply in this order. For a planning-only request, stop after the planning/domain research skills and do not load implementation, TDD, or code-review workflows as an excuse to change or execute code.
-
-1. **`resource-constrained-execution`** — Bound processes, resource use, artifact location, and cleanup for the entire task
-2. **`using-agent-skills`** — Select the smallest applicable repository-local skill stack
-3. **`spec-driven-development`** — Clarify requirements before coding (if spec unclear)
-4. **`planning-and-task-breakdown`** — Break into verifiable tasks; persist under `tasks/` only when a durable handoff is needed
-5. **Domain skill** — Apply the most specific domain skill from the table above
-6. **`incremental-implementation`** — Build in thin slices, test each slice
-7. **`test-driven-development`** — Write failing tests first, then implement
-8. **`code-review-and-quality`** — Review before considering done
-
-If multiple skills match, prefer the most specific skill and state which skill is being applied.
-
-## Architecture Rules
-
-- Client calls backend through Kong Gateway.
-- Kong verifies JWT and injects `x-user-id` and `x-user-role`.
-- Services trust Gateway-injected headers for normal protected routes.
-- Internal APIs under `/internal/*` must require `x-internal-secret`.
-- Services must not access another service database directly.
-- Prisma schema and migrations are owned by each service.
-- Kafka consumers must be idempotent.
-- Payment-critical events must use transactional outbox, retry, and DLQ when applicable.
-- API responses must preserve `ApiResponse<T>` shape:
-  - `success`
-  - `code`
-  - `message`
-  - `data`
-  - `trace_id`
-
-## Validation
-
-During implementation/verification, when code is changed, run relevant validation if available:
-
-- `pnpm build`
-- `pnpm lint`
-- `pnpm test`
-- `pnpm prisma generate`
-
-If validation cannot be run, explain why and provide manual validation steps.
-
-## Test and Runtime Conventions
-
-- Keep production code under `src/` and tests in a separate `test/` tree that may mirror the domain, for example `test/assessment`, `test/learning`, or `test/observability`. Do not place `*.test.*` or `*.spec.*` beside controllers, services, models, domain code, or generated code unless the target package already has an intentional, established exception.
-- Test behavior through the same package scripts, servers, migrations, infrastructure, routes, and service boundaries used by normal development. A test harness must exercise the real production path; it must not replace that path with a phase-specific simulation.
-- Prefer the repository's existing development/test environment: reuse the workspace, root toolchain, `node_modules`, package scripts, running services, Docker Compose services, Kafka, PostgreSQL targets, Kong, seeds, migrations, and normal service boundaries before creating anything new.
-- Create a disposable environment or resource only when the test explicitly requires isolation, clean-state, or reproducibility and the existing environment cannot provide sufficient evidence. Before doing so, state why the existing environment is insufficient and keep the disposable scope and cleanup explicit.
-- Do not create phase-specific test directories, Docker stacks, servers, databases, migrations, package installations, command runners, or toolchains for ordinary tests when the repository already provides the capability.
-- Start the existing server when runtime evidence is required. Apply the existing migration flow only to a verified local development or disposable database. Never edit migration history or delete `_prisma_migrations` records to make a check pass.
-- For UI/browser validation, inspection, and user journey checks, the agent must prioritize Playwright MCP rather than writing ad-hoc disposable scripts (`tmp-*.mjs`) that launch headless browsers via Node.js. Persistent E2E suites remain under `tests/e2e/` powered by `@playwright/test`.
-- Run the narrowest relevant test or build first. Expand to service-level or workspace-level gates only when change risk or failure evidence justifies it. Avoid repeated generate/build/test commands and parallel processes that do not add new evidence.
-- Prefer real integration or runtime evidence over tests that only inspect source text, migration SQL strings, mocks, or a harness's own behavior. Test doubles belong in `test/` and should be limited to external boundaries that cannot be exercised locally.
-- Do not modify machine-level environment, install a separate runtime, or commit generated/dependency artifacts to work around a repository workflow that already runs.
-- Missing API keys, secrets, or credentials are blockers to the affected external integration test; report the exact missing item without fabricating it.
-
-## Global Working Rule: Resource-Constrained Execution
-
-This rule applies to every task and phase in this repository:
-
-- Load and follow `.agents/skills/resource-constrained-execution/SKILL.md` before any domain workflow.
-- Load `.agents/skills/using-agent-skills/SKILL.md` immediately afterward to select the domain workflow.
-
-- Work sequentially, one focused task/process at a time.
-- Start only the service, container, test runner, or tool required by the current step.
-- Run the narrowest relevant test first; broaden verification only after it passes.
-- Run tests, builds, lint, smoke checks, and migrations sequentially unless parallelism is required for correctness.
-- Stop and clean up processes, containers, and temporary resources as soon as they are no longer needed.
-- Do not run parallel heavy workloads or multiple agents when a sequential path provides the required evidence.
-- Monitor RAM/CPU and prefer stability and resource efficiency over throughput.
-- A started service/process is not evidence of success; every step requires a relevant passing check.
-- When a phase is blocked, resolve the blocker or report it explicitly before moving to another phase.
-
-## Git Rules
-
-- Do not commit automatically.
-- Do not install packages unless explicitly asked.
-- Do not run migrations against shared, production, or non-disposable databases unless explicitly asked. Local disposable/test database migrations are allowed under the rules above.
+Không in, tự tạo hoặc thay thế real secret. Không commit tự động. Tạo branch/worktree khi cần isolation hoặc khi người dùng yêu cầu.

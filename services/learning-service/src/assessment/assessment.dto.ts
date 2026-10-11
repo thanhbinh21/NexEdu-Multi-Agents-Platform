@@ -113,7 +113,57 @@ export const SaveAssessmentAnswerSchema = z.object({
 const GoalPackObjectiveReferenceSchema = z.object({
   versionId: z.string().trim().min(1).max(160),
   courseId: z.string().trim().min(1).max(160),
+  courseVersionId: z.string().trim().min(1).max(160),
+  unitKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
   itemKeys: z.array(z.string().trim().min(1).max(120)).min(1).max(50),
+});
+
+export const UpdateAssessmentDraftSchema = z.object({
+  expectedUpdatedAt: z.string().datetime(),
+  purpose: z.enum(['COURSE_COMPLETION', 'KNOWLEDGE_CHECK']).default('COURSE_COMPLETION'),
+  contentUnitKey: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/).optional(),
+  conceptKeys: z.array(z.string().trim().min(1).max(160)).max(100).default([]),
+  skillKeys: z.array(z.string().trim().min(1).max(160)).default([]),
+  definitionVersion: z.string().trim().min(1).max(100).default('v1'),
+  sourceReferences: z.array(AssessmentSourceReferenceSchema).max(100).default([]),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().trim().max(5000).optional(),
+  passScore: z.number().int().min(0).max(100).default(80),
+  attemptLimit: z.number().int().min(1).max(100).default(3),
+  retryDelaySec: z.number().int().min(0).max(2_592_000).default(0),
+  timeLimitSec: z.number().int().min(60).max(86_400).optional(),
+  feedbackPolicy: z.enum(['IMMEDIATE', 'ON_SUBMIT', 'AFTER_PASS']).default('ON_SUBMIT'),
+  items: z.array(AssessmentItemSchema).min(1).max(200),
+}).superRefine((value, context) => {
+  if (value.purpose === 'KNOWLEDGE_CHECK') {
+    if (!value.contentUnitKey) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['contentUnitKey'], message: 'contentUnitKey is required for KNOWLEDGE_CHECK' });
+    }
+    if (value.conceptKeys.length === 0 && value.skillKeys.length === 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['conceptKeys'], message: 'At least one conceptKey or skillKey is required for KNOWLEDGE_CHECK' });
+    }
+    if (value.sourceReferences.length === 0) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceReferences'], message: 'Versioned sourceReferences are required for KNOWLEDGE_CHECK' });
+    }
+  }
+  const itemKeys = new Set<string>();
+  value.items.forEach((item, index) => {
+    if (itemKeys.has(item.itemKey)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'itemKey'], message: 'itemKey must be unique' });
+    }
+    itemKeys.add(item.itemKey);
+    const choiceKeys = new Set(item.choices.map((choice) => choice.key));
+    if (choiceKeys.size !== item.choices.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'choices'], message: 'choice keys must be unique' });
+    }
+    if (!choiceKeys.has(item.correctKey)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'correctKey'], message: 'correctKey must reference a choice' });
+    }
+  });
+});
+
+export const PublishAssessmentSchema = z.object({
+  expectedUpdatedAt: z.string().datetime(),
 });
 
 const GoalPackPracticalReferenceSchema = z.object({
@@ -124,6 +174,7 @@ const GoalPackPracticalReferenceSchema = z.object({
 
 const GoalPackRetrievalReferenceSchema = z.object({
   definitionId: z.string().trim().min(1).max(160),
+  itemIds: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
 });
 
 export const GoalPackProducerPreflightSchema = z.object({
@@ -135,4 +186,6 @@ export const GoalPackProducerPreflightSchema = z.object({
 export type GoalPackProducerPreflightDto = z.infer<typeof GoalPackProducerPreflightSchema>;
 
 export type CreateAssessmentDto = z.infer<typeof CreateAssessmentSchema>;
+export type UpdateAssessmentDraftDto = z.infer<typeof UpdateAssessmentDraftSchema>;
+export type PublishAssessmentDto = z.infer<typeof PublishAssessmentSchema>;
 export type SaveAssessmentAnswerDto = z.infer<typeof SaveAssessmentAnswerSchema>;

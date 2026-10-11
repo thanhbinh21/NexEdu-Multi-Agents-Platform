@@ -1,8 +1,18 @@
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
+import { Prisma } from '../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
+
+const PUBLIC_CREATOR_LIMIT = 500;
+// Preserve these acceptance identities and references, but keep them out of guest-facing Creator discovery.
+const NON_PUBLIC_TECHNICAL_CREATOR_IDS = [
+  '9edd9ba1-ed80-4457-98e7-51cad06eaf2f', // Plan 2 Creator
+  '3753beef-308f-4c58-9761-9006a6ffd3d0', // Plan 2 Course Author
+  '0fe5d5d1-1925-4000-875f-423648cd87f5', // M3 Journey Acceptance
+  '25354009-e755-4027-9040-d1a8cacb8e33', // M3 Matrix Learner
+] as const;
 
 @Injectable()
 export class InternalService {
@@ -11,7 +21,7 @@ export class InternalService {
   async getUser(id: string, traceId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, username: true, role: true },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true, status: true },
     });
     if (!user) {
       throw new HttpException(
@@ -30,22 +40,91 @@ export class InternalService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const application = await this.prisma.instructorRequest.findFirst({
-      where: { userId: id }, orderBy: { createdAt: 'desc' }, select: { status: true, id: true },
-    });
+    const [application, approvedApplication] = await Promise.all([
+      this.prisma.instructorRequest.findFirst({
+        where: { userId: id },
+        orderBy: { createdAt: 'desc' },
+        select: { status: true, id: true, requestType: true },
+      }),
+      this.prisma.instructorRequest.findFirst({
+        where: { userId: id, status: 'approved', requestType: 'APPLICATION' },
+        select: { id: true },
+      }),
+    ]);
+    const credential = this.prisma.creatorCredential
+      ? await this.prisma.creatorCredential.findUnique({
+        where: { userId: id },
+        select: { id: true, status: true, version: true, policyVersion: true, reason: true, effectiveAt: true, reviewedBy: true, appealStatus: true },
+      })
+      : null;
     const creatorRole = String(user.role) === 'CREATOR' || String(user.role) === 'INSTRUCTOR';
+    const credentialStatus = credential ? credential.status : (approvedApplication ? 'ACTIVE' : 'REVOKED');
     return {
       success: true,
       code: 200,
       message: 'OK',
       data: {
-        eligible: creatorRole && user.status === 'ACTIVE' && application?.status === 'approved',
+        eligible: creatorRole && user.status === 'ACTIVE' && credentialStatus === 'ACTIVE' && (application?.status === 'approved' || Boolean(approvedApplication)),
         role: user.role,
+        accountStatus: user.status,
+        credentialStatus,
+        credential,
         applicationStatus: application?.status || 'not_submitted',
         applicationId: application?.id || null,
+        applicationType: application?.requestType || 'APPLICATION',
       },
       trace_id: traceId,
     } as ApiResponse<any>;
+  }
+
+  async getPublicCreators(traceId: string) {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; candidateCount: bigint }>>(Prisma.sql`
+      SELECT u.id, COUNT(*) OVER() AS "candidateCount"
+      FROM "users" AS u
+      INNER JOIN "creator_credentials" AS credential
+        ON credential."user_id" = u.id
+        AND credential.status = 'ACTIVE'
+      WHERE u.role IN ('CREATOR', 'INSTRUCTOR')
+        AND u.status = 'ACTIVE'
+        AND u.id NOT IN (${Prisma.join(NON_PUBLIC_TECHNICAL_CREATOR_IDS)})
+        AND EXISTS (
+          SELECT 1
+          FROM "instructor_requests" AS application
+          WHERE application."user_id" = u.id
+            AND application.status = 'approved'
+            AND application.request_type = 'APPLICATION'
+        )
+      ORDER BY u.id ASC
+      LIMIT ${PUBLIC_CREATOR_LIMIT}
+    `);
+    const candidateCount = rows.length === 0 ? 0 : Number(rows[0]!.candidateCount);
+    const creators = rows.map(({ id }) => ({ id }));
+
+    return {
+      success: true,
+      code: 200,
+      message: 'Public Creator projection fetched',
+      data: {
+        creators,
+        candidateCount,
+        truncated: candidateCount > PUBLIC_CREATOR_LIMIT,
+      },
+      trace_id: traceId,
+    } as ApiResponse<any>;
+  }
+
+  async getCreatorCredentialHistory(id: string, traceId: string) {
+    const credential = await this.prisma.creatorCredential.findUnique({
+      where: { userId: id },
+      include: { decisions: { orderBy: { createdAt: 'desc' }, take: 100 } },
+    });
+    if (!credential) {
+      throw new HttpException(
+        { success: false, code: 404, message: 'Creator credential not found', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return { success: true, code: 200, message: 'Creator credential history fetched', data: credential, trace_id: traceId } as ApiResponse<any>;
   }
 
   async getUsersBatch(body: any, traceId: string) {
@@ -60,12 +139,12 @@ export class InternalService {
     const limitedIds = userIds.slice(0, 100);
     const users = await this.prisma.user.findMany({
       where: { id: { in: limitedIds } },
-      select: { id: true, name: true, email: true, username: true, role: true },
+      select: { id: true, name: true, email: true, username: true, avatar: true, role: true },
     });
 
-    const usersMap: Record<string, { name: string; email: string; username: string | null; role: string }> = {};
+    const usersMap: Record<string, { name: string; email: string; username: string | null; avatar: string | null; role: string }> = {};
     for (const user of users) {
-      usersMap[user.id] = { name: user.name, email: user.email, username: user.username, role: user.role };
+      usersMap[user.id] = { name: user.name, email: user.email, username: user.username, avatar: user.avatar, role: user.role };
     }
 
     return { success: true, code: 200, message: 'OK', data: { users: usersMap }, trace_id: traceId } as ApiResponse<any>;
@@ -107,19 +186,26 @@ export class InternalService {
         ...user,
         creatorCredibility: application
           ? {
-              status: 'APPROVED',
+              // Hồ sơ đã được xem xét khi duyệt quyền publish — không đồng nghĩa
+              // từng professional fact đã được verify độc lập.
+              status: 'REVIEWED',
               applicationId: application.id,
+              // Các field dưới đây là tự khai báo (SELF_REPORTED):
+              // không có cơ chế verify từng fact, chỉ được xem xét ở mức hồ sơ.
               expertise: application.expertise,
               specialization: application.specialization,
               experienceYears: application.experienceYears,
               currentJob: application.currentJob,
               bio: application.bio,
               proofOfWork: [
-                application.github ? { label: 'GitHub', url: application.github } : null,
-                application.linkedin ? { label: 'LinkedIn', url: application.linkedin } : null,
-                application.website ? { label: 'Website', url: application.website } : null,
-                application.youtube ? { label: 'Kênh demo', url: application.youtube } : null,
+                // evidenceType: PROOF_LINK — liên kết tự cung cấp, không verify ownership/fact
+                application.github ? { label: 'GitHub', url: application.github, evidenceType: 'PROOF_LINK' } : null,
+                application.linkedin ? { label: 'LinkedIn', url: application.linkedin, evidenceType: 'PROOF_LINK' } : null,
+                application.website ? { label: 'Website', url: application.website, evidenceType: 'PROOF_LINK' } : null,
+                application.youtube ? { label: 'Kênh demo', url: application.youtube, evidenceType: 'PROOF_LINK' } : null,
               ].filter(Boolean),
+              // selfReportedFields: các field có giá trị nhưng chỉ dựa trên khai báo của Creator
+              selfReportedFields: ['expertise', 'specialization', 'experienceYears', 'currentJob', 'bio'],
               reviewedAt: application.reviewedAt,
             }
           : null,

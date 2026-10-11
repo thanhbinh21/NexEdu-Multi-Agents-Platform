@@ -1,0 +1,58 @@
+{
+  "capturedAt": "2026-10-07T17:23:37.683Z",
+  "mode": "READ ONLY; bounded fixture credential/config diagnostic; no secrets/actor identifiers emitted",
+  "fixtures": [
+    {
+      "label": "P2_CREATOR",
+      "emailConfigured": true,
+      "passwordConfigured": true,
+      "present": true,
+      "role": "CREATOR",
+      "status": "ACTIVE",
+      "sourceType": "CREDENTIALS",
+      "passwordMatches": false
+    },
+    {
+      "label": "PAID_LEARNER",
+      "emailConfigured": true,
+      "passwordConfigured": true,
+      "present": true,
+      "role": "STUDENT",
+      "status": "ACTIVE",
+      "sourceType": "CREDENTIALS",
+      "passwordMatches": false
+    },
+    {
+      "label": "STABLE_CREATOR",
+      "emailConfigured": true,
+      "passwordConfigured": true,
+      "present": true,
+      "role": "INSTRUCTOR",
+      "status": "ACTIVE",
+      "sourceType": "CREDENTIALS",
+      "passwordMatches": true
+    }
+  ],
+  "configuration": [
+    {
+      "owner": "course",
+      "configuredFlags": {
+        "DRAFT_ASSISTANCE_ENABLED": "false",
+        "DRAFT_ASSISTANCE_PROVIDER_ENABLED": "ABSENT",
+        "TECH_RADAR_ENABLED": "ABSENT",
+        "COURSE_EMBEDDED_WORKERS": "ABSENT"
+      },
+      "providerKeyPresent": true,
+      "limit": "File configuration only; provider never called. Process overrides/dotenv precedence must be reconciled."
+    },
+    {
+      "owner": "learning",
+      "configuredFlags": {
+        "PRACTICE_COACH_ENABLED": "ABSENT",
+        "PRACTICE_COACH_STRATEGY": "ABSENT"
+      },
+      "providerKeyPresent": false,
+      "limit": "File configuration only; provider never called. Process overrides/dotenv precedence must be reconciled."
+    }
+  ]
+}

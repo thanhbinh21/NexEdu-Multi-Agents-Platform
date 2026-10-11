@@ -1,0 +1,35 @@
+{
+  "observedAt": "2026-10-05T18:13:42.260Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "scope": "selected Summary CLARIFY rewrite, one reviewed HTTP source, no publish",
+  "samples": {
+    "api": 1,
+    "ui": 1,
+    "accepted": 2
+  },
+  "factualReview": "Request method/target/headers/optional body and response status/headers/optional body supported by exact pinned quotes; edited output preserves scope; unselected six fields unchanged",
+  "baseline": {
+    "kind": "ZERO_PROVIDER_MANUAL",
+    "characters": 101,
+    "shapeFactsExplicit": 0
+  },
+  "generated": {
+    "apiCharacters": 155,
+    "uiCharacters": 150,
+    "shapeFactsExplicit": 2,
+    "latencyMs": 6662,
+    "providerPosts": 2
+  },
+  "repair": {
+    "editedCharacters": 144,
+    "replacedGeneratedCharacters": 100,
+    "insertedCharacters": 94,
+    "agentReviewAndApplyIntervalMs": 32000,
+    "humanReviewTime": "NOT_MEASURED"
+  },
+  "reliability": "2/2 same-scenario generations accepted; insufficient independent sample/quota endurance evidence",
+  "benefit": "Explicit structural detail added versus concise manual baseline; output longer, no measured net effort/usefulness improvement",
+  "humanValidation": "PENDING",
+  "productionQualified": false,
+  "s7": "BOUNDED_QUALIFICATION_STARTED; NOT READY for full retention/closure"
+}

@@ -10,10 +10,46 @@ export function classifyRetrievalPurpose(input: { purpose?: unknown; outcomeItem
   return 'TRAINING';
 }
 
+export function normalizeRetrievalText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[‐-―−]/g, '-')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[.,;:!?/\\()\[\]{}"'—–-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function deterministicRetrievalGrader(expectedAnswer: string | null | undefined, response: string) {
   if (!expectedAnswer?.trim()) return { isCorrect: false, serverGraded: false, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
-  const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
-  return { isCorrect: normalize(response ?? '') === normalize(expectedAnswer), serverGraded: true, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
+  const normResponse = normalizeRetrievalText(response ?? '');
+  if (!normResponse) return { isCorrect: false, serverGraded: true, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
+
+  let candidates: string[] = [];
+  try {
+    const parsed = JSON.parse(expectedAnswer);
+    if (Array.isArray(parsed)) candidates = parsed.map((item) => String(item));
+  } catch {}
+
+  if (candidates.length === 0) {
+    if (expectedAnswer.includes('|')) {
+      candidates = expectedAnswer.split('|').map((c) => c.trim()).filter(Boolean);
+    } else {
+      candidates = [expectedAnswer];
+    }
+  }
+
+  for (const candidate of candidates) {
+    const normCand = normalizeRetrievalText(candidate);
+    if (normResponse === normCand) {
+      return { isCorrect: true, serverGraded: true, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
+    }
+  }
+
+  // Partial keyword overlap cannot establish correctness for free-text answers.
+  return { isCorrect: false, serverGraded: false, graderVersion: DETERMINISTIC_RETRIEVAL_GRADER_VERSION };
 }
 
 export function nextFixedRetrievalState(current: { intervalDays: number; repetitions: number; easeFactor: number }, isCorrect: boolean, now = new Date()) {

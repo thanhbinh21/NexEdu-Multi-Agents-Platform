@@ -9,6 +9,7 @@ build
 .next
 out
 .turbo
+.cache/turbo
 
 # Environment variables
 .env
@@ -82,8 +83,6 @@ credentials/
 docker-compose.override.yml
 /kong.production.yml
 /kong.local.yml
-
-# Local agent skills (not part of the LMS codebase)
 
 # Misc
 .cache

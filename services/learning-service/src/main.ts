@@ -43,7 +43,7 @@ async function bootstrap(): Promise<void> {
   }
 
   if (process.env.KAFKA_BROKER) {
-    startLearningOutboxWorker();
+    await startLearningOutboxWorker();
     startKafkaConsumers().catch((err) => {
       logger.error({ err }, '[learning-service] Failed to start Kafka consumers');
     });

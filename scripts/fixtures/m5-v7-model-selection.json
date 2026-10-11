@@ -1,0 +1,10 @@
+{
+  "observedAt": "2026-10-06T14:51:22.225Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "primaryDevelopmentCandidate": "qwen/qwen3.8-27b",
+  "reason": "Both listed Groq models smoke valid. GPTOSS120B initial support false PASS rejected; corrected call rejected. Use alternative actual working listed model for the single already-authorized UI generation, no prompt tuning.",
+  "fallback": "MANUAL_EDITOR",
+  "automaticProviderFallback": false,
+  "productionQualified": false,
+  "billingAuthorized": false
+}

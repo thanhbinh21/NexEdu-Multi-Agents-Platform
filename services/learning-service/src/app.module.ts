@@ -8,9 +8,14 @@ import { AssessmentModule } from './assessment/assessment.module.js';
 import { OperationsMetricsModule } from './observability/operations-metrics.module.js';
 import { FoundationModule } from './foundation/foundation.module.js';
 import { MetricsModule } from './metrics/metrics.module.js';
+import { PracticeCoachModule } from './coach/practice-coach.module.js';
+import { CommunityModule } from './community/community.module.js';
+import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
+import { KnowledgeLearningModule } from './knowledge/knowledge-learning.module.js';
+import { RoadmapProgressModule } from './roadmap/roadmap-progress.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, MetricsModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
   controllers: [HealthController],
 })
 export class AppModule {}

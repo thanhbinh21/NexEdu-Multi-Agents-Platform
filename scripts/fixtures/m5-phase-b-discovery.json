@@ -1,0 +1,97 @@
+{
+  "status": "NOT_READY_PROVIDER_BENCHMARK_FAILED",
+  "keyConfirmation": "USER_CONFIRMED",
+  "credentials": {
+    "GEMINI_API_KEY": "PRESENT",
+    "GROQ_API_KEY": "PRESENT"
+  },
+  "tier": "USER_CONFIRMED_BOTH_FREE_PLANS_BILLING_OFF",
+  "billingAuthorized": false,
+  "generationCalls": 9,
+  "initialAttempts": [
+    {
+      "provider": "gemini",
+      "kind": "model_list",
+      "status": "SANDBOX_NETWORK_FAILED",
+      "generated": false
+    },
+    {
+      "provider": "gemini",
+      "kind": "model_list",
+      "httpStatus": 200,
+      "latencyMs": 288,
+      "complete": false
+    },
+    {
+      "provider": "groq",
+      "kind": "model_list",
+      "httpStatus": 200,
+      "latencyMs": 405,
+      "complete": true
+    }
+  ],
+  "modelLists": [
+    {
+      "provider": "gemini",
+      "modelCount": 61,
+      "complete": true,
+      "candidates": [
+        {
+          "id": "models/gemini-3.5-flash",
+          "inputTokenLimit": 1048576,
+          "outputTokenLimit": 65536,
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens",
+            "batchGenerateContent"
+          ]
+        },
+        {
+          "id": "models/gemini-3.5-flash-lite",
+          "inputTokenLimit": 1048576,
+          "outputTokenLimit": 65536,
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens",
+            "batchGenerateContent"
+          ]
+        },
+        {
+          "id": "models/gemini-3.8-flash",
+          "inputTokenLimit": 1048576,
+          "outputTokenLimit": 65536,
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens",
+            "batchGenerateContent"
+          ]
+        }
+      ]
+    },
+    {
+      "provider": "groq",
+      "modelCount": 11,
+      "complete": true,
+      "candidates": [
+        {
+          "id": "qwen/qwen3.8-27b",
+          "contextWindow": 131072
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "contextWindow": 131072
+        },
+        {
+          "id": "openai/gpt-oss-20b",
+          "contextWindow": 131072
+        }
+      ]
+    }
+  ],
+  "observationSha256": "5eb698f99d7e22dcf5764edb12114853360e28ff301d433deac7014beaefe26d",
+  "claims": [
+    "Model-list HTTP200 proves authenticated metadata access, not generation availability, free tier, quota, model quality or billing status.",
+    "No S1-S7 product implementation authorized until accepted S0."
+  ],
+  "humanValidation": "HUMAN VALIDATION PENDING"
+}

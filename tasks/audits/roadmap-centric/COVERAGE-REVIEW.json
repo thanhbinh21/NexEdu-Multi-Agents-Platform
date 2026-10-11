@@ -1,0 +1,2262 @@
+{
+  "contentHash": "5f306c6093b89e815bb148ca6297cf86108ca6e5bdb1872890dbb9b5fc3146ae",
+  "independentlyReviewed": true,
+  "denominator": 40,
+  "methodology": "Outcome families, not roadmap node counts; bounded acceptance never implies mastery, job readiness or human effectiveness",
+  "counts": {
+    "ACCEPTED_BOUNDED": 28,
+    "PARTIAL": 10,
+    "DEFERRED": 2
+  },
+  "families": [
+    {
+      "id": "programming-foundations",
+      "researchFamily": "Programming foundations and problem decomposition",
+      "itemId": "programming-foundations",
+      "disposition": "PARTIAL",
+      "rationale": "Có giá trị, điều khiển, invariant và hàm; chưa có ví dụ phân rã bài toán hoặc chuỗi truy vết thuật toán đủ để chấp nhận toàn family.",
+      "scope": "Nền tảng thực hành để đọc và viết chương trình nhỏ: biểu diễn thông tin, biến đổi thông tin qua các bước rõ ràng và tạo điều kiện kiểm thử hành vi.",
+      "outcomes": [
+        "Dùng kiểu miền nghiệp vụ rõ ràng khi kiểu nguyên thủy có thể làm lẫn các trạng thái quan trọng.",
+        "Liệt kê các trường hợp biên trước khi mở rộng luồng xử lý thông thường.",
+        "Kiểm thử hành vi tại ranh giới mà bên gọi thực sự dựa vào."
+      ],
+      "ideas": [
+        {
+          "id": "programming-foundations.values",
+          "title": "Giá trị và cách biểu diễn"
+        },
+        {
+          "id": "programming-foundations.control",
+          "title": "Luồng điều khiển và bất biến"
+        },
+        {
+          "id": "programming-foundations.functions",
+          "title": "Hàm và hành vi quan sát được"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.java",
+          "originalTitle": "Java Language Specification, Java SE 21",
+          "language": "en",
+          "directSourceUrl": "https://docs.oracle.com/javase/specs/jls/se21/html/"
+        },
+        {
+          "id": "src.python",
+          "originalTitle": "Python Tutorial: Data Structures",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/tutorial/datastructures.html"
+        }
+      ]
+    },
+    {
+      "id": "java-language",
+      "researchFamily": "Java language and core libraries",
+      "itemId": "java-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng để đọc, viết, kiểm thử và phân tích ứng dụng Java thông thường. Trọng tâm là hành vi của ngôn ngữ và thư viện lõi, những phần dùng lại được giữa các framework.",
+      "outcomes": [
+        "Giải thích cách mã Java được biên dịch và chạy trên JVM",
+        "Mô hình hóa dữ liệu bằng kiểu và phương thức đồng thời giữ các bất biến",
+        "Chọn collection và định nghĩa quy tắc bằng nhau có chủ đích",
+        "Xử lý lỗi và vòng đời tài nguyên một cách dự đoán được"
+      ],
+      "ideas": [
+        {
+          "id": "jf.types",
+          "title": "Kiểu dữ liệu và luồng điều khiển"
+        },
+        {
+          "id": "jf.objects",
+          "title": "Đối tượng và bất biến"
+        },
+        {
+          "id": "jf.equality",
+          "title": "Equality và collection dựa trên hash"
+        },
+        {
+          "id": "jf.collections",
+          "title": "Collection và generic"
+        },
+        {
+          "id": "jf.failures",
+          "title": "Exception và vòng đời tài nguyên"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.java",
+          "originalTitle": "Java Language Specification, Java SE 21",
+          "language": "en",
+          "directSourceUrl": "https://docs.oracle.com/javase/specs/jls/se21/html/"
+        },
+        {
+          "id": "src.java-api",
+          "originalTitle": "Java SE 21 API Specification",
+          "language": "en",
+          "directSourceUrl": "https://docs.oracle.com/en/java/javase/21/docs/api/index.html"
+        },
+        {
+          "id": "src.learn.java-basics",
+          "originalTitle": "Java Programming MOOC: Programming Basics",
+          "language": "en",
+          "directSourceUrl": "https://java-programming.mooc.fi/part-1"
+        },
+        {
+          "id": "src.learn.java-objects",
+          "originalTitle": "Java Programming MOOC: Object-Oriented Programming",
+          "language": "en",
+          "directSourceUrl": "https://java-programming.mooc.fi/part-4"
+        }
+      ]
+    },
+    {
+      "id": "python-language",
+      "researchFamily": "Python language and core libraries",
+      "itemId": "python-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng ở mức ứng dụng để đọc và viết chương trình Python, gồm các ngữ nghĩa dùng trong backend, tự động hóa, dữ liệu và machine learning.",
+      "outcomes": [
+        "Giải thích quan hệ giữa tên và object mutable",
+        "Chọn list, tuple, set hoặc dict theo mục đích",
+        "Viết hàm có đầu vào, kết quả và cách báo lỗi rõ ràng",
+        "Tổ chức mã có thể dùng lại bằng module"
+      ],
+      "ideas": [
+        {
+          "id": "py.names",
+          "title": "Tên biến tham chiếu tới object"
+        },
+        {
+          "id": "py.collections",
+          "title": "Vai trò của collection dựng sẵn"
+        },
+        {
+          "id": "py.iteration",
+          "title": "Iteration và comprehension"
+        },
+        {
+          "id": "py.functions",
+          "title": "Hàm và hợp đồng đối số"
+        },
+        {
+          "id": "py.errors",
+          "title": "Exception và module"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.python-cs50",
+          "originalTitle": "CS50P Lecture 0: Functions, Variables",
+          "language": "en",
+          "directSourceUrl": "https://www.youtube.com/watch?v=JP7ITIXGpHk"
+        },
+        {
+          "id": "src.python",
+          "originalTitle": "Python Tutorial: Data Structures",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/tutorial/datastructures.html"
+        },
+        {
+          "id": "src.python-controlflow",
+          "originalTitle": "Python 3.14: More Control Flow Tools",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/tutorial/controlflow.html"
+        },
+        {
+          "id": "src.python-errors",
+          "originalTitle": "Python Tutorial: Errors and Exceptions",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/tutorial/errors.html"
+        },
+        {
+          "id": "src.python-modules",
+          "originalTitle": "Python Tutorial: Modules",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/tutorial/modules.html"
+        },
+        {
+          "id": "src.python-typing",
+          "originalTitle": "Python typing module",
+          "language": "en",
+          "directSourceUrl": "https://docs.python.org/3.14/library/typing.html"
+        }
+      ]
+    },
+    {
+      "id": "javascript-language",
+      "researchFamily": "JavaScript language/runtime fundamentals",
+      "itemId": "javascript-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Các quy tắc ngôn ngữ thường gặp trong chương trình JavaScript hiện đại, gồm ngữ nghĩa giá trị, phạm vi từ vựng, truy cập đối tượng, module và Promise. Kiểm tra tĩnh riêng của TypeScript nằm ngoài phạm vi.",
+      "outcomes": [
+        "Kiểm tra dữ liệu tại ranh giới đầu vào thay vì trông cậy vào ép kiểu.",
+        "Ưu tiên trạng thái tường minh khi vòng đời hoặc phạm vi chia sẻ chưa rõ ràng.",
+        "Dùng hủy tác vụ hoặc timeout khi thao tác cần có thời hạn rõ ràng."
+      ],
+      "ideas": [
+        {
+          "id": "javascript-fundamentals.values",
+          "title": "Giá trị, ép kiểu và phép so sánh"
+        },
+        {
+          "id": "javascript-fundamentals.scope",
+          "title": "Phạm vi từ vựng và closure"
+        },
+        {
+          "id": "javascript-fundamentals.async",
+          "title": "Promise và luồng xử lý bất đồng bộ"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.js-guide",
+          "originalTitle": "JavaScript Guide",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide"
+        }
+      ]
+    },
+    {
+      "id": "typescript-interop",
+      "researchFamily": "TypeScript type system and JS interop",
+      "itemId": "typescript-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng thực hành cho ứng dụng TypeScript: suy luận kiểu, union, kiểu object và hàm, narrowing, generic, module và ranh giới giữa biên dịch với runtime.",
+      "outcomes": [
+        "Đọc và viết kiểu structural hữu ích",
+        "Narrow union trước khi dùng trường riêng của từng biến thể",
+        "Dùng generic khi hành vi thực sự dùng lại giữa nhiều kiểu",
+        "Xác thực dữ liệu không tin cậy lúc chạy"
+      ],
+      "ideas": [
+        {
+          "id": "ts.structural",
+          "title": "Kiểu structural và suy luận kiểu"
+        },
+        {
+          "id": "ts.unions",
+          "title": "Union và narrowing"
+        },
+        {
+          "id": "ts.generics",
+          "title": "Generic và hợp đồng dùng lại"
+        },
+        {
+          "id": "ts.runtime",
+          "title": "Kiểu lúc biên dịch và dữ liệu runtime"
+        },
+        {
+          "id": "ts.modules",
+          "title": "Module và ranh giới API"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.ts-everyday",
+          "originalTitle": "TypeScript Handbook: Everyday Types",
+          "language": "en",
+          "directSourceUrl": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+        },
+        {
+          "id": "src.typescript",
+          "originalTitle": "TypeScript Handbook: Narrowing",
+          "language": "en",
+          "directSourceUrl": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+        },
+        {
+          "id": "src.typescript-generics",
+          "originalTitle": "TypeScript Handbook: Generics",
+          "language": "en",
+          "directSourceUrl": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+        }
+      ]
+    },
+    {
+      "id": "git-collaboration",
+      "researchFamily": "Git version control and collaboration",
+      "itemId": "git-collaboration",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Lịch sử cục bộ, tích hợp nhánh, đồng bộ remote và khôi phục xung đột trong kho mã dùng chung. Quy trình review riêng của từng nền tảng lưu trữ chỉ là ví dụ, không phải ngữ nghĩa của Git.",
+      "outcomes": [
+        "Tạo commit cho một thay đổi nhất quán, với thông điệp nêu rõ ý định.",
+        "Fetch trước, xem kỹ xung đột rồi mới tiếp tục tích hợp.",
+        "Không giải quyết xung đột ngữ nghĩa bằng cách chọn một phía khi chưa hiểu cả hai thay đổi."
+      ],
+      "ideas": [
+        {
+          "id": "git-collaboration.snapshot",
+          "title": "Commit như ảnh chụp và lịch sử"
+        },
+        {
+          "id": "git-collaboration.integrate",
+          "title": "Đánh đổi giữa merge và rebase"
+        },
+        {
+          "id": "git-collaboration.recover",
+          "title": "Giải quyết xung đột và khôi phục an toàn"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.git",
+          "originalTitle": "Git Book",
+          "language": "en",
+          "directSourceUrl": "https://git-scm.com/book/en/v2"
+        }
+      ]
+    },
+    {
+      "id": "linux-foundations",
+      "researchFamily": "Linux shell, files, processes, and permissions",
+      "itemId": "linux-fundamentals",
+      "disposition": "PARTIAL",
+      "rationale": "Có tiến trình, signal, quyền và mạng host; chưa có bài shell và thao tác tệp đủ sâu.",
+      "scope": "Vòng đời và cách kiểm tra tiến trình, quyền tệp cùng hành vi phân giải tên và mạng cơ bản trên Linux. Viết shell script, quản trị bản phân phối, thiết kế chính sách ACL và lập trình kernel nằm ngoài phạm vi.",
+      "outcomes": [
+        "Ưu tiên dừng êm thấm và kiểm tra log khi tiến trình thoát bất ngờ.",
+        "Chỉ cấp quyền tối thiểu cần thiết và xác minh tài khoản mà tiến trình thực sự sử dụng.",
+        "Kiểm tra cấu hình và kết nối mà không làm lộ dữ liệu bộ phân giải riêng tư."
+      ],
+      "ideas": [
+        {
+          "id": "linux-fundamentals.process",
+          "title": "Tiến trình và signal"
+        },
+        {
+          "id": "linux-fundamentals.permissions",
+          "title": "Chủ sở hữu và quyền truy cập"
+        },
+        {
+          "id": "linux-fundamentals.network",
+          "title": "Mạng máy chủ và phân giải tên"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.linux-chmod",
+          "originalTitle": "chmod(2) Linux manual page",
+          "language": "en",
+          "directSourceUrl": "https://manpages.debian.org/bookworm/manpages-dev/chmod.2.en.html"
+        },
+        {
+          "id": "src.linux-ip",
+          "originalTitle": "ip(7) Linux manual page",
+          "language": "en",
+          "directSourceUrl": "https://manpages.debian.org/bookworm/manpages/ip.7.en.html"
+        },
+        {
+          "id": "src.linux-ps",
+          "originalTitle": "ps(1) Linux manual page",
+          "language": "en",
+          "directSourceUrl": "https://manpages.debian.org/bookworm/procps/ps.1.en.html"
+        },
+        {
+          "id": "src.linux-resolv",
+          "originalTitle": "resolv.conf(5) Linux manual page",
+          "language": "en",
+          "directSourceUrl": "https://manpages.debian.org/bookworm/manpages/resolv.conf.5.en.html"
+        },
+        {
+          "id": "src.linux-signal",
+          "originalTitle": "signal(7) Linux manual page",
+          "language": "en",
+          "directSourceUrl": "https://manpages.debian.org/bookworm/manpages/signal.7.en.html"
+        }
+      ]
+    },
+    {
+      "id": "networking-dns-http-tls",
+      "researchFamily": "Computer networking, DNS, HTTP, and TLS",
+      "itemId": "networking-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Các khái niệm cốt lõi về phân giải tên, địa chỉ, truyền tải, bảo mật và giao thức ứng dụng để phân tích kết nối web cũng như lỗi dịch vụ. Thiết kế giao thức định tuyến nằm ngoài phạm vi.",
+      "outcomes": [
+        "Khi chẩn đoán dữ liệu cũ, hãy so sánh câu trả lời có thẩm quyền với kết quả từ bộ phân giải phía client.",
+        "Phân biệt từ chối kết nối, hết thời gian chờ và lỗi phân giải tên vì đây là các quan sát khác nhau.",
+        "Chỉ retry khi ngữ nghĩa thao tác và tính idempotent cho phép làm vậy.",
+        "Kiểm tra tên chứng chỉ và lỗi tin cậy thay vì tắt xác minh để né lỗi."
+      ],
+      "ideas": [
+        {
+          "id": "networking-fundamentals.dns",
+          "title": "Tên DNS và quá trình phân giải"
+        },
+        {
+          "id": "networking-fundamentals.transport",
+          "title": "Cổng và hành vi truyền tải"
+        },
+        {
+          "id": "networking-fundamentals.http",
+          "title": "Ngữ nghĩa yêu cầu và phản hồi HTTP"
+        },
+        {
+          "id": "networking-fundamentals.tls",
+          "title": "TLS và kênh được xác thực"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.dns-rfc1034",
+          "originalTitle": "RFC 1034: Domain Names—Concepts and Facilities",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc1034.html"
+        },
+        {
+          "id": "src.http",
+          "originalTitle": "RFC 9110: HTTP Semantics",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9110"
+        },
+        {
+          "id": "src.tcp-rfc9293",
+          "originalTitle": "RFC 9293: Transmission Control Protocol (TCP)",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9293.html"
+        },
+        {
+          "id": "src.tls-rfc8446",
+          "originalTitle": "RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc8446.html"
+        }
+      ]
+    },
+    {
+      "id": "browser-platform",
+      "researchFamily": "Browser, HTML, CSS, and DOM platform",
+      "itemId": "web-platform-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng trình duyệt cho phát triển ứng dụng phía client, tập trung vào ngữ nghĩa tài liệu, bố cục CSS, DOM và event, accessibility cùng vòng đời request/render.",
+      "outcomes": [
+        "Chọn phần tử HTML theo ý nghĩa và hành vi của chúng",
+        "Giải thích event propagation và thay đổi trạng thái",
+        "Điều chỉnh bố cục theo giới hạn viewport",
+        "Nhận biết ảnh hưởng accessibility và hiệu năng từ lựa chọn UI"
+      ],
+      "ideas": [
+        {
+          "id": "web.semantic",
+          "title": "Tài liệu và form có ngữ nghĩa"
+        },
+        {
+          "id": "web.css",
+          "title": "Cascade và bố cục thích ứng"
+        },
+        {
+          "id": "web.events",
+          "title": "DOM event và trạng thái trình duyệt"
+        },
+        {
+          "id": "web.a11y",
+          "title": "Accessibility là hành vi của nền tảng"
+        },
+        {
+          "id": "web.lifecycle",
+          "title": "Render, tài nguyên và request"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.web-accessibility",
+          "originalTitle": "HTML: A good basis for accessibility",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility/HTML"
+        },
+        {
+          "id": "src.learn.web-fetch",
+          "originalTitle": "Using the Fetch API",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch"
+        },
+        {
+          "id": "src.learn.web-layout",
+          "originalTitle": "Introduction to CSS layout",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Introduction"
+        },
+        {
+          "id": "src.learn.web-semantic",
+          "originalTitle": "Structuring documents",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Structuring_content/Structuring_documents"
+        },
+        {
+          "id": "src.mdn",
+          "originalTitle": "Event bubbling",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling"
+        }
+      ]
+    },
+    {
+      "id": "react-rendering",
+      "researchFamily": "React components, state, and rendering",
+      "itemId": "react-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng phát triển ứng dụng React theo mô hình component chính thức; tập trung vào quan hệ render và state thay vì liệt kê mọi Hook hoặc package hệ sinh thái.",
+      "outcomes": [
+        "Chia UI thành component có đầu vào rõ ràng",
+        "Mô hình hóa state thay đổi mà không lưu bản sao dư thừa",
+        "Phân biệt xử lý event với effect đồng bộ",
+        "Dùng key ổn định để giữ identity của phần tử danh sách"
+      ],
+      "ideas": [
+        {
+          "id": "react.components",
+          "title": "Component, props và composition"
+        },
+        {
+          "id": "react.state",
+          "title": "State và render"
+        },
+        {
+          "id": "react.identity",
+          "title": "Identity trong danh sách và state component"
+        },
+        {
+          "id": "react.effects",
+          "title": "Event và effect"
+        },
+        {
+          "id": "react.forms",
+          "title": "State điều khiển tương tác"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.react-component",
+          "originalTitle": "Your First Component",
+          "language": "en",
+          "directSourceUrl": "https://react.dev/learn/your-first-component"
+        },
+        {
+          "id": "src.learn.react-effects",
+          "originalTitle": "You Might Not Need an Effect",
+          "language": "en",
+          "directSourceUrl": "https://react.dev/learn/you-might-not-need-an-effect"
+        },
+        {
+          "id": "src.learn.react-lists",
+          "originalTitle": "Rendering Lists",
+          "language": "en",
+          "directSourceUrl": "https://react.dev/learn/rendering-lists"
+        },
+        {
+          "id": "src.learn.react-state",
+          "originalTitle": "State: A Component’s Memory",
+          "language": "en",
+          "directSourceUrl": "https://react.dev/learn/state-a-components-memory"
+        },
+        {
+          "id": "src.react",
+          "originalTitle": "React Documentation: Learn",
+          "language": "en",
+          "directSourceUrl": "https://react.dev/learn"
+        }
+      ]
+    },
+    {
+      "id": "node-runtime",
+      "researchFamily": "Node.js runtime, async work, and packages",
+      "itemId": "nodejs-backend-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng ứng dụng phía máy chủ bằng Node.js, kết nối cách JavaScript chạy với I/O bất đồng bộ, ranh giới HTTP và vòng đời process mà không áp đặt framework.",
+      "outcomes": [
+        "Giải thích vì sao I/O không chặn hỗ trợ nhiều request đồng thời",
+        "Nhận biết công việc CPU blocking và tác vụ không giới hạn",
+        "Validate input và ánh xạ lỗi sang ngữ nghĩa HTTP",
+        "Quản lý cấu hình và shutdown có thể dự đoán"
+      ],
+      "ideas": [
+        {
+          "id": "node.async",
+          "title": "I/O bất đồng bộ và event loop"
+        },
+        {
+          "id": "node.boundary",
+          "title": "Ranh giới HTTP và kiểm tra input"
+        },
+        {
+          "id": "node.lifecycle",
+          "title": "Vòng đời process và cấu hình"
+        },
+        {
+          "id": "node.errors",
+          "title": "Lỗi và quản lý tài nguyên"
+        },
+        {
+          "id": "node.modules",
+          "title": "Module và ranh giới service"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.http",
+          "originalTitle": "RFC 9110: HTTP Semantics",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9110"
+        },
+        {
+          "id": "src.learn.js-async",
+          "originalTitle": "Async/await",
+          "language": "en",
+          "directSourceUrl": "https://javascript.info/async-await"
+        },
+        {
+          "id": "src.learn.node-env",
+          "originalTitle": "How to read environment variables from Node.js",
+          "language": "en",
+          "directSourceUrl": "https://nodejs.org/en/learn/command-line/how-to-read-environment-variables-from-nodejs"
+        },
+        {
+          "id": "src.learn.node-loop",
+          "originalTitle": "The Node.js Event Loop",
+          "language": "en",
+          "directSourceUrl": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+        },
+        {
+          "id": "src.learn.node-modules",
+          "originalTitle": "Node.js: CommonJS modules",
+          "language": "en",
+          "directSourceUrl": "https://nodejs.org/api/modules.html"
+        },
+        {
+          "id": "src.node",
+          "originalTitle": "Anatomy of an HTTP Transaction",
+          "language": "en",
+          "directSourceUrl": "https://nodejs.org/en/learn/http/anatomy-of-an-http-transaction"
+        }
+      ]
+    },
+    {
+      "id": "java-spring-boot",
+      "researchFamily": "Java backend and Spring Boot application foundations",
+      "itemId": "spring-boot-foundations",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Cách tổ chức ứng dụng và cấu hình lúc chạy trong Spring Boot, tập trung vào ranh giới tường minh và hành vi dịch vụ có thể kiểm thử.",
+      "outcomes": [
+        "Tránh dùng container như service locator từ những đoạn mã tùy ý.",
+        "Báo lỗi rõ ràng khi thiếu cấu hình bắt buộc hoặc giá trị sai định dạng.",
+        "Giữ ổn định hợp đồng truyền tải và ghi rõ cách xử lý lỗi."
+      ],
+      "ideas": [
+        {
+          "id": "spring-boot-foundations.composition",
+          "title": "Tổ chức ứng dụng và dependency injection"
+        },
+        {
+          "id": "spring-boot-foundations.config",
+          "title": "Cấu hình bên ngoài và profile"
+        },
+        {
+          "id": "spring-boot-foundations.web",
+          "title": "Ranh giới giữa HTTP controller và service"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.spring",
+          "originalTitle": "Spring Boot Reference Documentation",
+          "language": "en",
+          "directSourceUrl": "https://docs.spring.io/spring-boot/reference/"
+        }
+      ]
+    },
+    {
+      "id": "http-api-semantics",
+      "researchFamily": "HTTP API design and error semantics",
+      "itemId": "http-api-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng giao thức và hợp đồng cho API ứng dụng theo ngữ nghĩa HTTP và thiết kế hướng tài nguyên. Phạm vi không gắn với framework hay tiêu chuẩn quản trị API hoàn chỉnh.",
+      "outcomes": [
+        "Chọn ngữ nghĩa method và status phù hợp với thao tác",
+        "Giải thích tính safe và idempotent khi retry",
+        "Thiết kế hợp đồng lỗi và representation ổn định",
+        "Nhận biết vấn đề versioning và tương thích"
+      ],
+      "ideas": [
+        {
+          "id": "http.methods",
+          "title": "Method và thao tác tài nguyên"
+        },
+        {
+          "id": "http.status",
+          "title": "Status code và ý nghĩa response"
+        },
+        {
+          "id": "http.idempotency",
+          "title": "Retry và idempotency"
+        },
+        {
+          "id": "http.representations",
+          "title": "Representation và content negotiation"
+        },
+        {
+          "id": "http.errors",
+          "title": "Hợp đồng lỗi và tương thích"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.http",
+          "originalTitle": "RFC 9110: HTTP Semantics",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9110"
+        },
+        {
+          "id": "src.learn.http-idempotency",
+          "originalTitle": "RFC 9110: Common Method Properties",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2"
+        },
+        {
+          "id": "src.learn.http-overview",
+          "originalTitle": "Overview of HTTP",
+          "language": "en",
+          "directSourceUrl": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview"
+        }
+      ]
+    },
+    {
+      "id": "web-security",
+      "researchFamily": "Authentication, authorization, and web security",
+      "itemId": "software-security-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng bảo mật ứng dụng đa stack, tập trung vào suy nghĩ theo threat, ranh giới input/output, authorization, quản lý secret và rủi ro dependency.",
+      "outcomes": [
+        "Xác định tài sản, tác nhân và trust boundary",
+        "Giải thích vì sao validation và output encoding giải quyết hai vấn đề khác nhau",
+        "Kiểm tra quyền tại ranh giới tài nguyên",
+        "Giảm tác động bằng least privilege và vận hành an toàn"
+      ],
+      "ideas": [
+        {
+          "id": "sec.threat",
+          "title": "Threat và trust boundary"
+        },
+        {
+          "id": "sec.injection",
+          "title": "Injection và xử lý output theo ngữ cảnh"
+        },
+        {
+          "id": "sec.authz",
+          "title": "Authentication, authorization và quyền tối thiểu"
+        },
+        {
+          "id": "sec.secrets",
+          "title": "Secret và ranh giới lỗi an toàn"
+        },
+        {
+          "id": "sec.dependencies",
+          "title": "Dependency và rủi ro mặc định"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.security-authz",
+          "originalTitle": "Authorization Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.security-dependencies",
+          "originalTitle": "Vulnerable Dependency Management Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Vulnerable_Dependency_Management_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.security-secrets",
+          "originalTitle": "Secrets Management Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.security-sqli",
+          "originalTitle": "SQL Injection Prevention Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.security-threat",
+          "originalTitle": "Threat Modeling Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.security-xss",
+          "originalTitle": "Cross Site Scripting Prevention Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+        }
+      ]
+    },
+    {
+      "id": "automated-testing",
+      "researchFamily": "Automated testing and test design",
+      "itemId": "software-testing",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng trung lập ngôn ngữ cho kiểm thử hành vi phần mềm, gồm cấp độ test, cách ly, fixture, assertion, test double, ranh giới tích hợp và bảo trì.",
+      "outcomes": [
+        "Viết test phân biệt được hành vi đúng và sai",
+        "Chọn ranh giới test hẹp nhất vẫn hữu ích",
+        "Dùng double mà không che hành vi đang kiểm tra",
+        "Giải thích test đạt không chứng minh được điều gì"
+      ],
+      "ideas": [
+        {
+          "id": "test.behavior",
+          "title": "Test là ví dụ thực thi của hành vi"
+        },
+        {
+          "id": "test.scope",
+          "title": "Phạm vi test và mức tin cậy"
+        },
+        {
+          "id": "test.isolation",
+          "title": "Fixture, cách ly và tính xác định"
+        },
+        {
+          "id": "test.doubles",
+          "title": "Test double và ranh giới thật"
+        },
+        {
+          "id": "test.limits",
+          "title": "Coverage, flaky test và giới hạn bằng chứng"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.test-e2e-cost",
+          "originalTitle": "Just Say No to More End-to-End Tests",
+          "language": "en",
+          "directSourceUrl": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html"
+        },
+        {
+          "id": "src.learn.test-pyramid",
+          "originalTitle": "The Practical Test Pyramid",
+          "language": "en",
+          "directSourceUrl": "https://martinfowler.com/articles/practical-test-pyramid.html"
+        }
+      ]
+    },
+    {
+      "id": "integration-contract-testing",
+      "researchFamily": "Integration, contract, and end-to-end testing",
+      "itemId": "integration-testing",
+      "disposition": "PARTIAL",
+      "rationale": "Có ranh giới tích hợp và hợp đồng; chưa có bài E2E thực hành hoàn chỉnh.",
+      "scope": "Kiểm thử tầng lưu trữ, tích hợp dịch vụ và tính tương thích của hợp đồng API. Test double vẫn hữu ích để cô lập unit nhưng không chứng minh được hành vi tích hợp bên ngoài.",
+      "outcomes": [
+        "Khẳng định hành vi nhìn thấy từ bên ngoài thay vì lời gọi nội bộ riêng tư.",
+        "Kiểm thử trường hợp lỗi và biên bên cạnh luồng thành công.",
+        "Chỉ retry có giới hạn với điều kiện thiết lập đã biết là tạm thời."
+      ],
+      "ideas": [
+        {
+          "id": "integration-testing.boundary",
+          "title": "Kiểm thử đúng ranh giới có thể phát sinh lỗi"
+        },
+        {
+          "id": "integration-testing.contract",
+          "title": "Hợp đồng giữa consumer và provider"
+        },
+        {
+          "id": "integration-testing.reliability",
+          "title": "Thiết lập xác định và chẩn đoán lỗi"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.http",
+          "originalTitle": "RFC 9110: HTTP Semantics",
+          "language": "en",
+          "directSourceUrl": "https://www.rfc-editor.org/rfc/rfc9110"
+        },
+        {
+          "id": "src.learn.test-e2e-cost",
+          "originalTitle": "Just Say No to More End-to-End Tests",
+          "language": "en",
+          "directSourceUrl": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html"
+        },
+        {
+          "id": "src.learn.test-pyramid",
+          "originalTitle": "The Practical Test Pyramid",
+          "language": "en",
+          "directSourceUrl": "https://martinfowler.com/articles/practical-test-pyramid.html"
+        },
+        {
+          "id": "src.pact-how-it-works",
+          "originalTitle": "How Pact works",
+          "language": "en",
+          "directSourceUrl": "https://docs.pact.io/getting_started/how_pact_works"
+        }
+      ]
+    },
+    {
+      "id": "qa-risk-exploration",
+      "researchFamily": "Quality assurance, risk, and exploratory testing",
+      "itemId": "qa-risk-testing",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Lựa chọn kiểm thử theo rủi ro, lập charter thăm dò và viết báo cáo lỗi hữu ích cho thay đổi phần mềm.",
+      "outcomes": [
+        "Xem lại thứ tự ưu tiên khi thay đổi hoặc bối cảnh vận hành thay đổi.",
+        "Tách riêng điều quan sát được và điều đang giả định trong ghi chú.",
+        "Nêu rõ điều chưa chắc chắn nếu nguyên nhân gốc chưa được xác định."
+      ],
+      "ideas": [
+        {
+          "id": "qa-risk-testing.risk",
+          "title": "Chọn kiểm thử theo rủi ro"
+        },
+        {
+          "id": "qa-risk-testing.explore",
+          "title": "Charter kiểm thử thăm dò"
+        },
+        {
+          "id": "qa-risk-testing.report",
+          "title": "Báo cáo lỗi có thể xử lý"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.testing-syllabus-v4-0-1",
+          "originalTitle": "ISTQB Certified Tester Foundation Level Syllabus v4.0.1",
+          "language": "en",
+          "directSourceUrl": "https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf"
+        }
+      ]
+    },
+    {
+      "id": "accessibility-responsive",
+      "researchFamily": "Frontend accessibility and responsive behavior",
+      "itemId": "web-accessibility-responsive",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Thực hành HTML ngữ nghĩa, hành vi focus, độ tương phản và tái bố cục cho giao diện web thích ứng.",
+      "outcomes": [
+        "Chỉ tạo widget tùy chỉnh khi ngữ nghĩa gốc không thể biểu đạt tương tác cần thiết.",
+        "Thử toàn bộ luồng mà không dùng chuột và kiểm tra focus sau các cập nhật động.",
+        "Xác minh cả khả năng tái bố cục lẫn việc hoàn thành tác vụ ở khung hẹp và khi phóng to chữ."
+      ],
+      "ideas": [
+        {
+          "id": "web-accessibility-responsive.semantics",
+          "title": "Cấu trúc ngữ nghĩa và tên điều khiển"
+        },
+        {
+          "id": "web-accessibility-responsive.keyboard",
+          "title": "Thao tác bàn phím và focus"
+        },
+        {
+          "id": "web-accessibility-responsive.reflow",
+          "title": "Tái bố cục thích ứng và nội dung dễ đọc"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.html-standard",
+          "originalTitle": "HTML Standard",
+          "language": "en",
+          "directSourceUrl": "https://html.spec.whatwg.org/multipage/"
+        },
+        {
+          "id": "src.wcag",
+          "originalTitle": "Web Content Accessibility Guidelines (WCAG) 2.2",
+          "language": "en",
+          "directSourceUrl": "https://www.w3.org/TR/WCAG22/"
+        }
+      ]
+    },
+    {
+      "id": "frontend-performance",
+      "researchFamily": "Frontend performance and delivery",
+      "itemId": "frontend-performance-delivery",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Tối ưu frontend dựa trên phép đo thời gian tải, độ phản hồi và độ ổn định hình ảnh.",
+      "outcomes": [
+        "Theo dõi cả kết quả người dùng lẫn tín hiệu chẩn đoán cần thiết để giải thích chúng.",
+        "Tránh đặt gợi ý ưu tiên trên diện rộng vì các tài nguyên phải cạnh tranh với nhau.",
+        "Đo độ phản hồi và xác minh tối ưu hóa vẫn giữ trạng thái chính xác."
+      ],
+      "ideas": [
+        {
+          "id": "frontend-performance-delivery.measure",
+          "title": "Đo trải nghiệm thực tế của người dùng"
+        },
+        {
+          "id": "frontend-performance-delivery.loading",
+          "title": "Ưu tiên nội dung thiết yếu"
+        },
+        {
+          "id": "frontend-performance-delivery.interaction",
+          "title": "Giới hạn công việc trong lúc tương tác"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.web-vitals",
+          "originalTitle": "Web Vitals",
+          "language": "en",
+          "directSourceUrl": "https://web.dev/articles/vitals?hl=en"
+        }
+      ]
+    },
+    {
+      "id": "cicd-release",
+      "researchFamily": "CI/CD and release workflow",
+      "itemId": "cicd-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng trung lập nhà cung cấp cho thực hành continuous integration và delivery từ thay đổi source tới production; phân biệt tự động hóa với chính sách triển khai.",
+      "outcomes": [
+        "Giữ thay đổi nhỏ và kiểm chứng được",
+        "Promotion cùng artifact qua các môi trường",
+        "Thiết kế đường deploy và rollback an toàn",
+        "Bảo vệ credential và provenance của pipeline"
+      ],
+      "ideas": [
+        {
+          "id": "cicd.integration",
+          "title": "Continuous integration và phản hồi nhanh"
+        },
+        {
+          "id": "cicd.artifact",
+          "title": "Identity artifact và promotion"
+        },
+        {
+          "id": "cicd.release",
+          "title": "Triển khai và phương án phục hồi"
+        },
+        {
+          "id": "cicd.security",
+          "title": "Trust pipeline và secret"
+        },
+        {
+          "id": "cicd.operations",
+          "title": "Quan sát release và phản hồi"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.git",
+          "originalTitle": "Git Book",
+          "language": "en",
+          "directSourceUrl": "https://git-scm.com/book/en/v2"
+        },
+        {
+          "id": "src.learn.ci-fowler",
+          "originalTitle": "Continuous Integration",
+          "language": "en",
+          "directSourceUrl": "https://martinfowler.com/articles/continuousIntegration.html"
+        },
+        {
+          "id": "src.learn.cicd-canary",
+          "originalTitle": "Canary Release",
+          "language": "en",
+          "directSourceUrl": "https://martinfowler.com/bliki/CanaryRelease.html"
+        },
+        {
+          "id": "src.learn.cicd-definitions",
+          "originalTitle": "Continuous integration vs delivery vs deployment",
+          "language": "en",
+          "directSourceUrl": "https://www.atlassian.com/continuous-delivery/principles/continuous-integration-vs-delivery-vs-deployment"
+        },
+        {
+          "id": "src.learn.cicd-node",
+          "originalTitle": "Building and testing Node.js",
+          "language": "en",
+          "directSourceUrl": "https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-nodejs"
+        },
+        {
+          "id": "src.learn.cicd-security",
+          "originalTitle": "CI/CD Security Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.obs-slo",
+          "originalTitle": "Service Level Objectives",
+          "language": "en",
+          "directSourceUrl": "https://sre.google/sre-book/service-level-objectives/"
+        }
+      ]
+    },
+    {
+      "id": "container-images",
+      "researchFamily": "Containers and image lifecycle",
+      "itemId": "docker",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng thực hành về build và vận hành image tương thích Docker; không coi container như máy ảo và không bao gồm quản trị cluster.",
+      "outcomes": [
+        "Giải thích image khác container thế nào",
+        "Build image với input có kiểm soát",
+        "Tách nội dung image bất biến khỏi cấu hình và dữ liệu lúc chạy",
+        "Nhận diện rủi ro vận hành và bảo mật container cơ bản"
+      ],
+      "ideas": [
+        {
+          "id": "docker.image",
+          "title": "Image và container"
+        },
+        {
+          "id": "docker.build",
+          "title": "Build context và khả năng tái lập"
+        },
+        {
+          "id": "docker.runtime",
+          "title": "Process, cấu hình và dữ liệu bền vững"
+        },
+        {
+          "id": "docker.network",
+          "title": "Port và kết nối giữa dịch vụ"
+        },
+        {
+          "id": "docker.security",
+          "title": "Giới hạn tài nguyên và quyền"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.docker",
+          "originalTitle": "Build and share a containerized application",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/get-started/tutorials/run-an-app/"
+        },
+        {
+          "id": "src.learn.docker-build",
+          "originalTitle": "Building best practices",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/build/building/best-practices/"
+        },
+        {
+          "id": "src.learn.docker-rootless",
+          "originalTitle": "Rootless mode",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/security/rootless/"
+        },
+        {
+          "id": "src.learn.docker-runtime",
+          "originalTitle": "Running containers",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/containers/run/"
+        },
+        {
+          "id": "src.learn.docker-secrets",
+          "originalTitle": "Build secrets",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/build/building/secrets/"
+        },
+        {
+          "id": "src.learn.docker-volumes",
+          "originalTitle": "Volumes",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/storage/volumes/"
+        }
+      ]
+    },
+    {
+      "id": "container-runtime",
+      "researchFamily": "Container configuration, storage, and networking",
+      "itemId": "docker",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng thực hành về build và vận hành image tương thích Docker; không coi container như máy ảo và không bao gồm quản trị cluster.",
+      "outcomes": [
+        "Giải thích image khác container thế nào",
+        "Build image với input có kiểm soát",
+        "Tách nội dung image bất biến khỏi cấu hình và dữ liệu lúc chạy",
+        "Nhận diện rủi ro vận hành và bảo mật container cơ bản"
+      ],
+      "ideas": [
+        {
+          "id": "docker.image",
+          "title": "Image và container"
+        },
+        {
+          "id": "docker.build",
+          "title": "Build context và khả năng tái lập"
+        },
+        {
+          "id": "docker.runtime",
+          "title": "Process, cấu hình và dữ liệu bền vững"
+        },
+        {
+          "id": "docker.network",
+          "title": "Port và kết nối giữa dịch vụ"
+        },
+        {
+          "id": "docker.security",
+          "title": "Giới hạn tài nguyên và quyền"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.docker",
+          "originalTitle": "Build and share a containerized application",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/get-started/tutorials/run-an-app/"
+        },
+        {
+          "id": "src.learn.docker-build",
+          "originalTitle": "Building best practices",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/build/building/best-practices/"
+        },
+        {
+          "id": "src.learn.docker-rootless",
+          "originalTitle": "Rootless mode",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/security/rootless/"
+        },
+        {
+          "id": "src.learn.docker-runtime",
+          "originalTitle": "Running containers",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/containers/run/"
+        },
+        {
+          "id": "src.learn.docker-secrets",
+          "originalTitle": "Build secrets",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/build/building/secrets/"
+        },
+        {
+          "id": "src.learn.docker-volumes",
+          "originalTitle": "Volumes",
+          "language": "en",
+          "directSourceUrl": "https://docs.docker.com/engine/storage/volumes/"
+        }
+      ]
+    },
+    {
+      "id": "kubernetes-workloads",
+      "researchFamily": "Kubernetes workloads and service networking",
+      "itemId": "kubernetes-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng cho người vận hành ứng dụng Kubernetes ở mức nhập môn; tập trung vào object và control loop thay vì liệt kê mọi resource hoặc quản trị cluster.",
+      "outcomes": [
+        "Giải thích desired state và reconciliation",
+        "Phân biệt vai trò Pod, Deployment và Service",
+        "Cấu hình health/resource cơ bản cho workload",
+        "Chẩn đoán triệu chứng scheduling/readiness thường gặp"
+      ],
+      "ideas": [
+        {
+          "id": "k8s.state",
+          "title": "Desired state và reconciliation"
+        },
+        {
+          "id": "k8s.workload",
+          "title": "Pod và workload controller"
+        },
+        {
+          "id": "k8s.service",
+          "title": "Service và discovery ổn định"
+        },
+        {
+          "id": "k8s.health",
+          "title": "Probe sức khỏe và readiness"
+        },
+        {
+          "id": "k8s.resources",
+          "title": "Tài nguyên và cấu hình"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.k8s",
+          "originalTitle": "Kubernetes: Deployments",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+        },
+        {
+          "id": "src.learn.k8s-deploy",
+          "originalTitle": "Using kubectl to Create a Deployment",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/"
+        },
+        {
+          "id": "src.learn.k8s-probes",
+          "originalTitle": "Liveness, Readiness, and Startup Probes",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/workloads/pods/probes/"
+        },
+        {
+          "id": "src.learn.k8s-resources",
+          "originalTitle": "Resource Management for Pods and Containers",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+        },
+        {
+          "id": "src.learn.k8s-service",
+          "originalTitle": "Using a Service to Expose Your App",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/"
+        },
+        {
+          "id": "src.learn.k8s-services",
+          "originalTitle": "Service",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/services-networking/service/"
+        }
+      ]
+    },
+    {
+      "id": "kubernetes-operations",
+      "researchFamily": "Kubernetes configuration, security, and operations",
+      "itemId": "kubernetes-fundamentals",
+      "disposition": "PARTIAL",
+      "rationale": "Có desired state, workload và service; chưa bao phủ vận hành và security Kubernetes đầy đủ.",
+      "scope": "Nền tảng cho người vận hành ứng dụng Kubernetes ở mức nhập môn; tập trung vào object và control loop thay vì liệt kê mọi resource hoặc quản trị cluster.",
+      "outcomes": [
+        "Giải thích desired state và reconciliation",
+        "Phân biệt vai trò Pod, Deployment và Service",
+        "Cấu hình health/resource cơ bản cho workload",
+        "Chẩn đoán triệu chứng scheduling/readiness thường gặp"
+      ],
+      "ideas": [
+        {
+          "id": "k8s.state",
+          "title": "Desired state và reconciliation"
+        },
+        {
+          "id": "k8s.workload",
+          "title": "Pod và workload controller"
+        },
+        {
+          "id": "k8s.service",
+          "title": "Service và discovery ổn định"
+        },
+        {
+          "id": "k8s.health",
+          "title": "Probe sức khỏe và readiness"
+        },
+        {
+          "id": "k8s.resources",
+          "title": "Tài nguyên và cấu hình"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.k8s",
+          "originalTitle": "Kubernetes: Deployments",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+        },
+        {
+          "id": "src.learn.k8s-deploy",
+          "originalTitle": "Using kubectl to Create a Deployment",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/"
+        },
+        {
+          "id": "src.learn.k8s-probes",
+          "originalTitle": "Liveness, Readiness, and Startup Probes",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/workloads/pods/probes/"
+        },
+        {
+          "id": "src.learn.k8s-resources",
+          "originalTitle": "Resource Management for Pods and Containers",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+        },
+        {
+          "id": "src.learn.k8s-service",
+          "originalTitle": "Using a Service to Expose Your App",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/"
+        },
+        {
+          "id": "src.learn.k8s-services",
+          "originalTitle": "Service",
+          "language": "en",
+          "directSourceUrl": "https://kubernetes.io/docs/concepts/services-networking/service/"
+        }
+      ]
+    },
+    {
+      "id": "cloud-deployment",
+      "researchFamily": "Cloud and deployment fundamentals",
+      "itemId": "cloud-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng trung lập nhà cung cấp để sử dụng cloud có trách nhiệm; ví dụ nhà cung cấp chỉ làm tham khảo, không phải lựa chọn bắt buộc hay danh mục sản phẩm.",
+      "outcomes": [
+        "Giải thích shared responsibility và mô hình dịch vụ",
+        "Xác định ranh giới identity và mạng",
+        "Cân bằng availability, resilience và chi phí",
+        "Chọn phần trách nhiệm managed hay tự quản có chủ đích"
+      ],
+      "ideas": [
+        {
+          "id": "cloud.models",
+          "title": "Mô hình dịch vụ và trách nhiệm chung"
+        },
+        {
+          "id": "cloud.identity",
+          "title": "Identity và mức phơi lộ mạng"
+        },
+        {
+          "id": "cloud.elasticity",
+          "title": "Elasticity và giới hạn tài nguyên"
+        },
+        {
+          "id": "cloud.resilience",
+          "title": "Availability, failure domain và phục hồi"
+        },
+        {
+          "id": "cloud.cost",
+          "title": "Chi phí là thuộc tính vận hành"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.aws_well",
+          "originalTitle": "AWS Well-Architected Framework",
+          "language": "en",
+          "directSourceUrl": "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html"
+        },
+        {
+          "id": "src.learn.cloud-responsibility",
+          "originalTitle": "Describe the shared responsibility model",
+          "language": "en",
+          "directSourceUrl": "https://learn.microsoft.com/en-us/training/modules/describe-cloud-compute/4-describe-shared-responsibility-model"
+        },
+        {
+          "id": "src.learn.cloud-vi",
+          "originalTitle": "Điện toán đám mây là gì",
+          "language": "vi",
+          "directSourceUrl": "https://learn.microsoft.com/vi-vn/training/modules/describe-cloud-compute/3-what-cloud-compute"
+        },
+        {
+          "id": "src.perf",
+          "originalTitle": "Monitoring Distributed Systems",
+          "language": "en",
+          "directSourceUrl": "https://sre.google/sre-book/monitoring-distributed-systems/"
+        }
+      ]
+    },
+    {
+      "id": "infrastructure-as-code",
+      "researchFamily": "Infrastructure as code and configuration management",
+      "itemId": "infrastructure-as-code",
+      "disposition": "PARTIAL",
+      "rationale": "Có configuration, plan và state Terraform; chưa có configuration management đa công cụ.",
+      "scope": "Cấu hình hạ tầng khai báo, review kế hoạch, quản lý state và giới hạn thay đổi an toàn.",
+      "outcomes": [
+        "Rà soát việc thay thế tài nguyên và hành động phá hủy trước khi thực thi.",
+        "Bảo vệ bản sao state và giới hạn quyền truy cập cho đúng người vận hành cần thiết.",
+        "Dùng bước phê duyệt và quan sát riêng theo môi trường cho thay đổi có hậu quả đáng kể."
+      ],
+      "ideas": [
+        {
+          "id": "infrastructure-as-code.declarative",
+          "title": "Trạng thái mong muốn và kế hoạch"
+        },
+        {
+          "id": "infrastructure-as-code.state",
+          "title": "State và quyền sở hữu"
+        },
+        {
+          "id": "infrastructure-as-code.change",
+          "title": "Thay đổi hạ tầng nhỏ và dễ review"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.terraform",
+          "originalTitle": "Terraform language documentation",
+          "language": "en",
+          "directSourceUrl": "https://developer.hashicorp.com/terraform/language"
+        }
+      ]
+    },
+    {
+      "id": "observability",
+      "researchFamily": "Observability: logs, metrics, traces, and response",
+      "itemId": "observability-performance-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng đa stack về observability và suy luận hiệu năng service, gồm metric, log, trace, phân phối latency, saturation và kỷ luật đo lường.",
+      "outcomes": [
+        "Chọn tín hiệu theo câu hỏi vận hành",
+        "Diễn giải percentile và tail latency",
+        "Theo dấu request qua nhiều component",
+        "Đo trước và sau thay đổi hiệu năng"
+      ],
+      "ideas": [
+        {
+          "id": "obs.signals",
+          "title": "Metric, log và trace"
+        },
+        {
+          "id": "obs.latency",
+          "title": "Phân phối latency và tail"
+        },
+        {
+          "id": "obs.saturation",
+          "title": "Throughput, lỗi và saturation"
+        },
+        {
+          "id": "obs.diagnosis",
+          "title": "Correlation và điều tra nguyên nhân"
+        },
+        {
+          "id": "obs.objectives",
+          "title": "Mục tiêu service và cảnh báo"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.obs-signals",
+          "originalTitle": "OpenTelemetry: Signals",
+          "language": "en",
+          "directSourceUrl": "https://opentelemetry.io/docs/concepts/signals/"
+        },
+        {
+          "id": "src.learn.obs-slo",
+          "originalTitle": "Service Level Objectives",
+          "language": "en",
+          "directSourceUrl": "https://sre.google/sre-book/service-level-objectives/"
+        },
+        {
+          "id": "src.learn.obs-use",
+          "originalTitle": "The USE Method",
+          "language": "en",
+          "directSourceUrl": "https://www.brendangregg.com/usemethod.html"
+        },
+        {
+          "id": "src.perf",
+          "originalTitle": "Monitoring Distributed Systems",
+          "language": "en",
+          "directSourceUrl": "https://sre.google/sre-book/monitoring-distributed-systems/"
+        }
+      ]
+    },
+    {
+      "id": "data-ingestion",
+      "researchFamily": "Data lifecycle and ingestion",
+      "itemId": "data-engineering-fundamentals",
+      "disposition": "PARTIAL",
+      "rationale": "Có mô hình pipeline và bài nạp dữ liệu; chưa có đủ xử lý ingest lỗi/đổi schema theo nhiều nguồn.",
+      "scope": "Nền tảng trung lập công nghệ về pipeline dữ liệu phân tích, gồm ingestion, transformation, ranh giới lưu trữ, chất lượng, orchestration và khả năng phục hồi.",
+      "outcomes": [
+        "Chọn batch hay streaming theo nhu cầu độ trễ và độ phức tạp",
+        "Làm transformation có thể tái lập và quan sát",
+        "Định nghĩa quality và freshness",
+        "Thiết kế retry, replay và backfill an toàn"
+      ],
+      "ideas": [
+        {
+          "id": "de.flow",
+          "title": "Các bước pipeline và data contract"
+        },
+        {
+          "id": "de.batchstream",
+          "title": "Đánh đổi giữa batch và stream"
+        },
+        {
+          "id": "de.quality",
+          "title": "Chất lượng dữ liệu và lineage"
+        },
+        {
+          "id": "de.replay",
+          "title": "Idempotency, retry và backfill"
+        },
+        {
+          "id": "de.operations",
+          "title": "Orchestration và quan sát"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.de-airflow",
+          "originalTitle": "Airflow: Best Practices for Creating Tasks",
+          "language": "en",
+          "directSourceUrl": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html#creating-a-task"
+        },
+        {
+          "id": "src.learn.de-backfill",
+          "originalTitle": "Data Engineering Zoomcamp: Scheduling and Backfills",
+          "language": "en",
+          "directSourceUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/02-workflow-orchestration/08-scheduling-and-backfills.md"
+        },
+        {
+          "id": "src.learn.de-batchstream",
+          "originalTitle": "Apache Beam: PCollection characteristics",
+          "language": "en",
+          "directSourceUrl": "https://beam.apache.org/documentation/programming-guide/#pcollection-characteristics"
+        },
+        {
+          "id": "src.learn.de-ingestion",
+          "originalTitle": "Data Engineering Zoomcamp: Data Ingestion",
+          "language": "en",
+          "directSourceUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/01-docker-terraform/05-data-ingestion.md"
+        },
+        {
+          "id": "src.learn.de-quality",
+          "originalTitle": "dbt: Data tests",
+          "language": "en",
+          "directSourceUrl": "https://docs.getdbt.com/docs/build/data-tests"
+        },
+        {
+          "id": "src.perf",
+          "originalTitle": "Monitoring Distributed Systems",
+          "language": "en",
+          "directSourceUrl": "https://sre.google/sre-book/monitoring-distributed-systems/"
+        },
+        {
+          "id": "src.sqlmodel",
+          "originalTitle": "PostgreSQL 18: Data Definition and Constraints",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html"
+        }
+      ]
+    },
+    {
+      "id": "data-modeling",
+      "researchFamily": "Data modeling and relational design",
+      "itemId": "data-modeling-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng trung lập công nghệ để mô hình hóa dữ liệu ứng dụng và phân tích, tập trung vào ý nghĩa, identity, quan hệ và tính toàn vẹn trước chi tiết schema theo nhà cung cấp.",
+      "outcomes": [
+        "Suy ra entity và quan hệ từ quy tắc nghiệp vụ",
+        "Chọn khóa và cardinality có chủ đích",
+        "Nhận diện các anomaly thường gặp khi cập nhật",
+        "Giải thích khi nào có thể cân nhắc denormalization"
+      ],
+      "ideas": [
+        {
+          "id": "dm.entities",
+          "title": "Entity và identity"
+        },
+        {
+          "id": "dm.relationships",
+          "title": "Cardinality và tính toàn vẹn"
+        },
+        {
+          "id": "dm.normalization",
+          "title": "Normalization và anomaly"
+        },
+        {
+          "id": "dm.constraints",
+          "title": "Constraint là quy tắc có thể thực thi"
+        },
+        {
+          "id": "dm.tradeoffs",
+          "title": "Denormalization và tiến hóa schema"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.er-design",
+          "originalTitle": "Designing an ER Diagram",
+          "language": "en",
+          "directSourceUrl": "https://www.giraffeacademy.com/databases/sql/designing-an-er-diagram/"
+        },
+        {
+          "id": "src.learn.normalization",
+          "originalTitle": "Database Normalization",
+          "language": "en",
+          "directSourceUrl": "https://www.studytonight.com/dbms/database-normalization.php"
+        },
+        {
+          "id": "src.sqlmodel",
+          "originalTitle": "PostgreSQL 18: Data Definition and Constraints",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html"
+        }
+      ]
+    },
+    {
+      "id": "sql-querying",
+      "researchFamily": "SQL querying, joins, nulls, and aggregation",
+      "itemId": "sql",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng truy vấn quan hệ và transaction cho lập trình viên ứng dụng cùng người làm dữ liệu. Các khái niệm dùng chung được ưu tiên; hành vi riêng của PostgreSQL được ghi rõ khi cần.",
+      "outcomes": [
+        "Viết join mà vẫn giữ đúng tập hàng dự định",
+        "Tổng hợp dữ liệu ở grain phù hợp",
+        "Dự đoán ảnh hưởng của NULL trong predicate và aggregate",
+        "Giải thích cách transaction và constraint bảo vệ bất biến"
+      ],
+      "ideas": [
+        {
+          "id": "sql.relational",
+          "title": "Quan hệ, khóa và constraint"
+        },
+        {
+          "id": "sql.query",
+          "title": "Lọc và join"
+        },
+        {
+          "id": "sql.null",
+          "title": "NULL và logic ba trị"
+        },
+        {
+          "id": "sql.aggregate",
+          "title": "GROUP BY và tổng hợp"
+        },
+        {
+          "id": "sql.transactions",
+          "title": "Transaction và thay đổi nguyên tử"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.sql-aggregate",
+          "originalTitle": "PostgreSQL 18: Aggregate Functions",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial-agg.html"
+        },
+        {
+          "id": "src.learn.sql-null",
+          "originalTitle": "PostgreSQL 18: Comparison Functions and Operators",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/functions-comparison.html"
+        },
+        {
+          "id": "src.learn.sql-transaction",
+          "originalTitle": "PostgreSQL 18: Transactions",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial-transactions.html"
+        },
+        {
+          "id": "src.learn.sqlbolt-joins",
+          "originalTitle": "SQLBolt: Multi-table queries with JOINs",
+          "language": "en",
+          "directSourceUrl": "https://sqlbolt.com/lesson/select_queries_with_joins"
+        },
+        {
+          "id": "src.learn.sqlbolt-select",
+          "originalTitle": "SQLBolt: SELECT queries 101",
+          "language": "en",
+          "directSourceUrl": "https://sqlbolt.com/lesson/select_queries_introduction"
+        },
+        {
+          "id": "src.postgres",
+          "originalTitle": "PostgreSQL 18 Documentation: Tutorial and SQL Commands",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial.html"
+        },
+        {
+          "id": "src.sqlmodel",
+          "originalTitle": "PostgreSQL 18: Data Definition and Constraints",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html"
+        }
+      ]
+    },
+    {
+      "id": "sql-operations",
+      "researchFamily": "Transactions, integrity, indexes, and query plans",
+      "itemId": "sql",
+      "disposition": "PARTIAL",
+      "rationale": "Có transaction và constraint; chưa có bài index và query plan đủ để chấp nhận cả family.",
+      "scope": "Nền tảng truy vấn quan hệ và transaction cho lập trình viên ứng dụng cùng người làm dữ liệu. Các khái niệm dùng chung được ưu tiên; hành vi riêng của PostgreSQL được ghi rõ khi cần.",
+      "outcomes": [
+        "Viết join mà vẫn giữ đúng tập hàng dự định",
+        "Tổng hợp dữ liệu ở grain phù hợp",
+        "Dự đoán ảnh hưởng của NULL trong predicate và aggregate",
+        "Giải thích cách transaction và constraint bảo vệ bất biến"
+      ],
+      "ideas": [
+        {
+          "id": "sql.relational",
+          "title": "Quan hệ, khóa và constraint"
+        },
+        {
+          "id": "sql.query",
+          "title": "Lọc và join"
+        },
+        {
+          "id": "sql.null",
+          "title": "NULL và logic ba trị"
+        },
+        {
+          "id": "sql.aggregate",
+          "title": "GROUP BY và tổng hợp"
+        },
+        {
+          "id": "sql.transactions",
+          "title": "Transaction và thay đổi nguyên tử"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.sql-aggregate",
+          "originalTitle": "PostgreSQL 18: Aggregate Functions",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial-agg.html"
+        },
+        {
+          "id": "src.learn.sql-null",
+          "originalTitle": "PostgreSQL 18: Comparison Functions and Operators",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/functions-comparison.html"
+        },
+        {
+          "id": "src.learn.sql-transaction",
+          "originalTitle": "PostgreSQL 18: Transactions",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial-transactions.html"
+        },
+        {
+          "id": "src.learn.sqlbolt-joins",
+          "originalTitle": "SQLBolt: Multi-table queries with JOINs",
+          "language": "en",
+          "directSourceUrl": "https://sqlbolt.com/lesson/select_queries_with_joins"
+        },
+        {
+          "id": "src.learn.sqlbolt-select",
+          "originalTitle": "SQLBolt: SELECT queries 101",
+          "language": "en",
+          "directSourceUrl": "https://sqlbolt.com/lesson/select_queries_introduction"
+        },
+        {
+          "id": "src.postgres",
+          "originalTitle": "PostgreSQL 18 Documentation: Tutorial and SQL Commands",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/tutorial.html"
+        },
+        {
+          "id": "src.sqlmodel",
+          "originalTitle": "PostgreSQL 18: Data Definition and Constraints",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html"
+        }
+      ]
+    },
+    {
+      "id": "data-pipeline-quality",
+      "researchFamily": "Data pipeline orchestration and quality",
+      "itemId": "data-pipeline-quality",
+      "disposition": "PARTIAL",
+      "rationale": "Có hợp đồng dữ liệu, tín hiệu chất lượng và replay/backfill có kiểm soát; chưa dạy lập lịch, phụ thuộc và ngữ nghĩa lượt chạy của orchestrator.",
+      "scope": "Hợp đồng dữ liệu, tín hiệu xác thực, xử lý idempotent và phát lại có kiểm soát cho pipeline production.",
+      "outcomes": [
+        "Gắn phiên bản cho thay đổi không tương thích và thông báo cho consumer.",
+        "Chuyển vi phạm nghiêm trọng đến người phụ trách kèm phương án khôi phục.",
+        "Ghi lại phiên bản phép biến đổi đã tạo ra từng kết quả phát hành."
+      ],
+      "ideas": [
+        {
+          "id": "data-pipeline-quality.contract",
+          "title": "Hợp đồng dữ liệu"
+        },
+        {
+          "id": "data-pipeline-quality.quality",
+          "title": "Kiểm tra chất lượng như tín hiệu vận hành"
+        },
+        {
+          "id": "data-pipeline-quality.replay",
+          "title": "Retry idempotent và nạp bù có giới hạn"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.airflow",
+          "originalTitle": "Apache Airflow: DAG Runs and Backfills",
+          "language": "en",
+          "directSourceUrl": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html"
+        },
+        {
+          "id": "src.sqlmodel",
+          "originalTitle": "PostgreSQL 18: Data Definition and Constraints",
+          "language": "en",
+          "directSourceUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html"
+        }
+      ]
+    },
+    {
+      "id": "distributed-data",
+      "researchFamily": "Distributed systems and data processing foundations",
+      "itemId": null,
+      "disposition": "DEFERRED",
+      "rationale": "Ngoài corpus đợt này; không dùng outline để claim coverage.",
+      "outcomes": [],
+      "ideas": [],
+      "sources": []
+    },
+    {
+      "id": "statistics-experiments",
+      "researchFamily": "Statistics, probability, and experimental reasoning",
+      "itemId": "statistics-experimental-reasoning",
+      "disposition": "PARTIAL",
+      "rationale": "Có biến thiên, lấy mẫu và thực nghiệm; chưa có nền xác suất riêng.",
+      "scope": "Thống kê mô tả, độ bất định do lấy mẫu và tư duy thực nghiệm cơ bản cho quyết định kỹ thuật lẫn sản phẩm.",
+      "outcomes": [
+        "Gắn đơn vị, quy tắc đưa dữ liệu vào và khoảng thời gian với từng thống kê.",
+        "Kiểm tra cách chọn mẫu và dữ liệu thiếu trước khi tăng cỡ mẫu.",
+        "Báo cáo độ lớn hiệu ứng cùng độ bất định, không chỉ việc có vượt ngưỡng hay không."
+      ],
+      "ideas": [
+        {
+          "id": "statistics-experimental-reasoning.variation",
+          "title": "Biến thiên và phân phối"
+        },
+        {
+          "id": "statistics-experimental-reasoning.sampling",
+          "title": "Độ bất định do lấy mẫu"
+        },
+        {
+          "id": "statistics-experimental-reasoning.experiment",
+          "title": "So sánh và giới hạn suy luận nhân quả"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.nist-stat",
+          "originalTitle": "NIST/SEMATECH e-Handbook of Statistical Methods",
+          "language": "en",
+          "directSourceUrl": "https://www.itl.nist.gov/div898/handbook/"
+        }
+      ]
+    },
+    {
+      "id": "eda-visualization",
+      "researchFamily": "Exploratory data analysis and visualization",
+      "itemId": "eda-visualization",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Lượt khảo sát dữ liệu có thể tái hiện để kiểm tra cấu trúc, chất lượng, phân phối và các mối liên hệ khả dĩ.",
+      "outcomes": [
+        "So sánh dữ liệu thiếu theo thời gian, nguồn và các nhóm quan trọng.",
+        "Truy ngược bản ghi cực trị về nguồn và quy tắc miền trước khi sửa.",
+        "Xác nhận mối liên hệ nghi ngờ trên dữ liệu không dùng để hình thành giả thuyết ban đầu."
+      ],
+      "ideas": [
+        {
+          "id": "eda-visualization.shape",
+          "title": "Cấu trúc và dữ liệu thiếu"
+        },
+        {
+          "id": "eda-visualization.distribution",
+          "title": "Kiểm tra phân phối và ngoại lệ"
+        },
+        {
+          "id": "eda-visualization.relationship",
+          "title": "Mối liên hệ và dấu hiệu rò rỉ dữ liệu"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.nist-stat",
+          "originalTitle": "NIST/SEMATECH e-Handbook of Statistical Methods",
+          "language": "en",
+          "directSourceUrl": "https://www.itl.nist.gov/div898/handbook/"
+        },
+        {
+          "id": "src.pandas",
+          "originalTitle": "Pandas User Guide",
+          "language": "en",
+          "directSourceUrl": "https://pandas.pydata.org/docs/user_guide/"
+        }
+      ]
+    },
+    {
+      "id": "machine-learning",
+      "researchFamily": "Machine learning workflow and evaluation",
+      "itemId": "machine-learning-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng machine learning có giám sát cổ điển và đánh giá. Trọng tâm là vòng đời thí nghiệm cùng suy luận thống kê, không phải API thư viện hay nội bộ deep learning.",
+      "outcomes": [
+        "Xác định target dự đoán và baseline phù hợp",
+        "Tách dữ liệu cho chọn mô hình và đánh giá cuối",
+        "Chọn metric theo chi phí lỗi và cân bằng dữ liệu",
+        "Nhận biết leakage và khác biệt phân phối"
+      ],
+      "ideas": [
+        {
+          "id": "ml.problem",
+          "title": "Bài toán, feature và target"
+        },
+        {
+          "id": "ml.splits",
+          "title": "Data split và leakage"
+        },
+        {
+          "id": "ml.generalize",
+          "title": "Generalization và overfitting"
+        },
+        {
+          "id": "ml.metrics",
+          "title": "Metric và chi phí lỗi"
+        },
+        {
+          "id": "ml.shift",
+          "title": "Distribution shift và giám sát"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.ml-generalization-vi",
+          "originalTitle": "Datasets, generalization, and overfitting — bản tiếng Việt",
+          "language": "vi",
+          "directSourceUrl": "https://developers.google.com/machine-learning/crash-course/overfitting?hl=vi"
+        },
+        {
+          "id": "src.learn.ml-metrics",
+          "originalTitle": "scikit-learn: Metrics and scoring",
+          "language": "en",
+          "directSourceUrl": "https://scikit-learn.org/stable/modules/model_evaluation.html"
+        },
+        {
+          "id": "src.learn.ml-metrics-vi",
+          "originalTitle": "Google MLCC: Accuracy, precision, recall (tiếng Việt)",
+          "language": "vi",
+          "directSourceUrl": "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall?hl=vi"
+        },
+        {
+          "id": "src.learn.ml-production",
+          "originalTitle": "Production ML systems: Monitoring pipelines",
+          "language": "en",
+          "directSourceUrl": "https://developers.google.com/machine-learning/crash-course/production-ml-systems/monitoring?hl=en"
+        },
+        {
+          "id": "src.ml",
+          "originalTitle": "Common pitfalls and recommended practices",
+          "language": "en",
+          "directSourceUrl": "https://scikit-learn.org/stable/common_pitfalls.html"
+        }
+      ]
+    },
+    {
+      "id": "deep-learning",
+      "researchFamily": "Deep learning foundations",
+      "itemId": "deep-learning-fundamentals",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng thực hành và khái niệm về neural network, gồm mô hình khả vi và hành vi huấn luyện nhưng không bao quát mọi kiến trúc hay API framework.",
+      "outcomes": [
+        "Mô tả forward computation và backward computation",
+        "Liên hệ loss với mục tiêu huấn luyện",
+        "Nhận biết dấu hiệu learning rate không phù hợp và overfitting",
+        "Giữ đánh giá tách khỏi quyết định huấn luyện"
+      ],
+      "ideas": [
+        {
+          "id": "dl.network",
+          "title": "Biểu diễn bằng các layer"
+        },
+        {
+          "id": "dl.loss",
+          "title": "Loss và mục tiêu"
+        },
+        {
+          "id": "dl.gradients",
+          "title": "Gradient và vòng tối ưu"
+        },
+        {
+          "id": "dl.generalize",
+          "title": "Generalization và regularization"
+        },
+        {
+          "id": "dl.compute",
+          "title": "Batch, learning rate và compute"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.dl-generalization",
+          "originalTitle": "Dive into Deep Learning: Generalization in Deep Learning",
+          "language": "en",
+          "directSourceUrl": "https://d2l.ai/chapter_multilayer-perceptrons/generalization-deep.html"
+        },
+        {
+          "id": "src.learn.dl-mlp",
+          "originalTitle": "Dive into Deep Learning: Multilayer Perceptrons",
+          "language": "en",
+          "directSourceUrl": "https://d2l.ai/chapter_multilayer-perceptrons/mlp.html"
+        },
+        {
+          "id": "src.pytorch",
+          "originalTitle": "PyTorch: Optimizing Model Parameters",
+          "language": "en",
+          "directSourceUrl": "https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html"
+        }
+      ]
+    },
+    {
+      "id": "llm-applications",
+      "researchFamily": "LLM application patterns and structured outputs",
+      "itemId": "llm-applications",
+      "disposition": "ACCEPTED_BOUNDED",
+      "rationale": "Phạm vi nền tảng có nội dung, ví dụ, outcome và nguồn trực tiếp đã qua review độc lập; không chứng minh hiệu quả học tập của người thật.",
+      "scope": "Nền tảng mức ứng dụng để dùng language model huấn luyện sẵn qua API hoặc runtime cục bộ. Tập trung hành vi hệ thống và đánh giá, không huấn luyện model hay gắn với một SDK.",
+      "outcomes": [
+        "Xác định tác vụ có giới hạn và hợp đồng đầu ra",
+        "Phân biệt bằng chứng được truy xuất với nội dung model tạo",
+        "Validate structured output và tham số tool",
+        "Đánh giá chất lượng, an toàn, độ trễ và chi phí bằng test case"
+      ],
+      "ideas": [
+        {
+          "id": "llm.task",
+          "title": "Xác định tác vụ và bất định của model"
+        },
+        {
+          "id": "llm.context",
+          "title": "Context và thông tin có căn cứ"
+        },
+        {
+          "id": "llm.outputs",
+          "title": "Output có cấu trúc và ranh giới tool"
+        },
+        {
+          "id": "llm.evaluation",
+          "title": "Đánh giá và ca hồi quy"
+        },
+        {
+          "id": "llm.risk",
+          "title": "An toàn, quyền riêng tư và vận hành"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.llm-evals",
+          "originalTitle": "Working with evals",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/evals"
+        },
+        {
+          "id": "src.learn.llm-output",
+          "originalTitle": "Structured model outputs",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/structured-outputs"
+        },
+        {
+          "id": "src.learn.llm-rag-eval",
+          "originalTitle": "Evaluate a RAG application",
+          "language": "en",
+          "directSourceUrl": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial"
+        },
+        {
+          "id": "src.learn.llm-security",
+          "originalTitle": "LLM Prompt Injection Prevention Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.llm-tools",
+          "originalTitle": "Function calling",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/function-calling"
+        },
+        {
+          "id": "src.openai",
+          "originalTitle": "OpenAI API Documentation: Text generation",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/text"
+        }
+      ]
+    },
+    {
+      "id": "retrieval-grounding",
+      "researchFamily": "Retrieval, embeddings, and grounding concepts",
+      "itemId": null,
+      "disposition": "DEFERRED",
+      "rationale": "Ngoài corpus đợt này; không dùng outline để claim coverage.",
+      "outcomes": [],
+      "ideas": [],
+      "sources": []
+    },
+    {
+      "id": "ai-safety",
+      "researchFamily": "AI safety, evaluation, and production monitoring",
+      "itemId": "llm-applications",
+      "disposition": "PARTIAL",
+      "rationale": "Có ranh giới, đánh giá và kiểm soát ứng dụng LLM; chưa đủ qualification AI safety/monitoring tổng quát.",
+      "scope": "Nền tảng mức ứng dụng để dùng language model huấn luyện sẵn qua API hoặc runtime cục bộ. Tập trung hành vi hệ thống và đánh giá, không huấn luyện model hay gắn với một SDK.",
+      "outcomes": [
+        "Xác định tác vụ có giới hạn và hợp đồng đầu ra",
+        "Phân biệt bằng chứng được truy xuất với nội dung model tạo",
+        "Validate structured output và tham số tool",
+        "Đánh giá chất lượng, an toàn, độ trễ và chi phí bằng test case"
+      ],
+      "ideas": [
+        {
+          "id": "llm.task",
+          "title": "Xác định tác vụ và bất định của model"
+        },
+        {
+          "id": "llm.context",
+          "title": "Context và thông tin có căn cứ"
+        },
+        {
+          "id": "llm.outputs",
+          "title": "Output có cấu trúc và ranh giới tool"
+        },
+        {
+          "id": "llm.evaluation",
+          "title": "Đánh giá và ca hồi quy"
+        },
+        {
+          "id": "llm.risk",
+          "title": "An toàn, quyền riêng tư và vận hành"
+        }
+      ],
+      "sources": [
+        {
+          "id": "src.learn.llm-evals",
+          "originalTitle": "Working with evals",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/evals"
+        },
+        {
+          "id": "src.learn.llm-output",
+          "originalTitle": "Structured model outputs",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/structured-outputs"
+        },
+        {
+          "id": "src.learn.llm-rag-eval",
+          "originalTitle": "Evaluate a RAG application",
+          "language": "en",
+          "directSourceUrl": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial"
+        },
+        {
+          "id": "src.learn.llm-security",
+          "originalTitle": "LLM Prompt Injection Prevention Cheat Sheet",
+          "language": "en",
+          "directSourceUrl": "https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html"
+        },
+        {
+          "id": "src.learn.llm-tools",
+          "originalTitle": "Function calling",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/function-calling"
+        },
+        {
+          "id": "src.openai",
+          "originalTitle": "OpenAI API Documentation: Text generation",
+          "language": "en",
+          "directSourceUrl": "https://developers.openai.com/api/docs/guides/text"
+        }
+      ]
+    }
+  ]
+}

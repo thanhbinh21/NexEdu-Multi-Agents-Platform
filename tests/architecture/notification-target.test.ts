@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { resolveNotificationTarget } from '../../apps/web-client/src/lib/notification-target';
+
+const ticketId = 'f8e8fa88-dcbf-4bc3-8501-0ae9aa9a4b0a';
+
+describe('notification in-app targets', () => {
+  it('adapts legacy support ticket links to the existing role-specific pages', () => {
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/support/${ticketId}` } }, 'STUDENT'))
+      .toBe(`/dashboard/support?ticketId=${ticketId}`);
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/admin/support/${ticketId}` } }, 'ADMIN'))
+      .toBe(`/admin/support?ticketId=${ticketId}`);
+  });
+
+  it('rejects support links that do not match the ticket route contract', () => {
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/support/${ticketId}/replies` } }, 'STUDENT'))
+      .toBe('/dashboard');
+    expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: '/admin/support/not-a-ticket' } }, 'ADMIN'))
+      .toBe('/admin');
+  });
+
+  it('accepts only known same-origin relative metadata routes', () => {
+    expect(resolveNotificationTarget({ type: 'SYSTEM', metadata: { route: '/dashboard/orders?tab=history' } }, 'STUDENT'))
+      .toBe('/dashboard/orders?tab=history');
+    for (const route of ['https://evil.example', '//evil.example/steal', '/unknown/path', '/dashboardevil']) {
+      expect(resolveNotificationTarget({ type: 'SYSTEM', metadata: { route } }, 'STUDENT')).toBe('/dashboard');
+    }
+  });
+
+  it('preserves the explicit creator application route without allowing a creator route root', () => {
+    expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route: '/creator/apply?tab=status' } }, 'CREATOR'))
+      .toBe('/creator/apply?tab=status');
+    for (const route of ['/creator', '/creator/profile', '/creator/apply/history']) {
+      expect(resolveNotificationTarget({ type: 'CREATOR_CREDENTIAL', metadata: { route } }, 'CREATOR')).toBe('/studio');
+    }
+  });
+
+  it('does not send non-admin users into admin routes', () => {
+    expect(resolveNotificationTarget({ type: 'SYSTEM', metadata: { route: `/admin/support/${ticketId}` } }, 'STUDENT'))
+      .toBe('/dashboard');
+  });
+});

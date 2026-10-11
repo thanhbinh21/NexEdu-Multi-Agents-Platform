@@ -2,10 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { AlertTriangle, ChevronLeft, ChevronRight, Eye, Play, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Eye, Play, RefreshCw, RotateCcw, Terminal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { StatusBadge } from '@/components/admin/StatusBadge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import {
@@ -43,7 +54,7 @@ export default function AdminSystemEventsPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -101,17 +112,21 @@ export default function AdminSystemEventsPage() {
       variant: 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await retryAdminFailedEvent(eventId);
-        setActionLoading(false);
-        if (result.success) {
-          const retryResult = result.data?.result === 'ENROLLMENT_CREATED'
-            ? 'Enrollment created'
-            : 'Enrollment already exists';
-          toast('success', `Retry thành công: ${retryResult}`);
-          void fetchEvents();
-          return;
+        try {
+          const result = await retryAdminFailedEvent(eventId);
+          if (result.success) {
+            const retryResult = result.data?.result === 'ENROLLMENT_CREATED'
+              ? 'Enrollment created'
+              : 'Enrollment already exists';
+            toast('success', `Retry thành công: ${retryResult}`);
+            void fetchEvents();
+            return true;
+          }
+          toast('error', 'Retry thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Retry thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -126,14 +141,18 @@ export default function AdminSystemEventsPage() {
       variant: status === 'IGNORED' ? 'danger' : 'default',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await resolveAdminFailedEvent(eventId, status);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
-          void fetchEvents();
-          return;
+        try {
+          const result = await resolveAdminFailedEvent(eventId, status);
+          if (result.success) {
+            toast('success', status === 'IGNORED' ? 'Đã bỏ qua sự kiện' : 'Đã đánh dấu xử lý');
+            void fetchEvents();
+            return true;
+          }
+          toast('error', 'Cập nhật sự kiện thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật sự kiện thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -141,130 +160,150 @@ export default function AdminSystemEventsPage() {
   const pendingCount = stats?.pendingCount ?? 0;
 
   return (
-    <div className="workspace-page">
-      <div className="workspace-page-header">
-        <h1 className="workspace-page-title">Sự kiện lỗi hệ thống</h1>
-        <p className="workspace-page-description">
-          Theo dõi và xử lý các sự kiện thất bại từ learning-service.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Hệ thống"
+        title="Sự kiện lỗi hệ thống"
+        description="Theo dõi và xử lý các sự kiện thất bại từ learning-service và Kafka DLQ."
+        variant="workspace"
+      />
 
       {pendingCount > 0 && (
-        <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <AlertTriangle className="size-5 text-amber-600" />
-          <p className="text-sm font-medium text-amber-800">
+        <div className="flex items-center gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 shadow-xs">
+          <AlertTriangle className="size-5 text-amber-600 shrink-0" />
+          <p className="text-sm font-semibold text-amber-900">
             Có <strong>{pendingCount}</strong> sự kiện đang chờ xử lý.
           </p>
         </div>
       )}
 
-      {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <CardTitle className="text-lg">Sự kiện thất bại</CardTitle>
+            <CardTitle className="text-base font-bold text-foreground">Sự kiện thất bại</CardTitle>
             <div className="flex items-center gap-3">
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)} className="rounded" />
+              <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground cursor-pointer">
+                <input type="checkbox" checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)} className="rounded border-zinc-300" />
                 Tự động làm mới (15s)
               </label>
-              <Button variant="outline" size="sm" onClick={fetchEvents}>
-                <RefreshCw className="size-4" /> Làm mới
+              <Button variant="outline" size="sm" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" onClick={fetchEvents}>
+                <RefreshCw className="size-3.5 mr-1" /> Làm mới
               </Button>
             </div>
           </div>
           <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tất cả trạng thái</option>
-              <option value="PENDING">Chờ xử lý</option>
-              <option value="RETRIED">Đã thử lại</option>
-              <option value="RESOLVED">Đã xử lý</option>
-              <option value="IGNORED">Bỏ qua</option>
-            </select>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={topicFilter} onChange={(event) => setTopicFilter(event.target.value)}>
-              <option value="">Tất cả topic</option>
-              {TOPIC_OPTIONS.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
-            </select>
+            <div className="w-full sm:w-56">
+              <Select
+                aria-label="Lọc theo trạng thái"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                options={[
+                  { label: 'Tất cả trạng thái', value: '' },
+                  { label: 'Chờ xử lý', value: 'PENDING' },
+                  { label: 'Đã thử lại', value: 'RETRIED' },
+                  { label: 'Đã xử lý', value: 'RESOLVED' },
+                  { label: 'Bỏ qua', value: 'IGNORED' },
+                ]}
+              />
+            </div>
+            <div className="w-full sm:w-64">
+              <Select
+                aria-label="Lọc theo topic"
+                value={topicFilter}
+                onChange={(event) => setTopicFilter(event.target.value)}
+                options={[
+                  { label: 'Tất cả topic', value: '' },
+                  ...TOPIC_OPTIONS.map((t) => ({ label: t, value: t })),
+                ]}
+              />
+            </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, index) => (
-                <div key={index} className="h-12 animate-pulse rounded-lg bg-zinc-100" />
-              ))}
-            </div>
+            <LoadingState title="Đang tải sự kiện lỗi..." />
           ) : events.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Không có sự kiện thất bại nào.</p>
+            <EmptyState
+              icon={Terminal}
+              title="Không có sự kiện lỗi nào"
+              description="Hệ thống vận hành bình thường, không có lỗi cần xử lý."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">Topic</th>
-                    <th className="pb-3 pr-4">Lỗi</th>
-                    <th className="pb-3 pr-4">Trạng thái</th>
-                    <th className="pb-3 pr-4">Thử lại</th>
-                    <th className="pb-3 pr-4">Ngày tạo</th>
-                    <th className="pb-3">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="font-bold text-muted-foreground">Topic</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Lỗi</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                    <TableHead className="font-bold text-muted-foreground text-center">Thử lại</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
+                    <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {events.map((event) => (
-                    <tr key={event.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                      <td className="py-3 pr-4">
-                        <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium">{event.topic}</code>
-                      </td>
-                      <td className="max-w-[220px] truncate py-3 pr-4 text-muted-foreground">
+                    <TableRow key={event.id} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell className="align-top font-mono text-xs">
+                        <span className="rounded-md border border-white/70 bg-white/80 px-2 py-0.5 text-foreground font-semibold">
+                          {event.topic}
+                        </span>
+                      </TableCell>
+                      <TableCell className="align-top max-w-64 truncate text-xs text-muted-foreground">
                         {event.errorMessage || event.error || '-'}
-                      </td>
-                      <td className="py-3 pr-4"><StatusBadge status={event.status} /></td>
-                      <td className="py-3 pr-4 text-center text-muted-foreground">{event.retryCount ?? 0}</td>
-                      <td className="py-3 pr-4 text-muted-foreground">{new Date(event.createdAt).toLocaleDateString('vi-VN')}</td>
-                      <td className="py-3">
-                        <div className="flex items-center gap-1.5">
-                          <Button variant="ghost" size="sm" className="text-xs" onClick={() => handleViewPayload(event.id)}>
-                            <Eye className="size-3" /> Xem
+                      </TableCell>
+                      <TableCell className="align-top"><StatusBadge status={event.status} size="sm" /></TableCell>
+                      <TableCell className="align-top text-center text-xs font-bold text-foreground">{event.retryCount ?? 0}</TableCell>
+                      <TableCell className="align-top text-xs text-muted-foreground">{new Date(event.createdAt).toLocaleDateString('vi-VN')}</TableCell>
+                      <TableCell className="align-top text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button variant="ghost" size="sm" className="rounded-xl text-xs font-semibold" onClick={() => handleViewPayload(event.id)}>
+                            <Eye className="size-3 mr-1" /> Xem
                           </Button>
                           {event.status === 'PENDING' && (
                             <>
-                              <Button variant="outline" size="sm" className="text-xs" onClick={() => handleRetry(event.id)}>
-                                <Play className="size-3" /> Thử lại
+                              <Button variant="outline" size="sm" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" onClick={() => handleRetry(event.id)}>
+                                <Play className="size-3 mr-1" /> Thử lại
                               </Button>
-                              <select
-                                className="rounded-md border border-input bg-background px-2 py-1 text-xs"
-                                value=""
-                                onChange={(selectEvent) => {
-                                  if (selectEvent.target.value) handleResolve(event.id, selectEvent.target.value);
-                                }}
-                              >
-                                <option value="">Xử lý...</option>
-                                <option value="RESOLVED">Đã xử lý</option>
-                                <option value="IGNORED">Bỏ qua</option>
-                              </select>
+                              <div className="w-24 text-left">
+                                <Select
+                                  aria-label="Thao tác xử lý"
+                                  className="h-8 text-xs rounded-xl"
+                                  value=""
+                                  onChange={(selectEvent) => {
+                                    if (selectEvent.target.value) handleResolve(event.id, selectEvent.target.value);
+                                  }}
+                                  options={[
+                                    { label: 'Xử lý...', value: '' },
+                                    { label: 'Đã xử lý', value: 'RESOLVED' },
+                                    { label: 'Bỏ qua', value: 'IGNORED' },
+                                  ]}
+                                />
+                              </div>
                             </>
                           )}
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
+              <p className="text-xs font-semibold text-muted-foreground">
                 Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
               </p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((prev) => prev - 1)}>
-                  <ChevronLeft className="size-4" /> Trước
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page <= 1} onClick={() => setPage((prev) => prev - 1)}>
+                  <ChevronLeft className="size-4 mr-1" /> Trước
                 </Button>
-                <Button variant="outline" size="sm" disabled={page >= pagination.totalPages} onClick={() => setPage((prev) => prev + 1)}>
-                  Sau <ChevronRight className="size-4" />
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((prev) => prev + 1)}>
+                  Sau <ChevronRight className="size-4 ml-1" />
                 </Button>
               </div>
             </div>

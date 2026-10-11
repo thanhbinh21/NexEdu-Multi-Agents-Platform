@@ -1,0 +1,61 @@
+{
+  "observedAt": "2026-10-05T18:26:44.952Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "reviewer": "Independent Luna 6 Extra High read-only review plus Main source/corpus/runtime assessment",
+  "s2": {
+    "rewrite": "ACCEPTED_BOUNDED_TECHNICAL",
+    "normalAdminCreatorReviewEditApply": "CONFIRMED",
+    "persistedDraft": true,
+    "published": false,
+    "summary": "REJECT unsupported target URL, length/task failure",
+    "draft": "SAFE_OFF prior reject not rerun",
+    "digest": "SAFE_OFF prior reject not rerun"
+  },
+  "s5": {
+    "contractCorrection": "Two unique paced Groq200 calls, one attempt each, exact frozen lineage; neither accepted",
+    "explain": "UNSUPPORTED_SCOPE may be narrow lexical false-abstention; missing required HTTP200 caveat independently fails task",
+    "qa": "Unit misclassified as name, but prohibited meta-text and missing role span3 independently fail",
+    "ui": "Observed service/UI ANSWERED false PASS; spans1/4/7 do not entail client sends/server returns relation in span3; missing required caveat",
+    "acceptedApi": 0,
+    "acceptedUi": 0,
+    "disposition": "NOT DEVELOPMENT-COMPLETE / REJECT CURRENT MEASURED OUTPUTS / SAFE-OFF",
+    "sharedBudget": "NOT_IMPLEMENTED; no production candidate retained"
+  },
+  "s7": "BOUNDED_REWRITE_QUALIFICATION_STARTED / NOT READY",
+  "m5": "OPEN / NO CLOSURE RECOMMENDATION",
+  "provider": "Groq120B auth and paced quota worked; no proof FreeTier insufficient; observed model/verifier quality inadequate for S5 acceptance; Gemini unchanged, not requalified",
+  "escalation": "Stop affected tuning. PO options: retain SAFE-OFF, or authorize separate bounded source/role-support verifier work. Paid tier benefit unproven; no billing/provider changes.",
+  "verification": {
+    "focusedOtherTests": 73,
+    "s5Tests": 46,
+    "failed": 0,
+    "courseTypecheck": "PASS",
+    "webTypecheck": "PASS",
+    "scopedWebLint": "PASS",
+    "courseBuild": "PASS",
+    "historicalFilesUnchanged": 76,
+    "registerThrough19Unchanged": true,
+    "secretScan": {
+      "files": 2253,
+      "matches": 0
+    }
+  },
+  "ui": {
+    "evidence": "m5-v6-learner-ui-evidence.json",
+    "generationCount": 1,
+    "serviceAcceptedDisplay": true,
+    "technicalAccepted": false,
+    "providerAttemptCount": "UNKNOWN",
+    "protocol": "m5-v6-s5-contract-protocol.json"
+  },
+  "artifactHashes": {
+    "m5-v6-ui-evidence.json": "ee90f943fa6de15d4e271a69ec0f22af3be0caa4c23062c2e84849d9bbf4d01f",
+    "m5-v6-persistence-evidence.json": "573e345212c8a47e7d8e75f43413e5fbe9c0a4d37bbe1980a334fd1e1a973079",
+    "m5-v6-learner-ui-evidence.json": "c6b0d640cdef94f9303f13f52e16fb76c3847b3cac6f3cef184c9dfd0b07ff82",
+    "m5-v6-s7-rewrite-qualification.json": "037829f57d75c1b2723eb2a4ced8508eb53a98dff6b6a9d354e96535caf785f0",
+    "m5-v6-s5-contract-protocol.json": "a86ed20132e6b3d880cc931ab09f8a3a751f07e0744c163f70ce58bb8351e79b",
+    "m5-v6-s5-contract-runtime.jsonl": "b1f897e3e9c6f8ebd2f8bd907aa87b681a8726cb8a6a7797cf62d2410664de32",
+    "m5-v6-final-runtime-config.json": "3d34f61a7bd83dd66181e752900f7cf8be50816b5d2428e41370b881a8351fb3",
+    "m5-v6-cleanup.json": "db2d1cf0ae144460c2126642b8b2eb5371eca7fb1ca107904fa831a89bc79ff9"
+  }
+}

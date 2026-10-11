@@ -8,6 +8,7 @@ import {
   type KafkaEventEnvelope,
   type RetryPolicy,
 } from '../src/index';
+import { z } from 'zod';
 
 function payload(topic: string, value: string, headers: Record<string, string> = {}): EachMessagePayload {
   return {
@@ -53,6 +54,50 @@ const event: KafkaEventEnvelope<{ id: string }> = {
 };
 
 describe('consumeTopicRoutes', () => {
+  it('keeps membership alive throughout a retry delay longer than the session timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const kafka = fakeKafka();
+      const message = payload(TOPICS.PAYMENT_ORDER_COMPLETED, JSON.stringify(event));
+      const heartbeats: number[] = [];
+      message.heartbeat = vi.fn(async () => { heartbeats.push(Date.now()); });
+      await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
+        routes: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler',
+          handler: vi.fn().mockRejectedValue(new Error('temporary failure')),
+          retry: { ...retry, retryChain: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M, delayMs: 60_000 }] },
+        }],
+      });
+      const start = Date.now();
+      const pending = kafka.dispatch(message);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(kafka.producer.send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      const boundaries = [start, ...heartbeats, Date.now()];
+      expect(Math.max(...boundaries.slice(1).map((time, index) => time - boundaries[index]!))).toBeLessThan(30_000);
+      expect(kafka.producer.send).toHaveBeenCalledOnce();
+      expect(kafka.consumer.commitOffsets).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips retries addressed to another consumer before parsing or dispatching', async () => {
+    const kafka = fakeKafka();
+    const handler = vi.fn().mockResolvedValue(undefined);
+    await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
+      routes: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, consumerId: 'test.handler', handler, retry }],
+    });
+    expect(kafka.consumer.subscribe).toHaveBeenCalledWith({ topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, fromBeginning: true });
+    await kafka.dispatch(payload(TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, '{invalid', { 'x-consumer-id': 'other.handler' }));
+    await kafka.dispatch(payload(TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, JSON.stringify(event), { 'x-consumer-id': 'other.handler' }));
+    expect(handler).not.toHaveBeenCalled();
+    expect(kafka.producer.send).not.toHaveBeenCalled();
+    expect(kafka.consumer.commitOffsets).toHaveBeenCalledTimes(2);
+    await kafka.dispatch(payload(TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, JSON.stringify(event), { 'x-consumer-id': 'test.handler' }));
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
   it('subscribes all routes and dispatches by topic with partition concurrency', async () => {
     const kafka = fakeKafka();
     const first = vi.fn().mockResolvedValue(undefined);
@@ -60,8 +105,8 @@ describe('consumeTopicRoutes', () => {
 
     await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
       routes: [
-        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, handler: first },
-        { topic: TOPICS.ENROLLMENT_CREATED, handler: second },
+        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.first', handler: first },
+        { topic: TOPICS.ENROLLMENT_CREATED, consumerId: 'test.second', handler: second },
       ],
       partitionsConsumedConcurrently: 2,
     });
@@ -88,8 +133,8 @@ describe('consumeTopicRoutes', () => {
 
     await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
       routes: [
-        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, handler, retry },
-        { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, handler, retry },
+        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler', handler, retry },
+        { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, consumerId: 'test.handler', handler, retry },
       ],
     });
 
@@ -101,6 +146,9 @@ describe('consumeTopicRoutes', () => {
         headers: expect.objectContaining({
           'x-retry-count': '1',
           'x-original-topic': TOPICS.PAYMENT_ORDER_COMPLETED,
+          'x-consumer-id': 'test.handler',
+          'x-event-id': event.event_id,
+          'x-trace-id': event.trace_id,
         }),
       })],
     }));
@@ -117,8 +165,8 @@ describe('consumeTopicRoutes', () => {
 
     await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
       routes: [
-        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, handler, retry },
-        { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, handler, retry },
+        { topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler', handler, retry },
+        { topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S, consumerId: 'test.handler', handler, retry },
       ],
     });
 
@@ -135,6 +183,8 @@ describe('consumeTopicRoutes', () => {
       messages: [expect.objectContaining({
         headers: expect.objectContaining({
           'x-original-topic': TOPICS.PAYMENT_ORDER_COMPLETED,
+          'x-consumer-id': 'test.handler',
+          'x-event-id': expect.stringMatching(/^[a-f0-9]{64}$/),
           'x-failure-reason': 'invalid-json',
         }),
       })],
@@ -143,6 +193,34 @@ describe('consumeTopicRoutes', () => {
       topic: TOPICS.DEAD_LETTER,
     }));
     expect(kafka.consumer.commitOffsets).toHaveBeenCalledTimes(2);
+  });
+
+  it('routes schema-invalid payloads to retry before invoking the handler', async () => {
+    const kafka = fakeKafka();
+    const handler = vi.fn().mockResolvedValue(undefined);
+
+    await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
+      routes: [{
+        topic: TOPICS.PAYMENT_ORDER_COMPLETED,
+        consumerId: 'test.handler',
+        schema: z.object({ id: z.string().uuid() }),
+        handler,
+        retry,
+      }],
+    });
+
+    await kafka.dispatch(payload(TOPICS.PAYMENT_ORDER_COMPLETED, JSON.stringify(event)));
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(kafka.producer.send).toHaveBeenCalledWith(expect.objectContaining({
+      topic: TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
+      messages: [expect.objectContaining({
+        headers: expect.objectContaining({
+          'x-consumer-id': 'test.handler',
+          'x-event-id': event.event_id,
+        }),
+      })],
+    }));
   });
 });
 

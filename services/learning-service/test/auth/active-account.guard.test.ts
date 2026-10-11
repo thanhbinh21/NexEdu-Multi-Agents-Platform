@@ -1,0 +1,189 @@
+import { HttpException, type ExecutionContext } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
+import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
+import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
+import { FoundationController } from '../../src/foundation/foundation.controller.js';
+import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
+
+function makeContext(request: Record<string, unknown>): ExecutionContext {
+  return {
+    switchToHttp: () => ({ getRequest: () => request }),
+  } as unknown as ExecutionContext;
+}
+
+function ownerResponse(status: string, id = 'learner-1', code = 200, role = 'LEARNER'): Response {
+  return new Response(JSON.stringify({ success: true, code, data: { id, role, status } }), { status: 200 });
+}
+
+describe('ActiveAccountGuard', () => {
+  let guard: ActiveAccountGuard;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    guard = new ActiveAccountGuard();
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('AUTH_SERVICE_URL', 'http://auth.test');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('checks the gateway identity with Auth on every request and allows only the current ACTIVE account', async () => {
+    const request = {
+      headers: { 'x-user-id': 'learner-1', 'x-user-role': 'LEARNER', 'x-trace-id': 'trace-account' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' },
+    };
+    fetchMock.mockResolvedValueOnce(ownerResponse('ACTIVE')).mockResolvedValueOnce(ownerResponse('SUSPENDED'));
+
+    await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
+    let secondError: unknown;
+    try {
+      await guard.canActivate(makeContext(request));
+    } catch (error) {
+      secondError = error;
+    }
+
+    expect(secondError).toBeInstanceOf(HttpException);
+    expect((secondError as HttpException).getStatus()).toBe(403);
+    expect((secondError as HttpException).getResponse()).toMatchObject({
+      success: false, code: 403, data: null, trace_id: 'trace-account',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://auth.test/internal/users/learner-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'x-internal-call': 'learning-service',
+          'x-trace-id': 'trace-account',
+        }),
+      }),
+    );
+  });
+
+  it('blocks a missing Auth owner as restricted', async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 404 }));
+
+    let thrown: unknown;
+    try {
+      await guard.canActivate(makeContext({ user: { userId: 'learner-1' }, headers: { 'x-trace-id': 'trace-missing' } }));
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(HttpException);
+    expect((thrown as HttpException).getStatus()).toBe(403);
+    expect((thrown as HttpException).getResponse()).toMatchObject({ code: 403, trace_id: 'trace-missing' });
+  });
+
+  it('blocks a recognized banned account as restricted', async () => {
+    fetchMock.mockResolvedValue(ownerResponse('BANNED'));
+
+    await expect(guard.canActivate(makeContext({ user: { userId: 'learner-1' }, headers: {} })))
+      .rejects.toMatchObject({ status: 403 });
+  });
+
+  it('rejects a stale gateway role after Auth changes the current account role', async () => {
+    fetchMock.mockResolvedValueOnce(ownerResponse('ACTIVE'));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'learner-1', userRole: 'ADMIN' },
+      headers: { 'x-user-id': 'learner-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-stale-role' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('rejects a protected request without the gateway role claim', async () => {
+    fetchMock.mockResolvedValue(ownerResponse('ACTIVE'));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'learner-1' },
+      headers: { 'x-trace-id': 'trace-missing-role' },
+    }))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('applies current-account authorization to private assessment, quiz, coach and assessment support routes', () => {
+    for (const controller of [
+      AssessmentAttemptController,
+      AssessmentAuthoringController,
+      AssessmentQuizController,
+      AdminAssessmentSupportController,
+      PracticeCoachController,
+    ]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, controller)).toContain(ActiveAccountGuard);
+    }
+  });
+
+  it('applies current-account authorization to every authenticated Foundation and retrieval-definition route', () => {
+    const foundationMethods = Object.getOwnPropertyNames(FoundationController.prototype)
+      .filter((method) => method !== 'constructor');
+    const authenticatedFoundationMethods = foundationMethods.filter((method) => {
+      const guards = Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any)[method]) as unknown[] | undefined;
+      return guards?.includes(AuthGuard) ?? false;
+    });
+
+    expect(authenticatedFoundationMethods.length).toBeGreaterThan(0);
+    for (const method of authenticatedFoundationMethods) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
+    }
+    expect(Reflect.getMetadata(GUARDS_METADATA, (FoundationController.prototype as any).publicLearningJourney) ?? [])
+      .not.toContain(ActiveAccountGuard);
+
+    for (const method of ['list', 'create', 'publish']) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, (RetrievalDefinitionController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
+    }
+  });
+
+  it.each([
+    ['Auth returns a server error', () => new Response('', { status: 503 })],
+    ['Auth transport fails', () => Promise.reject(new Error('connection failed'))],
+    ['Auth response omits the owner ID', () => new Response(JSON.stringify({ success: true, data: { status: 'ACTIVE' } }), { status: 200 })],
+    ['Auth response omits account status', () => new Response(JSON.stringify({ success: true, data: { id: 'learner-1' } }), { status: 200 })],
+    ['Auth response omits role without a gateway role', () => new Response(JSON.stringify({ success: true, code: 200, data: { id: 'learner-1', status: 'ACTIVE' } }), { status: 200 })],
+    ['Auth response has an unrecognized role without a gateway role', () => ownerResponse('ACTIVE', 'learner-1', 200, 'SUPPORT')],
+    ['Auth envelope code disagrees with HTTP status', () => ownerResponse('ACTIVE', 'learner-1', 201)],
+    ['Auth envelope omits code', () => new Response(JSON.stringify({ success: true, data: { id: 'learner-1', status: 'ACTIVE' } }), { status: 200 })],
+    ['Auth response has an unknown account status', () => ownerResponse('DELETED')],
+    ['Auth response is not a successful envelope', () => new Response(JSON.stringify({ success: false, code: 200, data: { id: 'learner-1', status: 'ACTIVE' } }), { status: 200 })],
+  ])('fails closed when %s', async (_scenario, responseFactory) => {
+    fetchMock.mockImplementation(() => responseFactory());
+
+    let thrown: unknown;
+    try {
+      await guard.canActivate(makeContext({ user: { userId: 'learner-1' }, headers: { 'x-trace-id': 'trace-unavailable' } }));
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(HttpException);
+    expect((thrown as HttpException).getStatus()).toBe(503);
+    expect((thrown as HttpException).getResponse()).toMatchObject({ code: 503, trace_id: 'trace-unavailable' });
+  });
+
+  it('rejects an Auth response for a different user and a missing identity', async () => {
+    fetchMock.mockResolvedValue(ownerResponse('ACTIVE', 'different-user'));
+
+    let mismatchedOwner: unknown;
+    try {
+      await guard.canActivate(makeContext({ user: { userId: 'learner-1' }, headers: { 'x-trace-id': 'trace-mismatch' } }));
+    } catch (error) {
+      mismatchedOwner = error;
+    }
+    expect(mismatchedOwner).toBeInstanceOf(HttpException);
+    expect((mismatchedOwner as HttpException).getStatus()).toBe(503);
+
+    let missingIdentity: unknown;
+    try {
+      await guard.canActivate(makeContext({ headers: { 'x-trace-id': 'trace-no-identity' } }));
+    } catch (error) {
+      missingIdentity = error;
+    }
+    expect(missingIdentity).toBeInstanceOf(HttpException);
+    expect((missingIdentity as HttpException).getStatus()).toBe(401);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});

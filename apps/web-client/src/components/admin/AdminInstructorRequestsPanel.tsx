@@ -11,11 +11,23 @@ import {
   type InstructorRequestDto,
 } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
-import { ArrowLeft, CheckCircle, ClipboardList, Loader2, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle, CheckCircle2, Clock, Eye, FileText, UserCheck, XCircle } from 'lucide-react';
 
 type AdminInstructorRequestsPanelProps = {
   requestId: string | null;
@@ -27,38 +39,40 @@ function normalizeStatus(status?: string | null) {
   return (status || '').toUpperCase();
 }
 
-function statusLabel(status?: string | null) {
-  switch (normalizeStatus(status)) {
-    case 'PENDING':
-      return 'Chờ xem xét';
-    case 'APPROVED':
-      return 'Đã duyệt';
-    case 'REJECTED':
-      return 'Đã từ chối';
-    default:
-      return status || '-';
-  }
-}
-
-function statusClass(status?: string | null) {
-  switch (normalizeStatus(status)) {
-    case 'PENDING':
-      return 'bg-amber-500/15 text-amber-800 border-amber-500/30';
-    case 'APPROVED':
-      return 'bg-emerald-500/15 text-emerald-800 border-emerald-500/30';
-    case 'REJECTED':
-      return 'bg-red-500/15 text-red-800 border-red-500/30';
-    default:
-      return 'bg-muted text-muted-foreground';
-  }
-}
-
 function Field({ label, value }: { label: string; value?: string | number | null }) {
   if (value === undefined || value === null || value === '') return null;
   return (
     <div className="space-y-1">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="whitespace-pre-wrap rounded-xl border border-white/50 bg-white/40 px-4 py-3 text-sm">{value}</p>
+      <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="whitespace-pre-wrap rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs text-foreground leading-relaxed shadow-xs">{value}</p>
+    </div>
+  );
+}
+
+function EvidenceReferenceField({ label, value }: { label: string; value?: string | null }) {
+  if (!value) return null;
+  const isExternalReference = value.startsWith('EXTERNAL_REFERENCE:');
+  const uri = isExternalReference ? value.slice('EXTERNAL_REFERENCE:'.length) : value;
+  let safeHref: string | null = null;
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) safeHref = parsed.toString();
+  } catch { /* Display the stored value without making it a link. */ }
+
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <div className="rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-xs leading-relaxed shadow-xs">
+        <p className="font-semibold text-foreground">{isExternalReference ? 'Tham chiếu HTTPS bên ngoài' : 'Tham chiếu cũ, chưa ghi nhận nguồn lưu trữ'}</p>
+        <p className="mt-1 text-muted-foreground">
+          {isExternalReference
+            ? 'NexEdu không tải hoặc lưu tài liệu này. Kiểm tra nhà cung cấp và nội dung trước khi mở.'
+            : 'Dữ liệu lịch sử chưa xác định URL này là tệp đã lưu hay liên kết bên ngoài.'}
+        </p>
+        {safeHref
+          ? <a href={safeHref} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all font-medium text-primary underline underline-offset-2">Mở tham chiếu</a>
+          : <p className="mt-2 break-all text-foreground">{uri}</p>}
+      </div>
     </div>
   );
 }
@@ -156,7 +170,7 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   const canReview = useMemo(() => normalizeStatus(detail?.status) === 'PENDING', [detail?.status]);
 
   const handleApprove = async () => {
-    if (!requestId || !detail || !canReview) return;
+    if (!requestId || !detail || !canReview) return false;
     setActionLoading(true);
     setDetailError('');
     try {
@@ -165,25 +179,33 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         const message = result.message || 'Duyệt đơn thất bại.';
         setDetailError(message);
         toast('error', 'Duyệt thất bại', message);
-        return;
+        return false;
       }
-      toast('success', 'Đã duyệt đơn', `${detail.fullName} đã trở thành Creator.`);
+      toast(
+        'success',
+        detail.requestType === 'EVIDENCE_UPDATE' ? 'Đã xử lý cập nhật hồ sơ' : 'Đã duyệt hồ sơ Creator',
+        detail.requestType === 'EVIDENCE_UPDATE'
+          ? `Cập nhật hồ sơ của ${detail.fullName} đã được xử lý; quyền publish hiện tại được giữ nguyên. Thao tác này không chứng nhận chuyên môn độc lập.`
+          : `${detail.fullName} được phép publish nội dung; loại tài khoản Creator không thay đổi.`,
+      );
       onBackToList();
+      return true;
     } catch {
       setDetailError('Không thể kết nối để duyệt hồ sơ Creator.');
+      return false;
     } finally {
       setActionLoading(false);
     }
   };
 
   const handleReject = async () => {
-    if (!requestId || !detail || !canReview) return;
+    if (!requestId || !detail || !canReview) return false;
     const reason = rejectReason.trim();
     if (reason.length < 10) {
       const message = 'Lý do từ chối phải có ít nhất 10 ký tự.';
       setDetailError(message);
       toast('error', 'Thiếu lý do', message);
-      return;
+      return false;
     }
 
     setActionLoading(true);
@@ -194,12 +216,14 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
         const message = result.message || 'Từ chối đơn thất bại.';
         setDetailError(message);
         toast('error', 'Từ chối thất bại', message);
-        return;
+        return false;
       }
       toast('info', 'Đã từ chối đơn', `${detail.fullName} đã được thông báo.`);
       onBackToList();
+      return true;
     } catch {
       setDetailError('Không thể kết nối để cập nhật hồ sơ Creator.');
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -218,36 +242,35 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
   if (requestId) {
     return (
       <div className="space-y-8">
-        <Button type="button" variant="ghost" className="w-fit gap-2 rounded-full px-0 font-semibold text-muted-foreground hover:text-primary" onClick={onBackToList}>
+        <Button type="button" variant="ghost" className="w-fit gap-2 rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground" onClick={onBackToList}>
           <ArrowLeft className="size-4" />
-          Danh sách đơn
+          Quay lại danh sách đơn
         </Button>
 
         {detailError && !detail && <StatusMessage type="error" message={detailError} />}
 
         {loadingDetail ? (
-          <div className="flex flex-col items-center justify-center py-16">
-            <Loader2 className="mb-4 size-10 animate-spin text-primary" />
-            <p className="text-muted-foreground">Đang tải chi tiết đơn...</p>
-          </div>
+          <LoadingState title="Đang tải chi tiết hồ sơ Creator..." />
         ) : detail ? (
           <>
             {detailError && <StatusMessage type="error" message={detailError} />}
 
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="text-2xl font-bold tracking-tight md:text-3xl">{detail.fullName}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Mã đơn: <span className="font-mono text-foreground">{detail.id}</span> · User ID:{' '}
-                  <span className="font-mono text-foreground">{detail.userId}</span>
+                <h2 className="text-xl font-bold tracking-tight text-foreground md:text-2xl">{detail.fullName}</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Mã đơn: <span className="font-mono text-foreground font-semibold">{detail.id}</span> · User ID:{' '}
+                  <span className="font-mono text-foreground font-semibold">{detail.userId}</span>
                 </p>
-                <span className={`mt-3 inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${statusClass(detail.status)}`}>{statusLabel(detail.status)}</span>
+                <div className="mt-3">
+                  <StatusBadge status={detail.status} />
+                </div>
               </div>
 
               {canReview && (
                 <div className="flex w-full flex-col gap-3 sm:w-auto">
                   <div className="sm:max-w-sm">
-                    <label htmlFor="reject-reason" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    <label htmlFor="reject-reason" className="mb-1 block text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Lý do từ chối
                     </label>
                     <textarea
@@ -255,18 +278,18 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                       rows={3}
                       value={rejectReason}
                       onChange={(event) => setRejectReason(event.target.value)}
-                      placeholder="Nhập lý do để học viên bổ sung hồ sơ..."
-                      className="w-full resize-none rounded-xl border border-white/50 bg-white/60 px-3 py-2 text-sm outline-none focus:border-primary"
+                      placeholder="Nhập lý do để Creator bổ sung hồ sơ..."
+                      className="w-full resize-none rounded-xl border border-white/70 bg-white/70 px-3 py-2 text-xs outline-none focus:border-primary shadow-xs"
                     />
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={actionLoading} className="gap-2 rounded-xl font-bold shadow-md" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
-                      {actionLoading ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />}
+                    <Button type="button" disabled={actionLoading} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={() => setConfirmDialog({ isOpen: true, mode: 'approve' })}>
+                      <CheckCircle className="size-3.5" />
                       Duyệt
                     </Button>
-                    <Button type="button" variant="destructive" disabled={actionLoading} className="gap-2 rounded-xl font-bold" onClick={openRejectConfirm}>
-                      <XCircle className="size-4" />
+                    <Button type="button" variant="destructive" disabled={actionLoading} className="gap-1.5 rounded-xl font-bold text-xs shadow-xs" onClick={openRejectConfirm}>
+                      <XCircle className="size-3.5" />
                       Từ chối
                     </Button>
                   </div>
@@ -274,21 +297,23 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               )}
             </div>
 
-            <Card className="glass-panel rounded-3xl border-white/60">
-              <CardHeader>
-                <CardTitle className="text-lg">Thông tin hồ sơ</CardTitle>
-                <CardDescription>
-                  {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ admin xử lý.'}
-                  {normalizeStatus(detail.status) === 'APPROVED' && 'Đơn đã được duyệt; tài khoản đã đủ điều kiện publish với tư cách Creator.'}
-                  {normalizeStatus(detail.status) === 'REJECTED' && 'Đơn đã bị từ chối. Lý do hiển thị cho học viên.'}
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+              <CardTitle className="text-base font-bold text-foreground">{detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật hồ sơ Creator' : 'Hồ sơ Creator'}</CardTitle>
+                <CardDescription className="text-xs text-muted-foreground">
+                  {detail.requestType === 'EVIDENCE_UPDATE' ? 'Admin xử lý bản cập nhật hồ sơ; trạng thái này không xác nhận chuyên môn độc lập hoặc chất lượng nội dung.' : null}
+                  {normalizeStatus(detail.status) === 'PENDING' && 'Đơn đang chờ Admin xử lý.'}
+                  {normalizeStatus(detail.status) === 'APPROVED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền publish đã có không đổi.' : 'Đơn đã được duyệt; Creator có thể xuất bản nội dung. Việc duyệt cấp quyền publish, không xác nhận mọi nội dung.')}
+                  {normalizeStatus(detail.status) === 'REJECTED' && (detail.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật này bị từ chối; quyền publish đã có vẫn được giữ.' : 'Đơn đã bị từ chối. Lý do từ chối hiển thị trực tiếp cho Creator.')}
                 </CardDescription>
               </CardHeader>
-              <CardContent className="grid gap-6 md:grid-cols-2">
+              <CardContent className="grid gap-5 md:grid-cols-2 pt-5">
+                <Field label="Loại hồ sơ" value={detail.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật thông tin Creator' : 'Đăng ký Creator'} />
                 <Field label="Email" value={detail.email} />
                 <Field label="Điện thoại" value={detail.phone} />
                 <Field label="Chuyên môn" value={detail.expertise} />
                 <Field label="Số năm kinh nghiệm" value={detail.experienceYears} />
-                <div className="md:col-span-2"><Field label="Giới thiệu" value={detail.bio} /></div>
+                <div className="md:col-span-2"><Field label="Giới thiệu bản thân" value={detail.bio} /></div>
                 <div className="md:col-span-2"><Field label="Tên khóa học dự kiến" value={detail.courseTitle} /></div>
                 <Field label="Danh mục" value={detail.courseCategory} />
                 <Field label="Đối tượng học viên" value={detail.targetStudents} />
@@ -296,14 +321,14 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
                 {detail.rejectionReason && <div className="md:col-span-2"><Field label="Lý do từ chối" value={detail.rejectionReason} /></div>}
                 <Field label="GitHub" value={detail.github} />
                 <Field label="LinkedIn" value={detail.linkedin} />
-                <Field label="Website" value={detail.website} />
-                <Field label="YouTube" value={detail.youtube} />
-                <Field label="CV (URL)" value={detail.cvFile} />
-                <Field label="Chứng chỉ (URL)" value={detail.certificateFile} />
-                <Field label="CMND/CCCD (URL)" value={detail.identityCard} />
-                <Field label="Ảnh đại diện (URL)" value={detail.avatar} />
-                <div className="text-xs text-muted-foreground md:col-span-2">
-                  Gửi lúc: {new Date(detail.createdAt).toLocaleString('vi-VN')}
+                <Field label="Website cá nhân" value={detail.website} />
+                <Field label="Kênh YouTube" value={detail.youtube} />
+                <EvidenceReferenceField label="Tham chiếu CV" value={detail.cvFile} />
+                <EvidenceReferenceField label="Tham chiếu chứng chỉ chuyên môn" value={detail.certificateFile} />
+                <EvidenceReferenceField label="Tham chiếu giấy tờ chuyên môn" value={detail.identityCard} />
+                <EvidenceReferenceField label="Tham chiếu ảnh đại diện" value={detail.avatar} />
+                <div className="text-xs font-semibold text-muted-foreground md:col-span-2">
+                  Ngày gửi: {new Date(detail.createdAt).toLocaleString('vi-VN')}
                 </div>
               </CardContent>
             </Card>
@@ -312,14 +337,20 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
               isOpen={confirmDialog.isOpen}
               onClose={() => setConfirmDialog({ isOpen: false, mode: null })}
               onConfirm={confirmDialog.mode === 'reject' ? handleReject : handleApprove}
-              title={confirmDialog.mode === 'reject' ? 'Từ chối đơn Creator' : 'Duyệt đơn Creator'}
+              title={confirmDialog.mode === 'reject'
+                ? detail.requestType === 'EVIDENCE_UPDATE' ? 'Từ chối cập nhật hồ sơ' : 'Từ chối hồ sơ Creator'
+                : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật hồ sơ' : 'Duyệt hồ sơ Creator'}
               message={
                 confirmDialog.mode === 'reject'
-                  ? 'Bạn có chắc muốn từ chối đơn này? Lý do từ chối sẽ được lưu và hiển thị cho học viên.'
-                  : 'Bạn có chắc muốn duyệt hồ sơ này và mở quyền publish cho Creator account?'
+                  ? detail.requestType === 'EVIDENCE_UPDATE'
+                    ? 'Bạn có chắc muốn từ chối yêu cầu cập nhật này? Lý do sẽ được gửi cho Creator; quyền publish đã có vẫn được giữ.'
+                    : 'Bạn có chắc muốn từ chối hồ sơ này? Lý do sẽ được gửi cho Creator để họ bổ sung.'
+                  : detail.requestType === 'EVIDENCE_UPDATE'
+                    ? 'Duyệt yêu cầu sẽ ghi nhận trạng thái xử lý hồ sơ. Quyền publish hiện tại của Creator không đổi; thao tác này không chứng nhận chuyên môn độc lập.'
+                    : 'Duyệt hồ sơ này sẽ cấp quyền publish nội dung cho Creator. Tài khoản vẫn giữ loại Creator; nội dung vẫn cần đáp ứng policy riêng.'
               }
               variant={confirmDialog.mode === 'reject' ? 'danger' : 'default'}
-              confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : 'Duyệt'}
+              confirmLabel={confirmDialog.mode === 'reject' ? 'Từ chối' : detail.requestType === 'EVIDENCE_UPDATE' ? 'Duyệt cập nhật' : 'Duyệt hồ sơ'}
               loading={actionLoading}
             />
           </>
@@ -330,93 +361,83 @@ export function AdminInstructorRequestsPanel({ requestId, onOpenDetail, onBackTo
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center gap-2">
-        <ClipboardList className="size-7 text-primary md:size-8" />
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight md:text-3xl">Quản lý đơn đăng ký Creator</h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground md:text-base">
-            Xem thống kê và xử lý hồ sơ học viên gửi đăng ký trở thành Creator.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Người dùng"
+        title="Quản lý đơn đăng ký Creator"
+        description="Xử lý hồ sơ Creator và cấp quyền publish. Việc duyệt không xác nhận chuyên môn độc lập hoặc chất lượng của mọi nội dung Creator."
+        variant="workspace"
+      />
 
       {error && <StatusMessage type="error" message={error} />}
 
       {loadingList ? (
-        <div className="flex flex-col items-center justify-center py-20 opacity-70">
-          <Loader2 className="mb-4 size-10 animate-spin text-primary" />
-          <p className="font-medium text-muted-foreground">Đang tải dữ liệu...</p>
-        </div>
+        <LoadingState title="Đang tải dữ liệu đơn đăng ký Creator..." />
       ) : error ? (
-        <Card className="glass-panel rounded-3xl border-white/60">
+        <Card className="glass-panel rounded-2xl border-white/70">
           <CardContent className="py-12 text-center">
-            <p className="text-sm font-semibold text-destructive">Không thể tải danh sách đơn</p>
-            <p className="mt-1 text-xs text-muted-foreground">Không hiển thị empty state khi API lỗi để tránh hiểu nhầm là không có đơn.</p>
-            <Button className="mt-4 rounded-xl font-bold" onClick={() => void loadList()}>Thử tải lại</Button>
+            <p className="text-sm font-bold text-destructive">Không thể tải danh sách đơn</p>
+            <p className="mt-1 text-xs text-muted-foreground">Vui lòng thử lại sau.</p>
+            <Button className="mt-4 rounded-xl font-bold shadow-xs text-xs" onClick={() => void loadList()}>Thử tải lại</Button>
           </CardContent>
         </Card>
       ) : (
         <>
           {stats && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                { label: 'Tổng đơn', value: stats.total, accent: 'text-primary' },
-                { label: 'Chờ xem xét', value: stats.pending, accent: 'text-amber-600' },
-                { label: 'Đã duyệt', value: stats.approved, accent: 'text-emerald-600' },
-                { label: 'Đã từ chối', value: stats.rejected, accent: 'text-red-600' },
-              ].map((item) => (
-                <Card key={item.label} className="glass-panel rounded-2xl border-white/60">
-                  <CardHeader className="pb-2">
-                    <CardDescription className="text-xs font-semibold uppercase tracking-wide">{item.label}</CardDescription>
-                    <CardTitle className={`text-3xl font-bold ${item.accent}`}>{item.value}</CardTitle>
-                  </CardHeader>
-                </Card>
-              ))}
+              <MetricCard label="Tổng hồ sơ" value={stats.total} hint="Đăng ký và cập nhật thông tin" icon={<FileText className="size-5" />} tone="default" />
+              <MetricCard label="Chờ xem xét" value={stats.pending} hint="Cần thẩm định" icon={<Clock className="size-5" />} tone="warning" />
+              <MetricCard label="Đã duyệt" value={stats.approved} hint="Hồ sơ hoặc cập nhật đã xử lý" icon={<CheckCircle2 className="size-5" />} tone="success" />
+              <MetricCard label="Đã từ chối" value={stats.rejected} hint="Không đủ điều kiện" icon={<XCircle className="size-5" />} tone={stats.rejected > 0 ? 'danger' : 'default'} />
             </div>
           )}
 
-          <Card className="glass-panel overflow-hidden rounded-3xl border-white/60">
-            <CardHeader>
-              <CardTitle className="text-xl">Danh sách đơn</CardTitle>
-              <CardDescription>Sắp xếp theo thời gian gửi mới nhất.</CardDescription>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardHeader className="border-b border-white/50 pb-4">
+              <CardTitle className="text-base font-bold text-foreground">Danh sách hồ sơ</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Sắp xếp theo thời gian gửi mới nhất.</CardDescription>
             </CardHeader>
-            <CardContent className="overflow-x-auto p-0">
-              <table className="w-full min-w-[720px] text-left text-sm">
-                <thead className="border-b border-white/50 bg-white/40 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3">Họ tên</th>
-                    <th className="px-4 py-3">Email</th>
-                    <th className="px-4 py-3">Chuyên môn</th>
-                    <th className="px-4 py-3">Trạng thái</th>
-                    <th className="px-4 py-3">Gửi lúc</th>
-                    <th className="px-4 py-3 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {requests.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">Chưa có đơn nào.</td>
-                    </tr>
-                  ) : requests.map((request) => (
-                    <tr key={request.id} className="border-b border-white/40 transition-colors hover:bg-white/30">
-                      <td className="px-4 py-3 font-semibold">{request.fullName}</td>
-                      <td className="max-w-[200px] truncate px-4 py-3 text-muted-foreground">{request.email}</td>
-                      <td className="max-w-[180px] truncate px-4 py-3">{request.expertise}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClass(request.status)}`}>
-                          {statusLabel(request.status)}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{new Date(request.createdAt).toLocaleString('vi-VN')}</td>
-                      <td className="px-4 py-3 text-right">
-                        <Button type="button" size="sm" variant="outline" className="rounded-xl font-semibold" onClick={() => onOpenDetail(request.id)}>
-                          Chi tiết
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <CardContent className="pt-5">
+              {requests.length === 0 ? (
+                <EmptyState
+                  icon={UserCheck}
+                  title="Chưa có hồ sơ cần xem"
+                  description="Hồ sơ Creator và cập nhật bằng chứng sẽ hiển thị tại đây."
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-white/70">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-b border-white/50 hover:bg-transparent">
+                        <TableHead className="font-bold text-muted-foreground">Họ tên</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Loại hồ sơ</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Email</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Chuyên môn</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                        <TableHead className="font-bold text-muted-foreground">Gửi lúc</TableHead>
+                        <TableHead className="font-bold text-muted-foreground text-right">Thao tác</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {requests.map((request) => (
+                        <TableRow key={request.id} className="border-b border-white/40 hover:bg-white/50">
+                          <TableCell className="font-bold text-foreground">{request.fullName}</TableCell>
+                          <TableCell className="text-xs font-medium text-foreground">{request.requestType === 'EVIDENCE_UPDATE' ? 'Cập nhật bằng chứng' : 'Đăng ký'}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{request.email}</TableCell>
+                          <TableCell className="text-xs font-medium text-foreground">{request.expertise}</TableCell>
+                          <TableCell><StatusBadge status={request.status} size="sm" /></TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{new Date(request.createdAt).toLocaleString('vi-VN')}</TableCell>
+                          <TableCell className="text-right">
+                            <Button type="button" size="sm" variant="outline" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs gap-1" onClick={() => onOpenDetail(request.id)}>
+                              <Eye className="size-3.5" />
+                              Chi tiết
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </CardContent>
           </Card>
         </>

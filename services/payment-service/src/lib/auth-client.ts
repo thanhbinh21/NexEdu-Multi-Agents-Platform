@@ -1,7 +1,39 @@
 import { fetchWithTimeout } from './http.js';
+import { internalHeaders } from '@lms/nestjs-common';
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3101';
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
+const AUTH_SERVICE_URL = () => (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
+
+export type CurrentAuthUser = { id: string; role: string; status: string };
+export type CurrentAuthUserResult =
+  | { kind: 'FOUND'; user: CurrentAuthUser }
+  | { kind: 'NOT_FOUND' }
+  | { kind: 'UNAVAILABLE' };
+
+export async function fetchCurrentAuthUser(userId: string, traceId = ''): Promise<CurrentAuthUserResult> {
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/users/${encodeURIComponent(userId)}`, {
+      method: 'GET',
+      headers: internalHeaders('payment-service', traceId),
+    });
+    if (response.status === 404) return { kind: 'NOT_FOUND' };
+    if (!response.ok) return { kind: 'UNAVAILABLE' };
+
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { kind: 'UNAVAILABLE' };
+    const envelope = body as { success?: unknown; code?: unknown; data?: unknown };
+    if (envelope.success !== true || envelope.code !== response.status
+      || !envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) {
+      return { kind: 'UNAVAILABLE' };
+    }
+    const user = envelope.data as Record<string, unknown>;
+    if (user.id !== userId || typeof user.role !== 'string' || typeof user.status !== 'string') {
+      return { kind: 'UNAVAILABLE' };
+    }
+    return { kind: 'FOUND', user: { id: userId, role: user.role, status: user.status } };
+  } catch {
+    return { kind: 'UNAVAILABLE' };
+  }
+}
 
 export interface AuthUserLite {
   id: string;
@@ -14,13 +46,11 @@ export async function fetchUsersByIds(userIds: string[], traceId?: string): Prom
   if (userIds.length === 0) return {};
 
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/users/batch`, {
       method: 'POST',
       headers: {
+        ...internalHeaders('payment-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
       },
       body: JSON.stringify({ userIds: userIds.slice(0, 100) }),
     });
@@ -53,13 +83,15 @@ export async function fetchUsersByIds(userIds: string[], traceId?: string): Prom
   }
 }
 
+export type CreatorMutationDecision =
+  | { allowed: true }
+  | { allowed: false; statusCode: 403 | 503; message: string };
+
 export async function fetchAdminUsers(traceId?: string): Promise<AuthUserLite[]> {
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/admins`, {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/admins`, {
       headers: {
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
+        ...internalHeaders('payment-service', traceId),
       },
     });
 
@@ -76,35 +108,78 @@ export async function fetchAdminUsers(traceId?: string): Promise<AuthUserLite[]>
   }
 }
 
-const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3005';
+export async function checkCreatorMutationEligibility(
+  userId: string,
+  userRole: string | undefined,
+  traceId = '',
+): Promise<CreatorMutationDecision> {
+  const role = String(userRole || '').trim().toUpperCase();
+  if (role !== 'CREATOR' && role !== 'INSTRUCTOR') {
+    return { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' };
+  }
 
-export async function createInternalNotification(input: {
-  userId: string;
-  title: string;
-  body: string;
-  eventId: string;
-  metadata?: unknown;
-  traceId?: string;
-}): Promise<void> {
   try {
-    await fetchWithTimeout(`${NOTIFICATION_SERVICE_URL}/internal/notifications`, {
-      method: 'POST',
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL()}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+      method: 'GET',
       headers: {
+        ...internalHeaders('payment-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': input.traceId || '',
       },
-      body: JSON.stringify({
-        userId: input.userId,
-        type: 'SYSTEM',
-        title: input.title,
-        body: input.body,
-        metadata: input.metadata || {},
-        eventId: input.eventId,
-      }),
     });
+    if (!response.ok) {
+      const actorMissing = response.status === 404;
+      return {
+        allowed: false,
+        statusCode: actorMissing ? 403 : 503,
+        message: !actorMissing
+          ? 'Creator eligibility service is unavailable; mutation remains blocked'
+          : 'Creator credential is not available for mutation',
+      };
+    }
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    const envelope = body as { success?: unknown; data?: unknown };
+    if (envelope.success !== true
+      || typeof (body as { code?: unknown }).code !== 'number'
+      || (body as { code: number }).code !== response.status
+      || !envelope.data
+      || typeof envelope.data !== 'object'
+      || Array.isArray(envelope.data)) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    const eligibility = envelope.data as Record<string, unknown>;
+    const eligible = eligibility.eligible;
+    if (typeof eligible !== 'boolean') {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (!eligible) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
+
+    const creatorRole = eligibility.role === 'CREATOR' || eligibility.role === 'INSTRUCTOR';
+    const accountStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+    const credentialStatuses = ['ACTIVE', 'REVOKED', 'SUSPENDED'];
+    const credentialStatus = eligibility.credentialStatus;
+    if (!creatorRole
+      || !accountStatuses.includes(String(eligibility.accountStatus))
+      || eligibility.accountStatus !== 'ACTIVE'
+      || !credentialStatuses.includes(String(credentialStatus))
+      || credentialStatus !== 'ACTIVE') {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (!Object.prototype.hasOwnProperty.call(eligibility, 'credential')) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (eligibility.credential !== null) {
+      if (!eligibility.credential || typeof eligibility.credential !== 'object' || Array.isArray(eligibility.credential)) {
+        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+      }
+      if ((eligibility.credential as { status?: unknown }).status !== credentialStatus) {
+        return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+      }
+    }
+    return { allowed: true };
   } catch {
-    // Notification la side effect, khong duoc lam hong flow tien.
+    return { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' };
   }
 }

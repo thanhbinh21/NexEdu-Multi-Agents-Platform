@@ -2,26 +2,61 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { BookOpen, Loader2 } from 'lucide-react';
 import { getLearnDataAction } from '@/app/actions/learning';
+import { normalizeReturnIntent } from '@/lib/return-intent';
+import { resolveCreatorCourseEntry } from '@/lib/creator-course-entry';
 import { Button } from '@/components/ui/button';
 
 export default function LearnCoursePage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const origin = normalizeReturnIntent(searchParams.get('returnTo'));
+  const creatorResourceKey = searchParams.get('creatorResourceKey');
+  const creatorVersionId = searchParams.get('creatorVersionId');
   const params = useParams();
   const courseId = params.courseId as string;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retryRevision, setRetryRevision] = useState(0);
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      const result = await getLearnDataAction(courseId);
+      setError(null);
+      setLoading(true);
+      let result: Awaited<ReturnType<typeof getLearnDataAction>>;
+      try {
+        result = await getLearnDataAction(courseId);
+      } catch {
+        if (!active) return;
+        setError('Không thể tải dữ liệu khóa học. Vui lòng thử lại.');
+        setLoading(false);
+        return;
+      }
       if (!active) return;
       if (!result.success || !result.data) {
         setError(result.message || 'Không thể tải dữ liệu khóa học.');
         setLoading(false);
+        return;
+      }
+
+      const creatorEntry = resolveCreatorCourseEntry({
+        courseVersionId: result.data.course.courseVersionId,
+        requestedCreatorVersionId: creatorVersionId,
+        requestedCreatorResourceKey: creatorResourceKey,
+        creatorContent: result.data.course.creatorContent,
+      });
+      if (creatorEntry.status === 'invalid') {
+        setError('Tài nguyên đã chọn không khớp với phiên bản Course bạn đã ghi danh. Mở lại lộ trình để kiểm tra phiên bản.');
+        setLoading(false);
+        return;
+      }
+      if (creatorEntry.status === 'redirect') {
+        const query = new URLSearchParams({ creatorResourceKey: creatorResourceKey!, creatorVersionId: creatorVersionId! });
+        if (origin) query.set('returnTo', origin);
+        router.replace(`/learn/${courseId}/lesson/${encodeURIComponent(creatorEntry.lessonId)}?${query.toString()}`);
         return;
       }
 
@@ -31,7 +66,10 @@ export default function LearnCoursePage() {
       const target = lastInProgress || firstIncomplete || allLessons[0];
 
       if (target) {
-        router.replace(`/learn/${courseId}/lesson/${target.id}`);
+        const query = new URLSearchParams();
+        if (creatorVersionId) query.set('creatorVersionId', creatorVersionId);
+        if (origin) query.set('returnTo', origin);
+        router.replace(`/learn/${courseId}/lesson/${target.id}${query.size ? `?${query.toString()}` : ''}`);
         return;
       }
 
@@ -41,7 +79,7 @@ export default function LearnCoursePage() {
     return () => {
       active = false;
     };
-  }, [courseId, router]);
+  }, [courseId, router, origin, creatorResourceKey, creatorVersionId, retryRevision]);
 
   if (loading) {
     return (
@@ -60,7 +98,8 @@ export default function LearnCoursePage() {
         <BookOpen className="size-12 text-slate-300" />
         <p className="text-sm font-semibold text-slate-700">{error}</p>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button variant="outline" onClick={() => router.refresh()}>Thử lại</Button>
+          <Button variant="outline" onClick={() => setRetryRevision((revision) => revision + 1)}>Thử lại</Button>
+          {origin ? <Button asChild variant="ghost"><Link href={origin}>Quay lại nhu cầu học</Link></Button> : null}
           <Button asChild variant="ghost">
             <Link href="/dashboard/courses">Về khóa học của tôi</Link>
           </Button>

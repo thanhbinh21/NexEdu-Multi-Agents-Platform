@@ -14,6 +14,7 @@ model User {
   email              String         @unique
   password           String
   name               String
+  avatar             String?
   role               UserRole       @default(LEARNER)
   createdAt          DateTime       @default(now()) @map("created_at")
   updatedAt          DateTime       @updatedAt @map("updated_at")
@@ -27,6 +28,7 @@ model User {
   oauthIdentities    GoogleOAuthIdentity[]
   oauthStates        GoogleOAuthState[]
   oauthHandoffs      GoogleOAuthHandoff[]
+  creatorCredential  CreatorCredential?
 
   @@map("users")
 }
@@ -53,6 +55,7 @@ model GoogleOAuthState {
   nonceHash       String      @map("nonce_hash")
   codeVerifierHash String     @map("code_verifier_hash")
   intent          OAuthIntent
+  origin          OAuthOrigin @default(LOGIN)
   userId          String?     @map("user_id")
   returnTo        String?     @map("return_to")
   expiresAt       DateTime    @map("expires_at")
@@ -154,6 +157,10 @@ model SupportTicket {
   updatedAt   DateTime              @updatedAt @map("updated_at")
   closedAt    DateTime?             @map("closed_at")
   replies     SupportTicketReply[]
+  caseEvents  SupportCaseEvent[]
+  contextVerifiedAt DateTime?       @map("context_verified_at")
+  contextEvidenceHash String?       @map("context_evidence_hash")
+  caseVersion Int                   @default(1) @map("case_version")
 
   @@index([userId])
   @@index([courseId])
@@ -179,9 +186,28 @@ model SupportTicketReply {
   @@map("support_ticket_replies")
 }
 
+model SupportCaseEvent {
+  id           String   @id @default(uuid())
+  ticketId     String   @map("ticket_id")
+  eventType    String   @map("event_type")
+  actorId      String   @map("actor_id")
+  actorRole    String   @map("actor_role")
+  reason       String?
+  evidenceHash String?  @map("evidence_hash")
+  metadata     Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@index([eventType, createdAt])
+  @@map("support_case_events")
+}
+
 model InstructorRequest {
   id                String    @id @default(uuid())
   userId            String    @map("user_id")
+  requestType       String    @default("APPLICATION") @map("request_type")
   fullName          String    @map("full_name")
   phone             String
   email             String
@@ -200,9 +226,9 @@ model InstructorRequest {
   certificateFile   String?   @map("certificate_file")
   identityCard      String?   @map("identity_card")
   avatar            String?
-  courseTitle       String    @map("course_title")
-  courseCategory    String    @map("course_category")
-  courseDescription String    @map("course_description")
+  courseTitle       String?   @map("course_title")
+  courseCategory    String?   @map("course_category")
+  courseDescription String?   @map("course_description")
   targetStudents    String?   @map("target_students")
   status            String    @default("pending")
   reviewedBy        String?   @map("reviewed_by")
@@ -213,6 +239,80 @@ model InstructorRequest {
   @@index([userId])
   @@index([status])
   @@map("instructor_requests")
+}
+
+/// Current publish/earning authority. Applications remain immutable history;
+/// this projection is the only current Creator credential authority.
+model CreatorCredential {
+  id             String   @id @default(uuid())
+  userId         String   @unique @map("user_id")
+  status         String   @default("ACTIVE")
+  version        Int      @default(1)
+  policyVersion  String   @default("platform-governance.v1") @map("policy_version")
+  reason         String?
+  effectiveAt    DateTime @default(now()) @map("effective_at")
+  reviewedBy     String?  @map("reviewed_by")
+  appealStatus   String   @default("NONE") @map("appeal_status")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  decisions      CreatorCredentialDecision[]
+
+  @@index([status])
+  @@index([effectiveAt])
+  @@map("creator_credentials")
+}
+
+/// Append-only decision history for suspension, revocation and reinstatement.
+model CreatorCredentialDecision {
+  id             String   @id @default(uuid())
+  credentialId   String   @map("credential_id")
+  commandId      String   @unique @map("command_id")
+  idempotencyKey String   @unique @map("idempotency_key")
+  action         String
+  fromStatus     String   @map("from_status")
+  toStatus       String   @map("to_status")
+  actorId        String   @map("actor_id")
+  actorRole      String   @map("actor_role")
+  reason         String
+  policyVersion  String   @map("policy_version")
+  traceId        String?  @map("trace_id")
+  evidenceHash   String?  @map("evidence_hash")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  credential     CreatorCredential @relation(fields: [credentialId], references: [id], onDelete: Restrict)
+
+  @@index([credentialId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("creator_credential_decisions")
+}
+
+/// Durable business notifications owned by Auth until Notification accepts them.
+model NotificationOutbox {
+  id              String   @id @default(uuid())
+  eventId         String   @unique @map("event_id")
+  recipientUserId String   @map("recipient_user_id")
+  recipientRole   String?  @map("recipient_role")
+  type            String
+  title           String
+  body            String   @db.Text
+  metadata        Json     @default("{}") @db.JsonB
+  sourceService   String   @map("source_service")
+  sourceResourceType String @map("source_resource_type")
+  sourceResourceId String  @map("source_resource_id")
+  traceId         String?  @map("trace_id")
+  status          String   @default("PENDING")
+  attemptCount    Int      @default(0) @map("attempt_count")
+  nextAttemptAt   DateTime @default(now()) @map("next_attempt_at")
+  lastError       String?  @map("last_error") @db.Text
+  deliveredAt     DateTime? @map("delivered_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([sourceService, sourceResourceType, sourceResourceId])
+  @@map("notification_outbox")
 }
 
 enum UserRole {
@@ -236,6 +336,11 @@ enum OAuthProvider {
 enum OAuthIntent {
   LOGIN
   LINK
+}
+
+enum OAuthOrigin {
+  LOGIN
+  REGISTER
 }
 
 enum SupportTicketStatus {

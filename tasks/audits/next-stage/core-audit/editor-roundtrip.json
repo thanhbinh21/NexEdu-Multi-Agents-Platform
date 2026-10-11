@@ -1,0 +1,9 @@
+{
+  "capturedAt": "2026-10-07T17:29:40.223Z",
+  "classification": "PURE HELPER DIAGNOSTIC; not browser or persisted owner evidence",
+  "source": "apps/web-client/src/components/instructor/goal-pack-structured-editor.tsx",
+  "inputContainsStudyGuide": true,
+  "editorContainsStudyGuide": false,
+  "serializedContainsStudyGuide": false,
+  "limit": "Synthetic serialization input only. No draft created/updated; no published/history row touched. Owner delete/recreate path is source evidence."
+}

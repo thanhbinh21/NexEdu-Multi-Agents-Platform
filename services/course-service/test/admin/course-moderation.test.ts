@@ -31,7 +31,7 @@ describe('Admin course moderation contract', () => {
       },
       chapter: { updateMany: vi.fn() },
       lesson: { updateMany: vi.fn() },
-      courseModerationAction: { create: vi.fn(), findMany: vi.fn() },
+      courseModerationAction: { create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
       $transaction: vi.fn(),
     };
     prisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) => callback(prisma));

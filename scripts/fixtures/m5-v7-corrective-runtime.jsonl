@@ -1,0 +1,2 @@
+{"observedAt":"2026-10-06T14:50:50.014Z","classification":"TECHNICAL_DEVELOPMENT_EVIDENCE","event":"START","protocolSha256":"8f75097a906d026c000d7d8f78ed585de7273175b5832aab6a357a97fdb86d08","requestId":"72b4a1b0-3174-4b99-8edc-0ba84e08e0ad"}
+{"observedAt":"2026-10-06T14:50:53.644Z","classification":"TECHNICAL_DEVELOPMENT_EVIDENCE","event":"RESULT","status":422,"response":null,"latencyMs":3629,"mainReview":"PENDING"}

@@ -1,0 +1,4 @@
+CREATE TYPE "OAuthOrigin" AS ENUM ('LOGIN', 'REGISTER');
+
+ALTER TABLE "oauth_states"
+ADD COLUMN "origin" "OAuthOrigin" NOT NULL DEFAULT 'LOGIN';

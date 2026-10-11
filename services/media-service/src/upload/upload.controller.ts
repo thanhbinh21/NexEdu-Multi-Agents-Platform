@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { Controller, Post, Put, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import multer from 'multer';
@@ -14,12 +15,165 @@ import { LocalStorageProvider } from '../storage/local.storage.js';
 import { AuthGuard, Roles, RolesGuard } from '@lms/nestjs-common';
 import { LocalUploadRoutesGuard } from '../common/guards/local-upload.guard.js';
 import { CourseAttachmentAuthorizationService } from '../media/course-attachment-authorization.service.js';
+import { isAllowlistedYoutubeUrl } from '../media/external-reference.js';
+import { parsePrivateDeliveryProvenance, resolveLegacyCloudinaryUploadExpiry, PrivateUploadConflictError, type PrivateDeliveryProvenance } from '../storage/storage.interface.js';
+
+type PrivateUploadSpoolFailure = 'too-large' | 'size-mismatch' | 'staging-unavailable';
+
+type PrivateUploadSpoolResult = {
+  byteCount: number;
+  sha256: string | null;
+  failure: PrivateUploadSpoolFailure | null;
+};
+
+function respondAndCloseUnreadRequest(req: Request, res: Response, status: number, message: string): Response {
+  req.pause?.();
+  res.setHeader?.('Connection', 'close');
+  res.once?.('finish', () => req.destroy?.());
+  return res.status(status).json({
+    success: false, code: status, message, data: null,
+    trace_id: (req.headers['x-trace-id'] as string) || '',
+  } satisfies ApiResponse<null>);
+}
+
+async function spoolPrivateUploadBody(
+  req: Request,
+  tempPath: string,
+  expectedSize: number,
+): Promise<PrivateUploadSpoolResult> {
+  const handle = await fs.open(tempPath, 'wx', 0o600);
+  const hash = crypto.createHash('sha256');
+  let byteCount = 0;
+  let done = false;
+  let writeTail = Promise.resolve();
+
+  return new Promise((resolve) => {
+    const finish = (result: PrivateUploadSpoolFailure | null, sha256: string | null = null) => {
+      if (done) return;
+      done = true;
+      req.pause();
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onStreamError);
+      req.off('aborted', onStreamError);
+      void writeTail.catch(() => undefined).then(async () => {
+        await handle.close().catch(() => undefined);
+        if (result) await fs.unlink(tempPath).catch(() => undefined);
+        resolve({ byteCount, sha256: result ? null : sha256, failure: result });
+      });
+    };
+
+    const onData = (chunk: Buffer | Uint8Array | string) => {
+      if (done) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      byteCount += buffer.length;
+      if (byteCount > MAX_PRIVATE_UPLOAD_BYTES) {
+        finish('too-large');
+        return;
+      }
+      if (byteCount > expectedSize) {
+        finish('size-mismatch');
+        return;
+      }
+
+      hash.update(buffer);
+      req.pause();
+      writeTail = writeTail.then(() => handle.write(buffer)).then(() => {
+        if (!done) req.resume();
+      }).catch(() => {
+        if (!done) finish('staging-unavailable');
+      });
+    };
+
+    const onEnd = () => {
+      if (byteCount !== expectedSize) {
+        finish('size-mismatch');
+        return;
+      }
+      void writeTail.then(() => {
+        if (!done) finish(null, hash.digest('hex'));
+      });
+    };
+
+    const onStreamError = () => finish('staging-unavailable');
+
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onStreamError);
+    req.once('aborted', onStreamError);
+    req.resume();
+  });
+}
+
+function isTrustedCloudinaryPrivateUpload(media: {
+  id: string;
+  storageKey: string;
+  size: number;
+  mimeType: string;
+  privateDeliveryProvenance: unknown;
+}): boolean {
+  if (!media.storageKey.startsWith('cloudinary/')) return true;
+  const canonical = media.storageKey.match(/^cloudinary\/(image|video|raw)\/authenticated\/nexedu-private\/([a-f0-9-]{36})(?:\.[a-z0-9]+)?$/i);
+  if (!canonical || canonical[2].toLowerCase() !== media.id.toLowerCase()) return false;
+  const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+  if (!provenance) return false;
+  if (!provenance.deliveryVerifiedAt) return false;
+  if (provenance.sourceStorageKey === media.storageKey && provenance.urls.length === 0) {
+    return Boolean(
+      provenance.contentSha256
+      && provenance.contentSize === media.size
+      && provenance.contentMimeType?.toLowerCase() === media.mimeType.toLowerCase(),
+    );
+  }
+  return Boolean(
+    provenance.sourceStorageKey !== media.storageKey
+    && provenance.targetStorageKey === media.storageKey
+    && provenance.sourceVersion
+    && provenance.urls.length > 0,
+  );
+}
+
+function hasPrivateUploadDigestMarker(media: {
+  storageKey: string;
+  size: number;
+  mimeType: string;
+  privateDeliveryProvenance: unknown;
+}): boolean {
+  const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+  return Boolean(
+    provenance
+    && provenance.sourceStorageKey === media.storageKey
+    && provenance.urls.length === 0
+    && provenance.contentSha256
+    && provenance.contentSize === media.size
+    && provenance.contentMimeType?.toLowerCase() === media.mimeType.toLowerCase(),
+  );
+}
+
+function mediaUploadResponseData(media: {
+  id: string;
+  filename: string;
+  status: string;
+  url?: string | null;
+  lessonId?: string | null;
+  accessClass?: string;
+}) {
+  return {
+    id: media.id,
+    filename: media.filename,
+    sourceType: 'UPLOAD' as const,
+    status: media.status,
+    url: media.accessClass === 'PUBLIC_CATALOG' ? media.url ?? null : null,
+    lessonId: media.lessonId ?? null,
+  };
+}
 
 const presignedUploadSchema = z.object({
   filename: z.string().min(1, 'Ten file la bat buoc'),
   mimeType: z.string().min(1, 'MIME type la bat buoc'),
   size: z.number().int().min(1, 'Kich thuoc file phai > 0').max(100 * 1024 * 1024, 'File vuot qua 100MB'),
   type: z.enum(['VIDEO', 'IMAGE', 'DOCUMENT']).default('VIDEO'),
+  accessClass: z.literal('PUBLIC_CATALOG').optional(),
   courseId: z.string().uuid('Course ID khong hop le').optional(),
   lessonId: z.string().uuid('Lesson ID khong hop le').optional(),
 });
@@ -43,6 +197,7 @@ const ALLOWED_MIME_TYPES: Record<string, string[]> = {
 };
 
 const MAX_LOCAL_UPLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_PRIVATE_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 const uploadInterceptor = FileInterceptor('file', {
   limits: { fileSize: 100 * 1024 * 1024 },
@@ -56,15 +211,6 @@ const uploadInterceptor = FileInterceptor('file', {
     },
   }),
 });
-
-function isYoutubeUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname.includes('youtube.com') || parsed.hostname.includes('youtu.be');
-  } catch {
-    return false;
-  }
-}
 
 @Controller()
 export class UploadController {
@@ -92,6 +238,7 @@ export class UploadController {
       }
 
       const { filename, mimeType, size, type, courseId, lessonId } = parsed.data;
+      const accessClass = parsed.data.accessClass || (courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT');
       const allowedTypes = ALLOWED_MIME_TYPES[type];
       if (!allowedTypes || !allowedTypes.includes(mimeType)) {
         const bad: ApiResponse<null> = {
@@ -100,6 +247,30 @@ export class UploadController {
           data: null, trace_id: traceId,
         };
         return res.status(400).json(bad);
+      }
+
+      if (accessClass === 'PUBLIC_CATALOG' && (type !== 'IMAGE' || lessonId)) {
+        const bad: ApiResponse<null> = {
+          success: false, code: 400,
+          message: 'Public catalog media must be an image and cannot be attached to a lesson',
+          data: null, trace_id: traceId,
+        };
+        return res.status(400).json(bad);
+      }
+
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
+      if (!account.allowed) {
+        return res.status(account.status!).json({
+          success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (accessClass !== 'PUBLIC_CATALOG') {
+        const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
+        if (!creator.allowed) {
+          return res.status(creator.status!).json({
+            success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
       }
 
       const attachment = await this.courseAuthorization.authorizeAttachment({
@@ -117,36 +288,40 @@ export class UploadController {
         : `uploads/${uploaderId}`;
 
       const storage = this.storage.getProvider();
+      const mediaId = crypto.randomUUID();
       let uploadPayload: {
         presignedUrl: string;
         storageKey: string;
         expiresAt: Date;
-        uploadMethod?: 'POST_FORM';
+        uploadMethod?: 'POST_FORM' | 'PUT';
         uploadFields?: Record<string, string>;
       };
-
       try {
-        uploadPayload = await storage.generateUploadUrl({
-          filename,
-          mimeType,
-          folder,
-        });
-      } catch (err) {
-        if (this.storage.getActiveProvider() === 'cloudinary') {
-          const fallback = this.storage.forceLocalFallback(err);
-          uploadPayload = await fallback.generateUploadUrl({
-            filename,
-            mimeType,
-            folder,
-          });
+        if (accessClass === 'PUBLIC_CATALOG') {
+          uploadPayload = await storage.generateUploadUrl({ filename, mimeType, folder, accessIntent: 'PUBLIC' });
         } else {
-          throw err;
+          const storageKey = storage.createPrivateStorageKey({ mediaAssetId: mediaId, filename, mimeType, folder });
+          uploadPayload = {
+            presignedUrl: `/api/media/${encodeURIComponent(mediaId)}/upload`,
+            storageKey,
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+            uploadMethod: 'PUT',
+          };
         }
+      } catch {
+        return res.status(503).json({
+          success: false,
+          code: 503,
+          message: 'Configured media provider is unavailable',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       const { presignedUrl, storageKey, expiresAt, uploadMethod, uploadFields } = uploadPayload;
       const media = await this.prisma.mediaAsset.create({
         data: {
+          id: mediaId,
           filename,
           storageKey,
           mimeType,
@@ -156,18 +331,21 @@ export class UploadController {
           uploaderId,
           courseId: courseId ?? null,
           lessonId: lessonId ?? null,
-          accessClass: courseId ? 'COURSE_CONTENT' : 'PRIVATE_DRAFT',
+          accessClass,
           presignedUrl,
           presignedExp: expiresAt,
+          ...(accessClass !== 'PUBLIC_CATALOG'
+            ? { privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [] } }
+            : {}),
         },
       });
 
       const response: ApiResponse<{
         mediaId: string;
         presignedUrl: string;
-        storageKey: string;
+        storageKey?: string;
         expiresAt: string;
-        uploadMethod?: 'POST_FORM';
+        uploadMethod?: 'POST_FORM' | 'PUT';
         uploadFields?: Record<string, string>;
       }> = {
         success: true, code: 201,
@@ -175,10 +353,10 @@ export class UploadController {
         data: {
           mediaId: media.id,
           presignedUrl,
-          storageKey,
           expiresAt: expiresAt.toISOString(),
-          uploadMethod,
-          uploadFields,
+          ...(accessClass === 'PUBLIC_CATALOG' ? { storageKey } : {}),
+          ...(uploadMethod ? { uploadMethod } : {}),
+          ...(accessClass === 'PUBLIC_CATALOG' && uploadFields ? { uploadFields } : {}),
         },
         trace_id: traceId,
       };
@@ -193,6 +371,135 @@ export class UploadController {
         return res.status(400).json(bad);
       }
       return handlePrismaError(err, res, traceId, 'requestPresignedUpload');
+    }
+  }
+
+  @Put('api/upload/private/:mediaId')
+  @UseGuards(AuthGuard)
+  async uploadPrivateFile(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = String(res.locals.userId || '');
+    const actorRole = String(res.locals.userRole || '');
+    const mediaId = String(req.params.mediaId || '');
+    const media = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
+    if (!media || media.presignedUrl !== `/api/media/${encodeURIComponent(mediaId)}/upload`) {
+      return respondAndCloseUnreadRequest(req, res, 404, 'Private upload target not found');
+    }
+    if (media.uploaderId !== actorId) {
+      return respondAndCloseUnreadRequest(req, res, 403, 'Forbidden - not your upload');
+    }
+    if (media.accessClass === 'PUBLIC_CATALOG') {
+      return respondAndCloseUnreadRequest(req, res, 409, 'Public catalog media uses provider-managed upload');
+    }
+    const provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+    if (!provenance || provenance.sourceStorageKey !== media.storageKey || provenance.urls.length !== 0) {
+      return respondAndCloseUnreadRequest(req, res, 409, 'Private upload target provenance is invalid');
+    }
+    if (media.status !== 'PENDING') {
+      return respondAndCloseUnreadRequest(req, res, 409, `Upload already ${media.status.toLowerCase()}`);
+    }
+    if (!media.presignedExp || media.presignedExp < new Date()) {
+      return respondAndCloseUnreadRequest(req, res, 410, 'Private upload URL has expired');
+    }
+    const account = await this.courseAuthorization.authorizeActiveAccount(actorId, actorRole, traceId);
+    if (!account.allowed) {
+      return respondAndCloseUnreadRequest(req, res, account.status!, account.message!);
+    }
+    const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(actorId, actorRole, traceId);
+    if (!creator.allowed) {
+      return respondAndCloseUnreadRequest(req, res, creator.status!, creator.message!);
+    }
+    const attachment = await this.courseAuthorization.authorizeAttachment({
+      actorId, actorRole, courseId: media.courseId ?? undefined, lessonId: media.lessonId ?? undefined, traceId,
+    });
+    if (!attachment.allowed) {
+      return respondAndCloseUnreadRequest(req, res, attachment.status!, attachment.message!);
+    }
+
+    const contentType = String(req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+    if (contentType !== media.mimeType.toLowerCase()) {
+      return respondAndCloseUnreadRequest(req, res, 415, 'Uploaded MIME type does not match the declared media type');
+    }
+    const contentLengthHeader = req.headers['content-length'];
+    const declaredLength = contentLengthHeader === undefined ? null : Number(contentLengthHeader);
+    if (declaredLength !== null && (!Number.isSafeInteger(declaredLength) || declaredLength < 1 || declaredLength !== media.size)) {
+      return respondAndCloseUnreadRequest(
+        req,
+        res,
+        declaredLength !== null && declaredLength > MAX_PRIVATE_UPLOAD_BYTES ? 413 : 400,
+        declaredLength !== null && declaredLength > MAX_PRIVATE_UPLOAD_BYTES
+          ? 'File exceeds the 100MB upload limit'
+          : 'Uploaded size does not match the declared media size',
+      );
+    }
+    if (!Number.isSafeInteger(media.size) || media.size < 1 || media.size > MAX_PRIVATE_UPLOAD_BYTES) {
+      return respondAndCloseUnreadRequest(
+        req,
+        res,
+        media.size > MAX_PRIVATE_UPLOAD_BYTES ? 413 : 400,
+        media.size > MAX_PRIVATE_UPLOAD_BYTES ? 'File exceeds the 100MB upload limit' : 'Declared media size is invalid',
+      );
+    }
+
+    const tempPath = path.join(tmpdir(), `nexedu-private-upload-${crypto.randomUUID()}.tmp`);
+    let spoolResult: PrivateUploadSpoolResult;
+    try {
+      spoolResult = await spoolPrivateUploadBody(req, tempPath, media.size);
+    } catch {
+      spoolResult = { byteCount: 0, sha256: null, failure: 'staging-unavailable' };
+    }
+    if (spoolResult.failure) {
+      const status = spoolResult.failure === 'too-large' ? 413 : spoolResult.failure === 'size-mismatch' ? 400 : 503;
+      const message = spoolResult.failure === 'too-large'
+          ? 'File exceeds the 100MB upload limit'
+          : spoolResult.failure === 'size-mismatch'
+            ? 'Uploaded size does not match the declared media size'
+            : 'Private upload staging is unavailable';
+      return respondAndCloseUnreadRequest(req, res, status, message);
+    }
+
+    try {
+      await this.storage.getProviderForStorageKey(media.storageKey).uploadPrivateFile(media.storageKey, {
+        filePath: tempPath, mimeType: media.mimeType, size: spoolResult.byteCount, sha256: spoolResult.sha256!,
+      });
+      const storedMarker = await this.prisma.mediaAsset.updateMany({
+        where: {
+          id: media.id,
+          storageKey: media.storageKey,
+          uploaderId: actorId,
+          status: 'PENDING',
+        },
+        data: {
+          privateDeliveryProvenance: {
+            sourceStorageKey: media.storageKey,
+            urls: [],
+            contentSha256: spoolResult.sha256,
+            contentSize: spoolResult.byteCount,
+            contentMimeType: media.mimeType,
+          },
+        },
+      });
+      if (storedMarker.count !== 1) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'Private upload target changed during upload', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      return res.status(200).json({
+        success: true, code: 200, message: 'Private upload bytes persisted',
+        data: { mediaId, size: spoolResult.byteCount }, trace_id: traceId,
+      } satisfies ApiResponse<{ mediaId: string; size: number }>);
+    } catch (error) {
+      if (error instanceof PrivateUploadConflictError) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'Private upload ID already contains different bytes', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      return res.status(503).json({
+        success: false, code: 503, message: 'Configured media provider could not verify the private upload',
+        data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    } finally {
+      await fs.unlink(tempPath).catch(() => undefined);
     }
   }
 
@@ -219,7 +526,7 @@ export class UploadController {
 
       const { filename, sourceType, externalUrl, courseId, lessonId } = parsed.data;
 
-      if (sourceType === 'YOUTUBE' && !isYoutubeUrl(externalUrl)) {
+      if (sourceType === 'YOUTUBE' && !isAllowlistedYoutubeUrl(externalUrl)) {
         const bad: ApiResponse<null> = {
           success: false,
           code: 400,
@@ -228,6 +535,19 @@ export class UploadController {
           trace_id: traceId,
         };
         return res.status(400).json(bad);
+      }
+
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
+      if (!account.allowed) {
+        return res.status(account.status!).json({
+          success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(uploaderId, uploaderRole, traceId);
+      if (!creator.allowed) {
+        return res.status(creator.status!).json({
+          success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
       }
 
       const attachment = await this.courseAuthorization.authorizeAttachment({
@@ -256,11 +576,20 @@ export class UploadController {
         },
       });
 
-      const response: ApiResponse<typeof media> = {
+      const response: ApiResponse<{
+        id: string; filename: string; sourceType: 'YOUTUBE'; status: string; url: string | null; lessonId: string | null;
+      }> = {
         success: true,
         code: 201,
         message: 'External media registered successfully',
-        data: media,
+        data: {
+          id: media.id,
+          filename: media.filename,
+          sourceType: 'YOUTUBE',
+          status: media.status,
+          url: externalUrl,
+          lessonId: media.lessonId,
+        },
         trace_id: traceId,
       };
       return res.status(201).json(response);
@@ -307,18 +636,58 @@ export class UploadController {
         return res.status(403).json(forbidden);
       }
 
-      if (media.status !== 'PENDING') {
-        const conflict: ApiResponse<null> = {
-          success: false, code: 409,
-          message: `Upload already ${media.status.toLowerCase()}`,
-          data: null, trace_id: traceId,
-        };
-        return res.status(409).json(conflict);
+      const uploaderRole = String(res.locals.userRole || '');
+      const account = await this.courseAuthorization.authorizeActiveAccount(uploaderId, uploaderRole, traceId);
+      if (!account.allowed) {
+        return res.status(account.status!).json({
+          success: false, code: account.status!, message: account.message!, data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (media.accessClass !== 'PUBLIC_CATALOG') {
+        const creator = await this.courseAuthorization.authorizePrivateCreatorUpload(
+          uploaderId, uploaderRole, traceId,
+        );
+        if (!creator.allowed) {
+          return res.status(creator.status!).json({
+            success: false, code: creator.status!, message: creator.message!, data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
       }
 
-      if (media.presignedExp && media.presignedExp < new Date()) {
-        await this.prisma.mediaAsset.update({
-          where: { id: mediaId },
+      if (media.status !== 'PENDING') {
+        if (['UPLOADED', 'PROCESSED'].includes(media.status)) {
+          if (!isTrustedCloudinaryPrivateUpload(media)) {
+            return res.status(503).json({
+              success: false, code: 503, message: 'Private media delivery provenance is not verified', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          try {
+            if (await this.storage.getProviderForStorageKey(media.storageKey).fileExists(media.storageKey)) {
+              return res.status(200).json({
+                success: true, code: 200, message: 'Upload already confirmed',
+                data: mediaUploadResponseData(media), trace_id: traceId,
+              } satisfies ApiResponse<ReturnType<typeof mediaUploadResponseData>>);
+            }
+          } catch {
+            // A missing provider confirmation must not turn an uploaded row into a success.
+          }
+          return res.status(503).json({
+            success: false, code: 503, message: 'Configured media provider could not verify the uploaded object', data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+        return res.status(409).json({
+          success: false, code: 409, message: `Upload already ${media.status.toLowerCase()}`,
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
+      const serverUploadMarker = media.accessClass !== 'PUBLIC_CATALOG' && hasPrivateUploadDigestMarker(media);
+      const cloudinaryLegacyUpload = media.accessClass !== 'PUBLIC_CATALOG'
+        && media.storageKey.startsWith('cloudinary/')
+        && !serverUploadMarker;
+      if (media.presignedExp && media.presignedExp <= new Date() && !serverUploadMarker && !cloudinaryLegacyUpload) {
+        await this.prisma.mediaAsset.updateMany({
+          where: { id: mediaId, storageKey: media.storageKey, status: 'PENDING', uploaderId },
           data: { status: 'FAILED' },
         });
         const expired: ApiResponse<null> = {
@@ -329,10 +698,76 @@ export class UploadController {
         return res.status(410).json(expired);
       }
 
-      const storage = this.storage.getProvider();
-      const exists = await storage.fileExists(media.storageKey);
-      const isLocalUpload = media.presignedUrl?.includes('/api/upload/local/') ?? false;
-      if (isLocalUpload && !exists) {
+      let provenance = parsePrivateDeliveryProvenance(media.privateDeliveryProvenance);
+      if (media.accessClass !== 'PUBLIC_CATALOG' && media.storageKey.startsWith('cloudinary/')) {
+        if (!serverUploadMarker) {
+          const now = Date.now();
+          const persistedExpiry = provenance?.uploadSignatureExpiresAt && provenance.uploadSignatureExpiryBasis
+            ? { expiresAt: new Date(provenance.uploadSignatureExpiresAt), basis: provenance.uploadSignatureExpiryBasis }
+            : null;
+          const expiryEvidence = media.presignedExp
+            ? resolveLegacyCloudinaryUploadExpiry({ storageKey: media.storageKey, createdAt: media.createdAt, presignedExp: media.presignedExp })
+            : persistedExpiry ?? resolveLegacyCloudinaryUploadExpiry({ storageKey: media.storageKey, createdAt: media.createdAt });
+          const hasActiveRecordedExpiry = Boolean(
+            (media.presignedExp && media.presignedExp.getTime() >= now)
+            || (persistedExpiry && persistedExpiry.expiresAt.getTime() >= now),
+          );
+          if (!expiryEvidence || Number.isNaN(expiryEvidence.expiresAt.getTime()) || expiryEvidence.expiresAt.getTime() >= now || hasActiveRecordedExpiry) {
+            return res.status(409).json({
+              success: false, code: 409,
+              message: 'Legacy provider upload signature is active or its expiry is unknown', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          if (provenance && provenance.sourceStorageKey !== media.storageKey) {
+            return res.status(409).json({
+              success: false, code: 409,
+              message: 'Legacy provider source changed during confirmation', data: null, trace_id: traceId,
+            } satisfies ApiResponse<null>);
+          }
+          provenance = {
+            ...(provenance || { sourceStorageKey: media.storageKey, urls: [] }),
+            sourceStorageKey: media.storageKey,
+            uploadSignatureExpiresAt: expiryEvidence.expiresAt.toISOString(),
+            uploadSignatureExpiryBasis: expiryEvidence.basis,
+          };
+        }
+        if (media.url) {
+          const sourceStorageKey = provenance?.sourceStorageKey || media.storageKey;
+          const urls = [...(provenance?.urls || [])];
+          if (!urls.includes(media.url)) urls.push(media.url);
+          provenance = { ...(provenance || { sourceStorageKey, urls: [] }), urls };
+        }
+      }
+
+      const storage = this.storage.getProviderForStorageKey(media.storageKey);
+      let confirmedStorageKey = media.storageKey;
+      let exists: boolean;
+      try {
+        // Private provider uploads must be finalized before they become visible
+        // as UPLOADED. For Cloudinary this moves the direct-upload object to a
+        // canonical private ID and verifies that the exact old provider URLs
+        // are denied. Keep this ahead of the existence check so a retry can
+        // recover if the provider move succeeded but denial verification did not.
+        if (media.accessClass !== 'PUBLIC_CATALOG') {
+          const checkpoint = async (nextProvenance: PrivateDeliveryProvenance) => {
+            const result = await this.prisma.mediaAsset.updateMany({
+              where: { id: media.id, storageKey: media.storageKey, uploaderId, status: 'PENDING' },
+              data: { privateDeliveryProvenance: nextProvenance },
+            });
+            if (result.count !== 1) throw new Error('Media asset changed before private provenance was saved');
+            provenance = nextProvenance;
+          };
+          confirmedStorageKey = await storage.ensurePrivateDelivery(media.storageKey, media.id, provenance, checkpoint);
+        }
+        exists = await storage.fileExists(confirmedStorageKey);
+      } catch {
+        return res.status(503).json({
+          success: false, code: 503,
+          message: 'Configured media provider could not verify the uploaded object',
+          data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (!exists) {
         const missing: ApiResponse<null> = {
           success: false, code: 400,
           message: 'File not found in storage. Upload may have failed.',
@@ -341,21 +776,69 @@ export class UploadController {
         return res.status(400).json(missing);
       }
 
-      const url = await storage.getFileUrl(media.storageKey);
-      const updated = await this.prisma.mediaAsset.update({
-        where: { id: mediaId },
+      let publicUrl: string | null = null;
+      if (media.accessClass === 'PUBLIC_CATALOG') {
+        try {
+          publicUrl = await storage.getFileUrl(media.storageKey);
+        } catch {
+          return res.status(503).json({
+            success: false, code: 503,
+            message: 'Configured media provider cannot deliver this public catalog asset',
+            data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+      }
+
+      if (media.accessClass !== 'PUBLIC_CATALOG' && confirmedStorageKey.startsWith('cloudinary/')) {
+        if (!provenance) {
+          return res.status(503).json({
+            success: false, code: 503, message: 'Private media delivery provenance is unavailable', data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+        provenance = { ...provenance, deliveryVerifiedAt: new Date().toISOString() };
+        if (!isTrustedCloudinaryPrivateUpload({
+          id: media.id,
+          storageKey: confirmedStorageKey,
+          size: media.size,
+          mimeType: media.mimeType,
+          privateDeliveryProvenance: provenance,
+        })) {
+          return res.status(503).json({
+            success: false, code: 503, message: 'Private media delivery provenance could not be verified', data: null, trace_id: traceId,
+          } satisfies ApiResponse<null>);
+        }
+      }
+
+      const updated = await this.prisma.mediaAsset.updateMany({
+        where: { id: mediaId, storageKey: media.storageKey, status: 'PENDING', uploaderId },
         data: {
           status: 'UPLOADED',
-          url,
+          ...(confirmedStorageKey !== media.storageKey ? { storageKey: confirmedStorageKey } : {}),
+          url: publicUrl,
           presignedUrl: null,
           presignedExp: null,
+          ...(media.accessClass !== 'PUBLIC_CATALOG' && confirmedStorageKey.startsWith('cloudinary/')
+            ? { privateDeliveryProvenance: provenance! }
+            : {}),
         },
       });
+      if (updated.count !== 1) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'Upload changed during confirmation; retry to read its final state', data: null, trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
 
-      const response: ApiResponse<typeof updated> = {
+      const response: ApiResponse<ReturnType<typeof mediaUploadResponseData>> = {
         success: true, code: 200,
         message: 'Upload confirmed successfully',
-        data: updated,
+        data: mediaUploadResponseData({
+          id: media.id,
+          filename: media.filename,
+          status: 'UPLOADED',
+          url: publicUrl,
+          lessonId: media.lessonId,
+          accessClass: media.accessClass,
+        }),
         trace_id: traceId,
       };
       return res.status(200).json(response);

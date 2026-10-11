@@ -49,9 +49,9 @@ export function SearchBar() {
             pushSearch(value);
           }
         }}
-        placeholder="Tìm khóa học, kỹ năng hoặc công nghệ..."
+        placeholder="Tìm nội dung Creator, kỹ năng hoặc công nghệ..."
         className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm font-medium outline-none placeholder:text-muted-foreground"
-        aria-label="Tìm kiếm khóa học"
+        aria-label="Tìm kiếm nội dung Creator"
       />
       {value ? (
         <Button

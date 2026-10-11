@@ -1,0 +1,12 @@
+{
+  "observedAt": "2026-10-05T18:23:53.151Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "fixtureEntityIds": [
+    "5c63758e-f487-4f49-ac58-3f666ec937c5",
+    "4e49dd89-4368-46e3-92a1-ba3cf818d868",
+    "2609fd88-fda2-4255-af48-9838697ffcb9",
+    "c446d43a-8fdd-48a3-a245-a1eeb0e4a0c6"
+  ],
+  "deletedReadingTelemetry": 4,
+  "aiMutation": false
+}

@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BarChart3, Loader2 } from 'lucide-react';
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
-import { AdminStatCard } from '@/components/admin/AdminStatCard';
+import { DollarSign, Percent, TrendingUp, Users } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { LoadingState } from '@/components/ui/empty-state';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getAdminRevenueAnalyticsAction, type AdminRevenueAnalyticsDto } from '@/app/actions/admin';
 
@@ -31,68 +32,67 @@ export default function AdminRevenuePage() {
   }, []);
 
   return (
-    <div className="workspace-page space-y-6">
-      <AdminPageHeader
-        eyebrow={
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <BarChart3 className="size-3.5" />
-            Doanh thu
-          </div>
-        }
-        title="Theo dõi doanh thu"
-        description="Tổng hợp GMV, phí nền tảng, phần thực nhận của Creator và các khóa học tạo doanh thu tốt nhất."
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Tài chính"
+        title="Báo cáo doanh thu"
+        description="Tổng hợp GMV, phí nền tảng, phần thực nhận của Creator và các khóa học tạo doanh thu hàng đầu."
+        variant="workspace"
       />
 
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
-
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStatCard label="Tổng GMV" value={loading ? '...' : formatVnd(data?.grossRevenue ?? 0)} hint="Đơn đã thanh toán" />
-        <AdminStatCard label="Phí nền tảng" value={loading ? '...' : formatVnd(data?.platformFeeRevenue ?? 0)} hint="Doanh thu nền tảng" tone="success" />
-        <AdminStatCard label="Creator thực nhận" value={loading ? '...' : formatVnd(data?.instructorNetRevenue ?? 0)} hint="Ghi nhận earning" />
-        <AdminStatCard label="Đơn hoàn tất" value={loading ? '...' : (data?.totalCompletedOrders ?? 0)} hint="COMPLETED orders" />
+        <MetricCard label="Tổng GMV" value={loading ? '...' : formatVnd(data?.grossRevenue ?? 0)} hint="Đơn đã thanh toán" icon={<DollarSign className="size-5" />} tone="default" />
+        <MetricCard label="Phí nền tảng" value={loading ? '...' : formatVnd(data?.platformFeeRevenue ?? 0)} hint="Doanh thu nền tảng" icon={<Percent className="size-5" />} tone="success" />
+        <MetricCard label="Creator thực nhận" value={loading ? '...' : formatVnd(data?.instructorNetRevenue ?? 0)} hint="Ghi nhận earning" icon={<TrendingUp className="size-5" />} tone="primary" />
+        <MetricCard label="Đơn hoàn tất" value={loading ? '...' : String(data?.totalCompletedOrders ?? 0)} hint="Số giao dịch thành công" icon={<Users className="size-5" />} tone="default" />
       </div>
 
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
+
       {loading ? (
-        <div className="flex items-center justify-center rounded-xl border border-white/60 bg-white/50 py-16 text-muted-foreground">
-          <Loader2 className="mr-2 size-5 animate-spin" />
-          Đang tải doanh thu...
-        </div>
+        <LoadingState title="Đang tải dữ liệu phân tích doanh thu..." />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card className="glass-panel rounded-xl border-white/60">
-            <CardHeader>
-              <CardTitle className="text-lg">Khóa học nổi bật</CardTitle>
-              <CardDescription>Xếp theo GMV trong khoảng dữ liệu backend trả về.</CardDescription>
+        <div className="grid gap-6 md:grid-cols-2">
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardHeader className="border-b border-white/50 pb-4">
+              <CardTitle className="text-base font-bold text-foreground">Khóa học doanh thu cao</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Xếp theo tổng GMV đã hoàn tất thanh toán.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-3 pt-5">
               {(data?.topCourses ?? []).map((item) => (
-                <div key={item.courseId} className="rounded-xl border border-white/60 bg-white/45 p-3 text-sm">
-                  <p className="font-mono text-xs font-semibold">{item.courseId}</p>
-                  <p className="mt-1 text-muted-foreground">{formatVnd(item.grossRevenue)} · {item.completedOrders} đơn</p>
+                <div key={item.courseId} className="flex items-center justify-between rounded-xl border border-white/70 bg-white/50 p-3.5 shadow-xs">
+                  <div>
+                    <p className="font-mono text-xs font-bold text-foreground">{item.courseId}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{item.completedOrders} đơn hàng</p>
+                  </div>
+                  <p className="text-sm font-bold text-primary">{formatVnd(item.grossRevenue)}</p>
                 </div>
               ))}
               {(data?.topCourses?.length ?? 0) === 0 && (
-                <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-xs text-muted-foreground">
                   Chưa có khóa học phát sinh doanh thu.
                 </div>
               )}
             </CardContent>
           </Card>
 
-          <Card className="glass-panel rounded-xl border-white/60">
-            <CardHeader>
-              <CardTitle className="text-lg">Creator nổi bật</CardTitle>
-              <CardDescription>Xếp theo GMV đã hoàn tất.</CardDescription>
+          <Card className="glass-panel rounded-2xl border-white/70">
+            <CardHeader className="border-b border-white/50 pb-4">
+              <CardTitle className="text-base font-bold text-foreground">Creator nổi bật</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Xếp theo GMV hoàn tất từ các khóa học.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-3 pt-5">
               {(data?.topInstructors ?? []).map((item) => (
-                <div key={item.instructorId} className="rounded-xl border border-white/60 bg-white/45 p-3 text-sm">
-                  <p className="font-mono text-xs font-semibold">{item.instructorId}</p>
-                  <p className="mt-1 text-muted-foreground">{formatVnd(item.grossRevenue)} · {item.completedOrders} đơn</p>
+                <div key={item.instructorId} className="flex items-center justify-between rounded-xl border border-white/70 bg-white/50 p-3.5 shadow-xs">
+                  <div>
+                    <p className="font-mono text-xs font-bold text-foreground">{item.instructorId}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{item.completedOrders} đơn hàng</p>
+                  </div>
+                  <p className="text-sm font-bold text-primary">{formatVnd(item.grossRevenue)}</p>
                 </div>
               ))}
               {(data?.topInstructors?.length ?? 0) === 0 && (
-                <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-xs text-muted-foreground">
                   Chưa có Creator phát sinh doanh thu.
                 </div>
               )}

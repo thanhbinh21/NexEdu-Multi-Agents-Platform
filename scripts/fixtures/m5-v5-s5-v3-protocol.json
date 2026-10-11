@@ -1,0 +1,23 @@
+{
+  "observedAt": "2026-10-05T16:28:30.865Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "tasks": [
+    "EXPLAIN",
+    "SUMMARY",
+    "QA_MEANING"
+  ],
+  "additionalUiGenerations": 1,
+  "maxApiGenerations": 3,
+  "maxApiProviderPosts": 15,
+  "retry": "Only adapter bounded transient retry; no quality rerun in this lineage",
+  "oracle": "Retain v4 task/fact oracle, use current publicly readable manually authored development Unit; main factual/task review required",
+  "productionQualified": false,
+  "files": {
+    "services/course-service/src/draft-assistance/unit-explanation.domain.ts": "7cb6d9f92b0d774669662f4e140d46fc01ee194f8d79e9197da93e56565b4d02",
+    "services/course-service/src/draft-assistance/unit-explanation.service.ts": "7474a38759d789a16ea9d6d9ae32cbc0ef7b6a138ad96ad643b9c81b94ca34f5",
+    "services/course-service/src/draft-assistance/grounded-entailment-v4.ts": "fbff0b456cd7dae0e13b6b534eaef5ea27137e974f2be08c722e2ac692e581b5",
+    "services/course-service/src/draft-assistance/text-provider-v4.ts": "766fca0ad01976827684d7e7acff8de50571136a04472feb73764cab42b5d939",
+    "services/course-service/src/draft-assistance/source-policy.ts": "80cd493bfe4463e5a59c212faedab6d1fe568423394a34e288c10a0c5833a742"
+  },
+  "corpusSha256": "91a6a59a9d5b940147cc9a88643d2262495493b141a8d91d2689976676712b05"
+}

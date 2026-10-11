@@ -1,5 +1,9 @@
+import { GUARDS_METADATA, MODULE_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoleGuard, ROLES_METADATA_KEY, AuthGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
 import { FoundationController } from '../../src/foundation/foundation.controller.js';
+import { FoundationModule } from '../../src/foundation/foundation.module.js';
 
 function response() {
   const result: any = { statusCode: 0, body: null };
@@ -81,5 +85,26 @@ describe('Course foundation controller', () => {
     expect(prisma.learningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { status: 'PUBLISHED', goalId: 'INTERVIEW', topicKey: 'technical-interview' },
     }));
+  });
+
+  it('restricts legacy framework and path mutations to active Admin accounts', () => {
+    const methods = ['createFramework', 'publishFramework', 'createPathVersion', 'publishPathVersion'] as const;
+    const routes = methods.map((method) => {
+      const handler = FoundationController.prototype[method];
+      return {
+        method,
+        guards: Reflect.getMetadata(GUARDS_METADATA, handler),
+        roles: Reflect.getMetadata(ROLES_METADATA_KEY, handler),
+        path: Reflect.getMetadata(PATH_METADATA, handler),
+      };
+    });
+
+    expect(routes).toEqual([
+      { method: 'createFramework', guards: [AuthGuard, ActiveAccountGuard, RoleGuard], roles: ['ADMIN'], path: 'api/skill-frameworks' },
+      { method: 'publishFramework', guards: [AuthGuard, ActiveAccountGuard, RoleGuard], roles: ['ADMIN'], path: 'api/skill-frameworks/:versionId/publish' },
+      { method: 'createPathVersion', guards: [AuthGuard, ActiveAccountGuard, RoleGuard], roles: ['ADMIN'], path: 'api/learning-path-versions' },
+      { method: 'publishPathVersion', guards: [AuthGuard, ActiveAccountGuard, RoleGuard], roles: ['ADMIN'], path: 'api/learning-path-versions/:versionId/publish' },
+    ]);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, FoundationModule)).toContain(ActiveAccountGuard);
   });
 });

@@ -61,7 +61,6 @@ if (mode === 'production') {
     ['http://host.docker.internal:3004', 'http://media-service:3004'],
     ['http://host.docker.internal:3005', 'http://notification-service:3005'],
     ['http://host.docker.internal:3006', 'http://learning-service:3006'],
-    ['http://host.docker.internal:3008', 'http://ops-evidence-service:3008'],
   ]);
   for (const [source, target] of upstreams) {
     rendered = rendered.replaceAll(source, target);
@@ -77,6 +76,13 @@ if (rendered.includes(PLACEHOLDER)) {
 }
 
 if (checkOnly) {
+  if (!fs.existsSync(outputPath)) {
+    throw new Error(`Generated ${path.basename(outputPath)} is missing; run the renderer to create it.`);
+  }
+  const existing = fs.readFileSync(outputPath, 'utf8').replace(/\r\n/g, '\n');
+  if (existing !== rendered.replace(/\r\n/g, '\n')) {
+    throw new Error(`Generated ${path.basename(outputPath)} is out of date; run the renderer to refresh it.`);
+  }
   console.log(`Validated ${mode} Kong rendering without writing a file.`);
 } else {
   fs.writeFileSync(outputPath, rendered, { encoding: 'utf8', mode: 0o600 });

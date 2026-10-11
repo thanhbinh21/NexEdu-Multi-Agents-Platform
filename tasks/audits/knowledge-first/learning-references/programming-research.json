@@ -1,0 +1,372 @@
+{
+  "researchDate": "2026-10-09",
+  "scope": "Learning references for seven Knowledge Units. Links only; no external content is copied into NexEdu canonical knowledge.",
+  "method": [
+    "Read exact unit scopes and coreIdea IDs in scripts/knowledge-foundation/dataset.ts.",
+    "Opened the official documentation/tutorial bodies and selected exact section URLs.",
+    "Searched Vietnamese tutorials, free courses and videos; inspected accessible descriptions, timestamps, playlist titles and linked repositories.",
+    "YouTube exposed Vietnamese auto-caption metadata, but timed-text requests returned empty bodies. No video is claimed watched and no transcript is claimed inspected.",
+    "A public link does not grant reuse rights. Recommendations are link-only; review licenses before importing third-party text, video, code or media."
+  ],
+  "units": [
+    {
+      "unitId": "java-fundamentals",
+      "title": "Java Fundamentals",
+      "candidates": [
+        {
+          "id": "java-mooc-helsinki",
+          "title": "Java Programming I/II (MOOC.fi, University of Helsinki)",
+          "organization": "University of Helsinki, Agile Education Research group",
+          "url": "https://java-programming.mooc.fi/part-1",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["variables/control flow", "lists/arrays/strings", "classes and objects", "object references", "file handling and exercises"],
+          "coreIdeaIds": ["jf.types", "jf.objects", "jf.collections", "jf.failures"],
+          "observedVersion": "Legacy Java Programming MOOC; About page says content is no longer updated or maintained and ECTS credit is discontinued. Accessed 2026-10-09.",
+          "evidence": "Opened About and actual Part 1, Part 3, Part 4 and Part 5 lesson bodies. Part 1: variables, numbers and conditions. Part 3: lists, arrays and strings. Part 4: object-oriented programming, files and objects in lists. Part 5: object/reference behavior and refactoring. Some material/exercises require login. These are lesson bodies, not only an index.",
+          "accuracyCrosscheck": "The course sequence and exercises fit fundamentals, but it is legacy/unmaintained and cannot anchor newer APIs. Check equality, generics, resource handling and Java-version behavior against Java SE 21 JLS/API.",
+          "license/useBasis": "Link-only; inspect University course credits/material license before copying text/code. Login-gated exercises were not inspected.",
+          "decision": "accepted",
+          "rationale": "Substantive teaching pages and practice make it a useful legacy conceptual course with a prominent maintenance/version caveat; Oracle SE 21 remains the technical authority."
+        },
+        {
+          "id": "java-se21-jls",
+          "title": "Java SE 21 Language Specification: types, classes, exceptions; API equality/collections",
+          "organization": "Oracle",
+          "url": "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html",
+          "type": "DOCUMENTATION",
+          "language": "en",
+          "supports": ["types/control flow", "object model", "equality", "collections", "exceptions"],
+          "coreIdeaIds": ["jf.types", "jf.objects", "jf.equality", "jf.collections", "jf.failures"],
+          "observedVersion": "Java SE 21; chapters 4, 8, 11. API version 21.",
+          "evidence": "Opened Java SE 21 JLS and API. Precise pages: https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html ; https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html ; https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html ; https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html ; https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html .",
+          "accuracyCrosscheck": "Primary versioned source for language rules and API contracts. The Unit's equals/hashCode and collection statements are directly checkable against Object and Collection contracts.",
+          "license/useBasis": "Link-only. Oracle docs have Oracle rights notices; NexEdu must author its own explanations/examples.",
+          "decision": "accepted",
+          "rationale": "Authoritative deep lookup pages. They are reference material, not a beginner course."
+        },
+        {
+          "id": "java-vietnamese-hoidanit",
+          "title": "Khóa Học Java Cơ Bản Từ A tới Z cho Beginner",
+          "organization": "Hỏi Dân IT",
+          "url": "https://www.youtube.com/playlist?list=PLncHg6Kn2JT5EVkhKoJmzOytHY39Mrf_o",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["syntax/types", "control flow", "OOP", "generics", "collections", "exceptions", "labs"],
+          "coreIdeaIds": ["jf.types", "jf.objects", "jf.equality", "jf.collections", "jf.failures"],
+          "observedVersion": "Description claims Java 1–17; 82 public playlist entries observed 2026-10-09.",
+          "evidence": "Inspected the public playlist title list and first long-video description. Playlist titles include types, branches, loops, classes, encapsulation, generics, inheritance, interfaces, exceptions, I/O and labs. Description chapters on long video: Java overview 04:24, setup 11:48, Hello World 21:19, IDE 30:50. Vietnamese ASR track metadata exists; timed-text returned an empty body. Not watched; transcript unavailable.",
+          "accuracyCrosscheck": "Outline aligns with broad Unit scope, but does not verify explanations. Compare equality/resource examples and any Java-version-specific claims to Java SE 21 JLS/API above.",
+          "license/useBasis": "Link-only. YouTube media/captions/code are not reusable by default; inspect repository license before reusing linked code.",
+          "decision": "pending",
+          "rationale": "Strong Vietnamese coverage outline and labs, but lesson-level claims and current version fit remain unverified."
+        }
+      ]
+    },
+    {
+      "unitId": "go-fundamentals",
+      "title": "Go Fundamentals",
+      "candidates": [
+        {
+          "id": "go-tour",
+          "title": "A Tour of Go",
+          "organization": "The Go Authors",
+          "url": "https://go.dev/tour/list",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["packages", "values/slices/maps", "interfaces", "errors", "goroutines/channels"],
+          "coreIdeaIds": ["go.packages", "go.values", "go.interfaces", "go.errors", "go.concurrent"],
+          "observedVersion": "Living tour; release not pinned on page observed 2026-10-09.",
+          "evidence": "Opened the public interactive tour. Exact lesson groups: https://go.dev/tour/basics/1 ; https://go.dev/tour/methods/1 ; https://go.dev/tour/concurrency/1 .",
+          "accuracyCrosscheck": "Check language behavior against https://go.dev/ref/spec and module workflows against https://go.dev/doc/modules . Intro examples do not prove race freedom or safe cancellation.",
+          "license/useBasis": "Link-only. Verify source-file license before importing any examples.",
+          "decision": "accepted",
+          "rationale": "Free first-party interactive course aligned to the language model, without requiring a backend framework."
+        },
+        {
+          "id": "go-by-example",
+          "title": "Go by Example",
+          "organization": "Mark McGranaghan and contributors",
+          "url": "https://gobyexample.com/",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["annotated examples: values, slices, maps, interfaces, errors, goroutines and channels"],
+          "coreIdeaIds": ["go.values", "go.interfaces", "go.errors", "go.concurrent"],
+          "observedVersion": "Site states examples assume latest major Go unless noted.",
+          "evidence": "Opened page and example index. Site describes itself as hands-on introduction with annotated example programs; index includes slices, maps, structs, interfaces, errors, goroutines, channels.",
+          "accuracyCrosscheck": "The site points learners to official docs. Check moving behavior against https://go.dev/ref/spec . It does not establish production concurrency safety.",
+          "license/useBasis": "Link-only; inspect current site/repository license before copying any example.",
+          "decision": "accepted",
+          "rationale": "Useful compact practice companion to the official Tour, not a substitute for concurrency safety guidance."
+        },
+        {
+          "id": "go-vietnamese-module-lesson",
+          "title": "Golang Cơ Bản #01: Module & Package Là Gì?",
+          "organization": "Quốc Tuấn",
+          "url": "https://www.youtube.com/watch?v=QPWNAhwzzYQ",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["modules/packages, first program, fmt.Println, go run"],
+          "coreIdeaIds": ["go.packages"],
+          "durationSeconds": 516,
+          "startSeconds": 0,
+          "observedVersion": "Go version not stated.",
+          "evidence": "Inspected public description/timestamps: module/package 0:10, module naming 1:30, packages 2:45, first program 4:00, fmt.Println 5:30, go run 6:45. Links course repo https://github.com/quoctuan9901/khoa-hoc-lap-trinh-golang . Captions not retrievable; video and code not inspected.",
+          "accuracyCrosscheck": "One introductory lesson is much narrower than the Unit. Verify claims against Go modules reference and inspect repository examples before recommending.",
+          "license/useBasis": "Link-only; review repository license before any code reuse.",
+          "decision": "pending",
+          "rationale": "Potential Vietnamese entry point, but course continuity and exact code correctness remain unverified."
+        }
+      ]
+    },
+    {
+      "unitId": "python-fundamentals",
+      "title": "Python Fundamentals",
+      "candidates": [
+        {
+          "id": "python-psf-tutorial",
+          "title": "The Python Tutorial",
+          "organization": "Python Software Foundation",
+          "url": "https://docs.python.org/3.14/tutorial/index.html",
+          "type": "DOCUMENTATION",
+          "language": "en",
+          "supports": ["names/values", "control flow", "functions", "collections/iteration", "modules", "exceptions", "environment"],
+          "coreIdeaIds": ["py.names", "py.collections", "py.iteration", "py.functions", "py.errors"],
+          "observedVersion": "Python 3.14.8 docs, observed 2026-10-09.",
+          "evidence": "Opened exact versioned tutorial. Deep links: https://docs.python.org/3.14/tutorial/controlflow.html ; https://docs.python.org/3.14/tutorial/datastructures.html ; https://docs.python.org/3.14/tutorial/modules.html ; https://docs.python.org/3.14/tutorial/errors.html ; https://docs.python.org/3.14/tutorial/venv.html ; https://docs.python.org/3.14/library/typing.html .",
+          "accuracyCrosscheck": "Primary versioned source for language behavior, mutable defaults, collection semantics and exceptions.",
+          "license/useBasis": "Link-only. PSF docs license applies to source; do not copy text/code without checking terms.",
+          "decision": "accepted",
+          "rationale": "Cohesive official tutorial that covers most scope and offers exact versioned deep links."
+        },
+        {
+          "id": "python-cs50p",
+          "title": "CS50's Introduction to Programming with Python",
+          "organization": "Harvard University / CS50 OpenCourseWare",
+          "url": "https://cs50.harvard.edu/python/",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["functions, variables, branches, loops, exceptions, libraries, tests, files, regex, OOP, project"],
+          "coreIdeaIds": ["py.names", "py.collections", "py.iteration", "py.functions", "py.errors"],
+          "observedVersion": "Public course page observed 2026-10-09; target Python minor release not shown in inspected outline.",
+          "evidence": "Opened course page and inspected lecture/problem-set outline: functions/variables, conditionals, loops, exceptions, libraries, unit tests, file I/O, regular expressions, objects, final project. Lecture videos/transcripts not inspected.",
+          "accuracyCrosscheck": "Syllabus matches broad programming foundation; check exact version-sensitive details against PSF Python 3.14 docs.",
+          "license/useBasis": "Link-only. Respect OpenCourseWare/course and academic-integrity terms; no problems or solutions copied.",
+          "decision": "accepted",
+          "rationale": "Free structured university course with exercises complements the PSF reference; English only."
+        },
+        {
+          "id": "cs50p-week0-video-transcript",
+          "title": "CS50P Lecture 0: Functions, Variables",
+          "organization": "Harvard University / CS50",
+          "url": "https://youtu.be/JP7ITIXGpHk?t=0",
+          "type": "VIDEO",
+          "language": "en",
+          "supports": ["first Python program", "functions, arguments and return values", "variables, side effects and scope", "strings and numbers"],
+          "coreIdeaIds": ["py.names", "py.functions"],
+          "durationSeconds": 6338,
+          "startSeconds": 0,
+          "endSeconds": 6338,
+          "observedVersion": "CS50P 2022 lecture; Python minor release not pinned in transcript.",
+          "evidence": "Verified YouTube oEmbed title/author and Harvard lecture-page link. Inspected the linked timestamped English subtitle https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.srt (2,227 blocks, final caption 01:45:38). Exact transcript sections: functions/variables at 00:00:28; function side effects 00:07:09; return values 00:14:47; named parameters 00:40:28; scope definition 01:40:19. Harvard also links transcript text https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.txt . This is transcript inspection, not a claim of watching the video.",
+          "accuracyCrosscheck": "Crosschecked function parameters/return behavior against PSF 3.14 https://docs.python.org/3.14/tutorial/controlflow.html and names/object semantics against https://docs.python.org/3.14/reference/datamodel.html and https://docs.python.org/3.14/tutorial/introduction.html . Lecture is 2022; verify current syntax/API independently.",
+          "license/useBasis": "Link-only. Follow Harvard/CS50 course terms; do not copy transcript, lecture, assignments or code into NexEdu without checking terms.",
+          "decision": "accepted",
+          "rationale": "Actual transcript-vetted teaching video with exact timestamps for two Unit ideas. It supplements rather than covers the complete Unit."
+        },
+        {
+          "id": "python-vietnamese-tmsang",
+          "title": "Khóa học Lập trình Python cơ bản cho người mới bắt đầu",
+          "organization": "Tờ Mờ Sáng học Lập trình",
+          "url": "https://www.youtube.com/watch?v=cZQ6m3W4OU4",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["collections, functions, control flow, loops, exceptions, files, modules, classes, practice"],
+          "coreIdeaIds": ["py.names", "py.collections", "py.iteration", "py.functions", "py.errors"],
+          "durationSeconds": 12141,
+          "startSeconds": 0,
+          "observedVersion": "Python version not stated.",
+          "evidence": "Inspected description/timestamps: lists 00:45:11, tuples 01:00:32, functions 01:05:20, dictionary 01:32:52, loops 01:37:44/01:54:40, exceptions 02:24:20, modules 02:44:43, classes 02:55:47, quiz app 03:07:16. Linked playlist https://www.youtube.com/playlist?list=PLqfkD788zZGDjIctPlbff9doS_KTXOyDc . Timed-text empty; not watched.",
+          "accuracyCrosscheck": "Outline fits, but examples and explanations are unverified. Compare aliasing, mutable defaults and exception claims against PSF 3.14 docs.",
+          "license/useBasis": "Link-only. Video/captions/materials are not reusable by default.",
+          "decision": "pending",
+          "rationale": "Broad timestamped Vietnamese outline; no transcript or lesson-level accuracy evidence."
+        }
+      ]
+    },
+    {
+      "unitId": "typescript-fundamentals",
+      "title": "TypeScript Fundamentals",
+      "candidates": [
+        {
+          "id": "typescript-handbook",
+          "title": "The TypeScript Handbook",
+          "organization": "Microsoft / TypeScript project",
+          "url": "https://www.typescriptlang.org/docs/handbook/intro.html",
+          "type": "DOCUMENTATION",
+          "language": "en",
+          "supports": ["everyday types", "narrowing", "functions", "objects", "generics", "modules", "static/runtime boundary"],
+          "coreIdeaIds": ["ts.types", "ts.narrowing", "ts.functions", "ts.objects", "ts.generics", "ts.modules"],
+          "observedVersion": "Living Handbook; site navigation showed TypeScript 6.0 on 2026-10-09; Handbook not compiler-pinned.",
+          "evidence": "Opened Handbook navigation and exact pages: https://www.typescriptlang.org/docs/handbook/2/everyday-types.html ; https://www.typescriptlang.org/docs/handbook/2/narrowing.html ; https://www.typescriptlang.org/docs/handbook/2/functions.html ; https://www.typescriptlang.org/docs/handbook/2/objects.html ; https://www.typescriptlang.org/docs/handbook/2/generics.html ; https://www.typescriptlang.org/docs/handbook/modules/introduction.html .",
+          "accuracyCrosscheck": "Primary reference. Handbook explains types are erased; runtime validation is separate. Pin a compiler release for version-specific behavior.",
+          "license/useBasis": "Link-only; verify upstream doc/example license before copying any content.",
+          "decision": "accepted",
+          "rationale": "Precise first-party explanatory chapters across the Unit's language/type model."
+        },
+        {
+          "id": "typescript-vietnamese-hoidanit",
+          "title": "Khóa Học TypeScript Cơ Bản Cho Người Mới Bắt Đầu",
+          "organization": "Hỏi Dân IT",
+          "url": "https://www.youtube.com/playlist?list=PLncHg6Kn2JT5emvXmG6kgeGkrQjRqxsb4",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["annotations/inference, types, unions, functions, classes and interfaces"],
+          "coreIdeaIds": ["ts.types", "ts.narrowing", "ts.functions", "ts.objects", "ts.generics", "ts.modules"],
+          "observedVersion": "Playlist observed 2026-10-09; compiler release not stated.",
+          "evidence": "Inspected all 42 public playlist titles via oEmbed; topics include annotations, inference, object/array/tuple, union, aliases, functions, classes and interfaces. Lesson #5 description timestamps: type rationale 0:40, examples 1:50, error example 4:30, editor help 7:50, summary 9:50. Linked repo https://github.com/haryphamdev/hoidanit-typescript-basic . Transcript empty; video/code not inspected.",
+          "accuracyCrosscheck": "Topic coverage is broad but no lesson-level claim verified. Check narrowing, generics, module semantics and erasure against current Handbook. Inspect release vintage.",
+          "license/useBasis": "Link-only; inspect repository license before code reuse.",
+          "decision": "pending",
+          "rationale": "Useful Vietnamese outline and linked project, but compiler-version fit and explanations remain unverified."
+        }
+      ]
+    },
+    {
+      "unitId": "csharp-dotnet-fundamentals",
+      "title": "C# and .NET Fundamentals",
+      "candidates": [
+        {
+          "id": "microsoft-csharp-fundamentals",
+          "title": "A tour of C# and Microsoft Learn fundamentals",
+          "organization": "Microsoft Learn / .NET team",
+          "url": "https://learn.microsoft.com/en-us/dotnet/csharp/tour-of-csharp/",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["types/objects", "nullability", "collections", "exceptions/disposal", "async/await", ".NET platform"],
+          "coreIdeaIds": ["cs.types", "cs.null", "cs.async", "cs.resources", "cs.platform"],
+          "observedVersion": "Microsoft Learn navigation advertised C# 14 / .NET 10 topics on 2026-10-09.",
+          "evidence": "Opened exact pages: https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/ ; https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/object-oriented/ ; https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/exceptions/ ; https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/ ; https://learn.microsoft.com/en-us/dotnet/core/introduction .",
+          "accuracyCrosscheck": "First-party sources for types, async, exceptions, and platform. Nullable annotations do not validate untrusted JSON at runtime; confirm via nullable reference type guidance.",
+          "license/useBasis": "Link-only under Microsoft documentation terms; NexEdu writes its own examples.",
+          "decision": "accepted",
+          "rationale": "Current first-party material spans language and platform without requiring ASP.NET."
+        },
+        {
+          "id": "csharp-vietnamese-howkteam",
+          "title": "Khóa học lập trình C# Cơ bản",
+          "organization": "HowKteam",
+          "url": "https://www.youtube.com/playlist?list=PL33lvabfss1wUj15ea6W0A-TtDOrWWSRK",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["syntax, types, control flow, methods, arrays and strings"],
+          "coreIdeaIds": ["cs.types"],
+          "observedVersion": "Playlist observed 2026-10-09; C#/.NET version not stated.",
+          "evidence": "Inspected all 28 playlist titles; outline ends at basic syntax, loops, functions, arrays, strings, structs, enums and regex. Inspected lesson 1/6 descriptions and playlist links. No transcript retrieved, video not watched.",
+          "accuracyCrosscheck": "Outline does not establish records/classes design, nullability, collection contracts, async, disposal or .NET runtime role. Verify current details against Microsoft Learn.",
+          "license/useBasis": "Link-only; media/examples are not reusable by default.",
+          "decision": "rejected",
+          "rationale": "Found Vietnamese material but its observed outline is too narrow and syntax-focused for this C# plus .NET Unit."
+        }
+      ]
+    },
+    {
+      "unitId": "web-platform-fundamentals",
+      "title": "Web Platform Fundamentals",
+      "candidates": [
+        {
+          "id": "mdn-curriculum",
+          "title": "MDN Curriculum and Core modules",
+          "organization": "Mozilla MDN Web Docs",
+          "url": "https://developer.mozilla.org/en-US/curriculum/",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["semantic HTML/forms", "CSS layout", "DOM events", "accessibility", "Fetch/network"],
+          "coreIdeaIds": ["web.semantic", "web.css", "web.events", "web.a11y", "web.lifecycle"],
+          "observedVersion": "Living curriculum observed 2026-10-09.",
+          "evidence": "Opened curriculum and tutorial pages: https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Structuring_content ; https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms ; https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout ; https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling ; https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility ; https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch .",
+          "accuracyCrosscheck": "Secondary technical reference grounded in web standards. Use WHATWG/W3C for normative behavior and WAI-ARIA APG for custom widget keyboard patterns.",
+          "license/useBasis": "Link-only. MDN page text often CC BY-SA and code may have different terms; check page-level terms before reuse.",
+          "decision": "accepted",
+          "rationale": "Substantive modular and framework-neutral curriculum matches the Unit."
+        },
+        {
+          "id": "web-vietnamese-mtik-html",
+          "title": "Học HTML & CSS Từ Con Số 0 (Part 1 - HTML)",
+          "organization": "MTik Code Pro",
+          "url": "https://www.youtube.com/watch?v=5ujZ_HOCpME",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["HTML semantics/forms and basic document structure"],
+          "coreIdeaIds": ["web.semantic", "web.a11y"],
+          "durationSeconds": 6323,
+          "startSeconds": 587,
+          "observedVersion": "No HTML standard version stated.",
+          "evidence": "Inspected description/timestamps: element structure 10:58, document structure 13:36, links 27:28, forms 1:27:48, semantic HTML 1:34:45. Description links course materials and https://mtikcodepro.com/ . Linked material not reviewed; timed-text empty; not watched.",
+          "accuracyCrosscheck": "Only an HTML part, not CSS layout/events/accessibility/network lifecycle. Validate semantic/form claims against MDN/WHATWG before recommending.",
+          "license/useBasis": "Link-only; no rights to reproduce video/material inferred.",
+          "decision": "pending",
+          "rationale": "Relevant Vietnamese supplement, but it covers only a slice of the Unit and its content claims were not verified."
+        },
+        {
+          "id": "web-vietnamese-f8-overview",
+          "title": "Tổng quan về khóa học HTML CSS tại F8",
+          "organization": "F8 Official",
+          "url": "https://www.youtube.com/watch?v=R6plN3FvzFY",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["overview of Flexbox/BEM/animation/responsive course"],
+          "coreIdeaIds": ["web.css"],
+          "durationSeconds": 194,
+          "startSeconds": 69,
+          "observedVersion": "Linked course access/price not confirmed.",
+          "evidence": "Description timestamps mention BEM/Flexbox 1:09, animation 1:36, responsive 1:57. The linked course page was inaccessible; clip is 3m14s and video not watched.",
+          "accuracyCrosscheck": "Marketing/orientation clip, no substantive teaching content for the Unit.",
+          "license/useBasis": "Link-only.",
+          "decision": "rejected",
+          "rationale": "Not a lesson, and linked full-course free access and coverage are unverified."
+        }
+      ]
+    },
+    {
+      "unitId": "react-fundamentals",
+      "title": "React Fundamentals",
+      "candidates": [
+        {
+          "id": "react-learn",
+          "title": "Learn React",
+          "organization": "React project / Meta Open Source",
+          "url": "https://react.dev/learn",
+          "type": "TUTORIAL",
+          "language": "en",
+          "supports": ["components/props", "state/rendering", "list identity", "events/effects", "controlled interaction"],
+          "coreIdeaIds": ["react.components", "react.state", "react.identity", "react.effects", "react.forms"],
+          "observedVersion": "React docs showed React 19.3 on 2026-10-09.",
+          "evidence": "Opened Learn navigation and Quick Start. Exact pages: https://react.dev/learn/your-first-component ; https://react.dev/learn/passing-props-to-a-component ; https://react.dev/learn/rendering-lists ; https://react.dev/learn/state-a-components-memory ; https://react.dev/learn/synchronizing-with-effects ; https://react.dev/learn/you-might-not-need-an-effect .",
+          "accuracyCrosscheck": "Primary React guide; distinguish user-event code from effects used to synchronize with external systems. Pin a React version for version-specific behavior.",
+          "license/useBasis": "Link-only; verify upstream license before copying docs/code.",
+          "decision": "accepted",
+          "rationale": "Current first-party conceptual path covers the complete Unit scope."
+        },
+        {
+          "id": "react-vietnamese-f8-useeffect",
+          "title": "React useEffect hook chi tiết dành cho người mới",
+          "organization": "F8 Official",
+          "url": "https://www.youtube.com/watch?v=hjIxfXKmkjk",
+          "type": "VIDEO",
+          "language": "vi",
+          "supports": ["one core topic: effects"],
+          "coreIdeaIds": ["react.effects"],
+          "durationSeconds": 1490,
+          "startSeconds": 0,
+          "observedVersion": "Description does not state React version.",
+          "evidence": "Inspected public description, which says four example-led parts and links https://fullstack.edu.vn/courses/reactjs . F8 advertised Vietnamese ASR captions, but timed-text returned empty. Video/course content not watched/inspected; course access not verified.",
+          "accuracyCrosscheck": "A useEffect-only resource is narrower than Unit. Compare claims to official Synchronizing with Effects and You Might Not Need an Effect pages.",
+          "license/useBasis": "Link-only; no media reuse rights established.",
+          "decision": "pending",
+          "rationale": "Potential topic supplement, but narrow and version/content accuracy unverified."
+        }
+      ]
+    }
+  ]
+}

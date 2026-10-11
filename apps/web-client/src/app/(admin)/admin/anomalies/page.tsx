@@ -1,2 +1,0 @@
-import { AnomalyQueuePanel } from '@/components/admin/anomaly-queue-panel';
-export default function AdminAnomaliesPage() { return <div className="workspace-page"><div className="workspace-page-header"><h1 className="workspace-page-title">Reconciliation anomalies</h1><p className="workspace-page-description">Theo dõi evidence divergence, timeline và preview an toàn.</p></div><AnomalyQueuePanel /></div>; }

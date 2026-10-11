@@ -1,20 +1,62 @@
 import { logger } from '@lms/logger';
 import { fetchWithTimeout } from './http.js';
+import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
 export interface UserInternalData {
   id: string;
   email: string;
   name: string;
+  role?: string;
+  status?: string;
+}
+
+export type UserStatusLookup =
+  | { ok: true; id: string; role: string; status: string }
+  | { ok: false; reason: 'not-found' | 'unavailable' };
+
+export async function getUserStatus(userId: string, traceId = ''): Promise<UserStatusLookup> {
+  const baseUrl = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
+  try {
+    const timeoutMs = Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '2000');
+    const res = await fetchWithTimeout(`${baseUrl}/internal/users/${encodeURIComponent(userId)}`, {
+      headers: internalHeaders('notification-service', traceId),
+    }, timeoutMs);
+
+    if (res.status === 404) return { ok: false, reason: 'not-found' };
+    if (!res.ok) {
+      logger.warn({ userId, status: res.status }, 'Failed to fetch internal account status');
+      return { ok: false, reason: 'unavailable' };
+    }
+
+    const payload: unknown = await res.json();
+    const envelope = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? payload as { success?: unknown; code?: unknown; data?: unknown }
+      : null;
+    const data = envelope?.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data)
+      ? envelope.data as { id?: unknown; role?: unknown; status?: unknown }
+      : null;
+    const validRoles = ['learner', 'creator', 'admin'];
+    const validStatuses = ['ACTIVE', 'BANNED', 'SUSPENDED'];
+    if (envelope?.success !== true || envelope.code !== res.status
+      || data?.id !== userId
+      || typeof data.role !== 'string' || !validRoles.includes(canonicalRole(data.role))
+      || typeof data.status !== 'string' || !validStatuses.includes(data.status)) {
+      logger.warn({ userId }, 'Internal account status response was incomplete');
+      return { ok: false, reason: 'unavailable' };
+    }
+    return { ok: true, id: data.id, role: data.role, status: data.status };
+  } catch (err) {
+    logger.warn({ err, userId }, 'Error fetching internal account status');
+    return { ok: false, reason: 'unavailable' };
+  }
 }
 
 export async function getUserData(userId: string): Promise<UserInternalData | null> {
-  const baseUrl = process.env.AUTH_SERVICE_URL || 'http://localhost:3101';
-  const internalSecret = process.env.INTERNAL_SERVICE_SECRET || '';
+  const baseUrl = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
   try {
     const res = await fetchWithTimeout(`${baseUrl}/internal/users/${userId}`, {
       headers: {
-        'x-internal-call': 'notification-service',
-        'x-internal-secret': internalSecret,
+        ...internalHeaders('notification-service'),
       }
     });
 

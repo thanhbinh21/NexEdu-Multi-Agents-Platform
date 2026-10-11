@@ -8,6 +8,7 @@ const updateMany = vi.fn();
 const transaction = vi.fn();
 const enqueueEnrollmentCreatedOutbox = vi.fn();
 const getCourseById = vi.fn();
+const reconcileEnrollment = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/lib/prisma.js', () => ({
   default: {
@@ -27,6 +28,13 @@ vi.mock('../../src/lib/outbox.js', () => ({
 }));
 
 vi.mock('../../src/lib/course-client.js', () => ({ getCourseById }));
+vi.mock('../../src/learning/completion.service.js', () => ({
+  CompletionService: class {
+    reconcileEnrollment(...args: unknown[]) {
+      return reconcileEnrollment(...args);
+    }
+  },
+}));
 
 vi.mock('../../src/generated/prisma/index.js', () => {
   class PrismaClientKnownRequestError extends Error {
@@ -86,6 +94,11 @@ function validPaymentEvent(overrides: Record<string, unknown> = {}) {
 describe('handlePaymentOrderCompletedEvent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
+      $queryRaw: vi.fn(),
+      enrollment: { findUnique, create, update },
+      certificate: { updateMany },
+    }));
     getCourseById.mockResolvedValue({
       id: '22222222-2222-4222-8222-222222222222',
       status: 'PUBLISHED',
@@ -94,12 +107,18 @@ describe('handlePaymentOrderCompletedEvent', () => {
   });
 
   it('returns ENROLLMENT_ALREADY_EXISTS when enrollment is present (idempotent)', async () => {
-    findFirst.mockResolvedValue({ id: 'enr-existing', orderId: '11111111-1111-4111-8111-111111111111' });
+    findFirst.mockResolvedValue({
+      id: 'enr-existing', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+    });
+    reconcileEnrollment.mockResolvedValue(undefined);
 
     const result = await handlePaymentOrderCompletedEvent(validPaymentEvent());
 
     expect(result).toBe('ENROLLMENT_ALREADY_EXISTS');
     expect(transaction).not.toHaveBeenCalled();
+    expect(reconcileEnrollment).toHaveBeenCalledWith('enr-existing', 'trace-1');
   });
 
   it('creates enrollment + outbox when new order payment completes', async () => {
@@ -148,6 +167,34 @@ describe('handlePaymentOrderCompletedEvent', () => {
       where: { id: 'enr-revoked' },
       data: expect.objectContaining({ orderId: '44444444-4444-4444-8444-444444444444', revokedAt: null, revocationReason: null }),
     }));
+    expect(reconcileEnrollment).toHaveBeenCalledWith('enr-revoked', 'trace-1');
+  });
+
+  it('retries rebuy completion reconciliation after reactivation committed', async () => {
+    const activeOrderId = '44444444-4444-4444-8444-444444444444';
+    findFirst
+      .mockResolvedValueOnce({
+        id: 'enr-revoked', orderId: 'old-order', userId: 'user-1',
+        courseId: '22222222-2222-4222-8222-222222222222', courseVersionId: '33333333-3333-4333-8333-333333333333',
+        revokedAt: new Date('2026-08-28T00:00:00.000Z'),
+      })
+      .mockResolvedValueOnce({
+        id: 'enr-revoked', orderId: activeOrderId, userId: 'user-1',
+        courseId: '22222222-2222-4222-8222-222222222222', courseVersionId: '33333333-3333-4333-8333-333333333333',
+        revokedAt: null,
+      });
+    update.mockResolvedValue({ id: 'enr-revoked', enrolledAt: new Date('2026-05-23T00:00:05.000Z') });
+    enqueueEnrollmentCreatedOutbox.mockResolvedValue({ id: 'outbox-reactivated', created: true });
+    transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({ enrollment: { update } }));
+    reconcileEnrollment.mockRejectedValueOnce(new Error('Course service unavailable')).mockResolvedValueOnce(undefined);
+
+    await expect(handlePaymentOrderCompletedEvent(validPaymentEvent({ order_id: activeOrderId })))
+      .rejects.toThrow('Course service unavailable');
+    const retryResult = await handlePaymentOrderCompletedEvent(validPaymentEvent({ order_id: activeOrderId }));
+
+    expect(retryResult).toBe('ENROLLMENT_ALREADY_EXISTS');
+    expect(reconcileEnrollment).toHaveBeenCalledTimes(2);
+    expect(transaction).toHaveBeenCalledOnce();
   });
 
   it('rejects a paid enrollment event without a pinned course version', async () => {
@@ -198,7 +245,8 @@ describe('handlePaymentOrderCompletedEvent', () => {
     });
     updateMany.mockResolvedValue({ count: 1 });
     transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
-      enrollment: { update },
+      $queryRaw: vi.fn(),
+      enrollment: { findUnique, updateMany },
       certificate: { updateMany },
     }));
 
@@ -214,8 +262,8 @@ describe('handlePaymentOrderCompletedEvent', () => {
     });
 
     expect(result).toBe('ENTITLEMENT_REVOKED');
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'enr-paid' },
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'enr-paid', orderId: '11111111-1111-4111-8111-111111111111', revokedAt: null },
       data: expect.objectContaining({ revocationReason: 'Customer requested a refund' }),
     }));
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -246,13 +294,12 @@ describe('handlePaymentOrderCompletedEvent', () => {
         refunded_at: '2026-08-29T00:00:00.000Z',
       },
     })).rejects.toBeInstanceOf(InvalidPaymentOrderRefundedEventError);
-    expect(transaction).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('ignores a refund event for an order superseded by a newer enrollment order', async () => {
-    findUnique
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
+    findUnique.mockResolvedValue({
         id: 'enr-current',
         orderId: '44444444-4444-4444-8444-444444444444',
         userId: 'user-1',
@@ -273,6 +320,7 @@ describe('handlePaymentOrderCompletedEvent', () => {
     });
 
     expect(result).toBe('REFUND_IGNORED_STALE_ORDER');
-    expect(transaction).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });

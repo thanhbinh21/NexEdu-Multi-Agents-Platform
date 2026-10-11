@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SePayController } from '../../src/sepay/sepay.controller.js';
-import { Prisma } from '../../src/generated/prisma/index.js';
 
 const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
 const orderEventsMock = vi.hoisted(() => ({
@@ -21,7 +20,7 @@ function decimal(value: number) {
   return { toNumber: () => value };
 }
 
-function order(status = 'PENDING') {
+function order(status = 'PENDING', expiresAt = new Date(Date.now() + 15 * 60_000)) {
   return {
     id: 'order-1',
     userId: 'user-1',
@@ -30,6 +29,8 @@ function order(status = 'PENDING') {
     instructorId: 'instructor-1',
     courseTitle: 'Course',
     amount: decimal(250_000),
+    revenueSharePct: decimal(0.7),
+    platformFeePct: decimal(0.3),
     currency: 'VND',
     status,
     paymentMethod: 'SEPAY',
@@ -37,7 +38,7 @@ function order(status = 'PENDING') {
     paymentQrUrl: 'https://vietqr.app/img?amount=250000',
     providerTransactionId: null,
     paidAt: null,
-    expiresAt: null,
+    expiresAt,
     traceId: null,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -59,7 +60,8 @@ describe('SePayController payment completion contract', () => {
     order: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
     orderEvent: { findFirst: ReturnType<typeof vi.fn> };
     paymentWebhookAudit: { create: ReturnType<typeof vi.fn> };
-    paymentProviderTransaction: { create: ReturnType<typeof vi.fn> };
+    paymentProviderTransaction: { createMany: ReturnType<typeof vi.fn> };
+    paymentReconciliationItem: { upsert: ReturnType<typeof vi.fn> };
   };
   let prismaMock: { $transaction: ReturnType<typeof vi.fn> };
 
@@ -72,7 +74,8 @@ describe('SePayController payment completion contract', () => {
       },
       orderEvent: { findFirst: vi.fn().mockResolvedValue(null) },
       paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'webhook-audit-1' }) },
-      paymentProviderTransaction: { create: vi.fn().mockResolvedValue({ id: 'provider-transaction-1' }) },
+      paymentProviderTransaction: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      paymentReconciliationItem: { upsert: vi.fn().mockResolvedValue({ id: 'reconciliation-1' }) },
     };
     prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
     outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
@@ -107,11 +110,60 @@ describe('SePayController payment completion contract', () => {
     expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
   });
 
+  it('does not grant access when a valid late callback targets an expired order', async () => {
+    tx.order.findUnique.mockResolvedValue(order('EXPIRED'));
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: order('EXPIRED') as never,
+      webhook,
+      traceId: 'trace-sepay-expired-late-callback',
+    });
+
+    expect(outcome).toEqual({ status: 'IGNORED_STATUS', orderStatus: 'EXPIRED' });
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        outcome: 'IGNORED_ORDER_STATUS',
+        note: 'EXPIRED',
+      }),
+    }));
+    expect(tx.paymentProviderTransaction.createMany).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('expires a pending order before ignoring a valid callback received after its payment URL expired', async () => {
+    const expiredOrder = order('PENDING', new Date(Date.now() - 1_000));
+    tx.order.findUnique.mockResolvedValue(expiredOrder);
+    const controller = new SePayController(prismaMock as never);
+
+    const outcome = await controller.completePaidOrderFromSePay({
+      order: expiredOrder as never,
+      webhook,
+      traceId: 'trace-sepay-callback-after-expiry',
+    });
+
+    expect(outcome).toEqual({ status: 'IGNORED_STATUS', orderStatus: 'EXPIRED' });
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(tx, 'order-1', [
+      expect.objectContaining({
+        eventType: 'ORDER_EXPIRED',
+        payload: expect.objectContaining({ orderId: 'order-1', reason: 'payment_url_expired' }),
+        metadata: { traceId: 'trace-sepay-callback-after-expiry', source: 'payment-service' },
+      }),
+    ]);
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'order-1' },
+      data: expect.objectContaining({ status: 'EXPIRED' }),
+    });
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ outcome: 'IGNORED_ORDER_STATUS', note: 'EXPIRED' }),
+    }));
+    expect(tx.paymentProviderTransaction.createMany).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
   it('does not complete another pending order when the durable provider transaction receipt already exists', async () => {
-    tx.paymentProviderTransaction.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError(
-      'Unique constraint failed',
-      { code: 'P2002', clientVersion: 'test' },
-    ));
+    tx.paymentProviderTransaction.createMany.mockResolvedValue({ count: 0 });
     const controller = new SePayController(prismaMock as never);
 
     const outcome = await controller.completePaidOrderFromSePay({
@@ -125,6 +177,10 @@ describe('SePayController payment completion contract', () => {
     expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
     expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ outcome: 'DUPLICATE_PROVIDER_TRANSACTION' }),
+    }));
+    expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledWith(expect.objectContaining({ skipDuplicates: true }));
+    expect(tx.paymentReconciliationItem.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ reason: 'DUPLICATE_PROVIDER_TRANSACTION' }),
     }));
   });
 
@@ -143,8 +199,9 @@ describe('SePayController payment completion contract', () => {
       expect.objectContaining({ order_id: 'order-1', amount: 250_000 }),
       'trace-sepay-success',
     );
-    expect(tx.paymentProviderTransaction.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ providerTransactionId: 'sepay-transaction-1' }),
+    expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ providerTransactionId: 'sepay-transaction-1' })],
+      skipDuplicates: true,
     }));
     expect(tx.paymentWebhookAudit.create).toHaveBeenCalled();
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);

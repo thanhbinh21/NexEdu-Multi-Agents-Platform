@@ -5,9 +5,12 @@ import { RetrievalDefinitionController } from './retrieval-definition.controller
 import { ObservationController } from './observation.controller.js';
 import { KnowledgeStateService } from './knowledge-state.service.js';
 import { GoalJourneyService } from './goal-journey.service.js';
+import { PersonalPathController } from './personal-path.controller.js';
+import { PersonalPathService } from './personal-path.service.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 @Module({
-  controllers: [FoundationController, ObservationController, RetrievalDefinitionController],
-  providers: [AdminGuard, AuthGuard, InstructorGuard, InternalGuard, FoundationFeatureInterceptor, KnowledgeStateService, GoalJourneyService],
+  controllers: [FoundationController, PersonalPathController, ObservationController, RetrievalDefinitionController],
+  providers: [AdminGuard, AuthGuard, InstructorGuard, InternalGuard, ActiveAccountGuard, FoundationFeatureInterceptor, KnowledgeStateService, GoalJourneyService, PersonalPathService],
 })
 export class FoundationModule {}

@@ -1,0 +1,227 @@
+﻿[development-env] auth: project=square-violet-23854542 branch=br-flat-night-a1du0npf endpoint=ep-odd-dew-a1dd5hjf (direct) database=neondb schema=public read-only verified
+[development-env] course: project=dawn-tooth-70396865 branch=br-raspy-shadow-a1pugygt endpoint=ep-nameless-star-a1z0mm2l (direct) database=neondb schema=public read-only verified
+[development-env] learning: project=purple-silence-92746698 branch=br-cool-wave-aomwg864 endpoint=ep-delicate-recipe-aofisngl (direct) database=neondb schema=public read-only verified
+[development-env] payment: project=twilight-silence-40516889 branch=br-steep-night-a1z3qqaq endpoint=ep-wandering-voice-a1z3qqaq (direct) database=neondb schema=public read-only verified
+[development-env] media: project=falling-king-59735451 branch=br-bitter-cell-a1os48o3 endpoint=ep-crimson-cake-a1f3018y (direct) database=neondb schema=public read-only verified
+[development-env] notification: project=spring-night-94402267 branch=br-gentle-wind-a1rem290 endpoint=ep-winter-frost-a1bhgaxo (direct) database=neondb schema=public read-only verified
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "tests/e2e/nextedu-simplification.spec.ts",
+      "--reporter=json",
+      "--output=tasks/audits/next-stage/core-audit/e2e-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "nextedu-simplification.spec.ts",
+      "file": "nextedu-simplification.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "A11/A18 legacy Q&A, certificate and enrollment pins remain readable",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4361,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:19:57.584Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "644cdc14bccfb9990bcc-9f11d06eecd0fe29979c",
+          "file": "nextedu-simplification.spec.ts",
+          "line": 8,
+          "column": 5
+        },
+        {
+          "title": "A01/A19 public Home presents learning before Creator on narrow screens",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 9081,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:20:01.979Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "644cdc14bccfb9990bcc-d33281d55b3e408152bc",
+          "file": "nextedu-simplification.spec.ts",
+          "line": 28,
+          "column": 5
+        },
+        {
+          "title": "A07/A08/A15/A19 published modules, interview filters and retry remain usable",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 13402,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:20:12.563Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "644cdc14bccfb9990bcc-4a16abf3362c71cf4a04",
+          "file": "nextedu-simplification.spec.ts",
+          "line": 44,
+          "column": 5
+        },
+        {
+          "title": "A02/A07 guest module retains mode, topic and version through login and history navigation",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 9902,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:20:25.997Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "644cdc14bccfb9990bcc-e77d39487e564e3be0da",
+          "file": "nextedu-simplification.spec.ts",
+          "line": 86,
+          "column": 5
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:19:51.889Z",
+    "duration": 46384.079999999994,
+    "expected": 4,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

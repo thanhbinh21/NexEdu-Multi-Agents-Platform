@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 
-export const DRAFT_ASSISTANCE_SCHEMA_VERSION = 'p23-draft-v1';
-export const DRAFT_ASSISTANCE_PROMPT_VERSION = 'p23-one-call-v1';
+export const DRAFT_ASSISTANCE_SCHEMA_VERSION = 'm5-extractive-draft-v1';
+export const DRAFT_ASSISTANCE_PROMPT_VERSION = 'm5-public-extractive-v1';
 export const DRAFT_ASSISTANCE_ALLOWED_FIELDS = [
   'summary',
   'mentalModel',
@@ -48,6 +48,7 @@ export const draftAssistanceRequestSchema = z.object({
   packVersionId: z.string().trim().min(1).max(160),
   unitId: z.string().trim().min(1).max(160),
   expectedUpdatedAt: z.string().datetime(),
+  operation: z.enum(['draft', 'rewrite', 'summary', 'source_digest']).default('draft'),
   claim: textField(3, 4000),
   learnerLevel: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
   unitOutline: textField(3, 4000),
