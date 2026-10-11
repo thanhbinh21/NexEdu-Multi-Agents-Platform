@@ -1,4 +1,18 @@
 services:
+  course-db:
+    image: postgres:16-alpine
+    container_name: nexedu-course-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - course-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U course_user -d course_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   # Kafka 4.x runs in KRaft mode; no external coordinator is required.
   kafka:
     image: apache/kafka-native:4.3.1
@@ -67,6 +81,9 @@ services:
       retries: 5
 
 volumes:
+  course-postgres-data:
+    external: true
+    name: olms-microservices_postgres-course-data
   kafka-kraft-data:
 
 networks:

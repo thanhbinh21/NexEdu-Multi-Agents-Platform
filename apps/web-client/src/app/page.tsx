@@ -3,6 +3,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   Compass,
   FileText,
@@ -19,6 +20,7 @@ import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actio
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
+import { HeroInteractivePipeline } from '@/components/home/hero-interactive-pipeline';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -311,113 +313,82 @@ export default function Home() {
 
       {/* Hero Section */}
       <RoadmapContinue />
-      <section className="relative overflow-hidden rounded-3xl border border-white/80 bg-white/40 p-6 shadow-sm backdrop-blur-md md:p-12 lg:p-16">
-        <div className="grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
-          <div className="space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1.5 text-xs font-bold text-primary shadow-2xs">
-              <Compass className="size-4" aria-hidden="true" />
+      <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-xl shadow-blue-900/5 backdrop-blur-xl md:p-8 lg:p-10 xl:p-12">
+        {/* Decorative Ambient Glass Light Layers */}
+        <div
+          className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-primary/10 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-20 -left-20 size-72 rounded-full bg-blue-300/20 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(37,99,235,0.02)_1px,transparent_1px),linear-gradient(to_bottom,rgba(37,99,235,0.02)_1px,transparent_1px)] bg-[size:32px_32px]"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center xl:gap-12">
+          <div className="space-y-5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary shadow-2xs backdrop-blur-md">
+              <Compass className="size-3.5 animate-spin-slow" aria-hidden="true" />
               Nền tảng học công nghệ theo lộ trình chuẩn hóa
             </div>
 
-            <h1 className="text-display font-extrabold tracking-tight text-foreground text-balance">
-              Định hướng sự nghiệp công nghệ với <span className="text-primary">lộ trình chuẩn hóa</span>
+            <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.85rem] font-black tracking-tight text-foreground leading-[1.15] text-balance">
+              Định hướng sự nghiệp với{' '}
+              <span className="bg-gradient-to-r from-primary via-blue-600 to-indigo-600 bg-clip-text text-transparent">
+                lộ trình chuẩn hóa
+              </span>
             </h1>
 
-            <p className="max-w-2xl text-base md:text-lg font-medium leading-relaxed text-muted-foreground text-pretty">
+            <p className="max-w-2xl text-sm md:text-base font-medium leading-relaxed text-muted-foreground text-pretty">
               Khám phá bản đồ tri thức nghề nghiệp và kỹ năng thực tế. Hiểu bản chất từng chủ đề bằng tiếng Việt, học tài nguyên miễn phí được tuyển chọn và mở rộng chuyên sâu cùng Creator.
             </p>
 
-            <div className="flex flex-wrap items-center gap-4 pt-2">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <HomeLearningCta />
-              <Button asChild variant="outline" size="lg" className="font-semibold bg-background/80 hover:bg-background">
+              <Button asChild variant="outline" size="lg" className="rounded-xl border-border/80 bg-background/80 font-semibold shadow-xs hover:bg-background">
                 <Link href="/courses">
                   <BookOpen className="size-4 mr-2" aria-hidden="true" />
                   Nội dung từ Creator
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="lg" className="font-semibold text-muted-foreground hover:text-foreground">
+              <Button asChild variant="ghost" size="lg" className="rounded-xl font-semibold text-muted-foreground hover:bg-white/60 hover:text-foreground">
                 <Link href="/roadmaps#roadmap-search">
                   <Search className="size-4 mr-2" aria-hidden="true" />
                   Tìm kiếm chủ đề
                 </Link>
               </Button>
             </div>
-          </div>
 
-          {/* Visual Roadmap Preview Diagram snippet */}
-          <div className="relative flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/90 p-5 shadow-sm backdrop-blur-sm">
-            <div className="flex items-center justify-between border-b border-border/60 pb-3">
-              <span className="flex items-center gap-2 text-xs font-bold text-primary">
-                <Network className="size-4" aria-hidden="true" />
-                Mẫu cấu trúc lộ trình tiêu chuẩn
-              </span>
-              <Badge variant="outline" className="border-emerald-600/30 bg-emerald-50 text-emerald-900 text-[11px] font-semibold">
-                Chuẩn hóa
-              </Badge>
-            </div>
-
-            <div className="space-y-3 py-1">
-              {/* Milestone 1 */}
-              <div className="rounded-xl border border-border/70 bg-background/60 p-3">
-                <div className="flex items-center justify-between text-xs font-semibold text-foreground mb-1.5">
-                  <span className="flex items-center gap-1.5">
-                    <span className="flex size-4 items-center justify-center rounded bg-primary/10 font-mono text-[10px] text-primary">01</span>
-                    Nền tảng cốt lõi
-                  </span>
-                  <span className="text-[11px] text-blue-800 font-medium">Bắt buộc</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-                  <span className="rounded bg-muted/60 px-2 py-0.5">HTTP & Web API</span>
-                  <span className="rounded bg-muted/60 px-2 py-0.5">Cấu trúc dữ liệu</span>
-                  <span className="rounded bg-muted/60 px-2 py-0.5">Git & Linux</span>
-                </div>
+            {/* Micro-Trust Signals Strip */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
+                  <Check className="size-2.5" aria-hidden="true" />
+                </span>
+                <span>100% Tri thức cốt lõi mở</span>
               </div>
-
-              {/* Connector line */}
-              <div className="flex justify-center -my-1">
-                <div className="h-4 w-0.5 bg-primary/40" />
+              <span className="hidden sm:inline">·</span>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4 items-center justify-center rounded-full bg-primary/15 text-primary">
+                  <Route className="size-2.5" aria-hidden="true" />
+                </span>
+                <span>Cây sơ đồ phân cấp</span>
               </div>
-
-              {/* Milestone 2 */}
-              <div className="rounded-xl border border-primary/40 bg-primary/[0.03] p-3">
-                <div className="flex items-center justify-between text-xs font-semibold text-foreground mb-1.5">
-                  <span className="flex items-center gap-1.5">
-                    <span className="flex size-4 items-center justify-center rounded bg-primary/10 font-mono text-[10px] text-primary">02</span>
-                    Chuyên môn & Ngôn ngữ
-                  </span>
-                  <span className="text-[11px] text-sky-900 font-medium">Khuyến nghị</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-xs text-foreground/80">
-                  <span className="rounded border border-primary/30 bg-background px-2 py-0.5 font-medium">Java / Node.js / Python</span>
-                  <span className="rounded border border-primary/30 bg-background px-2 py-0.5 font-medium">Cơ sở dữ liệu SQL</span>
-                </div>
-              </div>
-
-              {/* Connector line */}
-              <div className="flex justify-center -my-1">
-                <div className="h-4 w-0.5 bg-primary/40" />
-              </div>
-
-              {/* Milestone 3 */}
-              <div className="rounded-xl border border-border/70 bg-background/60 p-3">
-                <div className="flex items-center justify-between text-xs font-semibold text-foreground mb-1.5">
-                  <span className="flex items-center gap-1.5">
-                    <span className="flex size-4 items-center justify-center rounded bg-primary/10 font-mono text-[10px] text-primary">03</span>
-                    Thực chiến & Triển khai
-                  </span>
-                  <span className="text-[11px] text-slate-800 font-normal">Tùy chọn</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-                  <span className="rounded bg-muted/60 px-2 py-0.5">Docker & CI/CD</span>
-                  <span className="rounded bg-muted/60 px-2 py-0.5">Kiến trúc Microservices</span>
-                </div>
+              <span className="hidden sm:inline">·</span>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-700">
+                  <ShieldCheck className="size-2.5" aria-hidden="true" />
+                </span>
+                <span>Tài liệu gốc & Creator</span>
               </div>
             </div>
-
-            <p className="border-t border-border/60 pt-2 text-[11px] text-muted-foreground text-center">
-              Mỗi chủ đề có phần tóm lược tiếng Việt, ví dụ minh họa và tài nguyên chính thức.
-            </p>
           </div>
+
+          {/* Premium Animated Interactive Pipeline */}
+          <HeroInteractivePipeline />
         </div>
       </section>
 

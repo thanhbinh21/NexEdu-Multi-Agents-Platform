@@ -6,6 +6,10 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/roadmaps$/, query: new Set(['kind', 'q']) },
   { path: /^\/admin\/roadmaps$/, query: new Set() },
   { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set() },
+  { path: /^\/my-roadmaps$/, query: new Set(['status', 'page']) },
+  { path: /^\/my-roadmaps\/new$/, query: new Set(['source', 'returnTo']) },
+  { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['view', 'item']) },
+  { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/items\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set() },
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
@@ -88,6 +92,13 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key !== 'ticketId' && count > 1) return null;
     if (isRoadmapContext && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
     if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
+    if (parsed.pathname === '/my-roadmaps' && key === 'status' && !['ACTIVE', 'ARCHIVED'].includes(queryValue)) return null;
+    if (parsed.pathname === '/my-roadmaps' && key === 'page' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
+    if (parsed.pathname.startsWith('/my-roadmaps/') && /^\/my-roadmaps\/[0-9a-f-]{36}$/i.test(parsed.pathname)
+      && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
+    if (parsed.pathname.startsWith('/my-roadmaps/') && /^\/my-roadmaps\/[0-9a-f-]{36}$/i.test(parsed.pathname)
+      && key === 'item' && !/^[a-z0-9][a-z0-9._:-]{0,159}$/i.test(queryValue)) return null;
+    if (parsed.pathname === '/my-roadmaps/new' && key === 'source' && !/^[a-z0-9][a-z0-9._:-]{0,159}$/i.test(queryValue)) return null;
     if (key === 'returnTo' && !normalizeContinuation(queryValue, depth + 1)) return null;
     if (key === 'tab' && parsed.pathname === '/profile' && !['personal', 'security', 'notifications', 'payments', 'display'].includes(queryValue)) return null;
     if (key === 'reply' && (!/^\/community\/threads\/[a-z0-9_-]+$/i.test(parsed.pathname) || queryValue !== '1')) return null;

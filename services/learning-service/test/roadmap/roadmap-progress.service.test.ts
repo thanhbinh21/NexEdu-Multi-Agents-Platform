@@ -34,7 +34,7 @@ function createProgressStore() {
       }),
     },
     roadmapItemProgress: {
-      findMany: vi.fn(async ({ where }: Row) => [...statuses.values()].filter(row => row.userId === where.userId)),
+      findMany: vi.fn(async ({ where }: Row) => [...statuses.values()].filter(row => row.userId === where.userId && (!where.itemId?.in || where.itemId.in.includes(row.itemId)))),
       upsert: vi.fn(async ({ where, create, update }: Row) => {
         const id = statusKey(where.userId_itemId);
         const row = statuses.has(id) ? { ...statuses.get(id), ...update } : create;
@@ -51,7 +51,7 @@ function createProgressStore() {
     },
     $transaction: vi.fn(async (callback: (tx: Row) => Promise<unknown>) => callback(prisma)),
   };
-  return { service: new RoadmapProgressService(prisma as any), prisma };
+  return { service: new RoadmapProgressService(prisma as any), prisma, statuses };
 }
 
 describe('RoadmapProgressService', () => {
@@ -62,6 +62,23 @@ describe('RoadmapProgressService', () => {
     prisma.roadmapCursor.findUnique.mockResolvedValue({cursorItemId:'item.removed',choices:{'choice.removed':'candidate.removed'}});
     const result=await service.getProgress('learner-1','roadmap.backend');
     expect(result.cursorItemId).toBeNull();expect(result.choices).toEqual({});
+  });
+
+  it('scopes roadmap status reads to snapshot canonical Items without deleting removed Item rows', async () => {
+    const { service, prisma, statuses } = createProgressStore();
+    statuses.set('learner-1:item.removed', { userId: 'learner-1', itemId: 'item.removed', status: 'COMPLETED' });
+    const current = await service.getProgress('learner-1', 'roadmap.backend');
+    expect(current.statuses).not.toHaveProperty('item.removed');
+    expect(prisma.roadmapItemProgress.findMany).toHaveBeenCalledWith({ where: { userId: 'learner-1', itemId: { in: ['item.shared', 'item.second'] } } });
+    expect(statuses.get('learner-1:item.removed')).toMatchObject({ status: 'COMPLETED' });
+  });
+
+  it('scopes history reads to the union of current catalog Items and leaves removed Item rows intact', async () => {
+    const { service, prisma, statuses } = createProgressStore();
+    statuses.set('learner-1:item.removed', { userId: 'learner-1', itemId: 'item.removed', status: 'COMPLETED' });
+    await service.getHistory('learner-1');
+    expect(prisma.roadmapItemProgress.findMany).toHaveBeenCalledWith({ where: { userId: 'learner-1', itemId: { in: ['item.shared', 'item.second'] } } });
+    expect(statuses.get('learner-1:item.removed')).toMatchObject({ status: 'COMPLETED' });
   });
 
   it('shares self-reported item status across roadmaps by stable ID without claiming mastery', async () => {

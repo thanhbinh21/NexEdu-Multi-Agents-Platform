@@ -1,6 +1,6 @@
 # R4 — Flexible My Roadmap Implementation Plan
 
-> **Planning checkpoint 2026-10-11. R4 vẫn PLANNED, chưa mở.** Tài liệu này chi tiết R4 của [Master Product Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md) §4–5 và §10, không tạo product authority hoặc authorize coding, migration, seed/reset, runtime changes, commit, merge, deploy. Chỉ thực thi sau authorization riêng; agent thực thi đọc Master Plan và source hiện tại, dùng workflow task-by-task và independent review, không auto commit.
+> **Implementation authorized 2026-10-11. R4 IN PROGRESS, chưa technical PASS.** Người dùng đã authorize WP01–WP08 và independent review; các đoạn planning “unauthorized/not opened” bên dưới là lịch sử tại thời điểm lập kế hoạch. Tài liệu này chi tiết R4 của [Master Product Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md) §4–5 và §10. Course V2 `53000` do Network Transfer quota chặn runtime acceptance; source/unit work tiếp tục. Không mở R5, commit, merge hoặc deploy; không tự đổi DB/reset dữ liệu. Chuyển Course chỉ khi project mới và nguồn recovery đã xác minh sẵn sàng theo chỉ đạo người dùng.
 
 **Goal:** Một My Roadmaps entry để clone template hoặc tạo blank, tổ chức việc học theo nhu cầu và dùng chung canonical Item progress.
 

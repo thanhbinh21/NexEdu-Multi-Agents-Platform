@@ -1,6 +1,7 @@
 import './lib/load-env.js';
 import 'reflect-metadata';
 import helmet from 'helmet';
+import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { startKafkaConsumers, stopKafkaConsumers } from './lib/kafka-consumer.js';
@@ -21,9 +22,21 @@ for (const key of requiredEnvVars) {
 
 const PORT = parseInt(process.env.PORT || '3006', 10);
 
+function personalRoadmapJson(req: any, res: any, next: (error?: unknown) => void): void {
+  expressJson({ limit: '512kb', strict: true })(req, res, (error?: any) => {
+    if (!error) { next(); return; }
+    const traceHeader = req.headers?.['x-trace-id'];
+    const trace = Array.isArray(traceHeader) ? traceHeader[0] || '' : typeof traceHeader === 'string' ? traceHeader : '';
+    const status = error.type === 'entity.too.large' ? 413 : error.type === 'entity.parse.failed' ? 400 : 0;
+    if (!status) { next(error); return; }
+    res.status(status).json({ success: false, code: status, message: status === 413 ? 'REQUEST_TOO_LARGE: My Roadmap JSON body exceeds 512 KB' : 'INVALID_INPUT: Malformed JSON request body', data: null, trace_id: trace });
+  });
+}
+
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
 
+  app.use('/api/my-roadmaps', personalRoadmapJson);
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN || 'http://localhost:3000',

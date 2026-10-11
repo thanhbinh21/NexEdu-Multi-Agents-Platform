@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Route,
   X,
 } from 'lucide-react';
 import { logoutAction } from '@/app/actions/auth';
@@ -85,6 +86,7 @@ export function SharedNavbar() {
   const accountLinks = useMemo(() => {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
+      { label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
       { label: 'Hồ sơ & cài đặt', href: '/settings', icon: Settings },
     ];
     if (isLearner) {

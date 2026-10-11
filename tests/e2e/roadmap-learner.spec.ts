@@ -26,6 +26,7 @@ test('R3 private learner draft survives full-item route navigation and saves aft
     await page.getByLabel('Ghi chú riêng',{exact:true}).fill(note);
     await page.getByRole('link',{name:'Quay lại roadmap',exact:true}).click();
     await expect(page).toHaveURL(/\/roadmaps\/java\?view=sections/);
+    await expect(page.getByRole('region',{name:'Tiến độ roadmap',exact:true})).toBeVisible();
     await page.locator('a[data-item-link][href="/roadmaps/java/items/java-fundamentals"]').click();
     const drawer=page.getByRole('dialog');
     await expect(drawer.getByLabel('Ghi chú riêng',{exact:true})).toHaveValue(note);

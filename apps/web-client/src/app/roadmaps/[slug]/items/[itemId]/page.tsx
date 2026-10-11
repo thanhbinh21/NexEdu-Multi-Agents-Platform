@@ -102,7 +102,7 @@ export default async function RoadmapItemPage({
           Lộ trình
         </Link>
         <span aria-hidden="true">/</span>
-        <Link href={`/roadmaps/${slug}`} className="hover:text-primary transition-colors font-medium text-foreground/80">
+        <Link prefetch={false} href={`/roadmaps/${slug}`} className="hover:text-primary transition-colors font-medium text-foreground/80">
           {roadmap.data.roadmap.title}
         </Link>
         <span aria-hidden="true">/</span>
@@ -114,6 +114,7 @@ export default async function RoadmapItemPage({
       {/* Top Bar with Return Action and Stage Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
+          prefetch={false}
           href={returnHref}
           className="inline-flex items-center gap-2 rounded-xl border border-border/80 bg-white/70 px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-2xs backdrop-blur-sm transition-all hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -174,6 +175,7 @@ export default async function RoadmapItemPage({
                 {prerequisites.map(({ rel, item: prereqItem }) => (
                   <li key={rel.id}>
                     <Link
+                      prefetch={false}
                       href={`/roadmaps/${slug}/items/${prereqItem.id}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors shadow-2xs"
                     >
@@ -201,6 +203,7 @@ export default async function RoadmapItemPage({
                 {unlocks.map(({ rel, item: unlockItem }) => (
                   <li key={rel.id}>
                     <Link
+                      prefetch={false}
                       href={`/roadmaps/${slug}/items/${unlockItem.id}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors shadow-2xs"
                     >

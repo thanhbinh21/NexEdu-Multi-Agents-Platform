@@ -1,0 +1,48 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { callApi } from '@/lib/api-client';
+import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from './personal-roadmap-bff';
+
+vi.mock('@/lib/api-client', () => ({ callApi: vi.fn() }));
+const origin = 'http://localhost:3000';
+const request = (headers: Record<string, string>, body = '{}') => new NextRequest(`${origin}/api/my-roadmaps`, { method: 'POST', headers, body });
+const validHeaders = { Origin: origin, 'Content-Type': 'application/json' };
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('My Roadmap browser mutation boundary', () => {
+  it('rejects missing, foreign and cross-site origins before proxying any mutation', () => {
+    for (const headers of [
+      { 'Content-Type': 'application/json' },
+      { ...validHeaders, Origin: 'https://foreign.example' },
+      { ...validHeaders, 'Sec-Fetch-Site': 'cross-site' },
+    ]) expect(validatePersonalMutation(request(headers))?.status).toBe(403);
+    expect(callApi).not.toHaveBeenCalled();
+    expect(validatePersonalMutation(request(validHeaders))).toBeNull();
+    expect(validatePersonalMutation(request({ ...validHeaders, 'Content-Type': 'text/plain' }))?.status).toBe(400);
+  });
+
+  it('enforces actual streamed bytes even when Content-Length is absent or understated', async () => {
+    const body = JSON.stringify({ title: 'á'.repeat(270_000) });
+    for (const headers of [validHeaders, { ...validHeaders, 'Content-Length': '2' }]) {
+      const result = await readPersonalJson(request(headers, body));
+      expect('response' in result && result.response.status).toBe(413);
+    }
+    expect(callApi).not.toHaveBeenCalled();
+    const small = await readPersonalJson<{ title: string }>(request(validHeaders, '{"title":"Lộ trình"}'));
+    expect(small).toEqual({ data: { title: 'Lộ trình' } });
+    const invalid = await readPersonalJson(request(validHeaders, '{'));
+    expect('response' in invalid && invalid.response.status).toBe(400);
+  });
+
+  it('forwards expected actor and preserves private envelope/status on dependency failure', async () => {
+    const response = { success: false, code: 503, message: 'Dependency unavailable', data: null, trace_id: 'development-trace' };
+    vi.mocked(callApi).mockResolvedValue(response);
+    const result = await proxyPersonalApi(request({ ...validHeaders, 'x-expected-user-id': 'actor-a' }), '/learning/api/my-roadmaps', 'POST', { mode: 'BLANK' });
+    expect(callApi).toHaveBeenCalledWith('/learning/api/my-roadmaps', { method: 'POST', body: '{"mode":"BLANK"}' }, true, undefined, 'actor-a');
+    expect(result.status).toBe(503);
+    expect(result.headers.get('cache-control')).toBe('no-store, private');
+    expect(result.headers.get('vary')).toContain('Cookie');
+    expect(await result.json()).toEqual(response);
+  });
+});

@@ -32,11 +32,12 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+run(process.execPath, ['scripts/assert-development-env.mjs']);
 run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
 run(pnpm, ['docker:up']);
+run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
 if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
   run(pnpm, ['warmup:db']);
