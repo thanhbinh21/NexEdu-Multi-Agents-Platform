@@ -55,7 +55,7 @@ export default function ForgotPasswordPage() {
             <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary shadow-xs">
               <KeyRound className="size-6" aria-hidden="true" />
             </div>
-            <CardTitle className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+            <CardTitle role="heading" aria-level={1} className="text-2xl md:text-3xl font-bold tracking-tight text-foreground">
               Quên Mật Khẩu
             </CardTitle>
             <CardDescription className="text-sm text-muted-foreground font-medium leading-relaxed">

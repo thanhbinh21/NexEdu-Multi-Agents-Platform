@@ -1,8 +1,8 @@
 import {describe,it,expect} from 'vitest';
-import {buildRoadmapCatalog,WAVE_A_SLUGS,MASTER_PLAN_SLUGS} from '../../scripts/roadmap-centric/build-catalog.js';
-import {ROADMAP_DATASET} from '../../scripts/roadmap-centric/dataset.js';
+import {buildRoadmapCatalog,WAVE_A_SLUGS,MASTER_PLAN_SLUGS} from '../../data/canonical/build-catalog.js';
+import {ROADMAP_DATASET} from '../../data/canonical/dataset.js';
 import {validateRoadmapDataset,roadmapNextItem,publicRoadmapDataset} from '../../packages/types/src/roadmap.js';
-import {CANDIDATE_ITEMS} from '../../scripts/roadmap-centric/candidate-items.js';
+import {CANDIDATE_ITEMS} from '../../data/canonical/items/index.js';
 describe('canonical Roadmap seed',()=>{
   it('rejects ambiguous public routes and invalid optional learning evidence',()=>{
     const data=buildRoadmapCatalog();

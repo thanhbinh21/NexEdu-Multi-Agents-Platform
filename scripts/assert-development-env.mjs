@@ -15,7 +15,10 @@ try {
   const targets = service ? [resolveDevelopmentTarget(service)] : resolveDevelopmentTargets();
   if (connect) await verifyDevelopmentTargets(targets);
   for (const target of targets) {
-    process.stdout.write(`[development-env] ${target.service}: project=${target.projectId} branch=${target.branchId} endpoint=${target.endpointId} (${target.endpointType}) database=${target.database} schema=${target.schema}${connect ? ' read-only verified' : ' configured'}\n`);
+    const identity = target.kind === 'local'
+      ? `local host=${target.host}:${target.port}`
+      : `project=${target.projectId} branch=${target.branchId} endpoint=${target.endpointId} (${target.endpointType})`;
+    process.stdout.write(`[development-env] ${target.service}: ${identity} database=${target.database} schema=${target.schema}${connect ? ' read-only verified' : ' configured'}\n`);
   }
 } catch (error) {
   process.stderr.write(`[development-env] ${error instanceof Error ? error.message : 'target validation failed'}\n`);

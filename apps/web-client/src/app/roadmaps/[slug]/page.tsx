@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CopyPlus, Sparkles } from 'lucide-react';
 import { getRoadmap, getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicPageHeader, PublicState } from '@/components/shared/public-page';
 import { RoadmapJourney } from '@/components/roadmap/roadmap-journey';
 import { RoadmapScopeNotice } from '@/components/roadmap/roadmap-scope';
 import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
+import { Button } from '@/components/ui/button';
 
 export default async function RoadmapPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -27,7 +28,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
 
       {result.success && result.data ? (
         <>
-          <PublicPageHeader title={result.data.roadmap.title} description={result.data.roadmap.description} />
+          <PublicPageHeader title={result.data.roadmap.title} description={result.data.roadmap.description} actions={<Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/new?source=${encodeURIComponent(result.data.roadmap.id)}`}><CopyPlus aria-hidden="true" />Tùy chỉnh roadmap này</Link></Button>} />
           <RoadmapScopeNotice roadmap={result.data.roadmap} />
           <RoadmapJourney key={result.data.roadmap.id} view={result.data} />
           {related.length > 0 && (

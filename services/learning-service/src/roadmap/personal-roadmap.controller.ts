@@ -1,0 +1,90 @@
+import { Body, Controller, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '@lms/nestjs-common';
+import type { ApiResponse } from '@lms/types';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import type { Request, Response } from '../common/http.js';
+import { PersonalRoadmapError } from './personal-roadmap-command.js';
+import { PersonalRoadmapService } from './personal-roadmap.service.js';
+
+function actorId(req: Request): string { const header = req.headers['x-user-id']; return req.user?.userId || (Array.isArray(header) ? header[0] : header) || ''; }
+function traceId(req: Request): string { const header = req.headers['x-trace-id']; return Array.isArray(header) ? header[0] || '' : header || ''; }
+function reply<T>(res: Response, trace: string, status: number, data: T | null, message: string): Response {
+  const body: ApiResponse<T> = { success: status < 400, code: status, message, data, trace_id: trace };
+  return res.status(status).json(body);
+}
+
+@Controller()
+@UseGuards(AuthGuard, ActiveAccountGuard)
+export class PersonalRoadmapController {
+  constructor(private readonly plans: PersonalRoadmapService) {}
+
+  @Get('api/my-roadmaps')
+  async list(@Req() req: Request, @Res() res: Response, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined, page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize) }), 200, 'My Roadmaps loaded');
+  }
+
+  @Get('api/my-roadmaps/legacy-sources')
+  async legacySources(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.listLegacySources(actorId(req)), 200, 'Legacy sources loaded');
+  }
+
+  @Post('api/my-roadmaps/preview')
+  async preview(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.preview(actorId(req), body as any), 200, 'My Roadmap preview loaded');
+  }
+
+  @Post('api/my-roadmaps')
+  async create(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, async () => { const ack = await this.plans.create(actorId(req), body); return { status: ack.replayed ? 200 : 201, data: ack }; }, 201, 'My Roadmap created');
+  }
+
+  @Get('api/my-roadmaps/:id/progress')
+  async getProgress(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.getProgress(actorId(req), id), 200, 'My Roadmap progress loaded');
+  }
+
+  @Put('api/my-roadmaps/:id/progress')
+  async updateProgress(@Param('id') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.updateProgress(actorId(req), id, body), 200, 'My Roadmap progress saved');
+  }
+
+  @Get('api/my-roadmaps/:id/items/:placementId')
+  async getItem(@Param('id') id: string, @Param('placementId') placementId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.getItem(actorId(req), id, placementId), 200, 'My Roadmap Item loaded');
+  }
+
+  @Post('api/my-roadmaps/:id/archive')
+  async archive(@Param('id') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.archive(actorId(req), id, body), 200, 'My Roadmap archived');
+  }
+
+  @Post('api/my-roadmaps/:id/restore')
+  async restore(@Param('id') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.restore(actorId(req), id, body), 200, 'My Roadmap restored');
+  }
+
+  @Put('api/my-roadmaps/:id')
+  async save(@Param('id') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.save(actorId(req), id, body), 200, 'My Roadmap saved');
+  }
+
+  @Get('api/my-roadmaps/:id')
+  async get(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.get(actorId(req), id), 200, 'My Roadmap loaded');
+  }
+
+  private async run<T>(req: Request, res: Response, operation: () => Promise<T>, status: number, message: string): Promise<Response> {
+    try {
+      const result = await operation();
+      if (result && typeof result === 'object' && 'status' in result && 'data' in result) {
+        const created = result as { status: number; data: T };
+        return reply(res, traceId(req), created.status, created.data, message);
+      }
+      return reply(res, traceId(req), status, result, message);
+    } catch (error) {
+      if (error instanceof PersonalRoadmapError) return reply(res, traceId(req), error.statusCode, null, `${error.code}: ${error.message}`);
+      if (error instanceof Error && error.name === 'ServiceUnavailableException') return reply(res, traceId(req), 503, null, error.message);
+      return reply(res, traceId(req), 503, null, 'My Roadmap service is unavailable');
+    }
+  }
+}

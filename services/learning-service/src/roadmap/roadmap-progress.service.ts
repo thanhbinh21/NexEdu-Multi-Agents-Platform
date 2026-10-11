@@ -48,8 +48,9 @@ export class RoadmapProgressService {
     const roadmap = snapshot.dataset.roadmaps.find(row => row.id === roadmapId && (row.status==='PREVIEW'||row.status==='SUPPORTED'));
     if (!roadmap) throw new RoadmapProgressError('ROADMAP_NOT_FOUND', 404, 'Không tìm thấy lộ trình trong danh mục hiện tại');
     const state = await this.prisma.roadmapProgressState.findUnique({ where: { userId } });
+    const itemIds = [...new Set(roadmap.placements.map(placement => placement.itemId))];
     const [rows, cursor] = await Promise.all([
-      this.prisma.roadmapItemProgress.findMany({ where: { userId } }),
+      this.prisma.roadmapItemProgress.findMany({ where: { userId, itemId: { in: itemIds } } }),
       this.prisma.roadmapCursor.findUnique({ where: { userId_roadmapId: { userId, roadmapId } } }),
     ]);
     return this.view(roadmap, state?.revision ?? 0, rows, cursor);
@@ -58,9 +59,10 @@ export class RoadmapProgressService {
   async getHistory(userId: string): Promise<RoadmapProgressHistory> {
     const snapshot = await getRoadmapCatalogSnapshot();
     const visible = snapshot.dataset.roadmaps.filter(row => row.status === 'PREVIEW' || row.status === 'SUPPORTED');
+    const itemIds = [...new Set(visible.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)))];
     const [state, rows, cursors] = await Promise.all([
       this.prisma.roadmapProgressState.findUnique({ where: { userId } }),
-      this.prisma.roadmapItemProgress.findMany({ where: { userId } }),
+      this.prisma.roadmapItemProgress.findMany({ where: { userId, itemId: { in: itemIds } } }),
       this.prisma.roadmapCursor.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' }, take: 20 }),
     ]);
     const byId = new Map(visible.map(roadmap => [roadmap.id, roadmap]));
@@ -139,7 +141,7 @@ export class RoadmapProgressService {
         }
         const [state, rows, cursor] = await Promise.all([
           tx.roadmapProgressState.findUnique({ where: compound }),
-          tx.roadmapItemProgress.findMany({ where: { userId } }),
+          tx.roadmapItemProgress.findMany({ where: { userId, itemId: { in: [...placements.keys()] } } }),
           tx.roadmapCursor.findUnique({ where: { userId_roadmapId: { userId, roadmapId } } }),
         ]);
         return this.view(roadmap, state?.revision ?? input.expectedRevision + 1, rows, cursor);

@@ -1,8 +1,16 @@
 # NexEdu Development Database V2 & Legacy Cleanup Audit
 
-Ngày: 2026-10-11. Authority: [Master Plan](../roadmap/MASTER-PRODUCT-PLAN.md), đặc biệt §8–10. Phạm vi là development recovery và ENV; không mở R4/R5/R6, không production, human study hoặc provider-money operation.
+Ngày: 2026-10-11. Authority: [Master Plan](../roadmap/MASTER-PRODUCT-PLAN.md), đặc biệt §8–10. Initial audit scope was development recovery and ENV before R4 authorization; the latest R4 Course runtime state is in the dated update below. No production operation, human study or provider-money operation was authorized.
 
-## Cập nhật checkout chính — R3 và cleanup development ENV
+## Cập nhật runtime Course cho R4 — 2026-10-11
+
+- Course development runtime hiện dùng database local Compose tại `127.0.0.1:5433/course_db`, được giữ trong volume hiện hữu `olms-microservices_postgres-course-data`; Course V2 và V1 recovery config không còn là active runtime target. Hai lần restart Course DB và lần stop/start có kiểm soát trong technical outage scenario giữ nguyên fingerprint MD5 của hai cột canonical JSON `5903b58d9a95e1dd6ab5f143613ca219`, revision `1`, status `PUBLISHED` và `publishedAt` `2026-10-11 09:15:51.35`.
+- Course local giữ đủ 42 migrations; canonical draft/publication hash `872cf2bbca22a1c805a8e3fb4c79faf4571f21bdf880407a888a1b75916611a0` và counts 70 roadmaps, 139 Items, 366 placements, 248 relations, 213 resources, 284 sources. V2 `53000` là giới hạn truy cập recovery lịch sử, không phải target thay thế cho runtime; không reset volume hoặc chạy broad canonical reseed.
+- `services/course-service/.env.example` phản ánh local development target. `.env.example` root ghi boundary Compose không có variable interpolation và giữ credentials trong owner ENV. Các con số lịch sử bên dưới tiếp tục mô tả checkpoint 2026-10-11 trước R4, không phải inventory của local Course runtime hiện tại.
+- Local recovery dump độc lập trong ignored `tmp/r4-development/recovery/course-local-after-cutover.dump`:743.553 bytes, SHA256 `e3f834745d61dc885d8ae6e449c774bef45f7500709daaf2dc00cca76db12c1e`, `pg_restore --list` hợp lệ410 entries. Backup bảo toàn local schema/catalog hiện tại; không phải historical V1/V2 restore. Course/CourseVersion hiện0, không tạo IDs thay thế; nguồn recovery/credentials V1/V2 vẫn giữ nguyên.
+- Đã bỏ tự động `pnpm seed` khỏi `setup`; daily/bootstrap/setup/E2E không reseed/reset canonical. Small updates dùng incremental editorial workflow. Heavy Item/personal Next links tắt prefetch để giảm tải snapshot/query ngoài thao tác người học.
+
+## Lịch sử checkpoint checkout chính — R3 và cleanup development ENV trước R4
 
 Phần bên dưới là checkpoint recovery trước khi tích hợp R3; các nhận định “chỉ trong worktree”, “chưa xóa local values” và “R3 PARTIAL vì UI chưa bàn giao” là lịch sử. R3 logic hiện đã tích hợp vào Web 3000 và sáu services chính, giữ các thay đổi visual của Agent UI. Acceptance hiện tại nằm ở [R3 checkpoint](../../tasks/audits/roadmap-centric/R3-TECHNICAL-CHECKPOINT.md).
 
@@ -34,7 +42,7 @@ Inventory mới bằng READ ONLY, chỉ aggregate counts/dung lượng; không l
 | Target | Fresh checkpoint | Disposition |
 |---|---|---|
 | `DATABASE_URL_COURSE` V1 trước cutover | Quota `53000`, không đo được dung lượng | **ARCHIVE / KEEP recovery**: giữ project và credentials để export exact data khi truy cập được. |
-| Course V2; nguồn `.env.v2`, active owner `DATABASE_URL` | 16.375.808 bytes, 42 migrations, canonical recovery | **KEEP**: database development chính của Course Service hiện tại. |
+| Course V2; nguồn `.env.v2`, active owner `DATABASE_URL` tại thời điểm inventory | 16.375.808 bytes, 42 migrations, canonical recovery | **ARCHIVE / KEEP recovery**: historical endpoint vẫn trả `53000`; giữ config/historical data làm recovery, không dùng làm runtime target. Course development hiện tại dùng local Compose DB theo cập nhật R4 ở trên. |
 | `DATABASE_URL_LEARNING` | 15.130.624 bytes, 38 migrations | **KEEP**: enrollment/version pins, evidence/certificates, R3 progress, Q&A/community/moderation. |
 | `DATABASE_URL_AUTH` | 10.821.632 bytes, 20 migrations | **KEEP**: identity/session/OAuth/support/outbox. |
 | `DATABASE_URL_PAYMENT` | 9.617.408 bytes, 18 migrations | **KEEP**: order/version pins, entitlement, ledger, provider replay/outbox/payout history. |

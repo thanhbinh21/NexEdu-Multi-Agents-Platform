@@ -40,9 +40,33 @@ describe('development database target gate', () => {
     }
   });
 
-  it('pins the authorized Course V2 endpoint and refuses V1 for active commands', () => {
-    expect(assertDevelopmentTargetUrl('course', 'postgresql://user:password@ep-quiet-smoke-b3mectpw-pooler.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require')).toMatchObject({ endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
+  it('pins the authorized local Course database and refuses Neon V1/V2 for active commands', () => {
+    expect(assertDevelopmentTargetUrl('course', 'postgresql://user:password@127.0.0.1:5433/course_db?schema=public')).toMatchObject({ kind: 'local', database: 'course_db', schema: 'public' });
+    expect(() => assertDevelopmentTargetUrl('course', 'postgresql://user:password@ep-quiet-smoke-b3mectpw-pooler.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require')).toThrow();
     expect(() => assertDevelopmentTargetUrl('course', 'postgresql://user:password@ep-nameless-star-a1z0mm2l.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require')).toThrow();
+  });
+
+  it('forces active Course commands to its local service URL despite process Neon overrides', () => {
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-course-target-'));
+    const courseEnv = path.join(projectRoot, 'services', 'course-service');
+    fs.mkdirSync(courseEnv, { recursive: true });
+    fs.writeFileSync(path.join(courseEnv, '.env'), [
+      'NODE_ENV=development',
+      'DATABASE_TARGET_MODE=local',
+      'DATABASE_URL=postgresql://course:local@127.0.0.1:5433/course_db?schema=public',
+      'DIRECT_URL=postgresql://course:local@127.0.0.1:5433/course_db?schema=public',
+    ].join('\n'));
+    try {
+      const target = resolveDevelopmentTarget('course', { projectRoot, env: {
+        NODE_ENV: 'development',
+        DATABASE_URL_COURSE: 'postgresql://user:password@ep-quiet-smoke-b3mectpw-pooler.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require',
+        DATABASE_URL: authUrl(),
+      } });
+      expect(target).toMatchObject({ kind: 'local', database: 'course_db', schema: 'public' });
+      expect(target.connectionString).toContain('127.0.0.1:5433/course_db');
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 
   it('validates service URL overrides before selecting them', () => {
@@ -122,5 +146,19 @@ describe('development database target gate', () => {
       'ROLLBACK',
     ]);
     expect(end).toHaveBeenCalledOnce();
+  });
+
+  it('reports a local Course target without undefined Neon metadata when verification fails', async () => {
+    class ClientMock {
+      connect = vi.fn().mockRejectedValue(new Error('connection refused'));
+      query = vi.fn();
+      end = vi.fn();
+      constructor(_options: unknown) {}
+    }
+    const target = assertDevelopmentTargetUrl('course', 'postgresql://course:password@127.0.0.1:5433/course_db?schema=public');
+
+    await expect(verifyDevelopmentTarget(target, { ClientClass: ClientMock as any })).rejects.toThrow(
+      'local host 127.0.0.1:5433, database course_db, schema public',
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { publicRoadmapDataset } from '@lms/types';
-import { ROADMAP_DATASET } from '../../../../../scripts/roadmap-centric/dataset';
+import { ROADMAP_DATASET } from '../../../../../data/canonical/dataset';
 import { searchRoadmaps } from './roadmap-discovery';
 
 describe('public roadmap discovery', () => {

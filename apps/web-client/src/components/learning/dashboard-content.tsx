@@ -10,6 +10,7 @@ import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
 import { RoadmapContinueLearning } from '@/components/dashboard/roadmap-continue-learning';
 import { PageHeader } from '@/components/ui/page-header';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { PersonalRoadmapContinue } from '@/components/dashboard/personal-roadmap-continue';
 
 function KnowledgePathContinuation({ userId }: { userId: string }) {
   const [paths, setPaths] = useState<KnowledgeLearningPathDto[] | null>(null);
@@ -103,6 +104,8 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
       ) : (
         <>
           <RoadmapContinueLearning />
+
+          <PersonalRoadmapContinue />
 
           <KnowledgePathContinuation key={user.id} userId={user.id} />
 

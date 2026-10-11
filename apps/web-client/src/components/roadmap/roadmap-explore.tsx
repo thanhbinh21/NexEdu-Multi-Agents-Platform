@@ -200,7 +200,7 @@ export function RoadmapExplore({ dataset, query = '', kind, action = '/roadmaps'
                       <div className="flex items-start justify-between gap-2">
                         <Link
                           className="font-semibold text-primary underline-offset-4 hover:underline"
-                          href={`/roadmaps/${slug}/items/${item.id}`}
+                          prefetch={false} href={`/roadmaps/${slug}/items/${item.id}`}
                         >
                           {item.title}
                         </Link>

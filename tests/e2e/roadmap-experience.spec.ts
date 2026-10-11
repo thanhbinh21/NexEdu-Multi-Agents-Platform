@@ -38,6 +38,9 @@ test('R2 all offered routes and alternatives resolve every public Item', async (
   const catalog = (await (await request.get('http://localhost:8000/course/api/public/roadmaps')).json()).data.dataset;
   const verifiedItems = new Set<string>();
   for (const { slug } of catalog.roadmaps) {
+    // Keep the whole-catalog crawl within Kong's normal 100 requests/minute;
+    // each page also requests its catalog/detail through the gateway.
+    await new Promise(resolve => setTimeout(resolve, 3_000));
     const response = await request.get(`http://localhost:8000/course/api/public/roadmaps/${slug}`);
     expect(response.ok()).toBe(true);
     const { data } = await response.json();
@@ -49,6 +52,7 @@ test('R2 all offered routes and alternatives resolve every public Item', async (
       await expect(page.locator(`[data-placement-id="${placement.id}"] a[data-item-link]`)).toHaveAttribute('href', `/roadmaps/${slug}/items/${placement.itemId}`);
       if (verifiedItems.has(placement.itemId)) continue;
       verifiedItems.add(placement.itemId);
+      await new Promise(resolve => setTimeout(resolve, 900));
       const item = await request.get(`http://localhost:8000/course/api/public/roadmap-items/${placement.itemId}`);
       expect(item.ok()).toBe(true);
       expect((await item.json()).data.item.id).toBe(placement.itemId);
