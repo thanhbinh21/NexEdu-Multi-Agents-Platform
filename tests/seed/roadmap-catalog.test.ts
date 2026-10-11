@@ -1,8 +1,8 @@
 import {describe,it,expect} from 'vitest';
-import {buildRoadmapCatalog,WAVE_A_SLUGS,MASTER_PLAN_SLUGS} from '../../scripts/roadmap-centric/build-catalog.js';
-import {ROADMAP_DATASET} from '../../scripts/roadmap-centric/dataset.js';
+import {buildRoadmapCatalog,WAVE_A_SLUGS,MASTER_PLAN_SLUGS} from '../../data/canonical/build-catalog.js';
+import {ROADMAP_DATASET} from '../../data/canonical/dataset.js';
 import {validateRoadmapDataset,roadmapNextItem,publicRoadmapDataset} from '../../packages/types/src/roadmap.js';
-import {CANDIDATE_ITEMS} from '../../scripts/roadmap-centric/candidate-items.js';
+import {CANDIDATE_ITEMS} from '../../data/canonical/items/index.js';
 describe('canonical Roadmap seed',()=>{
   it('rejects ambiguous public routes and invalid optional learning evidence',()=>{
     const data=buildRoadmapCatalog();
@@ -33,7 +33,8 @@ describe('canonical Roadmap seed',()=>{
     const java=data.roadmaps.find(r=>r.slug==='java')!;
     expect(java.coverageManifest.requirements.find(r=>r.id==='io')!.outcomes[0].mappings[0]).toMatchObject({itemId:'java-io-streams',outcomeId:'java-io-streams.outcome.io',coreIdeaIds:['jios.io-boundaries']});
     const bad=structuredClone(data);bad.roadmaps[0].coverageManifest.requirements[0].outcomes[0].mappings[0].outcomeId='unrelated';expect(validateRoadmapDataset(bad)).not.toEqual([]);
-    expect(roadmapNextItem(backend,{}, {},'spring-boot-web')).toBe('spring-boot-web');
+    expect(roadmapNextItem(backend,{}, {},'spring-boot-web')).toBe('programming-foundations');
+    expect(roadmapNextItem(backend,{}, {'backend.implementation-track':'backend.java'},'spring-boot-web')).toBe('spring-boot-web');
     expect(data.items.find(i=>i.id==='cicd-pipeline-design')!.content.coreIdeas.find(i=>i.id==='cicd.dependency-cache')!.outcomeIds).toContain('cicd.outcome.caching');
     expect(data.items.find(i=>i.id==='networking-fundamentals')!.content.coreIdeas.find(i=>i.id==='network.request-diagnosis')!.outcomeIds).toEqual(['networking-fundamentals.outcome.request-trace']);
     const noResource=structuredClone(data);noResource.resources.find(r=>r.id===java.coverageManifest.requirements[0].outcomes[0].mappings[0].resourceIds[0])!.reviewStatus='PENDING';expect(validateRoadmapDataset(noResource)).not.toEqual([]);

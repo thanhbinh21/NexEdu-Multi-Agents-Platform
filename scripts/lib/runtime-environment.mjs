@@ -1,0 +1,44 @@
+// Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
+const providerOwners = [
+  [/^REDIS_URL$/, ['auth']],
+  [/^CACHE_REDIS_URL$/, ['course', 'media']],
+  [/^JWT_SECRET$/, ['auth']],
+  [/^KONG_JWT_SECRET$/, []],
+  [/^(GOOGLE_CLIENT_(ID|SECRET)|GOOGLE_REDIRECT_URL)$/, ['auth']],
+  [/^(GEMINI_API_KEY|GEMINI_MODEL)$/, ['course', 'learning']],
+  [/^(GROQ_API_KEY|OPENAI_API_KEY|DEEPGRAM_API_KEY|DRAFT_ASSISTANCE_.*|TRANSCRIPT_.*)$/, ['course']],
+  [/^SEPAY_/, ['payment']],
+  [/^SMTP_/, ['notification']],
+  [/^(CLOUDINARY_URL|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|S3_.*|MEDIA_DELIVERY_SECRET)$/, ['media']],
+];
+
+export function ownerCommandEnvironment(owner, env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => {
+    if (value === undefined) return false;
+    if (/^(DATABASE_URL|DIRECT_URL)_/i.test(key)) return key === 'DATABASE_URL_' + owner.toUpperCase() || key === 'DIRECT_URL_' + owner.toUpperCase();
+    return !providerOwners.some(([pattern, owners]) => pattern.test(key) && !owners.includes(owner));
+  }));
+}
+
+
+// Web receives app config and OS/tool lookup only, even when E2E has loaded root config.
+const platformKeys = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR',
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH',
+  'LANG', 'LC_ALL', 'TERM', 'COLORTERM', 'CI', 'NO_COLOR', 'FORCE_COLOR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'PNPM_HOME',
+]);
+const webKeys = new Set([
+  'NODE_ENV', 'PORT', 'HOSTNAME', 'GATEWAY_URL', 'AUTH_COOKIE_DOMAIN',
+  'NEXT_PUBLIC_GATEWAY_URL', 'NEXT_PUBLIC_AUTH_PREFIX', 'NEXT_PUBLIC_COURSE_PREFIX',
+  'NEXT_PUBLIC_LEARNING_PREFIX', 'NEXT_PUBLIC_NOTIFICATION_PREFIX', 'NEXT_PUBLIC_LEARNING_FOUNDATION_ENABLED',
+]);
+export function webRuntimeEnvironment(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) =>
+    value !== undefined && (platformKeys.has(key.toUpperCase()) || webKeys.has(key))));
+}
+
+export function serviceOrchestrationEnvironment(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) =>
+    value !== undefined && !/^(DATABASE_URL|DIRECT_URL)(_|$)/i.test(key)));
+}

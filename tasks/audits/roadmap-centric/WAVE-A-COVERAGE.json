@@ -1,5 +1,5 @@
 {
-  "contentHash": "83e90fc7d270d0f1e449ee9d00bd73c48b856299775477b7528c7bc405641c01",
+  "contentHash": "872cf2bbca22a1c805a8e3fb4c79faf4571f21bdf880407a888a1b75916611a0",
   "evidenceType": "TECHNICAL_DEVELOPMENT",
   "contentReady": true,
   "humanValidation": "PENDING",
@@ -696,6 +696,181 @@
           "toPlacementId": "ai.p.rag",
           "type": "PREREQUISITE",
           "reason": "Hiểu LLM trước khi kết hợp với kiến trúc RAG."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.ai-red-teaming",
+      "slug": "ai-red-teaming",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Kỹ sư AI Red Teaming"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.ai-red-teaming",
+            "description": "[CANDIDATE] Lộ trình kiểm thử bảo mật và an toàn cho mô hình Trí tuệ Nhân tạo: phân tích lỗ hổng mô hình ngôn ngữ lớn (LLM), tấn công Prompt Injection, kỹ thuật Jailbreaking, đánh giá rủi ro hệ thống RAG và thiết lập hàng rào bảo vệ (Guardrails)."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "ai-red-teaming-core",
+            "topic": "Kiểm thử Đối kháng và Đảm bảo An toàn Hệ thống GenAI",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "airt.out.1",
+                "description": "Phát hiện lỗ hổng Prompt Injection và thiết lập rào chắn an toàn bảo vệ mô hình AI.",
+                "scopeOutcomeIds": [
+                  "scope.ai-red-teaming"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "airt.r.1",
+          "fromPlacementId": "airt.p.py",
+          "toPlacementId": "airt.p.llm",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo Python trước khi tương tác với các API mô hình ngôn ngữ lớn."
+        },
+        {
+          "id": "airt.r.2",
+          "fromPlacementId": "airt.p.llm",
+          "toPlacementId": "airt.p.rag",
+          "type": "PREREQUISITE",
+          "reason": "Nắm rõ nguyên lý LLM trước khi tìm hiểu hệ thống RAG phức tạp."
+        },
+        {
+          "id": "airt.r.3",
+          "fromPlacementId": "airt.p.sec-fund",
+          "toPlacementId": "airt.p.owasp",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu nguyên lý an ninh trước khi phân loại các nhóm lỗ hổng bảo mật."
+        },
+        {
+          "id": "airt.r.4",
+          "fromPlacementId": "airt.p.owasp",
+          "toPlacementId": "airt.p.cyber",
+          "type": "PREREQUISITE",
+          "reason": "Nắm các lỗ hổng cụ thể trước khi thực hiện các bài tấn công đối kháng mô phỏng."
+        },
+        {
+          "id": "airt.r.5",
+          "fromPlacementId": "airt.p.rag",
+          "toPlacementId": "airt.p.cyber",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Hiểu luồng dữ liệu RAG để thực hiện các bài tấn công tiêm nhiễm tài liệu (Indirect Prompt Injection)."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.android-developer",
+      "slug": "android-developer",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Lập trình viên Android"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.android-developer",
+            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "android-development-core",
+            "topic": "Phát triển Ứng dụng Di động Android An toàn và Ổn định",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "and.out.1",
+                "description": "Xây dựng ứng dụng Android đáp ứng tiêu chuẩn giao diện mượt mà và kết nối an toàn.",
+                "scopeOutcomeIds": [
+                  "scope.android-developer"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "and.r.1",
+          "fromPlacementId": "and.p.prog",
+          "toPlacementId": "and.p.java",
+          "type": "PREREQUISITE",
+          "reason": "Nắm tư duy lập trình trước khi học sâu vào ngôn ngữ Java."
+        },
+        {
+          "id": "and.r.2",
+          "fromPlacementId": "and.p.java",
+          "toPlacementId": "and.p.mobile",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo lập trình đối tượng trước khi xây dựng kiến trúc ứng dụng Android."
+        },
+        {
+          "id": "and.r.3",
+          "fromPlacementId": "and.p.mobile",
+          "toPlacementId": "and.p.http",
+          "type": "PREREQUISITE",
+          "reason": "Xây dựng giao diện cơ bản trước khi kết nối dữ liệu từ máy chủ API."
+        },
+        {
+          "id": "and.r.4",
+          "fromPlacementId": "and.p.http",
+          "toPlacementId": "and.p.sec",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu truyền tải HTTP trước khi lưu trữ và quản lý token xác thực an toàn."
+        },
+        {
+          "id": "and.r.5",
+          "fromPlacementId": "and.p.sec",
+          "toPlacementId": "and.p.test",
+          "type": "PREREQUISITE",
+          "reason": "Bảo vệ luồng ứng dụng trước khi viết bộ kiểm thử tự động."
+        },
+        {
+          "id": "and.r.6",
+          "fromPlacementId": "and.p.git",
+          "toPlacementId": "and.p.mobile",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Quản lý phiên bản mã nguồn ngay từ khi bắt đầu dự án ứng dụng."
         }
       ]
     },
@@ -1644,14 +1819,14 @@
       ]
     },
     {
-      "id": "roadmap.appsec-owasp",
-      "slug": "appsec-owasp",
+      "id": "roadmap.api-designer",
+      "slug": "api-designer",
       "status": "DRAFT",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "Bảo mật Ứng dụng Web & OWASP"
+          "Kỹ sư Thiết kế và Phát triển API"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -1661,8 +1836,8 @@
         ],
         "outcomes": [
           {
-            "id": "scope.appsec-owasp",
-            "description": "[CANDIDATE] Lộ trình Bảo mật Ứng dụng Web: Phòng chống 10 lỗ hổng nguy hiểm nhất OWASP Top 10 (SQLi, XSS, Broken Access Control, CSRF, SSRF, RCE)."
+            "id": "scope.api-designer",
+            "description": "[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng."
           }
         ]
       },
@@ -1670,235 +1845,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "http-api-fundamentals",
-            "topic": "HTTP và API",
+            "id": "api-design-core",
+            "topic": "Thiết kế Kiến trúc và Kiểm thử Hợp đồng API Chuẩn mực",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "http-api-fundamentals.outcome.validation-ownership",
-                "description": "Kiểm tra cấu trúc đầu vào riêng với quyền sở hữu tài nguyên; xác thực thành công không cấp quyền truy cập đối tượng.",
+                "id": "api.out.1",
+                "description": "Thiết kế và duy trì hệ thống API bảo mật, dễ mở rộng và kiểm thử tự động.",
                 "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
+                  "scope.api-designer"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "http-api-fundamentals",
-                    "outcomeId": "http-api-fundamentals.outcome.validation-ownership",
-                    "coreIdeaIds": [
-                      "http.validation-ownership"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.owasp.rest-security"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "http-api-fundamentals.outcome.pagination",
-                "description": "Đặt giới hạn kích thước trang, thứ tự ổn định và quy tắc tiếp tục để người gọi biết dữ liệu nào có thể thay đổi giữa các trang.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "http-api-fundamentals",
-                    "outcomeId": "http-api-fundamentals.outcome.pagination",
-                    "coreIdeaIds": [
-                      "http.pagination"
-                    ],
-                    "resourceIds": [
-                      "resource.sql.postgresql18.limit-offset"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "http-api-fundamentals.outcome.timeouts-retries",
-                "description": "Giới hạn thời gian chờ và chỉ retry thao tác có ngữ nghĩa an toàn hoặc khóa idempotency phù hợp.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "http-api-fundamentals",
-                    "outcomeId": "http-api-fundamentals.outcome.timeouts-retries",
-                    "coreIdeaIds": [
-                      "http.timeout-retry-budget"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.azure.retry",
-                      "resource.backend.aws.timeouts-retries",
-                      "resource.backend.aws.idempotent-apis"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "http-api-fundamentals.outcome.protocol-versions",
-                "description": "Phân biệt semantics HTTP dùng chung với cách truyền thông điệp của HTTP/1.1, HTTP/2 và HTTP/3 trên các transport khác nhau.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "http-api-fundamentals",
-                    "outcomeId": "http-api-fundamentals.outcome.protocol-versions",
-                    "coreIdeaIds": [
-                      "http.protocol-semantics-and-versions"
-                    ],
-                    "resourceIds": [
-                      "resource.network.mdnoverview.current",
-                      "resource.network.rfc9110",
-                      "resource.network.rfc9112",
-                      "resource.network.rfc9113",
-                      "resource.network.rfc9114"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "appsec-owasp-top10",
-            "topic": "Bảo mật Ứng dụng Web theo tiêu chuẩn OWASP Top 10",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "owasp.outcome.idor",
-                "description": "Kiểm tra quyền truy cập ở cấp độ đối tượng trong mọi hàm xử lý dữ liệu để ngăn người dùng xem trộm tài liệu của người khác.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "appsec-owasp-top10",
-                    "outcomeId": "owasp.outcome.idor",
-                    "coreIdeaIds": [
-                      "owasp.access-control-first"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "owasp.outcome.injection",
-                "description": "Loại bỏ hoàn toàn lỗ hổng Injection bằng cách tham số hóa tất cả các truy vấn cơ sở dữ liệu và lệnh hệ điều hành.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "appsec-owasp-top10",
-                    "outcomeId": "owasp.outcome.injection",
-                    "coreIdeaIds": [
-                      "owasp.input-never-trusted"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "backend-api-security",
-            "topic": "Danh tính phiên và quyền trên API",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "backend-api-security.outcome.authentication-authorization",
-                "description": "Phân biệt nhận diện actor với quyết định actor được làm gì trên một resource cụ thể.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "backend-api-security",
-                    "outcomeId": "backend-api-security.outcome.authentication-authorization",
-                    "coreIdeaIds": [
-                      "backend-api-security.identity-vs-permission"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.owasp.authorization",
-                      "resource.backend.owasp.rest-security"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "backend-api-security.outcome.session-cookie",
-                "description": "Chọn thuộc tính cookie phiên theo nhu cầu truyền HTTPS, truy cập từ JavaScript và gửi cross-site.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "backend-api-security",
-                    "outcomeId": "backend-api-security.outcome.session-cookie",
-                    "coreIdeaIds": [
-                      "backend-api-security.session-cookie"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.owasp.session-management",
-                      "resource.backend.mdn.cookies"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "backend-api-security.outcome.resource-ownership",
-                "description": "Kiểm tra quyền của actor trên đúng object tại mỗi request; ID đoán được hoặc token hợp lệ không tự cấp quyền sở hữu.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "backend-api-security",
-                    "outcomeId": "backend-api-security.outcome.resource-ownership",
-                    "coreIdeaIds": [
-                      "backend-api-security.resource-ownership"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.owasp.authorization"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "backend-api-security.outcome.safe-errors",
-                "description": "Từ chối theo mặc định, giữ mã lỗi ổn định và không trả stack trace, token hay nội dung nhạy cảm.",
-                "scopeOutcomeIds": [
-                  "scope.appsec-owasp"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "backend-api-security",
-                    "outcomeId": "backend-api-security.outcome.safe-errors",
-                    "coreIdeaIds": [
-                      "backend-api-security.safe-denial"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.owasp.rest-security",
-                      "resource.backend.owasp.logging"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -1907,18 +1866,39 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.appsec.r1",
-          "fromPlacementId": "sk.appsec.http",
-          "toPlacementId": "sk.appsec.core",
+          "id": "api.r.1",
+          "fromPlacementId": "api.p.http",
+          "toPlacementId": "api.p.sec",
           "type": "PREREQUISITE",
-          "reason": "Hiểu giao thức HTTP trước khi phân tích các lỗ hổng web."
+          "reason": "Hiểu giao thức HTTP trước khi áp dụng cơ chế xác thực và bảo mật."
         },
         {
-          "id": "sk.appsec.r2",
-          "fromPlacementId": "sk.appsec.core",
-          "toPlacementId": "sk.appsec.api",
+          "id": "api.r.2",
+          "fromPlacementId": "api.p.sec",
+          "toPlacementId": "api.p.test",
           "type": "PREREQUISITE",
-          "reason": "Nắm các dạng lỗ hổng trước khi cấu hình bảo vệ API."
+          "reason": "Bảo vệ API an toàn trước khi viết bộ kiểm thử hợp đồng tự động."
+        },
+        {
+          "id": "api.r.3",
+          "fromPlacementId": "api.p.http",
+          "toPlacementId": "api.p.event",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Nắm giao tiếp đồng bộ trước khi mở rộng sang kiến trúc hướng sự kiện bất đồng bộ."
+        },
+        {
+          "id": "api.r.4",
+          "fromPlacementId": "api.p.sec",
+          "toPlacementId": "api.p.cache",
+          "type": "PREREQUISITE",
+          "reason": "Bảo đảm dữ liệu nhạy cảm không bị lưu đệm sai đối tượng truy cập."
+        },
+        {
+          "id": "api.r.5",
+          "fromPlacementId": "api.p.test",
+          "toPlacementId": "api.p.obs",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Kết hợp kiểm thử hợp đồng với hệ thống đo lường hiệu năng thực tế."
         }
       ]
     },
@@ -7008,6 +6988,174 @@
       ]
     },
     {
+      "id": "roadmap.bi-analyst",
+      "slug": "bi-analyst",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Chuyên viên Phân tích BI"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.bi-analyst",
+            "description": "[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "business-intelligence-core",
+            "topic": "Thiết kế Kho Dữ liệu và Trực quan hóa Báo cáo BI",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "bi.out.1",
+                "description": "Xây dựng kho dữ liệu đa chiều và báo cáo quản trị hỗ trợ ra quyết định kinh doanh.",
+                "scopeOutcomeIds": [
+                  "scope.bi-analyst"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "bi.r.1",
+          "fromPlacementId": "bi.p.sql",
+          "toPlacementId": "bi.p.sql-adv",
+          "type": "PREREQUISITE",
+          "reason": "Nắm chắc SQL cơ bản trước khi viết các biểu thức phân tích nâng cao."
+        },
+        {
+          "id": "bi.r.2",
+          "fromPlacementId": "bi.p.sql-adv",
+          "toPlacementId": "bi.p.dm",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cấu trúc truy vấn giúp thiết kế mô hình dữ liệu chính xác."
+        },
+        {
+          "id": "bi.r.3",
+          "fromPlacementId": "bi.p.dm",
+          "toPlacementId": "bi.p.dwh",
+          "type": "PREREQUISITE",
+          "reason": "Chuẩn hóa dữ liệu trước khi chuyển đổi sang mô hình kho dữ liệu đa chiều."
+        },
+        {
+          "id": "bi.r.4",
+          "fromPlacementId": "bi.p.stat",
+          "toPlacementId": "bi.p.eda",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu ý nghĩa thống kê các chỉ số trước khi trực quan hóa lên biểu đồ."
+        },
+        {
+          "id": "bi.r.5",
+          "fromPlacementId": "bi.p.dwh",
+          "toPlacementId": "bi.p.eda",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Có kho dữ liệu đa chiều chuẩn mực giúp xây dựng Dashboard báo cáo nhanh chóng."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.blockchain-developer",
+      "slug": "blockchain-developer",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Lập trình viên Blockchain"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.blockchain-developer",
+            "description": "[CANDIDATE] Lộ trình phát triển ứng dụng phi tập trung (Web3/Blockchain): mật mã học nền tảng (hashing, chữ ký khóa công khai), hệ thống phân tán chịu lỗi, bảo mật ứng dụng và lập trình client-side tích hợp."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "blockchain-architecture-core",
+            "topic": "Kiến trúc Blockchain và Mật mã học Phân tán",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "bc.out.1",
+                "description": "Xây dựng và bảo mật ứng dụng tương tác trên nền tảng sổ cái phân tán.",
+                "scopeOutcomeIds": [
+                  "scope.blockchain-developer"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "bc.r.1",
+          "fromPlacementId": "bc.p.crypto",
+          "toPlacementId": "bc.p.dist",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cấu trúc dữ liệu mật mã trước khi phân tích cơ chế đồng thuận phân tán."
+        },
+        {
+          "id": "bc.r.2",
+          "fromPlacementId": "bc.p.dist",
+          "toPlacementId": "bc.p.api-sec",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Hiểu mô hình phân tán trước khi xem xét cơ chế ký và gửi giao dịch."
+        },
+        {
+          "id": "bc.r.3",
+          "fromPlacementId": "bc.p.js",
+          "toPlacementId": "bc.p.api-sec",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo JavaScript trước khi xây dựng logic ký số giao dịch Web3."
+        },
+        {
+          "id": "bc.r.4",
+          "fromPlacementId": "bc.p.sec-fund",
+          "toPlacementId": "bc.p.api-sec",
+          "type": "PREREQUISITE",
+          "reason": "Nắm chắc nguyên lý an ninh trước khi quản lý khóa riêng tư người dùng."
+        },
+        {
+          "id": "bc.r.5",
+          "fromPlacementId": "bc.p.git",
+          "toPlacementId": "bc.p.js",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Quản lý phiên bản mã nguồn trước khi tích hợp ứng dụng phi tập trung."
+        }
+      ]
+    },
+    {
       "id": "roadmap.cicd",
       "slug": "cicd",
       "status": "DRAFT",
@@ -7198,205 +7346,6 @@
           "toPlacementId": "sk.cicd.pipe",
           "type": "PREREQUISITE",
           "reason": "Nắm vững pipeline cơ bản trước khi thiết lập triển khai Canary."
-        }
-      ]
-    },
-    {
-      "id": "roadmap.cloud-computing",
-      "slug": "cloud-computing",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Điện toán Đám mây"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.cloud-computing",
-            "description": "[CANDIDATE] Lộ trình khái quát Điện toán Đám mây: Các mô hình dịch vụ IaaS, PaaS, SaaS, tính sẵn sàng cao, sao lưu phục hồi thảm họa và tối ưu chi phí."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "cloud-fundamentals",
-            "topic": "Nền tảng Cloud",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "cloud-fundamentals.outcome.1",
-                "description": "Giải thích shared responsibility và mô hình dịch vụ",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cloud-fundamentals",
-                    "outcomeId": "cloud-fundamentals.outcome.1",
-                    "coreIdeaIds": [
-                      "cloud.models"
-                    ],
-                    "resourceIds": [
-                      "resource.src.aws_well"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "cloud-fundamentals.outcome.2",
-                "description": "Xác định ranh giới identity và mạng",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cloud-fundamentals",
-                    "outcomeId": "cloud-fundamentals.outcome.2",
-                    "coreIdeaIds": [
-                      "cloud.identity"
-                    ],
-                    "resourceIds": [
-                      "resource.src.aws_well"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "cloud-fundamentals.outcome.3",
-                "description": "Cân bằng availability, resilience và chi phí",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cloud-fundamentals",
-                    "outcomeId": "cloud-fundamentals.outcome.3",
-                    "coreIdeaIds": [
-                      "cloud.elasticity"
-                    ],
-                    "resourceIds": [
-                      "resource.src.aws_well"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "cloud-fundamentals.outcome.4",
-                "description": "Chọn phần trách nhiệm managed hay tự quản có chủ đích",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cloud-fundamentals",
-                    "outcomeId": "cloud-fundamentals.outcome.4",
-                    "coreIdeaIds": [
-                      "cloud.resilience",
-                      "cloud.cost"
-                    ],
-                    "resourceIds": [
-                      "resource.src.aws_well",
-                      "resource.src.perf"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "network-addressing-routing",
-            "topic": "Địa chỉ IP, subnet, route và NAT",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "network-addressing-routing.outcome.subnets",
-                "description": "Tách network prefix và host bits từ CIDR, xác định hai địa chỉ có cùng subnet hay cần gateway.",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.subnets",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.cidr-subnet"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4",
-                      "resource.network.rfc4632"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "network-addressing-routing.outcome.routes",
-                "description": "Đọc route cụ thể nhất và default route để dự đoán next hop mà không nhầm route với firewall policy.",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.routes",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.forwarding"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "network-addressing-routing.outcome.nat",
-                "description": "Mô tả NAT như phép biến đổi tại ranh giới và nhận diện ảnh hưởng lên địa chỉ/port được quan sát.",
-                "scopeOutcomeIds": [
-                  "scope.cloud-computing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.nat",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.nat"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4",
-                      "resource.network.rfc3022"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.cc.r1",
-          "fromPlacementId": "sk.cc.fund",
-          "toPlacementId": "sk.cc.net",
-          "type": "PREREQUISITE",
-          "reason": "Hiểu mô hình đám mây trước khi cấu hình hạ tầng mạng ảo."
         }
       ]
     },
@@ -8786,141 +8735,6 @@
       ]
     },
     {
-      "id": "roadmap.cryptography",
-      "slug": "cryptography",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Mật mã học Ứng dụng"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.cryptography",
-            "description": "[CANDIDATE] Lộ trình Mật mã học ứng dụng trong kỹ thuật phần mềm: Mã hóa đối xứng AES, Mã hóa bất đối xứng RSA, Hàm băm an toàn SHA-256, HMAC và Chữ ký số."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "cryptography-foundations",
-            "topic": "Nền tảng Mật mã học: Mã hóa Đối xứng, Bất đối xứng, Băm và Chữ ký số",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "crypto.outcome.passwords",
-                "description": "Lưu trữ mật khẩu người dùng đúng chuẩn an toàn bằng thuật toán băm chậm có Salt tự động như bcrypt hoặc Argon2id.",
-                "scopeOutcomeIds": [
-                  "scope.cryptography"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cryptography-foundations",
-                    "outcomeId": "crypto.outcome.passwords",
-                    "coreIdeaIds": [
-                      "crypto.never-roll-your-own"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "crypto.outcome.asymmetric",
-                "description": "Ứng dụng cặp khóa công khai và bí mật để ký số và xác minh tính toàn vẹn của dữ liệu truyền qua mạng.",
-                "scopeOutcomeIds": [
-                  "scope.cryptography"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cryptography-foundations",
-                    "outcomeId": "crypto.outcome.asymmetric",
-                    "coreIdeaIds": [
-                      "crypto.hash-vs-encrypt"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "network-protocols-core",
-            "topic": "Các giao thức Mạng cốt lõi: DNS, TCP 3-Way Handshake và Bắt tay TLS 1.3",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "net-proto.outcome.dns",
-                "description": "Chẩn đoán và khắc phục sự cố định tuyến tên miền bằng các công cụ nslookup, dig và hiểu rõ cơ chế DNS caching.",
-                "scopeOutcomeIds": [
-                  "scope.cryptography"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-protocols-core",
-                    "outcomeId": "net-proto.outcome.dns",
-                    "coreIdeaIds": [
-                      "net.tcp-reliability"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.ietf-tcp"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "net-proto.outcome.tls",
-                "description": "Giải thích cách TLS 1.3 vừa mã hóa an toàn toàn bộ dữ liệu đường truyền vừa giảm độ trễ bắt tay xuống chỉ còn 1 vòng mạng (1-RTT).",
-                "scopeOutcomeIds": [
-                  "scope.cryptography"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-protocols-core",
-                    "outcomeId": "net-proto.outcome.tls",
-                    "coreIdeaIds": [
-                      "net.tls13-speed-security"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.ietf-tls"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.crypto.r1",
-          "fromPlacementId": "sk.crypto.core",
-          "toPlacementId": "sk.crypto.net",
-          "type": "PREREQUISITE",
-          "reason": "Mật mã học là điều kiện tiên quyết của giao thức bảo mật TLS."
-        }
-      ]
-    },
-    {
       "id": "roadmap.csharp",
       "slug": "csharp",
       "status": "DRAFT",
@@ -9281,14 +9095,14 @@
       ]
     },
     {
-      "id": "roadmap.cybersecurity-fundamentals",
-      "slug": "cybersecurity-fundamentals",
+      "id": "roadmap.data-analyst",
+      "slug": "data-analyst",
       "status": "DRAFT",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "Nền tảng An ninh mạng"
+          "Chuyên viên Phân tích Dữ liệu"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -9298,8 +9112,8 @@
         ],
         "outcomes": [
           {
-            "id": "scope.cybersecurity-fundamentals",
-            "description": "[CANDIDATE] Lộ trình Nền tảng An toàn thông tin: Tam giác CIA, Mô hình đe dọa STRIDE, Nguyên tắc đặc quyền tối thiểu (Least Privilege) và Phòng thủ chiều sâu."
+            "id": "scope.data-analyst",
+            "description": "[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard."
           }
         ]
       },
@@ -9307,98 +9121,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "cybersecurity-core",
-            "topic": "Nguyên lý An toàn Thông tin: Tam giác CIA, Mô hình Đe dọa và Phòng thủ Chiều sâu",
+            "id": "data-analysis-core",
+            "topic": "Phân tích Khám phá và Báo cáo Trực quan",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "sec-core.outcome.stride",
-                "description": "Áp dụng mô hình STRIDE vào sơ đồ kiến trúc để nhận diện nguy cơ giả mạo danh tính, sửa đổi dữ liệu hay rò rỉ thông tin.",
+                "id": "da.out.1",
+                "description": "Trích xuất và trực quan hóa các chỉ số kinh doanh phục vụ ra quyết định.",
                 "scopeOutcomeIds": [
-                  "scope.cybersecurity-fundamentals"
+                  "scope.data-analyst"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cybersecurity-core",
-                    "outcomeId": "sec-core.outcome.stride",
-                    "coreIdeaIds": [
-                      "sec.defense-in-depth"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "sec-core.outcome.zero-trust",
-                "description": "Thiết kế hệ thống theo triết lý Zero Trust: luôn xác thực, không bao giờ tin tưởng ngầm kể cả mạng nội bộ.",
-                "scopeOutcomeIds": [
-                  "scope.cybersecurity-fundamentals"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cybersecurity-core",
-                    "outcomeId": "sec-core.outcome.zero-trust",
-                    "coreIdeaIds": [
-                      "sec.stride-framework"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "cryptography-foundations",
-            "topic": "Nền tảng Mật mã học: Mã hóa Đối xứng, Bất đối xứng, Băm và Chữ ký số",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "crypto.outcome.passwords",
-                "description": "Lưu trữ mật khẩu người dùng đúng chuẩn an toàn bằng thuật toán băm chậm có Salt tự động như bcrypt hoặc Argon2id.",
-                "scopeOutcomeIds": [
-                  "scope.cybersecurity-fundamentals"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cryptography-foundations",
-                    "outcomeId": "crypto.outcome.passwords",
-                    "coreIdeaIds": [
-                      "crypto.never-roll-your-own"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "crypto.outcome.asymmetric",
-                "description": "Ứng dụng cặp khóa công khai và bí mật để ký số và xác minh tính toàn vẹn của dữ liệu truyền qua mạng.",
-                "scopeOutcomeIds": [
-                  "scope.cybersecurity-fundamentals"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cryptography-foundations",
-                    "outcomeId": "crypto.outcome.asymmetric",
-                    "coreIdeaIds": [
-                      "crypto.hash-vs-encrypt"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.nist-cybersecurity"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -9407,11 +9142,39 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.sec.r1",
-          "fromPlacementId": "sk.sec.core",
-          "toPlacementId": "sk.sec.crypto",
+          "id": "da.r.1",
+          "fromPlacementId": "da.p.sql",
+          "toPlacementId": "da.p.sql-adv",
           "type": "PREREQUISITE",
-          "reason": "Hiểu mục tiêu an toàn trước khi áp dụng công cụ mật mã."
+          "reason": "Nắm vững SQL cơ bản trước khi viết các hàm phân tích cửa sổ (Window functions)."
+        },
+        {
+          "id": "da.r.2",
+          "fromPlacementId": "da.p.stat",
+          "toPlacementId": "da.p.eda",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu các đại lượng thống kê trước khi trực quan hóa phân phối dữ liệu."
+        },
+        {
+          "id": "da.r.3",
+          "fromPlacementId": "da.p.py",
+          "toPlacementId": "da.p.eda",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo cú pháp Python trước khi dùng thư viện phân tích dữ liệu."
+        },
+        {
+          "id": "da.r.4",
+          "fromPlacementId": "da.p.sql-adv",
+          "toPlacementId": "da.p.dm",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Hiểu cấu trúc truy vấn giúp thiết kế lược đồ dữ liệu hiệu quả hơn."
+        },
+        {
+          "id": "da.r.5",
+          "fromPlacementId": "da.p.dm",
+          "toPlacementId": "da.p.dwh",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu mô hình dữ liệu quan hệ trước khi xây dựng kho dữ liệu đa chiều."
         }
       ]
     },
@@ -9848,287 +9611,6 @@
       ]
     },
     {
-      "id": "roadmap.data-engineering",
-      "slug": "data-engineering",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Kỹ thuật Dữ liệu (Data Engineering)"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.data-engineering",
-            "description": "[CANDIDATE] Lộ trình kỹ thuật dữ liệu: Thu thập dữ liệu (Ingestion), Đường ống ETL/ELT, Xác thực chất lượng schema, Xử lý idempotent và Vận hành nạp bù."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "python-fundamentals",
-            "topic": "Nền tảng Python",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "python-fundamentals.outcome.1",
-                "description": "Giải thích quan hệ giữa tên và object mutable",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "python-fundamentals",
-                    "outcomeId": "python-fundamentals.outcome.1",
-                    "coreIdeaIds": [
-                      "py.names"
-                    ],
-                    "resourceIds": [
-                      "resource.src.python",
-                      "resource.src.python-controlflow"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "python-fundamentals.outcome.2",
-                "description": "Chọn list, tuple, set hoặc dict theo mục đích",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "python-fundamentals",
-                    "outcomeId": "python-fundamentals.outcome.2",
-                    "coreIdeaIds": [
-                      "py.collections"
-                    ],
-                    "resourceIds": [
-                      "resource.src.python"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "python-fundamentals.outcome.3",
-                "description": "Viết hàm có đầu vào, kết quả và cách báo lỗi rõ ràng",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "python-fundamentals",
-                    "outcomeId": "python-fundamentals.outcome.3",
-                    "coreIdeaIds": [
-                      "py.iteration"
-                    ],
-                    "resourceIds": [
-                      "resource.src.python",
-                      "resource.src.python-controlflow"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "python-fundamentals.outcome.4",
-                "description": "Tổ chức mã có thể dùng lại bằng module",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "python-fundamentals",
-                    "outcomeId": "python-fundamentals.outcome.4",
-                    "coreIdeaIds": [
-                      "py.functions",
-                      "py.errors"
-                    ],
-                    "resourceIds": [
-                      "resource.src.python-controlflow",
-                      "resource.src.python-typing",
-                      "resource.src.python-errors",
-                      "resource.src.python-modules"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "sql",
-            "topic": "SQL",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "sql.outcome.select-null",
-                "description": "Dự đoán hàng được chọn với WHERE, NULL và ba giá trị logic; dùng IS NULL thay vì so sánh NULL bằng dấu bằng.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.select-null",
-                    "coreIdeaIds": [
-                      "sql.select-null"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.tutorial.select",
-                      "resource.postgresql.18.tutorial"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "sql.outcome.joins-grain",
-                "description": "Chọn khóa join và nêu grain đầu vào/đầu ra để phát hiện hàng bị nhân hoặc bị loại ngoài ý muốn.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.joins-grain",
-                    "coreIdeaIds": [
-                      "sql.joins-grain"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.joins"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "sql.outcome.aggregation",
-                "description": "Nhóm và tổng hợp theo grain được nói rõ; phân biệt điều kiện lọc hàng trước nhóm với điều kiện lọc nhóm sau aggregation.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.aggregation",
-                    "coreIdeaIds": [
-                      "sql.aggregation"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.tutorial",
-                      "resource.postgresql.18.tutorial.aggregation"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "data-pipeline-quality",
-            "topic": "Chất lượng và khôi phục pipeline dữ liệu",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "data-pipeline-quality.outcome.1",
-                "description": "Gắn phiên bản cho thay đổi không tương thích và thông báo cho consumer.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "data-pipeline-quality",
-                    "outcomeId": "data-pipeline-quality.outcome.1",
-                    "coreIdeaIds": [
-                      "data-pipeline-quality.contract"
-                    ],
-                    "resourceIds": [
-                      "resource.src.airflow",
-                      "resource.postgresql.18.constraints"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "data-pipeline-quality.outcome.2",
-                "description": "Chuyển vi phạm nghiêm trọng đến người phụ trách kèm phương án khôi phục.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "data-pipeline-quality",
-                    "outcomeId": "data-pipeline-quality.outcome.2",
-                    "coreIdeaIds": [
-                      "data-pipeline-quality.quality"
-                    ],
-                    "resourceIds": [
-                      "resource.src.airflow",
-                      "resource.postgresql.18.constraints"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "data-pipeline-quality.outcome.3",
-                "description": "Ghi lại phiên bản phép biến đổi đã tạo ra từng kết quả phát hành.",
-                "scopeOutcomeIds": [
-                  "scope.data-engineering"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "data-pipeline-quality",
-                    "outcomeId": "data-pipeline-quality.outcome.3",
-                    "coreIdeaIds": [
-                      "data-pipeline-quality.replay"
-                    ],
-                    "resourceIds": [
-                      "resource.src.airflow",
-                      "resource.postgresql.18.constraints"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.de.r1",
-          "fromPlacementId": "sk.de.py",
-          "toPlacementId": "sk.de.qual",
-          "type": "PREREQUISITE",
-          "reason": "Python là công cụ lập trình các bước kiểm tra chất lượng."
-        },
-        {
-          "id": "sk.de.r2",
-          "fromPlacementId": "sk.de.sql",
-          "toPlacementId": "sk.de.qual",
-          "type": "PREREQUISITE",
-          "reason": "Hiểu truy vấn dữ liệu trước khi xác thực chất lượng."
-        }
-      ]
-    },
-    {
       "id": "roadmap.data-warehousing",
       "slug": "data-warehousing",
       "status": "DRAFT",
@@ -10337,6 +9819,104 @@
           "toPlacementId": "sk.dwh.lake",
           "type": "PREREQUISITE",
           "reason": "Hiểu mô hình dữ liệu trước khi chuyển đổi sang kiến trúc Lakehouse."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.database-administrator",
+      "slug": "database-administrator",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Quản trị viên Cơ sở Dữ liệu (DBA)"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.database-administrator",
+            "description": "[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "database-administration-core",
+            "topic": "Quản trị và Tối ưu Hóa Hiệu năng Cơ sở Dữ liệu",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "dba.out.1",
+                "description": "Đảm bảo cơ sở dữ liệu hoạt động ổn định, bảo toàn dữ liệu và tối ưu thời gian phản hồi.",
+                "scopeOutcomeIds": [
+                  "scope.database-administrator"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "dba.r.1",
+          "fromPlacementId": "dba.p.sql",
+          "toPlacementId": "dba.p.dm",
+          "type": "PREREQUISITE",
+          "reason": "Nắm vững cú pháp SQL trước khi thiết kế mô hình thực thể quan hệ."
+        },
+        {
+          "id": "dba.r.2",
+          "fromPlacementId": "dba.p.dm",
+          "toPlacementId": "dba.p.schema",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cấu trúc quan hệ trước khi lập kế hoạch thay đổi lược đồ sản xuất."
+        },
+        {
+          "id": "dba.r.3",
+          "fromPlacementId": "dba.p.schema",
+          "toPlacementId": "dba.p.tx",
+          "type": "PREREQUISITE",
+          "reason": "Bảo vệ tính toàn vẹn dữ liệu thông qua cơ chế giao dịch ACID."
+        },
+        {
+          "id": "dba.r.4",
+          "fromPlacementId": "dba.p.tx",
+          "toPlacementId": "dba.p.idx",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cơ chế khóa dòng trước khi tinh chỉnh kế hoạch thực thi câu lệnh."
+        },
+        {
+          "id": "dba.r.5",
+          "fromPlacementId": "dba.p.idx",
+          "toPlacementId": "dba.p.pg",
+          "type": "PREREQUISITE",
+          "reason": "Áp dụng phân tích chỉ mục vào quản trị thực tế động cơ PostgreSQL."
+        },
+        {
+          "id": "dba.r.6",
+          "fromPlacementId": "dba.p.pg",
+          "toPlacementId": "dba.p.mysql",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Mở rộng kiến thức so sánh cơ chế lưu trữ giữa PostgreSQL và MySQL InnoDB."
+        },
+        {
+          "id": "dba.r.7",
+          "fromPlacementId": "dba.p.linux",
+          "toPlacementId": "dba.p.pg",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Tối ưu hóa tham số nhân Linux để đạt hiệu năng I/O cơ sở dữ liệu tối đa."
         }
       ]
     },
@@ -11403,7 +10983,7 @@
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "DevSecOps"
+          "Kỹ sư DevSecOps"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -11414,7 +10994,7 @@
         "outcomes": [
           {
             "id": "scope.devsecops",
-            "description": "[CANDIDATE] Lộ trình tích hợp bảo mật vào quy trình CI/CD (DevSecOps): Quét mã nguồn tĩnh SAST, Quét phụ thuộc thư viện SCA, Quét bí mật Secrets Detection và DAST."
+            "description": "[CANDIDATE] Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã."
           }
         ]
       },
@@ -11422,126 +11002,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "cicd-fundamentals",
-            "topic": "Nền tảng CI/CD",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "cicd-fundamentals.outcome.secrets",
-                "description": "Cấp credential cho job tối thiểu cần thiết, không đưa secret vào log, artifact, image hoặc pull request không tin cậy.",
-                "scopeOutcomeIds": [
-                  "scope.devsecops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "cicd-fundamentals",
-                    "outcomeId": "cicd-fundamentals.outcome.secrets",
-                    "coreIdeaIds": [
-                      "cicd.secrets.boundary"
-                    ],
-                    "resourceIds": [
-                      "resource.backend.github-actions.secrets"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
             "id": "devsecops-pipeline",
-            "topic": "Tích hợp Bảo mật vào CI/CD: SAST, DAST, SCA và Quản lý Secret",
+            "topic": "Pipeline DevSecOps và Tự động hóa An ninh",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "devsecops.outcome.sca",
-                "description": "Tự động chặn đứng quá trình build khi phát hiện một thư viện npm/maven/pip có lỗ hổng CVE mức độ Critical.",
+                "id": "dso.out.1",
+                "description": "Xây dựng pipeline quét an ninh tự động tích hợp SAST, SCA và DAST.",
                 "scopeOutcomeIds": [
                   "scope.devsecops"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "devsecops-pipeline",
-                    "outcomeId": "devsecops.outcome.sca",
-                    "coreIdeaIds": [
-                      "devsecops.shift-left"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "devsecops.outcome.secret-leak",
-                "description": "Cài đặt pre-commit hook để ngăn chặn lập trình viên vô tình đẩy khóa bí mật lên repository công khai.",
-                "scopeOutcomeIds": [
-                  "scope.devsecops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "devsecops-pipeline",
-                    "outcomeId": "devsecops.outcome.secret-leak",
-                    "coreIdeaIds": [
-                      "devsecops.dependency-vulnerabilities"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "docker-security-best-practices",
-            "topic": "Tối ưu hóa và Bảo mật Container Image với Multi-Stage Builds",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "docker-sec.outcome.multistage",
-                "description": "Giảm dung lượng image từ hàng gigabyte xuống dưới 50MB bằng kỹ thuật Multi-stage build.",
-                "scopeOutcomeIds": [
-                  "scope.devsecops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "docker-security-best-practices",
-                    "outcomeId": "docker-sec.outcome.multistage",
-                    "coreIdeaIds": [
-                      "docker.multistage-separation"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.docker"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "docker-sec.outcome.nonroot",
-                "description": "Loại bỏ hoàn toàn nguy cơ leo thang đặc quyền container breakout bằng cách chạy tiến trình dưới quyền non-root.",
-                "scopeOutcomeIds": [
-                  "scope.devsecops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "docker-security-best-practices",
-                    "outcomeId": "docker-sec.outcome.nonroot",
-                    "coreIdeaIds": [
-                      "docker.non-root-execution"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.docker"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -11550,18 +11023,53 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.devsec.r1",
-          "fromPlacementId": "sk.devsec.cicd",
-          "toPlacementId": "sk.devsec.core",
+          "id": "dso.r.1",
+          "fromPlacementId": "dso.p.linux",
+          "toPlacementId": "dso.p.sec-fund",
           "type": "PREREQUISITE",
-          "reason": "Cần có pipeline CI/CD trước khi chèn các bước kiểm tra bảo mật."
+          "reason": "Hiểu bảo mật hệ điều hành trước khi áp dụng nguyên lý an ninh phần mềm."
         },
         {
-          "id": "sk.devsec.r2",
-          "fromPlacementId": "sk.devsec.core",
-          "toPlacementId": "sk.devsec.dk",
+          "id": "dso.r.2",
+          "fromPlacementId": "dso.p.git",
+          "toPlacementId": "dso.p.cicd",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo Git trước khi xây dựng pipeline tự động hóa."
+        },
+        {
+          "id": "dso.r.3",
+          "fromPlacementId": "dso.p.sec-fund",
+          "toPlacementId": "dso.p.owasp",
+          "type": "PREREQUISITE",
+          "reason": "Nắm nguyên lý an ninh trước khi phân tích các mẫu tấn công OWASP."
+        },
+        {
+          "id": "dso.r.4",
+          "fromPlacementId": "dso.p.cicd",
+          "toPlacementId": "dso.p.pipeline",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu CI/CD cơ bản trước khi nhúng các công cụ kiểm tra bảo mật."
+        },
+        {
+          "id": "dso.r.5",
+          "fromPlacementId": "dso.p.owasp",
+          "toPlacementId": "dso.p.pipeline",
+          "type": "PREREQUISITE",
+          "reason": "Biết các lỗ hổng cần quét trước khi thiết lập quy tắc chặn trên pipeline."
+        },
+        {
+          "id": "dso.r.6",
+          "fromPlacementId": "dso.p.dk-sec",
+          "toPlacementId": "dso.p.pipeline",
           "type": "RECOMMENDED_BEFORE",
-          "reason": "Quét mã nguồn trước khi đóng gói và quét container."
+          "reason": "Tối ưu bảo mật ảnh container trước khi tự động hóa deploy."
+        },
+        {
+          "id": "dso.r.7",
+          "fromPlacementId": "dso.p.pipeline",
+          "toPlacementId": "dso.p.iac",
+          "type": "PREREQUISITE",
+          "reason": "Bảo đảm pipeline an toàn trước khi tự động hóa hạ tầng đám mây."
         }
       ]
     },
@@ -12160,14 +11668,14 @@
       ]
     },
     {
-      "id": "roadmap.event-driven-architecture",
-      "slug": "event-driven-architecture",
+      "id": "roadmap.embedded-systems",
+      "slug": "embedded-systems",
       "status": "DRAFT",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "Kiến trúc Hướng sự kiện (EDA)"
+          "Kỹ sư Hệ thống Nhúng và IoT"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -12177,8 +11685,8 @@
         ],
         "outcomes": [
           {
-            "id": "scope.event-driven-architecture",
-            "description": "[CANDIDATE] Lộ trình Kiến trúc Hướng sự kiện: Events vs Messages, Transactional Outbox Pattern, Event Sourcing, CQRS và Idempotent Consumers."
+            "id": "scope.embedded-systems",
+            "description": "[CANDIDATE] Lộ trình phát triển hệ thống nhúng và thiết bị IoT: lập trình C++ hiện đại, quản lý cấp phát bộ nhớ thủ công và con trỏ, hệ điều hành Linux nhúng và các giao thức mạng giao tiếp phần cứng."
           }
         ]
       },
@@ -12186,98 +11694,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "event-driven-architecture",
-            "topic": "Kiến trúc Hướng sự kiện: Transactional Outbox, CQRS và Idempotency",
+            "id": "embedded-systems-core",
+            "topic": "Lập trình Nhúng C++ và Hệ thống Thời gian thực",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "eda.outcome.outbox",
-                "description": "Áp dụng Transactional Outbox Pattern để bảo đảm sự kiện luôn được phát đi một cách tin cậy sau khi giao dịch cơ sở dữ liệu thành công.",
+                "id": "emb.out.1",
+                "description": "Phát triển phần mềm nhúng tối ưu dung lượng bộ nhớ và đảm bảo độ trễ thời gian thực.",
                 "scopeOutcomeIds": [
-                  "scope.event-driven-architecture"
+                  "scope.embedded-systems"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "event-driven-architecture",
-                    "outcomeId": "eda.outcome.outbox",
-                    "coreIdeaIds": [
-                      "eda.transactional-outbox"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.martin-fowler-microservices"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "eda.outcome.idempotent-consumer",
-                "description": "Lưu trữ Message ID đã xử lý vào database để đảm bảo khi nhận lại cùng một sự kiện hệ thống không thực hiện trừ tiền hai lần.",
-                "scopeOutcomeIds": [
-                  "scope.event-driven-architecture"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "event-driven-architecture",
-                    "outcomeId": "eda.outcome.idempotent-consumer",
-                    "coreIdeaIds": [
-                      "eda.idempotent-processing"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.martin-fowler-microservices"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "kafka-event-streaming",
-            "topic": "Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "kafka.outcome.partitions",
-                "description": "Thiết kế Partition Key phù hợp (ví dụ theo UserID) để đảm bảo toàn bộ sự kiện của một người dùng luôn được xử lý đúng thứ tự.",
-                "scopeOutcomeIds": [
-                  "scope.event-driven-architecture"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "kafka-event-streaming",
-                    "outcomeId": "kafka.outcome.partitions",
-                    "coreIdeaIds": [
-                      "kafka.partition-ordering"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.kafka"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "kafka.outcome.consumer-group",
-                "description": "Tổ chức Consumer Group để phân chia tải xử lý dữ liệu tự động giữa nhiều máy chủ mà không bị trùng lặp thông điệp.",
-                "scopeOutcomeIds": [
-                  "scope.event-driven-architecture"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "kafka-event-streaming",
-                    "outcomeId": "kafka.outcome.consumer-group",
-                    "coreIdeaIds": [
-                      "kafka.consumer-pull-model"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.kafka"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -12286,11 +11715,32 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.eda.r1",
-          "fromPlacementId": "sk.eda.core",
-          "toPlacementId": "sk.eda.kafka",
+          "id": "emb.r.1",
+          "fromPlacementId": "emb.p.prog",
+          "toPlacementId": "emb.p.cpp",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu nền tảng lập trình trước khi tiếp cận cú pháp và mô hình C++."
+        },
+        {
+          "id": "emb.r.2",
+          "fromPlacementId": "emb.p.cpp",
+          "toPlacementId": "emb.p.mem",
+          "type": "PREREQUISITE",
+          "reason": "Nắm vững C++ trước khi trực tiếp quản lý con trỏ và vùng nhớ heap."
+        },
+        {
+          "id": "emb.r.3",
+          "fromPlacementId": "emb.p.mem",
+          "toPlacementId": "emb.p.linux",
           "type": "RECOMMENDED_BEFORE",
-          "reason": "Nắm vững mẫu thiết kế Outbox trước khi cấu hình broker Kafka."
+          "reason": "Hiểu quản lý bộ nhớ giúp viết mã tương tác nhân Linux an toàn."
+        },
+        {
+          "id": "emb.r.4",
+          "fromPlacementId": "emb.p.linux",
+          "toPlacementId": "emb.p.proto",
+          "type": "PREREQUISITE",
+          "reason": "Sử dụng hệ điều hành để lập trình giao tiếp mạng qua Socket mạng."
         }
       ]
     },
@@ -15396,6 +14846,90 @@
       ]
     },
     {
+      "id": "roadmap.game-developer",
+      "slug": "game-developer",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Lập trình viên Trò chơi Điện tử"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.game-developer",
+            "description": "[CANDIDATE] Lộ trình phát triển trò chơi điện tử: lập trình hướng đối tượng với C#/C++, quản lý bộ nhớ và tối ưu hiệu năng render thời gian thực, lập trình đa luồng bất đồng bộ và kiểm thử vòng đời trò chơi."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "game-development-core",
+            "topic": "Lập trình Động cơ và Tối ưu Khung hình Trò chơi",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "game.out.1",
+                "description": "Phát triển logic trò chơi vận hành mượt mà ở tốc độ 60fps và quản lý tài nguyên tối ưu.",
+                "scopeOutcomeIds": [
+                  "scope.game-developer"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "game.r.1",
+          "fromPlacementId": "game.p.prog",
+          "toPlacementId": "game.p.cs",
+          "type": "PREREQUISITE",
+          "reason": "Nắm tư duy lập trình trước khi học sâu vào ngôn ngữ C#."
+        },
+        {
+          "id": "game.r.2",
+          "fromPlacementId": "game.p.prog",
+          "toPlacementId": "game.p.cpp",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu nền tảng giải thuật trước khi học lập trình hệ thống C++."
+        },
+        {
+          "id": "game.r.3",
+          "fromPlacementId": "game.p.cpp",
+          "toPlacementId": "game.p.mem",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo cú pháp C++ trước khi quản lý cấp phát bộ nhớ thủ công."
+        },
+        {
+          "id": "game.r.4",
+          "fromPlacementId": "game.p.cs",
+          "toPlacementId": "game.p.async",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cấu trúc C# trước khi lập trình xử lý đa nhiệm bất đồng bộ."
+        },
+        {
+          "id": "game.r.5",
+          "fromPlacementId": "game.p.async",
+          "toPlacementId": "game.p.test",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Kiểm thử kỹ lưỡng các tác vụ bất đồng bộ để tránh lỗi tranh chấp luồng (Race conditions)."
+        }
+      ]
+    },
+    {
       "id": "roadmap.git-github",
       "slug": "git-github",
       "status": "PREVIEW",
@@ -16479,6 +16013,90 @@
           "toPlacementId": "sk.html.a11y",
           "type": "PREREQUISITE",
           "reason": "Ngữ nghĩa chuẩn là tiền đề bắt buộc của khả năng tiếp cận."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.ios-developer",
+      "slug": "ios-developer",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Lập trình viên iOS"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.ios-developer",
+            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "ios-development-core",
+            "topic": "Phát triển Ứng dụng Di động iOS Hiện đại",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "ios.out.1",
+                "description": "Xây dựng ứng dụng iOS tuân thủ hướng dẫn thiết kế Human Interface Guidelines và bảo mật.",
+                "scopeOutcomeIds": [
+                  "scope.ios-developer"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "ios.r.1",
+          "fromPlacementId": "ios.p.prog",
+          "toPlacementId": "ios.p.mobile",
+          "type": "PREREQUISITE",
+          "reason": "Nắm tư duy lập trình căn bản trước khi phát triển ứng dụng di động."
+        },
+        {
+          "id": "ios.r.2",
+          "fromPlacementId": "ios.p.mobile",
+          "toPlacementId": "ios.p.http",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cấu trúc giao diện trước khi tải và hiển thị dữ liệu từ máy chủ API."
+        },
+        {
+          "id": "ios.r.3",
+          "fromPlacementId": "ios.p.http",
+          "toPlacementId": "ios.p.sec",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu cách truyền nhận token mạng trước khi lưu trữ bảo mật vào Keychain."
+        },
+        {
+          "id": "ios.r.4",
+          "fromPlacementId": "ios.p.sec",
+          "toPlacementId": "ios.p.test",
+          "type": "PREREQUISITE",
+          "reason": "Thiết kế luồng an toàn trước khi viết kiểm thử tự động."
+        },
+        {
+          "id": "ios.r.5",
+          "fromPlacementId": "ios.p.git",
+          "toPlacementId": "ios.p.mobile",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Quản lý mã nguồn theo phiên bản ngay từ giai đoạn khởi tạo ứng dụng."
         }
       ]
     },
@@ -18325,14 +17943,14 @@
       ]
     },
     {
-      "id": "roadmap.mlops",
-      "slug": "mlops",
+      "id": "roadmap.mlops-engineer",
+      "slug": "mlops-engineer",
       "status": "DRAFT",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "Vận hành Học máy (MLOps)"
+          "Kỹ sư MLOps"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -18342,8 +17960,8 @@
         ],
         "outcomes": [
           {
-            "id": "scope.mlops",
-            "description": "[CANDIDATE] Lộ trình MLOps: Quản lý phiên bản mô hình, Theo dõi thử nghiệm MLflow, Triển khai mô hình độ trễ thấp, Giám sát độ lệch Data Drift và Tái huấn luyện tự động."
+            "id": "scope.mlops-engineer",
+            "description": "[CANDIDATE] Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất."
           }
         ]
       },
@@ -18351,189 +17969,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "machine-learning-fundamentals",
-            "topic": "Nền tảng Machine Learning",
+            "id": "mlops-lifecycle-mgmt",
+            "topic": "Vận hành và Giám sát Mô hình Học máy Sản xuất",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "machine-learning-fundamentals.outcome.1",
-                "description": "Xác định target dự đoán và baseline phù hợp",
+                "id": "mlops.out.1",
+                "description": "Tự động hóa quy trình triển khai mô hình và kích hoạt huấn luyện lại khi có dữ liệu mới.",
                 "scopeOutcomeIds": [
-                  "scope.mlops"
+                  "scope.mlops-engineer"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "machine-learning-fundamentals",
-                    "outcomeId": "machine-learning-fundamentals.outcome.1",
-                    "coreIdeaIds": [
-                      "ml.problem"
-                    ],
-                    "resourceIds": [
-                      "resource.src.ml"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "machine-learning-fundamentals.outcome.2",
-                "description": "Tách dữ liệu cho chọn mô hình và đánh giá cuối",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "machine-learning-fundamentals",
-                    "outcomeId": "machine-learning-fundamentals.outcome.2",
-                    "coreIdeaIds": [
-                      "ml.splits"
-                    ],
-                    "resourceIds": [
-                      "resource.src.ml"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "machine-learning-fundamentals.outcome.3",
-                "description": "Chọn metric theo chi phí lỗi và cân bằng dữ liệu",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "machine-learning-fundamentals",
-                    "outcomeId": "machine-learning-fundamentals.outcome.3",
-                    "coreIdeaIds": [
-                      "ml.generalize"
-                    ],
-                    "resourceIds": [
-                      "resource.src.ml"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "machine-learning-fundamentals.outcome.4",
-                "description": "Nhận biết leakage và khác biệt phân phối",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "machine-learning-fundamentals",
-                    "outcomeId": "machine-learning-fundamentals.outcome.4",
-                    "coreIdeaIds": [
-                      "ml.metrics",
-                      "ml.shift"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.ml-metrics",
-                      "resource.src.learn.ml-metrics-vi",
-                      "resource.src.learn.ml-production"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "mlops-lifecycle",
-            "topic": "Vòng đời MLOps: Theo dõi Thử nghiệm, Quản lý Phiên bản Mô hình và Triển khai",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "mlops.outcome.registry",
-                "description": "Kiểm soát chặt chẽ phiên bản mô hình được đưa lên production có khả năng rollback ngay lập tức khi phát sinh lỗi.",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mlops-lifecycle",
-                    "outcomeId": "mlops.outcome.registry",
-                    "coreIdeaIds": [
-                      "mlops.reproducibility"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.scikit-learn"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "mlops.outcome.drift",
-                "description": "Thiết lập hệ thống cảnh báo sớm khi phân phối dữ liệu đầu vào thực tế lệch pha so với dữ liệu huấn luyện ban đầu.",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mlops-lifecycle",
-                    "outcomeId": "mlops.outcome.drift",
-                    "coreIdeaIds": [
-                      "mlops.silent-degradation"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.scikit-learn"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "mlops-monitoring-drift",
-            "topic": "MLOps: Giám sát Mô hình, Data Drift & Tái huấn luyện Tự động",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "mlops-monitoring-drift.out.1",
-                "description": "Duy trì độ chính xác và tin cậy của các mô hình Machine Learning khi môi trường kinh doanh thực tế thay đổi.",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mlops-monitoring-drift",
-                    "outcomeId": "mlops-monitoring-drift.out.1",
-                    "coreIdeaIds": [
-                      "mlops-monitoring-drift.idea.drift"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.mlflow"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "mlops-monitoring-drift.out.2",
-                "description": "Tự động hóa chu kỳ vận hành mô hình khép kín từ giám sát đến cập nhật phiên bản mới.",
-                "scopeOutcomeIds": [
-                  "scope.mlops"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mlops-monitoring-drift",
-                    "outcomeId": "mlops-monitoring-drift.out.2",
-                    "coreIdeaIds": [
-                      "mlops-monitoring-drift.idea.monitoring"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.mlflow"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -18542,18 +17990,46 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.mlops.r1",
-          "fromPlacementId": "sk.mlops.ml",
-          "toPlacementId": "sk.mlops.core",
+          "id": "mlops.r.1",
+          "fromPlacementId": "mlops.p.py",
+          "toPlacementId": "mlops.p.ml",
           "type": "PREREQUISITE",
-          "reason": "Cần hiểu mô hình ML trước khi xây dựng hệ thống vận hành."
+          "reason": "Thành thạo Python trước khi huấn luyện mô hình học máy."
         },
         {
-          "id": "sk.mlops.r2",
-          "fromPlacementId": "sk.mlops.core",
-          "toPlacementId": "sk.mlops.drift",
+          "id": "mlops.r.2",
+          "fromPlacementId": "mlops.p.ml",
+          "toPlacementId": "mlops.p.lifecycle",
           "type": "PREREQUISITE",
-          "reason": "Đăng ký mô hình trước khi theo dõi độ lệch dữ liệu lúc chạy."
+          "reason": "Hiểu các bước huấn luyện trước khi quản lý vòng đời mô hình."
+        },
+        {
+          "id": "mlops.r.3",
+          "fromPlacementId": "mlops.p.dk",
+          "toPlacementId": "mlops.p.k8s",
+          "type": "PREREQUISITE",
+          "reason": "Đóng gói container độc lập trước khi triển khai lên cụm Kubernetes."
+        },
+        {
+          "id": "mlops.r.4",
+          "fromPlacementId": "mlops.p.cicd",
+          "toPlacementId": "mlops.p.lifecycle",
+          "type": "PREREQUISITE",
+          "reason": "Nắm quy trình CI/CD trước khi tự động hóa pipeline huấn luyện lại."
+        },
+        {
+          "id": "mlops.r.5",
+          "fromPlacementId": "mlops.p.lifecycle",
+          "toPlacementId": "mlops.p.drift",
+          "type": "PREREQUISITE",
+          "reason": "Theo dõi mô hình sau khi đưa vào Registry và phục vụ sản xuất."
+        },
+        {
+          "id": "mlops.r.6",
+          "fromPlacementId": "mlops.p.drift",
+          "toPlacementId": "mlops.p.obs",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Kết hợp giám sát dữ liệu học máy với hạ tầng quan sát hệ thống."
         }
       ]
     },
@@ -19767,14 +19243,14 @@
       ]
     },
     {
-      "id": "roadmap.network-protocols",
-      "slug": "network-protocols",
+      "id": "roadmap.network-engineer",
+      "slug": "network-engineer",
       "status": "DRAFT",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
         "inScope": [
-          "Giao thức Mạng & Phân chia Dải mạng (Subnetting)"
+          "Kỹ sư Mạng và Hạ tầng"
         ],
         "outOfScope": [
           "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
@@ -19784,8 +19260,8 @@
         ],
         "outcomes": [
           {
-            "id": "scope.network-protocols",
-            "description": "[CANDIDATE] Lộ trình Kỹ thuật Mạng chuyên sâu: Địa chỉ IPv4/IPv6, Phân chia mạng con CIDR, Định tuyến Routing Tables, NAT, Phân tích gói tin Wireshark."
+            "id": "scope.network-engineer",
+            "description": "[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành."
           }
         ]
       },
@@ -19793,120 +19269,19 @@
         "benchmarks": [],
         "requirements": [
           {
-            "id": "network-addressing-routing",
-            "topic": "Địa chỉ IP, subnet, route và NAT",
+            "id": "network-infrastructure-core",
+            "topic": "Kiến trúc Mạng và Bảo mật Truyền thông",
             "importance": "REQUIRED",
             "status": "PARTIAL",
             "outcomes": [
               {
-                "id": "network-addressing-routing.outcome.subnets",
-                "description": "Tách network prefix và host bits từ CIDR, xác định hai địa chỉ có cùng subnet hay cần gateway.",
+                "id": "ne.out.1",
+                "description": "Chẩn đoán và thiết kế hạ tầng mạng an toàn, tin cậy cho ứng dụng phân tán.",
                 "scopeOutcomeIds": [
-                  "scope.network-protocols"
+                  "scope.network-engineer"
                 ],
                 "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.subnets",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.cidr-subnet"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4",
-                      "resource.network.rfc4632"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "network-addressing-routing.outcome.routes",
-                "description": "Đọc route cụ thể nhất và default route để dự đoán next hop mà không nhầm route với firewall policy.",
-                "scopeOutcomeIds": [
-                  "scope.network-protocols"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.routes",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.forwarding"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "network-addressing-routing.outcome.nat",
-                "description": "Mô tả NAT như phép biến đổi tại ranh giới và nhận diện ảnh hưởng lên địa chỉ/port được quan sát.",
-                "scopeOutcomeIds": [
-                  "scope.network-protocols"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-addressing-routing",
-                    "outcomeId": "network-addressing-routing.outcome.nat",
-                    "coreIdeaIds": [
-                      "network-addressing-routing.nat"
-                    ],
-                    "resourceIds": [
-                      "resource.network.book.ipv4",
-                      "resource.network.rfc3022"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "network-protocols-core",
-            "topic": "Các giao thức Mạng cốt lõi: DNS, TCP 3-Way Handshake và Bắt tay TLS 1.3",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "net-proto.outcome.dns",
-                "description": "Chẩn đoán và khắc phục sự cố định tuyến tên miền bằng các công cụ nslookup, dig và hiểu rõ cơ chế DNS caching.",
-                "scopeOutcomeIds": [
-                  "scope.network-protocols"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-protocols-core",
-                    "outcomeId": "net-proto.outcome.dns",
-                    "coreIdeaIds": [
-                      "net.tcp-reliability"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.ietf-tcp"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "net-proto.outcome.tls",
-                "description": "Giải thích cách TLS 1.3 vừa mã hóa an toàn toàn bộ dữ liệu đường truyền vừa giảm độ trễ bắt tay xuống chỉ còn 1 vòng mạng (1-RTT).",
-                "scopeOutcomeIds": [
-                  "scope.network-protocols"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "network-protocols-core",
-                    "outcomeId": "net-proto.outcome.tls",
-                    "coreIdeaIds": [
-                      "net.tls13-speed-security"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.ietf-tls"
-                    ]
-                  }
-                ]
+                "mappings": []
               }
             ]
           }
@@ -19915,11 +19290,60 @@
       "branches": [],
       "relations": [
         {
-          "id": "sk.netp.r1",
-          "fromPlacementId": "sk.netp.addr",
-          "toPlacementId": "sk.netp.proto",
+          "id": "ne.r.1",
+          "fromPlacementId": "ne.p.linux",
+          "toPlacementId": "ne.p.net-fund",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Làm quen với dòng lệnh hệ thống trước khi phân tích gói tin mạng."
+        },
+        {
+          "id": "ne.r.2",
+          "fromPlacementId": "ne.p.net-fund",
+          "toPlacementId": "ne.p.addr",
           "type": "PREREQUISITE",
-          "reason": "Nắm cấu trúc địa chỉ trước khi phân tích giao tiếp tầng truyền tải."
+          "reason": "Hiểu nguyên lý phân tầng trước khi tính toán chia mạng con Subnetting."
+        },
+        {
+          "id": "ne.r.3",
+          "fromPlacementId": "ne.p.addr",
+          "toPlacementId": "ne.p.proto",
+          "type": "PREREQUISITE",
+          "reason": "Nắm rõ địa chỉ IP trước khi phân tích tầng giao vận TCP/UDP."
+        },
+        {
+          "id": "ne.r.4",
+          "fromPlacementId": "ne.p.proto",
+          "toPlacementId": "ne.p.dns",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu giao thức UDP/TCP trước khi tìm hiểu cơ chế truy vấn DNS."
+        },
+        {
+          "id": "ne.r.5",
+          "fromPlacementId": "ne.p.dns",
+          "toPlacementId": "ne.p.http",
+          "type": "PREREQUISITE",
+          "reason": "Phân giải được tên miền IP trước khi gửi gói tin HTTP."
+        },
+        {
+          "id": "ne.r.6",
+          "fromPlacementId": "ne.p.http",
+          "toPlacementId": "ne.p.tls",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu luồng dữ liệu HTTP thuần trước khi kích hoạt bảo mật HTTPS/TLS."
+        },
+        {
+          "id": "ne.r.7",
+          "fromPlacementId": "ne.p.tls",
+          "toPlacementId": "ne.p.interm",
+          "type": "PREREQUISITE",
+          "reason": "Nắm cơ chế mã hóa đầu cuối trước khi cấu hình chấm dứt TLS tại Reverse Proxy."
+        },
+        {
+          "id": "ne.r.8",
+          "fromPlacementId": "ne.p.interm",
+          "toPlacementId": "ne.p.lb",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu vai trò proxy trung gian trước khi triển khai cân bằng tải đa máy chủ."
         }
       ]
     },
@@ -21230,198 +20654,6 @@
       ]
     },
     {
-      "id": "roadmap.php",
-      "slug": "php",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "PHP"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.php",
-            "description": "[CANDIDATE] Lộ trình PHP 8+ hiện đại: Type declarations, Attributes, OOP, Composer package management và phát triển ứng dụng web."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "programming-foundations",
-            "topic": "Nguyên lý lập trình",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "programming-foundations.outcome.debugging",
-                "description": "Thu hẹp lỗi bằng cách tái hiện, quan sát trạng thái ở ranh giới liên quan và kiểm tra từng giả thuyết bằng bằng chứng.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "programming-foundations",
-                    "outcomeId": "programming-foundations.outcome.debugging",
-                    "coreIdeaIds": [
-                      "programming-foundations.debugging-evidence"
-                    ],
-                    "resourceIds": [
-                      "resource.network.sre.troubleshooting"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "php-modern-syntax",
-            "topic": "Cú pháp PHP 8+ hiện đại: Typing, Attributes và OOP",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "php-modern.outcome.types",
-                "description": "Thiết lập strict types để trình biên dịch PHP kiểm tra chặt chẽ kiểu dữ liệu của hàm và thuộc tính.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "php-modern-syntax",
-                    "outcomeId": "php-modern.outcome.types",
-                    "coreIdeaIds": [
-                      "php.strict-typing"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.php"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "php-modern.outcome.syntax",
-                "description": "Tái cấu trúc class với constructor promotion và Enums để mã nguồn trong sáng, dễ đọc.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "php-modern-syntax",
-                    "outcomeId": "php-modern.outcome.syntax",
-                    "coreIdeaIds": [
-                      "php.property-promotion"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.php"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "sql",
-            "topic": "SQL",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "sql.outcome.select-null",
-                "description": "Dự đoán hàng được chọn với WHERE, NULL và ba giá trị logic; dùng IS NULL thay vì so sánh NULL bằng dấu bằng.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.select-null",
-                    "coreIdeaIds": [
-                      "sql.select-null"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.tutorial.select",
-                      "resource.postgresql.18.tutorial"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "sql.outcome.joins-grain",
-                "description": "Chọn khóa join và nêu grain đầu vào/đầu ra để phát hiện hàng bị nhân hoặc bị loại ngoài ý muốn.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.joins-grain",
-                    "coreIdeaIds": [
-                      "sql.joins-grain"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.joins"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "sql.outcome.aggregation",
-                "description": "Nhóm và tổng hợp theo grain được nói rõ; phân biệt điều kiện lọc hàng trước nhóm với điều kiện lọc nhóm sau aggregation.",
-                "scopeOutcomeIds": [
-                  "scope.php"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "sql",
-                    "outcomeId": "sql.outcome.aggregation",
-                    "coreIdeaIds": [
-                      "sql.aggregation"
-                    ],
-                    "resourceIds": [
-                      "resource.postgresql.18.tutorial",
-                      "resource.postgresql.18.tutorial.aggregation"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.php.r1",
-          "fromPlacementId": "sk.php.prog",
-          "toPlacementId": "sk.php.core",
-          "type": "PREREQUISITE",
-          "reason": "Nắm logic lập trình trước khi học cú pháp PHP."
-        },
-        {
-          "id": "sk.php.r2",
-          "fromPlacementId": "sk.php.core",
-          "toPlacementId": "sk.php.sql",
-          "type": "RECOMMENDED_BEFORE",
-          "reason": "Sử dụng PDO kết nối SQL sau khi hiểu OOP."
-        }
-      ]
-    },
-    {
       "id": "roadmap.postgresql",
       "slug": "postgresql",
       "status": "DRAFT",
@@ -21630,187 +20862,6 @@
           "toPlacementId": "sk.pg.idx",
           "type": "PREREQUISITE",
           "reason": "Hiểu các loại chỉ mục GIN trước khi phân tích query plan."
-        }
-      ]
-    },
-    {
-      "id": "roadmap.prompt-engineering-llm",
-      "slug": "prompt-engineering-llm",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Kỹ nghệ Prompt & Ứng dụng LLM"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.prompt-engineering-llm",
-            "description": "[CANDIDATE] Lộ trình làm chủ Mô hình Ngôn ngữ lớn (LLM): Few-shot Prompting, Chain-of-Thought, Function Calling/Tools, Structured Outputs và Guardrails an toàn."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "llm-applications",
-            "topic": "Ứng dụng LLM",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "llm-applications.outcome.1",
-                "description": "Xác định tác vụ có giới hạn và hợp đồng đầu ra",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "llm-applications",
-                    "outcomeId": "llm-applications.outcome.1",
-                    "coreIdeaIds": [
-                      "llm.task"
-                    ],
-                    "resourceIds": [
-                      "resource.src.openai",
-                      "resource.src.learn.llm-evals"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "llm-applications.outcome.2",
-                "description": "Phân biệt bằng chứng được truy xuất với nội dung model tạo",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "llm-applications",
-                    "outcomeId": "llm-applications.outcome.2",
-                    "coreIdeaIds": [
-                      "llm.context"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.llm-rag-eval"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "llm-applications.outcome.3",
-                "description": "Validate structured output và tham số tool",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "llm-applications",
-                    "outcomeId": "llm-applications.outcome.3",
-                    "coreIdeaIds": [
-                      "llm.outputs"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.llm-output",
-                      "resource.src.learn.llm-tools"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "llm-applications.outcome.4",
-                "description": "Đánh giá chất lượng, an toàn, độ trễ và chi phí bằng test case",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "llm-applications",
-                    "outcomeId": "llm-applications.outcome.4",
-                    "coreIdeaIds": [
-                      "llm.evaluation",
-                      "llm.risk"
-                    ],
-                    "resourceIds": [
-                      "resource.src.openai",
-                      "resource.src.learn.llm-evals",
-                      "resource.src.learn.llm-rag-eval",
-                      "resource.src.learn.llm-security"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "rag-architecture-embeddings",
-            "topic": "Kiến trúc RAG (Retrieval-Augmented Generation) và Cơ sở dữ liệu Vector",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "rag.outcome.pipeline",
-                "description": "Thiết kế hệ thống hỏi đáp tài liệu nội bộ loại bỏ hiện tượng ảo giác (hallucination) bằng kỹ thuật RAG.",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "rag-architecture-embeddings",
-                    "outcomeId": "rag.outcome.pipeline",
-                    "coreIdeaIds": [
-                      "rag.grounded-context"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "rag.outcome.chunking",
-                "description": "Chọn chiến lược phân đoạn văn bản (Recursive Character Chunking) giữ trọn vẹn ngữ nghĩa của đoạn văn.",
-                "scopeOutcomeIds": [
-                  "scope.prompt-engineering-llm"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "rag-architecture-embeddings",
-                    "outcomeId": "rag.outcome.chunking",
-                    "coreIdeaIds": [
-                      "rag.embedding-semantics"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.owasp-top10"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.llm.r1",
-          "fromPlacementId": "sk.llm.core",
-          "toPlacementId": "sk.llm.rag",
-          "type": "PREREQUISITE",
-          "reason": "Hiểu bản chất LLM trước khi tích hợp vào hệ thống RAG."
         }
       ]
     },
@@ -23312,237 +22363,6 @@
       ]
     },
     {
-      "id": "roadmap.react-native",
-      "slug": "react-native",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "React Native"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.react-native",
-            "description": "[CANDIDATE] Lộ trình phát triển ứng dụng di động đa nền tảng với React Native: Cầu nối Native runtime, Core Components (View, Text, FlatList), Điều hướng React Navigation và Tối ưu 60fps."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "react-fundamentals",
-            "topic": "Nền tảng React",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "react-fundamentals.outcome.1",
-                "description": "Chia UI thành component có đầu vào rõ ràng",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-fundamentals",
-                    "outcomeId": "react-fundamentals.outcome.1",
-                    "coreIdeaIds": [
-                      "react.components"
-                    ],
-                    "resourceIds": [
-                      "resource.src.react"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "react-fundamentals.outcome.2",
-                "description": "Mô hình hóa state thay đổi mà không lưu bản sao dư thừa",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-fundamentals",
-                    "outcomeId": "react-fundamentals.outcome.2",
-                    "coreIdeaIds": [
-                      "react.state"
-                    ],
-                    "resourceIds": [
-                      "resource.src.react"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "react-fundamentals.outcome.3",
-                "description": "Phân biệt xử lý event với effect đồng bộ",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-fundamentals",
-                    "outcomeId": "react-fundamentals.outcome.3",
-                    "coreIdeaIds": [
-                      "react.identity"
-                    ],
-                    "resourceIds": [
-                      "resource.src.react"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "react-fundamentals.outcome.4",
-                "description": "Dùng key ổn định để giữ identity của phần tử danh sách",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-fundamentals",
-                    "outcomeId": "react-fundamentals.outcome.4",
-                    "coreIdeaIds": [
-                      "react.effects",
-                      "react.forms"
-                    ],
-                    "resourceIds": [
-                      "resource.src.react"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "mobile-cross-platform-core",
-            "topic": "Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "mobile.outcome.cross-platform",
-                "description": "Xây dựng ứng dụng di động chạy đồng thời trên cả iOS và Android chia sẻ hơn 85% mã nguồn chung.",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mobile-cross-platform-core",
-                    "outcomeId": "mobile.outcome.cross-platform",
-                    "coreIdeaIds": [
-                      "mobile.native-rendering"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.react"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "mobile.outcome.performance",
-                "description": "Tối ưu hóa giao diện ứng dụng đạt chuẩn tốc độ khung hình 60fps mượt mà trên cả các thiết bị cấu hình thấp.",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "mobile-cross-platform-core",
-                    "outcomeId": "mobile.outcome.performance",
-                    "coreIdeaIds": [
-                      "mobile.lifecycle-background"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.react"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "react-native-navigation-storage",
-            "topic": "React Native: Điều hướng Màn hình & Lưu trữ Cục bộ",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "react-native-navigation-storage.out.1",
-                "description": "Tổ chức cấu trúc màn hình ứng dụng di động trực quan, chuẩn UX cho cả iOS và Android.",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-native-navigation-storage",
-                    "outcomeId": "react-native-navigation-storage.out.1",
-                    "coreIdeaIds": [
-                      "react-native-navigation-storage.idea.navigation"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.react-native"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "react-native-navigation-storage.out.2",
-                "description": "Duy trì trạng thái làm việc ngoại tuyến (offline-first) với bộ nhớ cục bộ hiệu năng cao.",
-                "scopeOutcomeIds": [
-                  "scope.react-native"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "react-native-navigation-storage",
-                    "outcomeId": "react-native-navigation-storage.out.2",
-                    "coreIdeaIds": [
-                      "react-native-navigation-storage.idea.storage"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.react-native"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.rn.r1",
-          "fromPlacementId": "sk.rn.react",
-          "toPlacementId": "sk.rn.core",
-          "type": "PREREQUISITE",
-          "reason": "Bắt buộc vững React trước khi học React Native."
-        },
-        {
-          "id": "sk.rn.r2",
-          "fromPlacementId": "sk.rn.core",
-          "toPlacementId": "sk.rn.nav",
-          "type": "PREREQUISITE",
-          "reason": "Thành thạo component cơ bản trước khi điều hướng đa màn hình."
-        }
-      ]
-    },
-    {
       "id": "roadmap.redis",
       "slug": "redis",
       "status": "DRAFT",
@@ -24320,261 +23140,6 @@
           "toPlacementId": "se.p.devsec",
           "type": "PREREQUISITE",
           "reason": "Hiểu các loại lỗ hổng trước khi cấu hình công cụ quét tự động."
-        }
-      ]
-    },
-    {
-      "id": "roadmap.software-testing",
-      "slug": "software-testing",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Kiểm thử Phần mềm"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.software-testing",
-            "description": "[CANDIDATE] Lộ trình nền tảng Kiểm thử Phần mềm: Chuẩn mực ISTQB, Kim tự tháp kiểm thử, Kỹ thuật thiết kế kiểm thử Hộp đen/Hộp trắng và Quản lý lỗi."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "software-testing",
-            "topic": "Nền tảng Kiểm thử Phần mềm",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "software-testing.outcome.1",
-                "description": "Viết test phân biệt được hành vi đúng và sai",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "software-testing",
-                    "outcomeId": "software-testing.outcome.1",
-                    "coreIdeaIds": [
-                      "test.behavior"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.test-pyramid",
-                      "resource.src.learn.test-e2e-cost"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "software-testing.outcome.2",
-                "description": "Chọn ranh giới test hẹp nhất vẫn hữu ích",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "software-testing",
-                    "outcomeId": "software-testing.outcome.2",
-                    "coreIdeaIds": [
-                      "test.scope",
-                      "test.isolation"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.test-pyramid",
-                      "resource.src.learn.test-e2e-cost"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "software-testing.outcome.3",
-                "description": "Dùng double mà không che hành vi đang kiểm tra",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "software-testing",
-                    "outcomeId": "software-testing.outcome.3",
-                    "coreIdeaIds": [
-                      "test.doubles"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.test-pyramid",
-                      "resource.src.learn.test-e2e-cost"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "software-testing.outcome.4",
-                "description": "Giải thích test đạt không chứng minh được điều gì",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "software-testing",
-                    "outcomeId": "software-testing.outcome.4",
-                    "coreIdeaIds": [
-                      "test.limits"
-                    ],
-                    "resourceIds": [
-                      "resource.src.learn.test-pyramid",
-                      "resource.src.learn.test-e2e-cost"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "test-driven-development",
-            "topic": "Phát triển hướng kiểm thử (TDD) và Các kỹ thuật Test Doubles",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "tdd.outcome.cycle",
-                "description": "Thực hành viết unit test trước khi viết mã nguồn để định hình thiết kế API trong sáng và dễ dùng.",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "test-driven-development",
-                    "outcomeId": "tdd.outcome.cycle",
-                    "coreIdeaIds": [
-                      "test.tdd-design-tool"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.istqb"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "tdd.outcome.test-doubles",
-                "description": "Sử dụng Stub và Fake để cô lập các phụ thuộc chậm chạp (như database hoặc dịch vụ bên thứ ba) trong unit test.",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "test-driven-development",
-                    "outcomeId": "tdd.outcome.test-doubles",
-                    "coreIdeaIds": [
-                      "test.mocks-vs-stubs"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.istqb"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "qa-risk-testing",
-            "topic": "Kiểm thử theo rủi ro và thăm dò",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "qa-risk-testing.outcome.1",
-                "description": "Xem lại thứ tự ưu tiên khi thay đổi hoặc bối cảnh vận hành thay đổi.",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "qa-risk-testing",
-                    "outcomeId": "qa-risk-testing.outcome.1",
-                    "coreIdeaIds": [
-                      "qa-risk-testing.risk"
-                    ],
-                    "resourceIds": [
-                      "resource.src.testing-syllabus-v4-0-1"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "qa-risk-testing.outcome.2",
-                "description": "Tách riêng điều quan sát được và điều đang giả định trong ghi chú.",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "qa-risk-testing",
-                    "outcomeId": "qa-risk-testing.outcome.2",
-                    "coreIdeaIds": [
-                      "qa-risk-testing.explore"
-                    ],
-                    "resourceIds": [
-                      "resource.src.testing-syllabus-v4-0-1"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "qa-risk-testing.outcome.3",
-                "description": "Nêu rõ điều chưa chắc chắn nếu nguyên nhân gốc chưa được xác định.",
-                "scopeOutcomeIds": [
-                  "scope.software-testing"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "qa-risk-testing",
-                    "outcomeId": "qa-risk-testing.outcome.3",
-                    "coreIdeaIds": [
-                      "qa-risk-testing.report"
-                    ],
-                    "resourceIds": [
-                      "resource.src.testing-syllabus-v4-0-1"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.st.r1",
-          "fromPlacementId": "sk.st.core",
-          "toPlacementId": "sk.st.tdd",
-          "type": "PREREQUISITE",
-          "reason": "Hiểu các cấp độ kiểm thử trước khi thực hành quy trình TDD."
-        },
-        {
-          "id": "sk.st.r2",
-          "fromPlacementId": "sk.st.tdd",
-          "toPlacementId": "sk.st.risk",
-          "type": "RECOMMENDED_BEFORE",
-          "reason": "Áp dụng TDD ở mức mã nguồn kết hợp phân tích rủi ro hệ thống."
         }
       ]
     },
@@ -25495,6 +24060,97 @@
           "toPlacementId": "sql-query-plans",
           "type": "PREREQUISITE",
           "reason": "Đọc query trước khi đánh giá access path của nó."
+        }
+      ]
+    },
+    {
+      "id": "roadmap.sre-engineer",
+      "slug": "sre-engineer",
+      "status": "DRAFT",
+      "contentReady": false,
+      "scope": {
+        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+        "inScope": [
+          "Kỹ sư SRE"
+        ],
+        "outOfScope": [
+          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        ],
+        "entryAssumptions": [
+          "Đọc scope và prerequisite trước khi chọn nhánh."
+        ],
+        "outcomes": [
+          {
+            "id": "scope.sre-engineer",
+            "description": "[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa."
+          }
+        ]
+      },
+      "coverageManifest": {
+        "benchmarks": [],
+        "requirements": [
+          {
+            "id": "sre-reliability-core",
+            "topic": "Đo lường SLO và Quản trị Độ tin cậy Hệ thống Phân tán",
+            "importance": "REQUIRED",
+            "status": "PARTIAL",
+            "outcomes": [
+              {
+                "id": "sre.out.1",
+                "description": "Đảm bảo hệ thống vận hành đạt cam kết SLO và giảm thiểu tối đa thời gian gián đoạn.",
+                "scopeOutcomeIds": [
+                  "scope.sre-engineer"
+                ],
+                "status": "PARTIAL",
+                "mappings": []
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [],
+      "relations": [
+        {
+          "id": "sre.r.1",
+          "fromPlacementId": "sre.p.linux",
+          "toPlacementId": "sre.p.dk",
+          "type": "PREREQUISITE",
+          "reason": "Nắm cơ chế nhân Linux (cgroups, namespaces) trước khi vận hành container."
+        },
+        {
+          "id": "sre.r.2",
+          "fromPlacementId": "sre.p.dk",
+          "toPlacementId": "sre.p.k8s",
+          "type": "PREREQUISITE",
+          "reason": "Thành thạo Docker trước khi điều phối trên cụm phân tán Kubernetes."
+        },
+        {
+          "id": "sre.r.3",
+          "fromPlacementId": "sre.p.net",
+          "toPlacementId": "sre.p.obs",
+          "type": "PREREQUISITE",
+          "reason": "Hiểu luồng mạng trước khi đo lường độ trễ và tỷ lệ lỗi dịch vụ."
+        },
+        {
+          "id": "sre.r.4",
+          "fromPlacementId": "sre.p.obs",
+          "toPlacementId": "sre.p.dist",
+          "type": "PREREQUISITE",
+          "reason": "Cần có số liệu quan sát để phát hiện và ngăn chặn sự cố dây chuyền."
+        },
+        {
+          "id": "sre.r.5",
+          "fromPlacementId": "sre.p.k8s",
+          "toPlacementId": "sre.p.dist",
+          "type": "RECOMMENDED_BEFORE",
+          "reason": "Hiểu hành vi cụm máy chủ giúp thiết kế cơ chế phục hồi chính xác."
+        },
+        {
+          "id": "sre.r.6",
+          "fromPlacementId": "sre.p.iac",
+          "toPlacementId": "sre.p.cicd",
+          "type": "PREREQUISITE",
+          "reason": "Chuẩn hóa mã hạ tầng trước khi tự động hóa quy trình phát hành."
         }
       ]
     },
@@ -26426,216 +25082,6 @@
       ]
     },
     {
-      "id": "roadmap.test-automation-playwright",
-      "slug": "test-automation-playwright",
-      "status": "DRAFT",
-      "contentReady": false,
-      "scope": {
-        "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
-        "inScope": [
-          "Kiểm thử Tự động với Playwright"
-        ],
-        "outOfScope": [
-          "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
-        ],
-        "entryAssumptions": [
-          "Đọc scope và prerequisite trước khi chọn nhánh."
-        ],
-        "outcomes": [
-          {
-            "id": "scope.test-automation-playwright",
-            "description": "[CANDIDATE] Lộ trình tự động hóa kiểm thử trình duyệt hiện đại với Playwright: Bộ định vị Locators, Chờ đợi tự động Auto-waiting, Page Object Model và Mock mạng."
-          }
-        ]
-      },
-      "coverageManifest": {
-        "benchmarks": [],
-        "requirements": [
-          {
-            "id": "javascript-fundamentals",
-            "topic": "JavaScript cơ bản",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "javascript-fundamentals.outcome.1",
-                "description": "Kiểm tra dữ liệu tại ranh giới đầu vào thay vì trông cậy vào ép kiểu.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "javascript-fundamentals",
-                    "outcomeId": "javascript-fundamentals.outcome.1",
-                    "coreIdeaIds": [
-                      "javascript-fundamentals.values"
-                    ],
-                    "resourceIds": [
-                      "resource.src.js-guide"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "javascript-fundamentals.outcome.2",
-                "description": "Ưu tiên trạng thái tường minh khi vòng đời hoặc phạm vi chia sẻ chưa rõ ràng.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "javascript-fundamentals",
-                    "outcomeId": "javascript-fundamentals.outcome.2",
-                    "coreIdeaIds": [
-                      "javascript-fundamentals.scope"
-                    ],
-                    "resourceIds": [
-                      "resource.src.js-guide"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "javascript-fundamentals.outcome.3",
-                "description": "Dùng hủy tác vụ hoặc timeout khi thao tác cần có thời hạn rõ ràng.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "javascript-fundamentals",
-                    "outcomeId": "javascript-fundamentals.outcome.3",
-                    "coreIdeaIds": [
-                      "javascript-fundamentals.async"
-                    ],
-                    "resourceIds": [
-                      "resource.src.js-guide"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "e2e-testing-playwright",
-            "topic": "Kiểm thử đầu-cuối (E2E) tự động với Playwright",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "playwright.outcome.e2e-flow",
-                "description": "Xây dựng kịch bản kiểm thử toàn diện quy trình người dùng từ đăng nhập, thêm vào giỏ hàng đến thanh toán.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "e2e-testing-playwright",
-                    "outcomeId": "playwright.outcome.e2e-flow",
-                    "coreIdeaIds": [
-                      "playwright.auto-waiting"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.playwright"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "playwright.outcome.pom",
-                "description": "Tổ chức mã kiểm thử theo Page Object Model để khi giao diện đổi selector chỉ cần sửa tại một nơi duy nhất.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "e2e-testing-playwright",
-                    "outcomeId": "playwright.outcome.pom",
-                    "coreIdeaIds": [
-                      "playwright.user-facing-locators"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.playwright"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "playwright-pom-network-mocking",
-            "topic": "Playwright: Page Object Model & Network Mocking",
-            "importance": "REQUIRED",
-            "status": "PARTIAL",
-            "outcomes": [
-              {
-                "id": "playwright-pom-network-mocking.out.1",
-                "description": "Xây dựng bộ kiểm thử giao diện người dùng dễ mở rộng, bảo trì và không phụ thuộc trực tiếp vào các selector mong manh.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "playwright-pom-network-mocking",
-                    "outcomeId": "playwright-pom-network-mocking.out.1",
-                    "coreIdeaIds": [
-                      "playwright-pom-network-mocking.idea.pom"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.playwright"
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "playwright-pom-network-mocking.out.2",
-                "description": "Kiểm thử các kịch bản ngoại lệ khó tái hiện bằng cách đánh chặn và giả lập phản hồi API từ phía backend.",
-                "scopeOutcomeIds": [
-                  "scope.test-automation-playwright"
-                ],
-                "status": "PARTIAL",
-                "mappings": [
-                  {
-                    "itemId": "playwright-pom-network-mocking",
-                    "outcomeId": "playwright-pom-network-mocking.out.2",
-                    "coreIdeaIds": [
-                      "playwright-pom-network-mocking.idea.mocking"
-                    ],
-                    "resourceIds": [
-                      "resource.src.official.playwright"
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "branches": [],
-      "relations": [
-        {
-          "id": "sk.pw.r1",
-          "fromPlacementId": "sk.pw.js",
-          "toPlacementId": "sk.pw.core",
-          "type": "PREREQUISITE",
-          "reason": "Lập trình JavaScript bất đồng bộ là bắt buộc cho Playwright."
-        },
-        {
-          "id": "sk.pw.r2",
-          "fromPlacementId": "sk.pw.core",
-          "toPlacementId": "sk.pw.pom",
-          "type": "PREREQUISITE",
-          "reason": "Hiểu các thao tác cơ bản trước khi tổ chức theo mô hình POM."
-        }
-      ]
-    },
-    {
       "id": "roadmap.typescript",
       "slug": "typescript",
       "status": "PREVIEW",
@@ -27099,12 +25545,6 @@
           "status": "PARTIAL"
         },
         {
-          "roadmapId": "roadmap.php",
-          "requirementId": "programming-foundations",
-          "outcomeId": "programming-foundations.outcome.debugging",
-          "status": "PARTIAL"
-        },
-        {
           "roadmapId": "roadmap.python",
           "requirementId": "programming-foundations",
           "outcomeId": "programming-foundations.outcome.debugging",
@@ -27330,30 +25770,6 @@
         },
         {
           "roadmapId": "roadmap.data-engineer",
-          "requirementId": "python-fundamentals",
-          "outcomeId": "python-fundamentals.outcome.4",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "python-fundamentals",
-          "outcomeId": "python-fundamentals.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "python-fundamentals",
-          "outcomeId": "python-fundamentals.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "python-fundamentals",
-          "outcomeId": "python-fundamentals.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
           "requirementId": "python-fundamentals",
           "outcomeId": "python-fundamentals.outcome.4",
           "status": "PARTIAL"
@@ -27622,24 +26038,6 @@
         },
         {
           "roadmapId": "roadmap.react",
-          "requirementId": "javascript-fundamentals",
-          "outcomeId": "javascript-fundamentals.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.test-automation-playwright",
-          "requirementId": "javascript-fundamentals",
-          "outcomeId": "javascript-fundamentals.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.test-automation-playwright",
-          "requirementId": "javascript-fundamentals",
-          "outcomeId": "javascript-fundamentals.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.test-automation-playwright",
           "requirementId": "javascript-fundamentals",
           "outcomeId": "javascript-fundamentals.outcome.3",
           "status": "PARTIAL"
@@ -28464,30 +26862,6 @@
           "requirementId": "react-fundamentals",
           "outcomeId": "react-fundamentals.outcome.4",
           "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.react-native",
-          "requirementId": "react-fundamentals",
-          "outcomeId": "react-fundamentals.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.react-native",
-          "requirementId": "react-fundamentals",
-          "outcomeId": "react-fundamentals.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.react-native",
-          "requirementId": "react-fundamentals",
-          "outcomeId": "react-fundamentals.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.react-native",
-          "requirementId": "react-fundamentals",
-          "outcomeId": "react-fundamentals.outcome.4",
-          "status": "PARTIAL"
         }
       ],
       "rationale": "Historical family breadth is not equivalent to the bounded Wave A minimum. Accepted mappings apply only to their exact outcomes; no whole-family acceptance is inferred."
@@ -28615,30 +26989,6 @@
       "previousDisposition": "ACCEPTED_BOUNDED",
       "currentDisposition": "PARTIAL",
       "mappings": [
-        {
-          "roadmapId": "roadmap.appsec-owasp",
-          "requirementId": "http-api-fundamentals",
-          "outcomeId": "http-api-fundamentals.outcome.validation-ownership",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.appsec-owasp",
-          "requirementId": "http-api-fundamentals",
-          "outcomeId": "http-api-fundamentals.outcome.pagination",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.appsec-owasp",
-          "requirementId": "http-api-fundamentals",
-          "outcomeId": "http-api-fundamentals.outcome.timeouts-retries",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.appsec-owasp",
-          "requirementId": "http-api-fundamentals",
-          "outcomeId": "http-api-fundamentals.outcome.protocol-versions",
-          "status": "PARTIAL"
-        },
         {
           "roadmapId": "roadmap.backend",
           "requirementId": "api-contracts",
@@ -28945,30 +27295,6 @@
           "requirementId": "software-testing",
           "outcomeId": "software-testing.outcome.4",
           "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "software-testing",
-          "outcomeId": "software-testing.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "software-testing",
-          "outcomeId": "software-testing.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "software-testing",
-          "outcomeId": "software-testing.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "software-testing",
-          "outcomeId": "software-testing.outcome.4",
-          "status": "PARTIAL"
         }
       ],
       "rationale": "Historical family breadth is not equivalent to the bounded Wave A minimum. Accepted mappings apply only to their exact outcomes; no whole-family acceptance is inferred."
@@ -29003,24 +27329,6 @@
         },
         {
           "roadmapId": "roadmap.qa",
-          "requirementId": "qa-risk-testing",
-          "outcomeId": "qa-risk-testing.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "qa-risk-testing",
-          "outcomeId": "qa-risk-testing.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
-          "requirementId": "qa-risk-testing",
-          "outcomeId": "qa-risk-testing.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.software-testing",
           "requirementId": "qa-risk-testing",
           "outcomeId": "qa-risk-testing.outcome.3",
           "status": "PARTIAL"
@@ -29183,12 +27491,6 @@
         },
         {
           "roadmapId": "roadmap.devops",
-          "requirementId": "cicd-fundamentals",
-          "outcomeId": "cicd-fundamentals.outcome.secrets",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.devsecops",
           "requirementId": "cicd-fundamentals",
           "outcomeId": "cicd-fundamentals.outcome.secrets",
           "status": "PARTIAL"
@@ -29664,30 +27966,6 @@
           "status": "PARTIAL"
         },
         {
-          "roadmapId": "roadmap.cloud-computing",
-          "requirementId": "cloud-fundamentals",
-          "outcomeId": "cloud-fundamentals.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.cloud-computing",
-          "requirementId": "cloud-fundamentals",
-          "outcomeId": "cloud-fundamentals.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.cloud-computing",
-          "requirementId": "cloud-fundamentals",
-          "outcomeId": "cloud-fundamentals.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.cloud-computing",
-          "requirementId": "cloud-fundamentals",
-          "outcomeId": "cloud-fundamentals.outcome.4",
-          "status": "PARTIAL"
-        },
-        {
           "roadmapId": "roadmap.cloud-engineer",
           "requirementId": "cloud-fundamentals",
           "outcomeId": "cloud-fundamentals.outcome.1",
@@ -30079,24 +28357,6 @@
           "status": "PARTIAL"
         },
         {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.select-null",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.joins-grain",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.aggregation",
-          "status": "PARTIAL"
-        },
-        {
           "roadmapId": "roadmap.data-warehousing",
           "requirementId": "sql",
           "outcomeId": "sql.outcome.select-null",
@@ -30146,24 +28406,6 @@
         },
         {
           "roadmapId": "roadmap.mysql",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.aggregation",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.select-null",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.joins-grain",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
           "requirementId": "sql",
           "outcomeId": "sql.outcome.aggregation",
           "status": "PARTIAL"
@@ -30305,24 +28547,6 @@
           "status": "PARTIAL"
         },
         {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.select-null",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.joins-grain",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.aggregation",
-          "status": "PARTIAL"
-        },
-        {
           "roadmapId": "roadmap.data-warehousing",
           "requirementId": "sql",
           "outcomeId": "sql.outcome.select-null",
@@ -30372,24 +28596,6 @@
         },
         {
           "roadmapId": "roadmap.mysql",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.aggregation",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.select-null",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
-          "requirementId": "sql",
-          "outcomeId": "sql.outcome.joins-grain",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.php",
           "requirementId": "sql",
           "outcomeId": "sql.outcome.aggregation",
           "status": "PARTIAL"
@@ -30454,24 +28660,6 @@
         },
         {
           "roadmapId": "roadmap.data-engineer",
-          "requirementId": "data-pipeline-quality",
-          "outcomeId": "data-pipeline-quality.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "data-pipeline-quality",
-          "outcomeId": "data-pipeline-quality.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
-          "requirementId": "data-pipeline-quality",
-          "outcomeId": "data-pipeline-quality.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.data-engineering",
           "requirementId": "data-pipeline-quality",
           "outcomeId": "data-pipeline-quality.outcome.3",
           "status": "PARTIAL"
@@ -30621,30 +28809,6 @@
           "requirementId": "machine-learning-fundamentals",
           "outcomeId": "machine-learning-fundamentals.outcome.4",
           "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.mlops",
-          "requirementId": "machine-learning-fundamentals",
-          "outcomeId": "machine-learning-fundamentals.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.mlops",
-          "requirementId": "machine-learning-fundamentals",
-          "outcomeId": "machine-learning-fundamentals.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.mlops",
-          "requirementId": "machine-learning-fundamentals",
-          "outcomeId": "machine-learning-fundamentals.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.mlops",
-          "requirementId": "machine-learning-fundamentals",
-          "outcomeId": "machine-learning-fundamentals.outcome.4",
-          "status": "PARTIAL"
         }
       ],
       "rationale": "Historical family breadth is not equivalent to the bounded Wave A minimum. Accepted mappings apply only to their exact outcomes; no whole-family acceptance is inferred."
@@ -30739,30 +28903,6 @@
           "status": "PARTIAL"
         },
         {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.4",
-          "status": "PARTIAL"
-        },
-        {
           "roadmapId": "roadmap.rag-systems",
           "requirementId": "llm-applications",
           "outcomeId": "llm-applications.outcome.1",
@@ -30825,30 +28965,6 @@
         },
         {
           "roadmapId": "roadmap.ai-ml-engineer",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.4",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.1",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.2",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
-          "requirementId": "llm-applications",
-          "outcomeId": "llm-applications.outcome.3",
-          "status": "PARTIAL"
-        },
-        {
-          "roadmapId": "roadmap.prompt-engineering-llm",
           "requirementId": "llm-applications",
           "outcomeId": "llm-applications.outcome.4",
           "status": "PARTIAL"

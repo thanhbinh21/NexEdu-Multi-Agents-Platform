@@ -1,16 +1,23 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const bcrypt = require('bcryptjs');
+const { parseEnv } = require('node:util');
 
 const root = path.resolve(__dirname, '../..');
 
-function loadDevelopmentIdentityEnv() {
-  const envPath = path.join(root, '.env');
-  if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
-  if (process.env.E2E_PASSWORD) {
-    // Keep legacy seed/test aliases consistent even after copying placeholders.
-    process.env.NEXEDU_DEMO_PASSWORD = process.env.E2E_PASSWORD;
-    process.env.NEXEDU_P2_TEST_PASSWORD = process.env.E2E_PASSWORD;
+// Root config supplies verification identities and endpoints, never service credentials.
+function loadDevelopmentIdentityEnv({ envPath = path.join(root, '.env'), env = process.env } = {}) {
+  if (fs.existsSync(envPath)) {
+    const values = parseEnv(fs.readFileSync(envPath, 'utf8'));
+    for (const [key, value] of Object.entries(values)) {
+      if ((key === 'NODE_ENV' || key === 'GATEWAY_URL' || key.startsWith('E2E_')
+        || key === 'NEXEDU_DEMO_PASSWORD' || key === 'NEXEDU_P2_TEST_PASSWORD')
+        && env[key] === undefined) env[key] = value;
+    }
+  }
+  if (env.E2E_PASSWORD) {
+    env.NEXEDU_DEMO_PASSWORD = env.E2E_PASSWORD;
+    env.NEXEDU_P2_TEST_PASSWORD = env.E2E_PASSWORD;
   }
 }
 

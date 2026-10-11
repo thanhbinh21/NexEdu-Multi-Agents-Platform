@@ -181,7 +181,64 @@ export function publicRoadmapDataset(dataset:RoadmapDataset):RoadmapDataset {
 export interface RoadmapCatalogSnapshot { dataset: RoadmapDataset }
 export interface RoadmapDetailView { roadmap: Roadmap; items: RoadmapItem[] }
 export interface RoadmapItemView { item: RoadmapItem; sources: RoadmapSource[]; resources: (RoadmapResource & { courseSlug?: string })[]; resourceMappings: RoadmapItemResourceMapping[] }
-export interface RoadmapProgressView { roadmapId: string; revision: number; statuses: Record<string, RoadmapProgressStatus>; cursorItemId: string | null; choices: Record<string,string>; evidenceType: 'SELF_REPORTED'; affectsMastery: false }
+export interface RoadmapProgressUpdate {
+  expectedRevision: number;
+  itemId?: string;
+  status?: RoadmapProgressStatus;
+  cursorItemId?: string | null;
+  choices?: Record<string, string>;
+  choiceChanges?: Record<string, string | null>;
+  placementId?: string;
+  skipped?: boolean;
+  note?: string;
+}
+export interface RoadmapProgressSummary {
+  requiredTotal: number;
+  requiredCompleted: number;
+  recommendedTotal: number;
+  recommendedCompleted: number;
+  optionalTotal: number;
+  optionalCompleted: number;
+  unresolvedRequiredChoices: string[];
+  percent: number | null;
+}
+export interface RoadmapProgressView { roadmapId: string; revision: number; statuses: Record<string, RoadmapProgressStatus>; cursorItemId: string | null; choices: Record<string,string>; skippedPlacementIds: string[]; notes: Record<string,string>; evidenceType: 'SELF_REPORTED'; affectsMastery: false }
+export interface RoadmapResumeEntry {
+  roadmapId: string;
+  slug: string;
+  title: string;
+  updatedAt: string;
+  cursorItemId: string | null;
+  nextItemId: string | null;
+  choices: Record<string, string>;
+  summary: RoadmapProgressSummary;
+}
+export interface RoadmapProgressHistory { revision: number; entries: RoadmapResumeEntry[] }
+
+export function roadmapProgressSummary(roadmap: Roadmap, statuses: Record<string, RoadmapProgressStatus>, choices: Record<string, string>): RoadmapProgressSummary {
+  const importanceByItem = new Map<string, RoadmapImportance>();
+  const priority: Record<RoadmapImportance, number> = { REQUIRED: 3, RECOMMENDED: 2, OPTIONAL: 1 };
+  for (const placement of roadmap.placements) {
+    if (placement.choiceMembership && choices[placement.choiceMembership.choiceSetId] !== placement.choiceMembership.candidateId) continue;
+    const current = importanceByItem.get(placement.itemId);
+    if (!current || priority[placement.importance] > priority[current]) importanceByItem.set(placement.itemId, placement.importance);
+  }
+  const items = (importance: RoadmapImportance) => [...importanceByItem].filter(([, value]) => value === importance).map(([id]) => id);
+  const completed = (ids: string[]) => ids.filter(id => statuses[id] === 'COMPLETED').length;
+  const unresolvedRequiredChoices = roadmap.choiceSets
+    .filter(choice => choice.required && !choice.candidates.some(candidate => candidate.id === choices[choice.id]))
+    .map(choice => choice.id);
+  const requiredItems = items('REQUIRED');
+  const requiredTotal = requiredItems.length;
+  const requiredCompleted = completed(requiredItems);
+  return {
+    requiredTotal, requiredCompleted,
+    recommendedTotal: items('RECOMMENDED').length, recommendedCompleted: completed(items('RECOMMENDED')),
+    optionalTotal: items('OPTIONAL').length, optionalCompleted: completed(items('OPTIONAL')),
+    unresolvedRequiredChoices,
+    percent: requiredTotal === 0 || unresolvedRequiredChoices.length > 0 ? null : Math.round(requiredCompleted / requiredTotal * 100),
+  };
+}
 
 export function emptyRoadmapDataset(): RoadmapDataset { return { id: 'nexedu-roadmaps', roadmaps: [], items: [], sources: [], resources: [], itemResourceMappings: [] }; }
 const record = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -301,10 +358,11 @@ export function validateRoadmapDataset(value: unknown): string[] {
   } catch { fail('Malformed nested roadmap dataset'); }
   return errors;
 }
-export function roadmapNextItem(roadmap: Roadmap, statuses: Record<string,RoadmapProgressStatus>, choices: Record<string,string>, cursorItemId?: string|null): string|null {
+export function roadmapNextItem(roadmap: Roadmap, statuses: Record<string,RoadmapProgressStatus>, choices: Record<string,string>, cursorItemId?: string|null, skippedPlacementIds: string[] = []): string|null {
   const placements = [...roadmap.placements].sort((a,b)=>a.order-b.order);
-  const eligible = (p: RoadmapPlacement) => statuses[p.itemId] !== 'COMPLETED' && (!p.choiceMembership || choices[p.choiceMembership.choiceSetId] === p.choiceMembership.candidateId);
-  return placements.find(p=>p.itemId===cursorItemId && statuses[p.itemId]!=='COMPLETED')?.itemId ?? placements.find(eligible)?.itemId ?? null;
+  const skipped = new Set(skippedPlacementIds);
+  const eligible = (p: RoadmapPlacement) => !skipped.has(p.id) && statuses[p.itemId] !== 'COMPLETED' && (!p.choiceMembership || choices[p.choiceMembership.choiceSetId] === p.choiceMembership.candidateId);
+  return placements.find(p=>p.itemId===cursorItemId && eligible(p))?.itemId ?? placements.find(eligible)?.itemId ?? null;
 }
 
 export interface RoadmapCoverageOutcome {

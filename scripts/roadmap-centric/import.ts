@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ROADMAP_DATASET as dataset } from './dataset.js';
+import { ROADMAP_DATASET as dataset } from '../../data/canonical/dataset.js';
 import { validateRoadmapDataset, publicRoadmapDataset } from '../../packages/types/src/roadmap.js';
 import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../lib/development-identities.cjs';
 import { resolveAndVerifyDevelopmentTargets } from '../lib/development-targets.mjs';

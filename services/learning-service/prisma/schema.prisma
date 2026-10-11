@@ -1017,6 +1017,40 @@ model KnowledgeLearningPath {
 
 // Roadmap progress is a learner's own report. It is revision-scoped and kept
 // outside assessment, GoalPlan, KnowledgeStateProjection and mastery evidence.
+model PersonalRoadmap {
+  id              String   @id @default(uuid())
+  ownerId         String   @map("owner_id")
+  title           String
+  sourceRoadmapId String?  @map("source_roadmap_id")
+  status          String   @default("ACTIVE")
+  revision        Int      @default(1)
+  document        Json
+  learningState   Json     @default("{}") @map("learning_state")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  archivedAt      DateTime? @map("archived_at")
+  commands        PersonalRoadmapCommand[]
+
+  @@index([ownerId, status, updatedAt(sort: Desc), id])
+  @@map("personal_roadmaps")
+}
+
+model PersonalRoadmapCommand {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  commandId   String   @map("command_id")
+  planId      String   @map("plan_id")
+  operation   String
+  payloadHash String   @map("payload_hash")
+  result      Json
+  createdAt   DateTime @default(now()) @map("created_at")
+  plan        PersonalRoadmap @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@unique([ownerId, commandId])
+  @@index([planId, createdAt])
+  @@map("personal_roadmap_commands")
+}
+
 model RoadmapProgressState {
   userId          String   @map("user_id")
   revision        Int      @default(0)
@@ -1043,6 +1077,7 @@ model RoadmapCursor {
   roadmapId       String   @map("roadmap_id")
   cursorItemId    String?  @map("cursor_item_id")
   choices         Json     @default("{}")
+  context         Json     @default("{}")
   revision        Int      @default(0)
   updatedAt       DateTime @updatedAt @map("updated_at")
 

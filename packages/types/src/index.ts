@@ -156,3 +156,4 @@ export * from './knowledge-foundation-expansion.js';
 export * from './knowledge-resource-mapping.js';
 export * from './knowledge-foundation.js';
 export * from './roadmap.js';
+export * from './personal-roadmap.js';

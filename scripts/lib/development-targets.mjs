@@ -2,13 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { ownerCommandEnvironment } from './runtime-environment.mjs';
 
 const { Client } = pg;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+// Retained only as recovery identities; active Course commands use the authorized local development database.
+export const COURSE_V1_RECOVERY_TARGET = Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' });
+export const COURSE_V2_RECOVERY_TARGET = Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
+export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'course_db', schema: 'public' });
+
 export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
-  course: Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' }),
+  course: COURSE_LOCAL_TARGET,
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
   media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
@@ -49,13 +55,26 @@ export function assertDevelopmentTargetUrl(service, connectionString) {
     throw new Error(`Refusing ${service}-service database target: URL is missing or invalid.`);
   }
 
+  if (service === 'course') {
+    const actualDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+    const actualSchema = parsed.searchParams.get('schema') || 'public';
+    if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
+      || parsed.hostname !== expected.host
+      || parsed.port !== expected.port
+      || actualDatabase !== expected.database
+      || actualSchema !== expected.schema) {
+      throw new Error(`Refusing course-service database target: expected local host ${expected.host}:${expected.port}, database ${expected.database}, schema ${expected.schema}.`);
+    }
+    return Object.freeze({ service, ...expected, connectionString });
+  }
+
   const endpointLabel = parsed.hostname.split('.')[0];
   const expectedHostLabels = new Set([expected.endpointId, `${expected.endpointId}-pooler`]);
   const actualDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
   const actualSchema = parsed.searchParams.get('schema') || 'public';
   if (
     !['postgres:', 'postgresql:'].includes(parsed.protocol)
-    || !parsed.hostname.endsWith('.neon.tech')
+    || !/^[^.]+\.(?:c-\d+\.)?[a-z]{2}(?:-[a-z]+)+-\d+\.(?:aws|azure)\.neon\.tech$/.test(parsed.hostname)
     || !expectedHostLabels.has(endpointLabel)
     || actualDatabase !== expected.database
     || actualSchema !== expected.schema
@@ -67,13 +86,20 @@ export function assertDevelopmentTargetUrl(service, connectionString) {
 }
 
 export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true } = {}) {
-  const expected = expectedFor(service);
   const serviceEnv = parseEnvFile(path.join(projectRoot, 'services', `${service}-service`, '.env'));
   const processMode = env.NODE_ENV;
   if ((processMode && processMode !== 'development') || serviceEnv.NODE_ENV !== 'development') {
     throw new Error(`Refusing development workflow: ${service}-service must use NODE_ENV=development.`);
   }
 
+  if (service === 'course' && serviceEnv.DATABASE_TARGET_MODE === 'local') {
+    const connectionString = [serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
+      .find((value) => typeof value === 'string' && value.trim());
+    if (!connectionString) throw new Error('Refusing development workflow: course-service local database URL is missing.');
+    return assertDevelopmentTargetUrl(service, connectionString.trim());
+  }
+
+  const expected = expectedFor(service);
   const serviceOverride = includeServiceOverride ? env[`DATABASE_URL_${service.toUpperCase()}`] : undefined;
   const genericOverrides = includeGenericOverrides ? [env.DIRECT_URL, env.DATABASE_URL] : [];
   const connectionString = [serviceOverride, ...genericOverrides, serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
@@ -87,7 +113,7 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     project: env.NEON_PROJECT_ID ?? serviceEnv.NEON_PROJECT_ID,
     branch: env.NEON_BRANCH_ID ?? serviceEnv.NEON_BRANCH_ID,
   };
-  if ((metadata.project && metadata.project !== target.projectId) || (metadata.branch && metadata.branch !== target.branchId)) {
+  if ((metadata.project && target.projectId && metadata.project !== target.projectId) || (metadata.branch && target.branchId && metadata.branch !== target.branchId)) {
     throw new Error(`Refusing ${service}-service database target: configured Neon project or branch metadata does not match the verified baseline.`);
   }
   return target;
@@ -113,11 +139,12 @@ export async function resolveAndVerifyDevelopmentTargets(services, options = {})
 
 export function targetEnvironment(target, env = process.env) {
   return {
-    ...env,
+    ...ownerCommandEnvironment(target.service, env),
     NODE_ENV: 'development',
     DATABASE_URL: target.connectionString,
     DIRECT_URL: target.connectionString,
     [`DATABASE_URL_${target.service.toUpperCase()}`]: target.connectionString,
+    [`DIRECT_URL_${target.service.toUpperCase()}`]: target.connectionString,
   };
 }
 
@@ -132,6 +159,9 @@ export async function verifyDevelopmentTarget(target, { ClientClass = Client } =
       throw new Error('connected database identity differs from configured target');
     }
   } catch {
+    if (target.kind === 'local') {
+      throw new Error(`Unable to verify ${target.service}-service read-only target: local host ${target.host}:${target.port}, database ${target.database}, schema ${target.schema}.`);
+    }
     throw new Error(`Unable to verify ${target.service}-service read-only target for Neon project ${target.projectId}, branch ${target.branchId}, endpoint ${target.endpointId}, database ${target.database}, schema ${target.schema}.`);
   } finally {
     try { await client.end(); } catch { /* Preserve the sanitized verification result. */ }

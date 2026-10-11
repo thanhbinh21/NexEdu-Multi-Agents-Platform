@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEVELOPMENT_SERVICES } from './lib/development-targets.mjs';
+import { serviceOrchestrationEnvironment } from './lib/runtime-environment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -32,11 +32,12 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+run(process.execPath, ['scripts/assert-development-env.mjs']);
 run(process.execPath, ['scripts/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services']);
 
 // Reuse the repository's existing infrastructure, database and migration flow.
 run(pnpm, ['docker:up']);
+run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
 if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
   run(pnpm, ['warmup:db']);
@@ -56,12 +57,7 @@ const filters = [
 ].flatMap((filter) => ['--filter', filter]);
 if (withWeb) filters.push('--filter', 'web-client');
 
-const serviceEnv = { ...process.env };
-delete serviceEnv.DATABASE_URL;
-delete serviceEnv.DIRECT_URL;
-for (const service of DEVELOPMENT_SERVICES) {
-  delete serviceEnv[`DATABASE_URL_${service.toUpperCase()}`];
-}
+const serviceEnv = serviceOrchestrationEnvironment();
 const child = spawn(pnpm, ['exec', 'turbo', 'run', 'dev', `--concurrency=${concurrency()}`, ...filters], {
   cwd: root,
   stdio: 'inherit',
