@@ -236,7 +236,7 @@ export default function MyCoursesPage() {
                         <div className="flex justify-between text-xs font-semibold text-muted-foreground">
                           <span>Tiến độ</span>
                           <span>
-                            {item.progressPercent === null ? '— · Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? '—'}/${item.totalLessons ?? '—'} bài`}
+                            {item.progressPercent === null ? 'Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? 0}/${item.totalLessons ?? 0} bài`}
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">

@@ -1043,6 +1043,7 @@ model RoadmapCursor {
   roadmapId       String   @map("roadmap_id")
   cursorItemId    String?  @map("cursor_item_id")
   choices         Json     @default("{}")
+  context         Json     @default("{}")
   revision        Int      @default(0)
   updatedAt       DateTime @updatedAt @map("updated_at")
 

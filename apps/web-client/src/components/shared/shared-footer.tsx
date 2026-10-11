@@ -3,27 +3,34 @@ import Link from 'next/link';
 
 const footerGroups = [
   {
-    title: 'Học tập',
+    title: 'Lộ trình học tập',
     links: [
-      { label: 'Giới thiệu', href: '/about' },
-      { label: 'Roadmap', href: '/roadmaps' },
-      { label: 'Nội dung Creator', href: '/courses' },
+      { label: 'Tất cả lộ trình', href: '/roadmaps' },
+      { label: 'Lộ trình nghề nghiệp (Role)', href: '/roadmaps?kind=ROLE_BASED' },
+      { label: 'Lộ trình kỹ năng (Skill)', href: '/roadmaps?kind=SKILL_BASED' },
+      { label: 'Bản đồ công nghệ', href: '/technology' },
     ],
   },
   {
-    title: 'Khám phá',
+    title: 'Khám phá & Chuyên sâu',
     links: [
-      { label: 'Cộng đồng', href: '/community' },
-      { label: 'Công nghệ', href: '/technology' },
-      { label: 'Người sáng tạo', href: '/instructors' },
-    ],
-  },
-  {
-    title: 'Hỗ trợ',
-    links: [
-      { label: 'Trung tâm hỗ trợ', href: '/support' },
+      { label: 'Nội dung từ Creator', href: '/courses' },
+      { label: 'Đội ngũ Creator', href: '/instructors' },
+      { label: 'Cộng đồng học tập', href: '/community' },
       { label: 'Trở thành Creator', href: '/creator/apply' },
-      { label: 'Tuyển dụng', href: '/careers' },
+    ],
+  },
+  {
+    title: 'Về NexEdu',
+    links: [
+      { label: 'Giới thiệu nền tảng', href: '/about' },
+      { label: 'Trung tâm trợ giúp', href: '/support' },
+      { label: 'Cơ hội nghề nghiệp', href: '/careers' },
+    ],
+  },
+  {
+    title: 'Pháp lý & Minh bạch',
+    links: [
       { label: 'Điều khoản sử dụng', href: '/terms' },
       { label: 'Chính sách bảo mật', href: '/privacy' },
     ],

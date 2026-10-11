@@ -27,6 +27,8 @@ describe('development database target gate', () => {
 
   it.each([
     ['another endpoint', authUrl('ep-other-endpoint.c-2.us-east-1.aws.neon.tech')],
+    ['injected host label', authUrl('ep-odd-dew-a1dd5hjf.attacker.neon.tech')],
+    ['injected pooler host label', authUrl('ep-odd-dew-a1dd5hjf-pooler.attacker.c-2.us-east-1.aws.neon.tech')],
     ['another database', authUrl(undefined, 'sslmode=require&schema=public', 'postgres')],
     ['another schema', authUrl(undefined, 'sslmode=require&schema=private')],
   ])('rejects %s without disclosing URL credentials', (_reason, url) => {
@@ -36,6 +38,11 @@ describe('development database target gate', () => {
     } catch (error) {
       expect((error as Error).message).not.toContain('password');
     }
+  });
+
+  it('pins the authorized Course V2 endpoint and refuses V1 for active commands', () => {
+    expect(assertDevelopmentTargetUrl('course', 'postgresql://user:password@ep-quiet-smoke-b3mectpw-pooler.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require')).toMatchObject({ endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
+    expect(() => assertDevelopmentTargetUrl('course', 'postgresql://user:password@ep-nameless-star-a1z0mm2l.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require')).toThrow();
   });
 
   it('validates service URL overrides before selecting them', () => {
@@ -76,6 +83,24 @@ describe('development database target gate', () => {
       DATABASE_URL_AUTH: target.connectionString,
       TOKEN: 'keep',
     });
+  });
+
+  it('does not forward foreign database or provider credentials to an owner command', () => {
+    const target = assertDevelopmentTargetUrl('auth', authUrl());
+    const env = targetEnvironment(target, {
+      PATH: 'system-path', JWT_SECRET: 'auth-token', GOOGLE_CLIENT_SECRET: 'auth-oauth',
+      DATABASE_URL_COURSE: 'foreign-db', DIRECT_URL_COURSE: 'foreign-direct',
+      DATABASE_URL_COURSE_v2: 'foreign-staging', DATABASE_URL_AI: 'legacy-db',
+      GROQ_API_KEY: 'course-provider', SEPAY_WEBHOOK_SECRET: 'payment-provider',
+      SMTP_PASS: 'notification-provider', CLOUDINARY_URL: 'media-provider',
+    });
+    expect(env.PATH).toBe('system-path');
+    expect(env.JWT_SECRET).toBe('auth-token');
+    expect(env.GOOGLE_CLIENT_SECRET).toBe('auth-oauth');
+    for (const key of ['DATABASE_URL_COURSE', 'DIRECT_URL_COURSE', 'DATABASE_URL_COURSE_v2', 'DATABASE_URL_AI', 'GROQ_API_KEY', 'SEPAY_WEBHOOK_SECRET', 'SMTP_PASS', 'CLOUDINARY_URL']) {
+      expect(env[key], key).toBeUndefined();
+    }
+    expect(env.DATABASE_URL_AUTH).toBe(target.connectionString);
   });
 
   it('checks database identity inside a read-only transaction', async () => {

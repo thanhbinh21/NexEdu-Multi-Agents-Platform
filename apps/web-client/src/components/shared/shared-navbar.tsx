@@ -27,14 +27,16 @@ import { useHydrated } from '@/hooks/use-hydrated';
 import { withReturnIntent } from '@/lib/return-intent';
 
 const primaryNavItems = [
-  { label: 'Roadmap', href: '/roadmaps' },
+  { label: 'Trang chủ', href: '/' },
+  { label: 'Lộ trình', href: '/roadmaps' },
+  { label: 'Công nghệ', href: '/technology' },
   { label: 'Nội dung Creator', href: '/courses' },
 ];
 
 const secondaryNavItems = [
-  { label: 'Cộng đồng', href: '/community' },
-  { label: 'Công nghệ', href: '/technology' },
-  { label: 'Hỗ trợ', href: '/support' },
+  { label: 'Cộng đồng học tập', href: '/community' },
+  { label: 'Trung tâm hỗ trợ', href: '/support' },
+  { label: 'Giới thiệu NexEdu', href: '/about' },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -69,7 +71,7 @@ export function SharedNavbar() {
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
   const showRoleAware = mounted && isAuthenticated && user;
   const returnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
-  const searchHref = pathname === '/search' && searchParams.size ? `/search?${searchParams.toString()}` : '/search';
+  const searchHref = '/roadmaps#roadmap-search';
   const loginHref = withReturnIntent('/login', returnTo);
   const registerHref = withReturnIntent('/register', returnTo);
 

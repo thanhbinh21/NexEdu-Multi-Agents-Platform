@@ -3,11 +3,35 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType } from 'react';
-import { ArrowLeft, Award, BookOpen, Headphones, LayoutDashboard, Menu, MessageCircle, Wallet, X } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  Award,
+  BookOpen,
+  Compass,
+  GraduationCap,
+  Headphones,
+  Layers,
+  LayoutDashboard,
+  Menu,
+  MessageCircle,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-type TabId = 'overview' | 'knowledge' | 'custom-knowledge-paths' | 'activity' | 'my-courses' | 'certificates' | 'qa' | 'orders' | 'support';
+type TabId =
+  | 'overview'
+  | 'roadmaps'
+  | 'knowledge'
+  | 'custom-knowledge-paths'
+  | 'activity'
+  | 'my-courses'
+  | 'certificates'
+  | 'qa'
+  | 'orders'
+  | 'support';
 
 interface NavItem {
   id: TabId;
@@ -32,10 +56,11 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Học tập',
     items: [
-      { id: 'knowledge', label: 'Roadmap', description: 'Khám phá Role-based và Skill-based', href: '/roadmaps', icon: BookOpen },
-      { id: 'custom-knowledge-paths', label: 'Lộ trình kiến thức cũ', description: 'Lịch sử Unit và ôn tập đã lưu', href: '/dashboard/knowledge-paths', icon: BookOpen },
-      { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: BookOpen },
-      { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: LayoutDashboard },
+      { id: 'roadmaps', label: 'Lộ trình Roadmap', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
+      { id: 'knowledge', label: 'Kiến thức nền', description: 'Học và ôn tập', href: '/knowledge', icon: BookOpen },
+      { id: 'custom-knowledge-paths', label: 'Lộ trình đã lưu', description: 'Lịch sử Unit và ôn tập đã lưu', href: '/dashboard/knowledge-paths', icon: Layers },
+      { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: GraduationCap },
+      { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: Activity },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
       { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
     ],

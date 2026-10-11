@@ -1,0 +1,19 @@
+/* The shared glass-panel sets position/overflow outside Tailwind layers.
+   Reading needs a viewport drawer and an opaque, scrollable content surface. */
+.reader.reader {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 46rem);
+  height: 100dvh;
+  overflow: clip;
+  transition: none;
+  background: hsl(var(--background));
+  border: 0;
+  border-left: 1px solid hsl(var(--border));
+  border-radius: 0;
+  box-shadow: -8px 0 32px rgba(7, 26, 69, 0.12), -2px 0 8px rgba(7, 26, 69, 0.04);
+}
+
+.reader.reader::before {
+  display: none;
+}

@@ -1,5 +1,7 @@
 import type { Roadmap } from '../../packages/types/src/roadmap.js';
-export const ROLE_ROADMAPS:Roadmap[]=[
+import { EXPANDED_ROLE_ROADMAPS } from './candidate-roadmaps-roles-expanded.js';
+
+const BASE_ROLE_ROADMAPS: Roadmap[] = [
   {
     "id": "roadmap.ai-ml-engineer",
     "slug": "ai-ml-engineer",
@@ -12088,8 +12090,8 @@ export const ROLE_ROADMAPS:Roadmap[]=[
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.software-testing",
-        "reason": "Đào sâu các phương pháp kiểm thử hộp đen, hộp trắng chuẩn quốc tế."
+        "targetRoadmapId": "roadmap.cicd",
+        "reason": "Đào sâu các phương pháp kiểm thử tự động trong quy trình CI/CD."
       }
     ],
     "coverageManifest": {
@@ -13425,3 +13427,6 @@ export const ROLE_ROADMAPS:Roadmap[]=[
     "branches": []
   }
 ];
+
+export const ROLE_ROADMAPS: Roadmap[] = [...BASE_ROLE_ROADMAPS, ...EXPANDED_ROLE_ROADMAPS];
+

@@ -176,14 +176,14 @@ export default function InstructorStudioHomePage() {
       <div className="grid gap-4 sm:grid-cols-2">
         <MetricCard
           label="Tổng khóa học"
-          value={loading ? '...' : courses === null ? '—' : overviewStats.total.toLocaleString('vi-VN')}
+          value={loading ? '...' : courses === null ? '0' : overviewStats.total.toLocaleString('vi-VN')}
           hint={courses === null && !loading ? 'Không tải được dữ liệu khóa học.' : `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`}
           icon={<BookOpen className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Lượt ghi danh"
-          value={loading ? '...' : courses === null ? '—' : overviewStats.totalEnrollments.toLocaleString('vi-VN')}
+          value={loading ? '...' : courses === null ? '0' : overviewStats.totalEnrollments.toLocaleString('vi-VN')}
           hint={courses === null && !loading ? 'Không tải được dữ liệu lượt ghi danh.' : 'Tổng lượt ghi danh'}
           icon={<Users className="size-5" />}
           tone="primary"

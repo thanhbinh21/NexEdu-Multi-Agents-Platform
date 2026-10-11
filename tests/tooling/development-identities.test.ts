@@ -1,7 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities, synchronizeDevelopmentUser } from '../../scripts/lib/development-identities.cjs';
 
 describe('reusable development identities', () => {
+  it('loads only verification config from root without leaking service secrets or overriding shell', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nexedu-identity-env-'));
+    const file = path.join(directory, '.env');
+    const env: Record<string, string> = { E2E_PASSWORD: 'shell-development-password' };
+    try {
+      fs.writeFileSync(file, [
+        'NODE_ENV=development', 'E2E_PASSWORD="file-development-password"',
+        'E2E_ADMIN_EMAIL=admin@nexedu.test # local actor', 'E2E_BASE_URL=http://localhost:3010',
+        'GATEWAY_URL=http://localhost:8000', 'DATABASE_URL_AUTH=private-db',
+        'GEMINI_API_KEY=private-provider', 'KONG_JWT_SECRET=private-gateway',
+      ].join('\n'));
+      loadDevelopmentIdentityEnv({ envPath: file, env });
+      expect(env).toEqual({
+        NODE_ENV: 'development', E2E_PASSWORD: 'shell-development-password',
+        E2E_ADMIN_EMAIL: 'admin@nexedu.test', E2E_BASE_URL: 'http://localhost:3010',
+        GATEWAY_URL: 'http://localhost:8000', NEXEDU_DEMO_PASSWORD: 'shell-development-password',
+        NEXEDU_P2_TEST_PASSWORD: 'shell-development-password',
+      });
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
   const env = { NODE_ENV: 'development', E2E_PASSWORD: 'test-only-password-for-unit-check', E2E_INSTRUCTOR_EMAIL: 'configured.creator@nexedu.test' };
 
   it('uses the existing regression convention and rejects missing credentials or production', () => {
