@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # Nghiên cứu granularity của Knowledge Unit trong NexEdu
 
 Ngày truy cập nguồn: **2026-10-09**. Phạm vi: kích thước và tính kết hợp của nội dung trong mô hình `Role → Skill → Module → Unit`. Đây là research note; không phải ADR, implementation authorization, migration plan, coverage claim hoặc evidence về hiệu quả học tập.

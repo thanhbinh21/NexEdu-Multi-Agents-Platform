@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # Research mô hình Knowledge-First
 
 Ngày truy cập: **2026-10-09**. Research phục vụ Knowledge Foundation Blueprint; không phải ADR, authorization implementation hoặc bằng chứng learner outcome. Định hướng bổ sung của PO trong cùng phiên ưu tiên mô hình lý tưởng, không bắt buộc giữ schema cũ hoặc giải quyết migration. Các URL dưới đây được tải trực tiếp bằng HTTP, không chỉ suy từ tên nguồn. Lần đọc sandbox bị từ chối mạng; đọc public qua escalation thành công. Không gọi AI provider.

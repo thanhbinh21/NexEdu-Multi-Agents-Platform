@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "postinstall": "node ../../scripts/prisma-postinstall.cjs",
-    "dev": "nest start --watch",
+    "dev": "node ../../scripts/prisma-postinstall.cjs --copy-to-dist && nest start --watch",
     "dev:transcript-worker": "tsx watch src/workers/transcript.worker.ts",
     "dev:enrollment-consumer": "tsx watch src/workers/enrollment.worker.ts",
     "build": "nest build && node ../../scripts/prisma-postinstall.cjs --copy-to-dist",

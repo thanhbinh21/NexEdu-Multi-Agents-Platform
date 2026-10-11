@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # Kiểm toán UI/UX — Master Knowledge Foundation Reconciliation
 
 **Hiệu lực thiết kế:** giữ UI/runtime observations của audit trước; target granularity mới theo [Blueprint](KNOWLEDGE-FOUNDATION-BLUEPRINT.md). Unit là học phần, chi tiết chỉ là nội dung; các đề xuất interview/JD trước không là scope revision hiện hành.

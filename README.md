@@ -1,6 +1,6 @@
-# NexEdu LMS Platform
+# NexEdu Roadmap Learning Platform
 
-NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và sáu backend service:
+NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế thừa kiến trúc LMS microservices. Người học chọn Role-based hoặc Skill-based roadmap, học kiến thức cốt lõi miễn phí và tài nguyên bổ sung, theo dõi tiến độ và tùy biến lộ trình cá nhân theo Master Plan. Runtime hiện có một web client và sáu backend service:
 
 | Thành phần | Vai trò | Port local |
 |---|---|---:|
@@ -16,7 +16,7 @@ Client chỉ gọi backend qua Kong Gateway. Các service không truy cập data
 
 ## Product authority
 
-[Master Product Roadmap](docs/roadmap/MASTER-PRODUCT-ROADMAP.md) là roadmap/product direction duy nhất và chứa authority map. M1–M3 **CLOSED**; M4 **CLOSURE RECONCILIATION / NOT CLOSED**; [M5 audit + implementation plan](tasks/audits/next-stage/M5-ai-capability-platform.md) **AUDIT COMPLETE / IMPLEMENTATION NOT READY, NOT AUTHORIZED**; M6–M9 chưa mở. PO authorize audit M5 riêng trước M4 closure; implementation vẫn cần M4 CLOSED, preflight và authorization riêng. Progression: M4 closure, M5 bounded AI, M6 optimization/hardening, M7 Agent decision, M8 selected Specialized Agents, M9 conditional coordination/evaluation. O1–O4 v6 là foundation supported-live có giới hạn; technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement.
+[Final Product Direction & Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md) là authority duy nhất cho direction, domain model, coverage, phases và next work package. Source đã có roadmap foundation; Master Plan phân biệt phần đó với target chưa triển khai. M-register, roadmap và plan cũ là historical evidence, không là backlog active. Technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement; kế hoạch không tự authorize implementation hoặc production operations.
 
 ## Local development
 
@@ -46,6 +46,8 @@ pnpm test
 
 `pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
 
+Roadmap dùng một canonical model tại `packages/types/src/roadmap.ts`. `pnpm exec tsx scripts/roadmap-centric/export-catalog.ts` validate và xuất corpus/coverage hiện tại; `pnpm exec tsx scripts/roadmap-centric/import.ts` chỉ validate theo mặc định, thêm `--apply` để seed bản nháp qua Kong. Development publish cần `--publish --reviewed-hash <hash> --review-note "<review note>"` và reviewer actor độc lập; `--check-published` đối chiếu draft/publication với dataset. CAS chống ghi đè; Roadmap không có content version, conversion adapter hoặc pinning. Course/enrollment/payment giữ versioning riêng.
+
 Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
 
 ## Baseline runtime verification commands
@@ -65,4 +67,4 @@ Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đ
 
 ## Documentation
 
-Product direction, M-stage registers, active ADRs và necessary thesis evidence: xem [authority map](docs/roadmap/MASTER-PRODUCT-ROADMAP.md#authority-map). Source/config và fresh runtime quyết định behavior hiện tại.
+Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Source/config và fresh runtime quyết định behavior hiện tại.

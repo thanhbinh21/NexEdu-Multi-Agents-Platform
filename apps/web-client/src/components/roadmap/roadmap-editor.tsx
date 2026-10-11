@@ -1,53 +1,35 @@
-'use client';
-import { useState } from 'react';
-import { validateRoadmapDataset, type RoadmapAdminState, type RoadmapDataset } from '@lms/types';
-import { getRoadmapAdminState, saveRoadmapDraft, reviewRoadmapDraft, publishRoadmapDraft } from '@/app/actions/roadmap';
-import { Button } from '@/components/ui/button';
-type Collection = 'roadmaps' | 'items' | 'resources' | 'sources';
-export function RoadmapEditor({ initial }: { initial: RoadmapAdminState }) {
-  const [state, setState] = useState(initial);
-  const [dataset, setDataset] = useState(initial.dataset);
-  const [collection, setCollection] = useState<Collection>('roadmaps');
-  const [selected, setSelected] = useState(initial.dataset.roadmaps[0]?.id ?? '');
-  const [editor, setEditor] = useState(JSON.stringify(initial.dataset.roadmaps[0] ?? {}, null, 2));
-  const [message, setMessage] = useState('');
-  const [note, setNote] = useState('');
-  const [pending, setPending] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  function select(kind: Collection, id: string) { setCollection(kind); setSelected(id); setEditor(JSON.stringify(dataset[kind].find(row => row.id === id) ?? {}, null, 2)); }
-  async function save() {
-    let next: RoadmapDataset;
-    try {
-      const row = JSON.parse(editor);
-      if (!row.id) throw new Error('Bản ghi cần định danh ổn định.');
-      if (selected && row.id !== selected) throw new Error('Giữ định danh ổn định khi sửa; dùng Tạo mới cho bản ghi mới.');
-      next = { ...dataset, [collection]: selected ? dataset[collection].map(v => v.id === selected ? row : v) : [...dataset[collection], row] };
-      const errors = validateRoadmapDataset(next); if (errors.length) throw new Error(errors.join('\n'));
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'JSON không hợp lệ'); return; }
-    setPending(true);
-    try { const result = await saveRoadmapDraft(next, state.revision); if (result.success && result.data) { setState(result.data); setDataset(result.data.dataset); setSelected(JSON.parse(editor).id); setDirty(false); setMessage('Đã lưu bản nháp. Cần tài khoản Admin khác kiểm duyệt trước khi xuất bản.'); } else setMessage(`${result.message} Nội dung sửa được giữ lại; tải dữ liệu hiện tại mới trước khi xử lý xung đột.`); } finally { setPending(false); }
-  }
-  async function lifecycle(action: 'reload' | 'review' | 'publish') {
-    setPending(true);
-    try {
-      if (action === 'publish') { const r = await publishRoadmapDraft(state.revision); if (!r.success) { setMessage(r.message); return; } }
-      if (action === 'review') { const r = await reviewRoadmapDraft(state.revision, note); if (!r.success) { setMessage(r.message); return; } }
-      const r = await getRoadmapAdminState(); if (r.success && r.data) { setState(r.data); setDataset(r.data.dataset); setEditor(JSON.stringify(r.data.dataset[collection].find(v => v.id === selected) ?? {}, null, 2)); setDirty(false); setMessage(action === 'reload' ? 'Đã tải lại dữ liệu hiện tại' : action === 'review' ? 'Đã kiểm duyệt bản nháp' : 'Đã xuất bản bản xuất bản'); } else setMessage(r.message);
-    } finally { setPending(false); }
-  }
-  async function remove() {
-    const next = { ...dataset, [collection]: dataset[collection].filter(row => row.id !== selected) };
-    const errors = validateRoadmapDataset(next);
-    if (errors.length) { setMessage(`Chưa thể loại bản ghi còn được tham chiếu. Sửa placement, relation hoặc resource liên quan trước:\n${errors.join('\n')}`); return; }
-    setPending(true);
-    try { const r = await saveRoadmapDraft(next, state.revision); if (r.success && r.data) { setState(r.data); setDataset(r.data.dataset); const row = r.data.dataset[collection][0]; setSelected(row?.id ?? ''); setEditor(JSON.stringify(row ?? {}, null, 2)); setMessage('Đã loại khỏi bản nháp. Snapshot đã xuất bản và lịch sử vẫn giữ nguyên; cần kiểm duyệt trước xuất bản.'); } else setMessage(r.message); } finally { setPending(false); }
-  }
-  return <div className="space-y-4"><p>Phiên bản nháp {state.revision} · Đã xuất bản {state.publishedRevision ?? 'chưa có'} · Đã kiểm duyệt {state.reviewedRevision ?? 'chưa có'}</p><p>Chỉnh từng Roadmap (group, placement, relation), Item (core content), resource hoặc source. JSON là trình soạn dữ liệu; lưu và xuất bản không cần sửa source code.</p>
-    <div className="flex flex-wrap gap-4"><label>Loại dữ liệu<select disabled={dirty || pending} value={collection} onChange={e => { const kind = e.target.value as Collection; select(kind, dataset[kind][0]?.id ?? ''); }} className="ml-2 rounded-lg border p-2">{(['roadmaps', 'items', 'resources', 'sources'] as const).map(c => <option key={c} value={c}>{c}</option>)}</select></label><label>Bản ghi<select disabled={dirty || pending} value={selected} onChange={e => select(collection, e.target.value)} className="ml-2 max-w-full rounded-lg border p-2">{dataset[collection].map(row => <option key={row.id} value={row.id}>{'title' in row ? row.title : row.id}</option>)}</select></label><Button variant="outline" disabled={dirty || pending} onClick={() => { setSelected(''); setEditor('{}'); setDirty(true); }}>Tạo mới</Button></div>
-    <label className="block">Dữ liệu bản ghi<textarea className="mt-2 min-h-96 w-full rounded-lg border bg-background p-3 font-mono text-sm" spellCheck={false} value={editor} onChange={e => { setEditor(e.target.value); setDirty(true); }} disabled={pending} /></label>
-    <div className="flex flex-wrap gap-3"><Button onClick={save} disabled={pending || !dirty}>Lưu bản nháp</Button><Button variant="outline" onClick={() => lifecycle('reload')} disabled={pending}>Tải lại và bỏ bản sửa chưa lưu</Button><Button variant="outline" onClick={remove} disabled={pending || dirty || !selected}>Loại khỏi bản nháp</Button></div>
-    <label className="block">Ghi chú kiểm duyệt<input className="ml-3 rounded-lg border p-2" value={note} onChange={e => setNote(e.target.value)} /></label><div className="flex gap-3"><Button variant="outline" disabled={pending || dirty || !note.trim()} onClick={() => lifecycle('review')}>Kiểm duyệt bản nháp</Button><Button disabled={pending || dirty || state.reviewedRevision !== state.revision} onClick={() => lifecycle('publish')}>Xuất bản</Button></div><p className="whitespace-pre-line" role="status">{message}</p>
-    {state.reviewNote && <p>Kiểm duyệt hiện tại: {state.reviewNote}</p>}
-    <details><summary>Lịch sử xuất bản</summary><ul className="space-y-3">{state.publicationHistory?.map(p => <li key={p.catalogRevision}>Revision {p.catalogRevision} · {p.publishedAt}<p>Người xuất bản: {p.publishedBy} · Người kiểm duyệt: {p.editorialAudit.reviewedBy ?? 'Chưa ghi nhận'}</p><p>{p.editorialAudit.reviewNote}</p><p className="break-all text-sm">Hash: {p.contentHash}</p></li>)}</ul></details>
+﻿'use client';
+import {useMemo,useState} from 'react';
+import {validateRoadmapDataset,type RoadmapDataset,type RoadmapAdminState} from '@lms/types';
+import {getRoadmapAdminState,saveRoadmapDraft,reviewRoadmapDraft,publishRoadmapDraft} from '@/app/actions/roadmap';
+import {Button} from '@/components/ui/button';
+import {RoadmapEditorField,makeRoadmapEditorRow} from './roadmap-editor-form';
+import {createDraftItem,createDraftRoadmap,diffRoadmapDrafts,prepareRoadmapItemDeletion} from './roadmap-editor-helpers';
+import {RoadmapEditorPreview} from './roadmap-editor-preview';
+type Collection='roadmaps'|'items'|'sources'|'resources'|'itemResourceMappings';
+const labels:Record<Collection,string>={roadmaps:'Roadmaps',items:'Items & core content',sources:'Sources',resources:'Resources',itemResourceMappings:'Resource mappings'};
+function update(root:unknown,path:string[],value:unknown):unknown{if(!path.length)return value;const [head,...tail]=path;if(Array.isArray(root))return root.map((v,i)=>i===Number(head)?update(v,tail,value):v);return {...root as object,[head]:update((root as Record<string,unknown>)[head],tail,value)};}
+export function RoadmapEditor({initial,actorId}:{initial:RoadmapAdminState;actorId:string}){
+  const [state,setState]=useState(initial),[dataset,setDataset]=useState(()=>structuredClone(initial.dataset)),[collection,setCollection]=useState<Collection>('roadmaps'),[index,setIndex]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[note,setNote]=useState(''),[remote,setRemote]=useState<RoadmapAdminState|null>(null),[importText,setImportText]=useState('');
+  const dirty=JSON.stringify(dataset)!==JSON.stringify(state.dataset);const errors=useMemo(()=>validateRoadmapDataset(dataset),[dataset]);const diff=useMemo(()=>diffRoadmapDrafts(state.dataset,dataset),[state.dataset,dataset]);
+  const rows=dataset[collection],row=rows[index] as unknown as Record<string,unknown>|undefined;
+  const canReview=!dirty&&state.status==='DRAFT'&&!state.editedBy.includes(actorId),canPublish=!dirty&&state.status==='REVIEW'&&!!state.reviewedBy&&!state.editedBy.includes(state.reviewedBy);
+  function change(path:string[],value:unknown){setDataset(current=>update(current,[collection,String(index),...path],value) as RoadmapDataset);}
+  function add(){const next=structuredClone(dataset);const id=`${collection==='items'?'item':'roadmap'}-${crypto.randomUUID().slice(0,8)}`;const value=collection==='items'?createDraftItem(id,actorId):collection==='roadmaps'?createDraftRoadmap(id):collection==='sources'?{id:`source-${crypto.randomUUID().slice(0,8)}`,title:'',publisher:'',url:'',version:'',accessedAt:new Date().toISOString().slice(0,10),useBasis:'',language:'en'}:collection==='resources'?{id:`resource-${crypto.randomUUID().slice(0,8)}`,sourceId:'',title:'',origin:'EXTERNAL',access:'FREE',kind:'DOCUMENTATION',language:'en',level:'',reviewStatus:'PENDING'}:makeRoadmapEditorRow(collection,[collection],dataset);(next[collection] as unknown[]).push(value);setIndex(next[collection].length-1);setDataset(next);}
+  function remove(){if(!row)return;let next=structuredClone(dataset);if(collection==='items'){const result=prepareRoadmapItemDeletion(dataset,String(row.id));if(!result.dataset){setMessage(`Không thể xóa; còn tham chiếu: ${result.blockedBy.join(', ')}`);return;}next=result.dataset;}else(next[collection] as unknown[]).splice(index,1);if(!window.confirm('Xóa bản ghi khỏi bản nháp? Bản published chỉ đổi sau review và publish.'))return;setDataset(next);setIndex(0);}
+  function adopt(value:RoadmapAdminState){setState(value);setDataset(structuredClone(value.dataset));setRemote(null);}
+  async function save(){if(errors.length){setMessage('Chưa lưu. Sửa lỗi validation bên dưới.');return;}setBusy(true);try{const result=await saveRoadmapDraft(dataset,state.revision);if(result.success&&result.data){adopt(result.data);setMessage('Đã lưu bản nháp. Cần Admin khác review trước khi publish.');}else{setMessage(`${result.message} Bản sửa cục bộ vẫn được giữ.`);if(result.code===409){const latest=await getRoadmapAdminState(actorId);if(latest.success&&latest.data)setRemote(latest.data);}}}catch{setMessage('Kết nối thất bại. Bản sửa được giữ; thử lưu lại.');}finally{setBusy(false);}}
+  async function reload(){setBusy(true);try{const result=await getRoadmapAdminState(actorId);if(result.success&&result.data){if(dirty)setRemote(result.data);else adopt(result.data);setMessage(dirty?'Bản sửa vẫn được giữ. Đối chiếu bản hiện tại trước khi chọn tiếp tục.':'Đã tải bản hiện tại.');}else setMessage(result.message);}catch{setMessage('Chưa tải được bản hiện tại. Bản sửa vẫn được giữ.');}finally{setBusy(false);}}
+  async function lifecycle(action:'review'|'publish'){setBusy(true);try{const result=action==='review'?await reviewRoadmapDraft(state.revision,note):await publishRoadmapDraft(state.revision);if(result.success&&result.data){adopt(result.data);setMessage(action==='review'?'Đã review độc lập.':'Đã publish catalog.');}else setMessage(result.message);}catch{setMessage('Kết nối thất bại. Tải trạng thái hiện tại trước khi thử lại.');}finally{setBusy(false);}}
+  function exportLocal(){const url=URL.createObjectURL(new Blob([JSON.stringify(dataset,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='nexedu-roadmap-draft.json';link.click();URL.revokeObjectURL(url);}
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"><div><h2 className="text-lg font-semibold">Editorial draft</h2><p className="text-sm text-muted-foreground">{state.status} · CAS {state.revision} · {dirty?'Có bản sửa chưa lưu':'Đã đồng bộ'}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={reload} disabled={busy}>So sánh bản hiện tại</Button><Button variant="outline" onClick={exportLocal}>Tải bản sửa cục bộ</Button></div></div>
+    {remote&&<section className="space-y-3 rounded-lg border p-4" aria-label="Xung đột bản nháp"><h3 className="font-semibold">Bản hiện tại đã thay đổi</h3><p>Bản sửa cục bộ được giữ. Chọn bỏ bản sửa hoặc tiếp tục sửa dựa trên CAS mới sau khi đối chiếu.</p><pre className="max-h-60 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(diffRoadmapDrafts(remote.dataset,dataset),null,2)}</pre><Button variant="outline" onClick={()=>{if(window.confirm('Bỏ bản sửa cục bộ?'))adopt(remote);}}>Dùng bản hiện tại</Button><Button onClick={()=>{setState(remote);setRemote(null);setMessage('Giữ bản sửa cục bộ với CAS mới. Kiểm tra diff và lưu lại.');}}>Giữ bản sửa sau đối chiếu</Button></section>}
+    <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)_minmax(16rem,0.65fr)]"><aside className="space-y-3"><nav aria-label="Nhóm dữ liệu biên tập" className="grid gap-1">{(Object.keys(labels) as Collection[]).map(key=><button key={key} type="button" aria-pressed={key===collection} disabled={busy} className={`rounded-lg px-3 py-2 text-left text-sm ${key===collection?'bg-primary text-primary-foreground':'hover:bg-muted'}`} onClick={()=>{setCollection(key);setIndex(0);}}>{labels[key]} · {dataset[key].length}</button>)}</nav><div className="flex gap-2"><Button size="sm" onClick={add} disabled={busy}>Thêm bản ghi</Button><Button size="sm" variant="ghost" className="text-destructive" onClick={remove} disabled={busy||!row}>Xóa</Button></div><div className="max-h-96 overflow-auto border rounded-lg">{rows.map((value,i)=><button type="button" key={i} aria-current={i===index?'true':undefined} className={`block w-full p-2 text-left text-sm ${i===index?'bg-primary/10 text-primary':''}`} onClick={()=>setIndex(i)}>{String('title' in value?value.title:'id' in value?value.id:`${value.itemId} → ${value.resourceId}`)}</button>)}</div></aside>
+    <fieldset disabled={busy} className="min-w-0 space-y-4"><legend className="sr-only">Trường biên tập</legend>{row?Object.entries(row).map(([name,value])=><RoadmapEditorField key={`${collection}-${index}-${name}`} name={name} value={value} path={[collection,String(index),name]} dataset={dataset} onChange={v=>change([name],v)}/>):<p>Chưa có bản ghi. Thêm bản ghi để bắt đầu.</p>}</fieldset>{row&&<RoadmapEditorPreview collection={collection} row={row} dataset={dataset}/>}</div>
+    {errors.length>0&&<section role="alert" className="space-y-2"><h3 className="font-semibold">Validation ({errors.length})</h3><ul className="list-disc pl-5 text-sm">{errors.slice(0,20).map(e=><li key={e}>{e}</li>)}</ul></section>}
+    <details><summary className="cursor-pointer">Diff ({diff.length})</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(diff,null,2)}</pre></details>
+    <section className="flex flex-wrap items-end gap-3 border-t pt-4"><Button onClick={save} disabled={busy||!dirty||!!remote}>Lưu bản nháp</Button><label className="grid gap-1 text-sm">Ghi chú review<input className="rounded border bg-background px-3 py-2" value={note} onChange={e=>setNote(e.target.value)}/></label><Button variant="outline" onClick={()=>lifecycle('review')} disabled={busy||!canReview||note.trim().length<5}>Review độc lập</Button><Button onClick={()=>lifecycle('publish')} disabled={busy||!canPublish}>Publish</Button></section><p role="status" aria-label="Editorial status" className="text-sm whitespace-pre-line">{message}</p>
+    <details><summary className="cursor-pointer">JSON diagnostics / import</summary><textarea aria-label="JSON import" className="mt-3 min-h-40 w-full rounded border bg-background p-3 font-mono text-xs" value={importText} onChange={e=>setImportText(e.target.value)}/><Button variant="outline" onClick={()=>{try{const parsed=JSON.parse(importText);const failures=validateRoadmapDataset(parsed);if(failures.length){setMessage(failures.slice(0,10).join('; '));return;}setDataset(parsed);setMessage('Đã nạp JSON vào bản sửa cục bộ; kiểm tra diff rồi lưu.');}catch{setMessage('JSON không hợp lệ; bản sửa vẫn được giữ.');}}}>Nạp JSON vào bản nháp</Button></details>
   </div>;
 }

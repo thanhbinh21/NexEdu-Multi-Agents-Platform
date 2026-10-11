@@ -24,10 +24,8 @@ export class RoadmapProgressController {
 
   @Get('api/roadmap-progress/:roadmapId')
   @UseGuards(AuthGuard, ActiveAccountGuard)
-  async getProgress(@Param('roadmapId') roadmapId: string, @Query('catalogRevision') rawRevision: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
-    const revision = rawRevision === undefined ? undefined : Number(rawRevision);
-    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) return reply(res, traceId(req), 400, null, 'catalogRevision phải là số nguyên dương');
-    return this.run(req, res, () => this.progress.getProgress(actorId(req), roadmapId, revision), 'Đã tải tiến độ lộ trình');
+  async getProgress(@Param('roadmapId') roadmapId: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.progress.getProgress(actorId(req), roadmapId), 'Đã tải tiến độ lộ trình');
   }
 
   @Put('api/roadmap-progress/:roadmapId')

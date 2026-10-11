@@ -1118,57 +1118,19 @@ model KnowledgeResourceMapping {
 // Knowledge registry. Publications are immutable global snapshots so shared
 // Item bodies are stored once per publication.
 model RoadmapCatalogState {
-  id                String   @id @default("canonical")
-  catalogId         String   @default("nexedu-roadmaps") @map("catalog_id")
-  revision          Int      @default(0)
-  publishedRevision Int?     @map("published_revision")
-  reviewedRevision  Int?     @map("reviewed_revision")
-  reviewedBy        String?  @map("reviewed_by")
-  reviewNote        String?  @map("review_note") @db.Text
-  editedBy          Json     @default("[]") @map("edited_by")
-  sources           Json     @default("[]")
-  resources         Json     @default("[]")
-  updatedAt         DateTime @updatedAt @map("updated_at")
-
+  id String @id @default("canonical")
+  revision Int @default(0)
+  status String @default("DRAFT")
+  draftDataset Json @map("draft_dataset")
+  publishedDataset Json? @map("published_dataset")
+  reviewedBy String? @map("reviewed_by")
+  reviewNote String? @map("review_note") @db.Text
+  reviewedHash String? @map("reviewed_hash")
+  editedBy Json @default("[]") @map("edited_by")
+  publishedBy String? @map("published_by")
+  publishedAt DateTime? @map("published_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
   @@map("roadmap_catalog_state")
-}
-
-model Roadmap {
-  id        String   @id
-  slug      String
-  kind      String
-  document  Json
-  revision  Int      @default(1)
-  archived  Boolean  @default(false)
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([kind, archived])
-  @@index([slug, archived])
-  @@map("roadmaps")
-}
-
-model RoadmapItem {
-  id        String   @id
-  document  Json
-  revision  Int      @default(1)
-  archived  Boolean  @default(false)
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([archived, updatedAt])
-  @@map("roadmap_items")
-}
-
-model RoadmapCatalogPublication {
-  id             String   @id @default(uuid())
-  catalogRevision Int     @unique @map("catalog_revision")
-  dataset        Json
-  contentHash    String   @map("content_hash")
-  publishedBy    String   @map("published_by")
-  editorialAudit Json     @default("{}") @map("editorial_audit")
-  publishedAt    DateTime @default(now()) @map("published_at")
-
-  @@index([publishedAt(sort: Desc)])
-  @@map("roadmap_catalog_publications")
 }
 
 model TechnologyIngestionLease {

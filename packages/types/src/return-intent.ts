@@ -5,7 +5,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/$/, query: new Set() },
   { path: /^\/roadmaps$/, query: new Set(['kind', 'q']) },
   { path: /^\/admin\/roadmaps$/, query: new Set() },
-  { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set(['catalogRevision']) },
+  { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set() },
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
@@ -91,7 +91,6 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'kind' && parsed.pathname === '/search' && queryValue !== '' && !['PATH', 'COURSE', 'PACK', 'UNIT', 'CREATOR', 'TECHNOLOGY'].includes(queryValue)) return null;
     if (key === 'kind' && parsed.pathname === '/knowledge' && queryValue !== '' && !['ROLE', 'SKILL', 'MODULE', 'UNIT'].includes(queryValue)) return null;
     if (key === 'kind' && parsed.pathname === '/roadmaps' && !['ROLE_BASED', 'SKILL_BASED'].includes(queryValue)) return null;
-    if (key === 'catalogRevision' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
     if ((key === 'entryNodeId' || key === 'unit') && parsed.pathname.startsWith('/dashboard/knowledge-paths') && !/^[a-z0-9][a-z0-9._-]{2,119}$/.test(queryValue)) return null;
     if (key === 'level' && parsed.pathname === '/search' && queryValue !== '' && !['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(queryValue)) return null;
     if (key === 'price' && parsed.pathname === '/search' && queryValue !== '' && !['FREE', 'PAID'].includes(queryValue)) return null;

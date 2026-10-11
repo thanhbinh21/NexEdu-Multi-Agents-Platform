@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
-import { ROADMAP_CENTRIC_DATASET } from './dataset.js';
-const selected = new Set(ROADMAP_CENTRIC_DATASET.resources.flatMap(r => r.tier === 'FREE' ? [r.sourceId] : []));
-const sources = ROADMAP_CENTRIC_DATASET.sources.filter(s => selected.has(s.id));
+import { ROADMAP_DATASET } from './dataset.js';
+const selected = new Set(ROADMAP_DATASET.resources.flatMap(r => r.access === 'FREE' ? [r.sourceId] : []));
+const sources = ROADMAP_DATASET.sources.filter(s => selected.has(s.id));
 const results: Array<{ id: string; sourceUrl: string; destination?: string; status?: number; title?: string; titleOrigin?: string; verified: boolean; reason?: string }> = [];
 let cursor = 0;
 async function worker() {

@@ -1,6 +1,6 @@
 ---
 name: design-taste-frontend
-description: Anti-slop frontend skill for landing pages, portfolios, and redesigns. The agent reads the brief, infers the right design direction, and ships interfaces that do not look templated. Real design systems when applicable, audit-first on redesigns, strict pre-flight check.
+description: "Use when designing or redesigning marketing landing pages, creative portfolios, hero sections, and promotional websites. Infers aesthetic direction (Linear-style, brutalist, editorial, Apple-like, minimalist) to avoid generic AI-slop templates. Applies when the user asks to improve visual appeal, make a landing page look premium or distinctive, or overhaul a marketing frontend. Do NOT use for internal dashboards, complex data tables, or multi-step app product UI."
 ---
 
 # tasteskill: Anti-Slop Frontend Skill

@@ -1,6 +1,6 @@
 ---
 name: nexedu-baseline-audit
-description: Use when a NexEdu idea or problem needs source/runtime audit, current-state discovery, authoritative decisions, scope and acceptance before implementation, including short feature requests and baseline research.
+description: "Use when starting a new feature, architecture change, or complex task in NexEdu that requires auditing existing code, runtime, and authoritative specs before implementation. Traces route/BFF paths, Kong Gateway routing, microservice ownership (course-service, learning-service, payment-service), Prisma schemas, Kafka events, and MASTER-PRODUCT-PLAN / ADR invariants to establish a grounded, implementation-ready baseline."
 ---
 
 # NexEdu baseline audit

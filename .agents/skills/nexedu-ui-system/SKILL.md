@@ -1,6 +1,6 @@
 ---
 name: nexedu-ui-system
-description: Use when creating, modifying, polishing or reviewing NexEdu pages, layouts, navigation, forms, tables, dialogs and UI states; preserve the existing product identity and component contracts.
+description: "Use when building, modifying, styling, or reviewing user interfaces in NexEdu (apps/web-client). Ensures compliance with NexEdu's light blue-glass design system, AppShell layout, semantic tokens, role-based navigation (Student/Instructor/Admin), and existing component contracts (Button, ConfirmDialog, EmptyState, Form with Zod schemas, DataTables). Use for page layouts, modal dialogs, loading/error states, and responsive UI."
 ---
 
 # NexEdu UI system
