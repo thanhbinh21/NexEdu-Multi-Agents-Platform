@@ -305,9 +305,10 @@ export class KnowledgeResourceMappingService {
   }
 
   private async loadVersion(id: string): Promise<Version> {
-    const version = await this.prisma.courseVersion.findUnique({ where: { id }, include: {
-      course: true,
-      sections: { include: { lessons: true } },
+    const version = await this.prisma.courseVersion.findUnique({ where: { id }, select: {
+      id: true, courseId: true, status: true, title: true, description: true, price: true, creatorContent: true,
+      course: { select: { instructorId: true, status: true, discoveryStatus: true, servingStatus: true, slug: true, title: true } },
+      sections: { select: { id: true, title: true, lessons: { select: { id: true, title: true, type: true, isFree: true } } } },
     } });
     if (!version) throw new KnowledgeResourceMappingError('COURSE_VERSION_NOT_FOUND', 404, 'CourseVersion not found');
     return version as Version;

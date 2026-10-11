@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, FilePlus2, Pencil, Plus, RotateCcw, Save, Send, ShieldCheck, X } from 'lucide-react';
+import { scheduleTask } from '@/lib/schedule-task';
 import type { CatalogSelectionMetadata, CatalogSourceUseBasis } from '@lms/types';
 import {
   createAdminLearningPathCatalogAction,
@@ -115,15 +116,20 @@ export default function AdminLearningPathCatalogPage() {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getAdminLearningPathCatalogAction(), loadFoundationUnits(() => active)]).then(([catalogResult]) => {
-      if (!active) return;
-      if (catalogResult.success && catalogResult.data) setCatalogs(catalogResult.data);
-      else if (!catalogResult.success) setMessage(catalogResult.message || 'Không tải được catalog.');
-      setLoading(false);
-    }).catch(() => {
-      if (active) { setMessage('Dịch vụ catalog hiện không khả dụng.'); setLoading(false); }
+    const cancel = scheduleTask(() => {
+      void Promise.all([getAdminLearningPathCatalogAction(), loadFoundationUnits(() => active)]).then(([catalogResult]) => {
+        if (!active) return;
+        if (catalogResult.success && catalogResult.data) setCatalogs(catalogResult.data);
+        else if (!catalogResult.success) setMessage(catalogResult.message || 'Không tải được catalog.');
+        setLoading(false);
+      }).catch(() => {
+        if (active) { setMessage('Dịch vụ catalog hiện không khả dụng.'); setLoading(false); }
+      });
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      cancel();
+    };
   }, [loadFoundationUnits]);
   const unitByReference = useMemo(() => new Map(units.map((unit) => [referenceKey(unit.packVersionId, unit.unitKey), unit])), [units]);
 

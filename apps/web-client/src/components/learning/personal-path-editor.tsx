@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Clock3, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Clock3, Loader2, Plus, Trash2 } from 'lucide-react';
+import { scheduleTask } from '@/lib/schedule-task';
 import type { CreatorResourceManifest, LearningPathCatalogDto, PersonalPathInputItem, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput } from '@lms/types';
 import {
   getCreatorCandidateAction,
@@ -56,14 +57,14 @@ function makeCandidates(paths: LearningPathCatalogDto[]): Candidate[] {
     if (path.version.status !== 'PUBLISHED') continue;
     const sourceTitle = path.version.titleVi || path.version.title;
     for (const section of path.version.sections) {
-      for (const module of section.modules) {
-        if (!module.canStart) continue;
-        for (const reference of module.references) {
+      for (const mod of section.modules) {
+        if (!mod.canStart) continue;
+        for (const reference of mod.references) {
           if (reference.status !== 'PUBLISHED') continue;
           const item: Candidate = {
             itemId: '', kind: 'KNOWLEDGE', packVersionId: reference.packVersionId,
             unitId: reference.unitId, unitKey: reference.unitKey, title: reference.unitTitle, sourceTitle,
-            sourceCatalogVersionId: path.version.id, sourceModuleKey: module.key, sourceModuleTitle: module.title,
+            sourceCatalogVersionId: path.version.id, sourceModuleKey: mod.key, sourceModuleTitle: mod.title,
           };
           const key = exactKey(item);
           if (!byReference.has(key)) byReference.set(key, item);
@@ -80,16 +81,16 @@ function makeModuleCandidates(paths: LearningPathCatalogDto[]): ModuleCandidate[
     if (path.version.status !== 'PUBLISHED') continue;
     const sourceTitle = path.version.titleVi || path.version.title;
     for (const section of path.version.sections) {
-      for (const module of section.modules) {
-        if (!module.canStart) continue;
-        const refs = module.references.filter((reference) => reference.status === 'PUBLISHED').map((reference): Candidate => ({
+      for (const mod of section.modules) {
+        if (!mod.canStart) continue;
+        const refs = mod.references.filter((reference) => reference.status === 'PUBLISHED').map((reference): Candidate => ({
           itemId: '', kind: 'KNOWLEDGE', packVersionId: reference.packVersionId,
           unitId: reference.unitId, unitKey: reference.unitKey, title: reference.unitTitle, sourceTitle,
-          sourceCatalogVersionId: path.version.id, sourceModuleKey: module.key, sourceModuleTitle: module.title,
+          sourceCatalogVersionId: path.version.id, sourceModuleKey: mod.key, sourceModuleTitle: mod.title,
         }));
         if (refs.length > 0) candidates.push({
-          sourceCatalogVersionId: path.version.id, sourceModuleKey: module.key,
-          title: module.title, sourceTitle, candidates: refs,
+          sourceCatalogVersionId: path.version.id, sourceModuleKey: mod.key,
+          title: mod.title, sourceTitle, candidates: refs,
         });
       }
     }
@@ -197,7 +198,10 @@ export function PersonalPathEditor({
 
   const isDirty = Boolean(projection && (title !== projection.snapshot.title
     || JSON.stringify(saveItems(draftItems)) !== JSON.stringify(saveItems(draftFromProjection(projection)))));
-  dirtyRef.current = isDirty || uncertainCommand;
+
+  useEffect(() => {
+    dirtyRef.current = isDirty || uncertainCommand;
+  }, [isDirty, uncertainCommand]);
 
   useEffect(() => {
     draftReferences.current = new Set(draftItems.map(exactKey));
@@ -362,8 +366,11 @@ export function PersonalPathEditor({
   }, [loadCandidates, loadHistory, planId, userId]);
 
   useEffect(() => {
-    void loadCurrent(true);
+    const cancel = scheduleTask(() => {
+      void loadCurrent(true);
+    });
     return () => {
+      cancel();
       requestToken.current += 1;
       historyToken.current += 1;
       candidateToken.current += 1;
@@ -443,9 +450,9 @@ export function PersonalPathEditor({
   };
 
   const addModuleSelected = () => {
-    const module = moduleCandidates.find((candidate) => moduleCandidateIdentityKey(candidate) === selectedModuleCandidateKey);
-    if (!module || !editable) return;
-    const missing = getMissingModuleCandidates(draftItems, module.candidates, module);
+    const selectedModule = moduleCandidates.find((candidate) => moduleCandidateIdentityKey(candidate) === selectedModuleCandidateKey);
+    if (!selectedModule || !editable) return;
+    const missing = getMissingModuleCandidates(draftItems, selectedModule.candidates, selectedModule);
     if (draftItems.length + missing.length > 200) {
       setMessage('Khối này vượt giới hạn 200 mục; không có mục nào được thêm.');
       return;
@@ -457,7 +464,7 @@ export function PersonalPathEditor({
     const nextItems = missing.map((candidate): DraftItem => ({
       ...candidate,
       itemId: crypto.randomUUID(),
-      sourceModuleTitle: module.title,
+      sourceModuleTitle: selectedModule.title,
       availability: 'AVAILABLE',
       reason: null,
       selfPractice: { attempted: 0, total: null, needsRevisit: false, completed: false, historyCount: 0 },
@@ -465,7 +472,7 @@ export function PersonalPathEditor({
     for (const item of nextItems) draftReferences.current.add(exactKey(item));
     setDraftItems((items) => [...items, ...nextItems]);
     setSelectedModuleCandidateKey('');
-    setMessage(`Đã thêm ${nextItems.length} bài học còn thiếu từ khối “${module.title}”.`);
+    setMessage(`Đã thêm ${nextItems.length} bài học còn thiếu từ khối “${selectedModule.title}”.`);
   };
 
   const removeItem = (item: DraftItem) => {
@@ -659,7 +666,7 @@ export function PersonalPathEditor({
     return item.kind === 'KNOWLEDGE' ? 'MODULE:GENERAL' : 'CREATOR:STANDALONE';
   }).map((run) => {
     const first = run.items[0]?.item;
-    const module = first?.kind === 'KNOWLEDGE' && first.sourceCatalogVersionId && first.sourceModuleKey
+    const groupModule = first?.kind === 'KNOWLEDGE' && first.sourceCatalogVersionId && first.sourceModuleKey
       ? {
         sourceCatalogVersionId: first.sourceCatalogVersionId,
         sourceModuleKey: first.sourceModuleKey,
@@ -669,9 +676,9 @@ export function PersonalPathEditor({
       : null;
     return {
       key: run.key,
-      module,
-      title: module?.title ?? (run.identity === 'MODULE:GENERAL' ? 'Kiến thức độc lập' : 'Tài nguyên Creator độc lập'),
-      ...(module?.sourceTitle ? { sourceTitle: module.sourceTitle } : {}),
+      module: groupModule,
+      title: groupModule?.title ?? (run.identity === 'MODULE:GENERAL' ? 'Kiến thức độc lập' : 'Tài nguyên Creator độc lập'),
+      ...(groupModule?.sourceTitle ? { sourceTitle: groupModule.sourceTitle } : {}),
       items: run.items,
     };
   });

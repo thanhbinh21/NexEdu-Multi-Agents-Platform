@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../scripts/lib/development-identities.cjs';
 import { resolveAndVerifyDevelopmentTargets } from '../../scripts/lib/development-targets.mjs';
 import { validateRoadmapDataset, publicRoadmapDataset, type RoadmapDataset, type RoadmapAdminState } from '../../packages/types/src/roadmap.js';
-import {ROADMAP_DATASET} from '../../scripts/roadmap-centric/dataset.js';
+import {ROADMAP_DATASET} from '../../data/canonical/dataset.js';
 const tokens: Record<string,string>={};
 async function request(path:string,method='GET',body?:unknown,actor?:string,extra:Record<string,string>={}) {
  const response=await fetch(`http://localhost:8000${path}`,{method,headers:{'Content-Type':'application/json',...(actor?{Authorization:`Bearer ${tokens[actor]}`} : {}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(30000)});

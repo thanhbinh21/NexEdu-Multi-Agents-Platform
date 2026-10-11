@@ -60,11 +60,34 @@ async function stopOwnedListener(child: ChildProcess): Promise<void> {
 }
 
 describe('development startup process ownership', () => {
+  it('prepares an existing development installation without automatically seeding or resetting data', () => {
+    for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
+      expect(packageManifest.scripts[name]).toBeDefined();
+      expect(packageManifest.scripts[name]).not.toMatch(/(?:^|\s|:)(?:seed|reset)(?:\s|:|$)/);
+    }
+  });
+
   it('starts and stops only the required development containers without orphan removal', () => {
-    expect(packageManifest.scripts['docker:up']).toContain('docker compose up -d kafka kong');
+    expect(packageManifest.scripts['docker:up']).toContain('docker compose up -d --wait course-db kafka kong');
     expect(packageManifest.scripts['docker:up']).not.toContain('--remove-orphans');
-    expect(packageManifest.scripts['docker:down']).toContain('docker compose stop kafka kong');
+    expect(packageManifest.scripts['docker:down']).toContain('docker compose stop course-db kafka kong');
     expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
+  });
+
+  it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-services.mjs'), 'utf8');
+    const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");
+    const infrastructure = source.indexOf("run(pnpm, ['docker:up'])");
+    const connected = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);");
+
+    expect(configured).toBeGreaterThanOrEqual(0);
+    expect(infrastructure).toBeGreaterThan(configured);
+    expect(connected).toBeGreaterThan(infrastructure);
+  });
+
+  it('keeps the local Course PostgreSQL out of Neon cold-start warmup', () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/warmup-neon-db.js'), 'utf8');
+    expect(source).toContain('serviceName === "course-service" && env.DATABASE_TARGET_MODE === "local"');
   });
 
   it('fails closed when a service port belongs to an existing process and leaves it running', async () => {

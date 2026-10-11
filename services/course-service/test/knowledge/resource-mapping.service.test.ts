@@ -34,6 +34,14 @@ function fixture() {
 }
 
 describe('KnowledgeResourceMappingService', () => {
+  it('loads selector metadata without lesson bodies or unrelated Course payloads', async () => {
+    const { service, prisma } = fixture();
+    await service.listCreator('creator-1', 'cv-1');
+    const query = prisma.courseVersion.findUnique.mock.calls[0][0] as any;
+    expect(query.include).toBeUndefined();
+    expect(query.select.course.select).toEqual({ instructorId: true, status: true, discoveryStatus: true, servingStatus: true, slug: true, title: true });
+    expect(query.select.sections.select.lessons.select).toEqual({ id: true, title: true, type: true, isFree: true });
+  });
   it('creates an exact-version mapping only for the course owner and published graph target', async () => {
     const { service, prisma } = fixture();
     const created = await service.create('creator-1', {

@@ -72,7 +72,7 @@ const navGroups: NavGroup[] = [
     label: 'Tri thức chuẩn',
     links: [
       { label: 'Roadmap & Item', description: 'Quản lý roadmap, item, content và resources', href: '/admin/roadmaps', icon: GitBranch },
-      { label: 'Knowledge registry cũ', description: 'Dữ liệu và liên kết Creator lịch sử', href: '/admin/knowledge', icon: GitBranch },
+      { label: 'Kiến thức chuẩn', description: 'Quản lý nội dung và liên kết lịch sử', href: '/admin/knowledge', icon: GitBranch },
     ],
   },
   {

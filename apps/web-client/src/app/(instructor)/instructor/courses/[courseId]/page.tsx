@@ -1241,10 +1241,10 @@ export default function CourseWizardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+    <div className="min-h-screen">
       {/* ── Header ── */}
-      <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/80 backdrop-blur-md shadow-sm">
-        <div className="mx-auto max-w-6xl px-8 py-4">
+      <div className="sticky top-0 z-10 border-b border-white/60 bg-white/80 backdrop-blur-md shadow-xs">
+        <div className="mx-auto max-w-6xl px-4 py-4 sm:px-8">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-4">
               <Link href="/instructor/courses" className="flex items-center text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground">
@@ -1286,10 +1286,10 @@ export default function CourseWizardPage() {
                   disabled={!isUnlocked}
                   className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
                     isActive
-                      ? 'bg-primary text-white shadow-md'
+                      ? 'bg-primary text-white shadow-xs'
                       : isUnlocked
-                      ? 'bg-white text-slate-700 border border-slate-200 hover:border-primary/40 hover:bg-primary/5'
-                      : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      ? 'bg-white/70 text-slate-700 border border-white/80 hover:border-primary/40 hover:bg-primary/5'
+                      : 'bg-slate-100/60 text-slate-400 cursor-not-allowed border border-transparent'
                   }`}
                 >
                   <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
@@ -1304,8 +1304,8 @@ export default function CourseWizardPage() {
           </div>
 
           {/* Progress bar */}
-          <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200">
-            <div className="h-1.5 rounded-full bg-primary transition-all" style={{ width: `${stepProgressPercent}%` }} />
+          <div className="mt-2.5 h-1.5 w-full rounded-full bg-slate-200/80">
+            <div className="h-1.5 rounded-full bg-primary transition-all duration-500" style={{ width: `${stepProgressPercent}%` }} />
           </div>
         </div>
       </div>
@@ -1336,43 +1336,43 @@ export default function CourseWizardPage() {
         {/* ── STEP 1: Basic ── */}
         {currentStep === 1 && (
           <div className="space-y-6">
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <BookOpen className="size-5 text-primary" />
                   Thông tin cơ bản
                 </CardTitle>
-                <CardDescription>Tiêu đề, danh mục, trình độ và ngôn ngữ là bắt buộc để tiếp tục.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">Tiêu đề, danh mục, trình độ và ngôn ngữ là bắt buộc để tiếp tục.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-4 pt-5">
                 <div>
-                  <label className="mb-1.5 block text-sm font-semibold">Tiêu đề khóa học</label>
-                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: React.js Thực chiến Doanh nghiệp" className="h-12 rounded-xl text-base" />
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground">Tiêu đề khóa học</label>
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: React.js Thực chiến Doanh nghiệp" className="h-12 rounded-xl text-base bg-background/80" />
                 </div>
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
-                    <label className="mb-1.5 flex items-center justify-between text-sm font-semibold">
+                    <label className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
                       Danh mục
                       <button onClick={() => setShowCategoryModal(true)} className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
                         <Plus className="size-3" /> Tạo mới
                       </button>
                     </label>
-                    <select className="h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                       <option value="">Chọn danh mục</option>
                       {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold">Trình độ</label>
-                    <select className="h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" value={level} onChange={(e) => setLevel(e.target.value as LevelValue)}>
+                    <label className="mb-1.5 block text-sm font-semibold text-foreground">Trình độ</label>
+                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={level} onChange={(e) => setLevel(e.target.value as LevelValue)}>
                       <option value="BEGINNER">Người mới bắt đầu</option>
                       <option value="INTERMEDIATE">Trung cấp</option>
                       <option value="ADVANCED">Nâng cao</option>
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold">Ngôn ngữ</label>
-                    <select className="h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm" value={language} onChange={(e) => { setLanguage(e.target.value); window.localStorage.setItem(`course-wizard-language-${courseId}`, e.target.value); }}>
+                    <label className="mb-1.5 block text-sm font-semibold text-foreground">Ngôn ngữ</label>
+                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={language} onChange={(e) => { setLanguage(e.target.value); window.localStorage.setItem(`course-wizard-language-${courseId}`, e.target.value); }}>
                       <option value="vi">Tiếng Việt</option>
                       <option value="en">English</option>
                       <option value="ja">Japanese</option>
@@ -1380,7 +1380,7 @@ export default function CourseWizardPage() {
                   </div>
                 </div>
                 <div className="flex justify-end pt-2">
-                  <Button onClick={() => void handleSaveStep1()} disabled={savingStep || savingTemplates} className="rounded-xl font-bold gap-2 shadow-md">
+                  <Button onClick={() => void handleSaveStep1()} disabled={savingStep || savingTemplates} className="rounded-xl font-bold gap-2 shadow-xs">
                     {savingStep ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
                     Lưu thông tin cơ bản
                   </Button>
@@ -1389,7 +1389,7 @@ export default function CourseWizardPage() {
             </Card>
             {/* Navigation */}
             <div className="flex justify-end">
-              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-md px-8">
+              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-xs px-8">
                 Tiếp tục <ChevronRight className="size-4" />
               </Button>
             </div>
@@ -1399,23 +1399,23 @@ export default function CourseWizardPage() {
         {/* ── STEP 2: Details ── */}
         {currentStep === 2 && (
           <div className="space-y-6">
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <Eye className="size-5 text-primary" />
                   Chi tiết khóa học
                 </CardTitle>
-                <CardDescription>Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">Mô tả, ảnh bìa và định giá là bắt buộc để có thể xuất bản.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-5">
+              <CardContent className="space-y-5 pt-5">
                 <div>
-                  <label className="mb-1.5 block text-sm font-semibold">Mô tả khóa học</label>
-                  <textarea className="min-h-32 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Nhập mô tả chi tiết về khóa học..." />
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground">Mô tả khóa học</label>
+                  <textarea className="min-h-32 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Nhập mô tả chi tiết về khóa học..." />
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-sm font-semibold">Ảnh bìa</label>
-                  <div className="flex aspect-video max-w-sm items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50">
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground">Ảnh bìa</label>
+                  <div className="flex aspect-video max-w-sm items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300/80 bg-white/50">
                     {thumbnail ? (
                       <Image src={thumbnail} alt="thumbnail" width={640} height={360} unoptimized className="h-full w-full object-cover" />
                     ) : (
@@ -1425,28 +1425,28 @@ export default function CourseWizardPage() {
                       </div>
                     )}
                   </div>
-                  <label className="mt-3 inline-flex h-11 cursor-pointer items-center rounded-xl border border-dashed border-slate-300 px-4 text-sm font-semibold text-slate-600 hover:border-primary hover:text-primary transition-colors">
+                  <label className="mt-3 inline-flex h-11 cursor-pointer items-center rounded-xl border border-dashed border-slate-300/80 bg-white/70 px-4 text-sm font-semibold text-slate-600 hover:border-primary hover:text-primary transition-colors">
                     <UploadCloud className="mr-2 size-4" />
                     {isUploadingThumbnail ? 'Đang upload...' : 'Upload ảnh bìa'}
                     <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" disabled={isUploadingThumbnail}
                       onChange={(event) => { const file = event.target.files?.[0]; void handleUploadThumbnail(file); event.currentTarget.value = ''; }} />
                   </label>
                   <div className="mt-3 max-w-xl space-y-1.5">
-                    <label htmlFor="course-thumbnail-url" className="text-sm font-semibold">URL ảnh bìa</label>
+                    <label htmlFor="course-thumbnail-url" className="text-sm font-semibold text-foreground">URL ảnh bìa</label>
                     <Input
                       id="course-thumbnail-url"
                       value={thumbnail}
                       onChange={(event) => setThumbnail(event.target.value)}
                       placeholder="/nexedu-logo.svg hoặc URL ảnh đã được duyệt"
                       inputMode="url"
-                      className="h-11 rounded-xl"
+                      className="h-11 rounded-xl bg-background/80"
                     />
                     <p className="text-xs text-muted-foreground">Dùng URL này khi storage upload chưa sẵn sàng ở môi trường development.</p>
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-sm font-semibold">Định giá</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground">Định giá</label>
                   <div className="flex gap-3 mb-3">
                     <Button type="button" variant={pricingMode === 'FREE' ? 'default' : 'outline'} onClick={() => { setPricingMode('FREE'); setPrice('0'); }} className="rounded-xl font-semibold gap-1.5">
                       Miễn phí
@@ -1456,13 +1456,13 @@ export default function CourseWizardPage() {
                     </Button>
                   </div>
                   <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} disabled={pricingMode === 'FREE'}
-                    placeholder="Giá (VND)" className="max-w-xs rounded-xl h-12 text-base" />
+                    placeholder="Giá (VND)" className="max-w-xs rounded-xl h-12 text-base bg-background/80" />
                   <p className="mt-2 max-w-2xl text-xs text-muted-foreground">
                     Giá mới chỉ thành giá công khai sau khi publisher phát hành thành công. Course đang public giữ giá hiện tại khi publish lỗi; đơn đã tạo giữ nguyên giá và phiên bản đã mua.
                   </p>
                 </div>
                 <div className="flex justify-end pt-2">
-                  <Button onClick={() => void saveStep2()} disabled={savingStep || isUploadingThumbnail} className="rounded-xl font-bold gap-2 shadow-md">
+                  <Button onClick={() => void saveStep2()} disabled={savingStep || isUploadingThumbnail} className="rounded-xl font-bold gap-2 shadow-xs">
                     {savingStep ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
                     Lưu chi tiết
                   </Button>
@@ -1529,64 +1529,64 @@ export default function CourseWizardPage() {
         {/* ── STEP 3: Curriculum ── */}
         {currentStep === 3 && (
           <div className="space-y-6">
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <BookOpen className="size-5 text-primary" />
                   Xây dựng giáo trình
                 </CardTitle>
-                <CardDescription>Tạo chương và bài học. Hệ thống tự đánh số chương.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">Tạo chương và bài học. Hệ thống tự đánh số chương.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-6">
+              <CardContent className="space-y-6 pt-5">
                 <div className="flex gap-3">
                   <Input value={newChapterTitle} onChange={(e) => setNewChapterTitle(e.target.value)}
                     placeholder="Tên chương (hệ thống tự đánh số Chương 1, 2...)"
-                    className="h-12 rounded-xl text-base" onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateChapter(); }} />
-                  <Button onClick={() => void handleCreateChapter()} className="h-12 rounded-xl font-bold gap-1.5 shadow-md" disabled={!newChapterTitle.trim()}>
+                    className="h-12 rounded-xl text-base bg-background/80" onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateChapter(); }} />
+                  <Button onClick={() => void handleCreateChapter()} className="h-12 rounded-xl font-bold gap-1.5 shadow-xs" disabled={!newChapterTitle.trim()}>
                     <Plus className="size-4" /> Thêm chương
                   </Button>
                 </div>
 
                 {curriculum.chapters.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-12 text-center text-slate-500">
+                  <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/40 p-12 text-center text-slate-500">
                     <BookOpen className="mx-auto mb-3 size-10 text-slate-300" />
-                    <p className="font-semibold">Chưa có chương nào</p>
-                    <p className="text-sm mt-1">Bắt đầu bằng cách thêm chương đầu tiên ở trên.</p>
+                    <p className="font-semibold text-foreground">Chưa có chương nào</p>
+                    <p className="text-sm mt-1 text-muted-foreground">Bắt đầu bằng cách thêm chương đầu tiên ở trên.</p>
                   </div>
                 ) : (
                   <div className="space-y-4">
                     {curriculum.chapters.map((chapter, chapterIndex) => (
-                      <div key={chapter.id} className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                      <div key={chapter.id} className="rounded-2xl border border-white/70 bg-white/70 shadow-xs overflow-hidden">
                         {/* Chapter header */}
-                        <div className="flex items-center justify-between gap-3 bg-slate-50 px-5 py-4 border-b border-slate-200">
+                        <div className="flex items-center justify-between gap-3 bg-white/60 px-5 py-4 border-b border-white/50">
                           {editingChapterId === chapter.id ? (
                             <div className="flex flex-1 items-center gap-2">
                               <Input value={editingChapterTitle} onChange={(e) => setEditingChapterTitle(e.target.value)}
-                                className="h-9 rounded-lg text-sm flex-1" onKeyDown={(e) => { if (e.key === 'Enter') void handleRenameChapter(chapter.id); }} autoFocus />
-                              <Button size="sm" onClick={() => void handleRenameChapter(chapter.id)} className="rounded-lg font-bold h-9">Lưu</Button>
-                              <Button size="sm" variant="outline" onClick={() => { setEditingChapterId(''); setEditingChapterTitle(''); }} className="rounded-lg h-9">Hủy</Button>
+                                className="h-9 rounded-xl text-sm flex-1 bg-background/80" onKeyDown={(e) => { if (e.key === 'Enter') void handleRenameChapter(chapter.id); }} autoFocus />
+                              <Button size="sm" onClick={() => void handleRenameChapter(chapter.id)} className="rounded-xl font-bold h-9">Lưu</Button>
+                              <Button size="sm" variant="outline" onClick={() => { setEditingChapterId(''); setEditingChapterTitle(''); }} className="rounded-xl h-9">Hủy</Button>
                             </div>
                           ) : (
                             <>
                               <div className="flex items-center gap-3">
                                 <span className="flex size-8 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">{chapterIndex + 1}</span>
                                 <div>
-                                  <p className="font-bold text-slate-800">{stripChapterPrefix(chapter.title)}</p>
+                                  <p className="font-bold text-foreground">{stripChapterPrefix(chapter.title)}</p>
                                   <p className="text-xs text-muted-foreground">{chapter.lessons.length} bài học</p>
                                 </div>
                               </div>
                               <div className="flex items-center gap-1.5">
-                                <Button size="icon" variant="ghost" aria-label="Đưa chương lên" disabled={chapterIndex === 0} onClick={() => void handleMoveChapter(chapterIndex, -1)} className="size-9 rounded-lg">
+                                <Button size="icon" variant="ghost" aria-label="Đưa chương lên" disabled={chapterIndex === 0} onClick={() => void handleMoveChapter(chapterIndex, -1)} className="size-9 rounded-xl">
                                   <ChevronUp className="size-4" />
                                 </Button>
-                                <Button size="icon" variant="ghost" aria-label="Đưa chương xuống" disabled={chapterIndex === curriculum.chapters.length - 1} onClick={() => void handleMoveChapter(chapterIndex, 1)} className="size-9 rounded-lg">
+                                <Button size="icon" variant="ghost" aria-label="Đưa chương xuống" disabled={chapterIndex === curriculum.chapters.length - 1} onClick={() => void handleMoveChapter(chapterIndex, 1)} className="size-9 rounded-xl">
                                   <ChevronDown className="size-4" />
                                 </Button>
-                                <Button size="sm" variant="ghost" onClick={() => { setEditingChapterId(chapter.id); setEditingChapterTitle(stripChapterPrefix(chapter.title)); setPendingDeleteChapterId(''); }} className="rounded-lg h-9 gap-1.5 text-slate-600">
+                                <Button size="sm" variant="ghost" onClick={() => { setEditingChapterId(chapter.id); setEditingChapterTitle(stripChapterPrefix(chapter.title)); setPendingDeleteChapterId(''); }} className="rounded-xl h-9 gap-1.5 text-muted-foreground hover:text-foreground">
                                   <Pencil className="size-3.5" /> Đổi tên
                                 </Button>
                                 <Button size="sm" variant="ghost" onClick={() => setPendingDeleteChapterId((prev) => (prev === chapter.id ? '' : chapter.id))}
-                                  className={`rounded-lg h-9 gap-1.5 ${pendingDeleteChapterId === chapter.id ? 'text-red-600 bg-red-50' : 'text-slate-600'}`}>
+                                  className={`rounded-xl h-9 gap-1.5 ${pendingDeleteChapterId === chapter.id ? 'text-destructive bg-destructive/10' : 'text-muted-foreground hover:text-destructive'}`}>
                                   <Trash2 className="size-3.5" /> Xóa
                                 </Button>
                               </div>
@@ -1596,11 +1596,11 @@ export default function CourseWizardPage() {
 
                         {/* Delete confirm */}
                         {pendingDeleteChapterId === chapter.id && (
-                          <div className="flex items-center justify-between bg-red-50 px-5 py-3 border-b border-red-200">
-                            <p className="text-sm font-semibold text-red-700">Xác nhận xóa chương này và toàn bộ bài học?</p>
+                          <div className="flex items-center justify-between bg-destructive/10 px-5 py-3 border-b border-destructive/20">
+                            <p className="text-sm font-semibold text-destructive">Xác nhận xóa chương này và toàn bộ bài học?</p>
                             <div className="flex gap-2">
-                              <Button size="sm" variant="destructive" onClick={() => void handleDeleteChapter(chapter.id)} className="rounded-lg font-bold h-9">Xác nhận xóa</Button>
-                              <Button size="sm" variant="outline" onClick={() => setPendingDeleteChapterId('')} className="rounded-lg h-9">Hủy</Button>
+                              <Button size="sm" variant="destructive" onClick={() => void handleDeleteChapter(chapter.id)} className="rounded-xl font-bold h-9">Xác nhận xóa</Button>
+                              <Button size="sm" variant="outline" onClick={() => setPendingDeleteChapterId('')} className="rounded-xl h-9">Hủy</Button>
                             </div>
                           </div>
                         )}
@@ -1608,61 +1608,61 @@ export default function CourseWizardPage() {
                         {/* Lessons */}
                         <div className="px-5 py-4 space-y-3">
                           {chapter.lessons.length === 0 && (
-                            <p className="text-sm text-slate-500 py-2">Chưa có bài học nào trong chương này.</p>
+                            <p className="text-sm text-muted-foreground py-2">Chưa có bài học nào trong chương này.</p>
                           )}
                           {chapter.lessons.map((lesson, lessonIndex) => (
-                            <div key={lesson.id} className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+                            <div key={lesson.id} className="rounded-xl border border-white/70 bg-white/60 p-4 shadow-xs">
                               {editingLessonId === lesson.id ? (
                                 <div className="space-y-3">
                                   <Input value={editingLessonTitle} onChange={(e) => setEditingLessonTitle(e.target.value)}
-                                    placeholder="Tên bài học" className="h-10 rounded-lg text-sm"
+                                    placeholder="Tên bài học" className="h-10 rounded-xl text-sm bg-background/80"
                                     onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveLessonEdit(); }} />
-                                  <label className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                                  <label className="inline-flex items-center gap-2 rounded-xl border border-input bg-background/80 px-3 py-2 text-sm">
                                     <input type="checkbox" checked={editingLessonFree} onChange={(e) => setEditingLessonFree(e.target.checked)} className="size-4 rounded" />
                                     Bài học miễn phí
                                   </label>
                                   {!editingLessonFree && (
                                     <Input type="number" min={0} value={editingLessonPrice} onChange={(e) => setEditingLessonPrice(e.target.value)}
-                                      placeholder="Giá lesson trả phí (VND)" className="h-10 rounded-lg text-sm" />
+                                      placeholder="Giá lesson trả phí (VND)" className="h-10 rounded-xl text-sm bg-background/80" />
                                   )}
                                   <div className="flex gap-2">
-                                    <Button size="sm" onClick={() => void handleSaveLessonEdit()} className="rounded-lg font-bold h-9">Lưu</Button>
-                                    <Button size="sm" variant="outline" onClick={() => { setEditingLessonId(''); setEditingLessonChapterId(''); setEditingLessonTitle(''); setEditingLessonFree(true); setEditingLessonPrice(''); }} className="rounded-lg h-9">Hủy</Button>
+                                    <Button size="sm" onClick={() => void handleSaveLessonEdit()} className="rounded-xl font-bold h-9">Lưu</Button>
+                                    <Button size="sm" variant="outline" onClick={() => { setEditingLessonId(''); setEditingLessonChapterId(''); setEditingLessonTitle(''); setEditingLessonFree(true); setEditingLessonPrice(''); }} className="rounded-xl h-9">Hủy</Button>
                                   </div>
                                 </div>
                               ) : (
                                 <>
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-3">
-                                      <span className="flex size-6 items-center justify-center rounded bg-slate-200 text-xs font-bold text-slate-600">{lessonIndex + 1}</span>
+                                      <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">{lessonIndex + 1}</span>
                                       <div>
-                                        <p className="text-sm font-semibold text-slate-800">{lesson.title}</p>
+                                        <p className="text-sm font-semibold text-foreground">{lesson.title}</p>
                                         <p className="text-xs text-muted-foreground">
                                           {lesson.isFree ? 'Miễn phí' : 'Trả phí'} &bull; {(lesson.videoUrl || lesson.mediaAssetId) ? (lesson.sourceType === 'YOUTUBE' ? 'YouTube' : 'Video') : 'Chưa có media'}
                                         </p>
                                       </div>
                                     </div>
                                     <div className="flex items-center gap-1">
-                                      <Button size="icon" variant="ghost" aria-label="Đưa bài học lên" disabled={lessonIndex === 0} onClick={() => void handleMoveLesson(chapter, lessonIndex, -1)} className="size-8 rounded-lg">
+                                      <Button size="icon" variant="ghost" aria-label="Đưa bài học lên" disabled={lessonIndex === 0} onClick={() => void handleMoveLesson(chapter, lessonIndex, -1)} className="size-8 rounded-xl">
                                         <ChevronUp className="size-3.5" />
                                       </Button>
-                                      <Button size="icon" variant="ghost" aria-label="Đưa bài học xuống" disabled={lessonIndex === chapter.lessons.length - 1} onClick={() => void handleMoveLesson(chapter, lessonIndex, 1)} className="size-8 rounded-lg">
+                                      <Button size="icon" variant="ghost" aria-label="Đưa bài học xuống" disabled={lessonIndex === chapter.lessons.length - 1} onClick={() => void handleMoveLesson(chapter, lessonIndex, 1)} className="size-8 rounded-xl">
                                         <ChevronDown className="size-3.5" />
                                       </Button>
-                                      <Button size="sm" variant="ghost" onClick={() => { startLessonEdit(chapter.id, lesson); setPendingDeleteLessonId(''); }} className="rounded-lg h-8 gap-1.5 text-slate-600">
+                                      <Button size="sm" variant="ghost" onClick={() => { startLessonEdit(chapter.id, lesson); setPendingDeleteLessonId(''); }} className="rounded-xl h-8 gap-1.5 text-muted-foreground hover:text-foreground">
                                         <Pencil className="size-3" /> Sửa
                                       </Button>
                                       <Button size="sm" variant="ghost" onClick={() => setPendingDeleteLessonId((prev) => (prev === lesson.id ? '' : lesson.id))}
-                                        className={`rounded-lg h-8 gap-1.5 ${pendingDeleteLessonId === lesson.id ? 'text-red-600 bg-red-50' : 'text-slate-600'}`}>
+                                        className={`rounded-xl h-8 gap-1.5 ${pendingDeleteLessonId === lesson.id ? 'text-destructive bg-destructive/10' : 'text-muted-foreground hover:text-destructive'}`}>
                                         <Trash2 className="size-3" /> Xóa
                                       </Button>
                                     </div>
                                   </div>
                                   {pendingDeleteLessonId === lesson.id && (
-                                    <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3">
-                                      <p className="flex-1 text-sm font-semibold text-red-700">Xóa bài học này?</p>
-                                      <Button size="sm" variant="destructive" onClick={() => void handleDeleteLesson(chapter.id, lesson.id)} className="rounded-lg h-8 font-bold">Xóa</Button>
-                                      <Button size="sm" variant="outline" onClick={() => setPendingDeleteLessonId('')} className="rounded-lg h-8">Hủy</Button>
+                                    <div className="mt-3 flex items-center gap-2 rounded-xl border border-destructive/20 bg-destructive/10 p-3">
+                                      <p className="flex-1 text-sm font-semibold text-destructive">Xóa bài học này?</p>
+                                      <Button size="sm" variant="destructive" onClick={() => void handleDeleteLesson(chapter.id, lesson.id)} className="rounded-xl h-8 font-bold">Xóa</Button>
+                                      <Button size="sm" variant="outline" onClick={() => setPendingDeleteLessonId('')} className="rounded-xl h-8">Hủy</Button>
                                     </div>
                                   )}
                                 </>
@@ -1675,15 +1675,15 @@ export default function CourseWizardPage() {
                             <div className="flex-1 space-y-1">
                               <Input value={newLessonByChapter[chapter.id] || ''}
                                 onChange={(e) => setNewLessonByChapter((prev) => ({ ...prev, [chapter.id]: e.target.value }))}
-                                placeholder="Tên bài học mới" className="h-10 rounded-lg text-sm"
+                                placeholder="Tên bài học mới" className="h-10 rounded-xl text-sm bg-background/80"
                                 onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateLesson(chapter.id); }} />
                             </div>
-                            <label className="flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600">
+                            <label className="flex h-10 items-center gap-1.5 rounded-xl border border-input bg-background/80 px-3 text-sm font-semibold text-muted-foreground">
                               <input type="checkbox" checked={Boolean(newLessonFreeByChapter[chapter.id] ?? true)}
                                 onChange={(e) => setNewLessonFreeByChapter((prev) => ({ ...prev, [chapter.id]: e.target.checked }))} className="size-4 rounded" />
                               Free
                             </label>
-                            <Button onClick={() => void handleCreateLesson(chapter.id)} className="h-10 rounded-lg font-bold gap-1.5">
+                            <Button onClick={() => void handleCreateLesson(chapter.id)} className="h-10 rounded-xl font-bold gap-1.5 shadow-xs">
                               <Plus className="size-4" /> Thêm bài
                             </Button>
                           </div>
@@ -1699,7 +1699,7 @@ export default function CourseWizardPage() {
               <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">
                 <ArrowLeft className="size-4" /> Quay lại
               </Button>
-              <Button onClick={() => void handleNext()} disabled={!stepCompletion.step3} className="rounded-xl font-bold gap-2 shadow-md px-8">
+              <Button onClick={() => void handleNext()} disabled={!stepCompletion.step3} className="rounded-xl font-bold gap-2 shadow-xs px-8">
                 Tiếp tục <ChevronRight className="size-4" />
               </Button>
             </div>
@@ -1709,34 +1709,34 @@ export default function CourseWizardPage() {
         {/* ── STEP 4: Content ── */}
         {currentStep === 4 && (
           <div className="space-y-6">
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <UploadCloud className="size-5 text-primary" />
                   Nội dung bài học
                 </CardTitle>
-                <CardDescription>Upload video, gắn YouTube hoặc nhập mô tả cho từng bài học.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">Upload video, gắn YouTube hoặc nhập mô tả cho từng bài học.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-5">
+              <CardContent className="space-y-5 pt-5">
                 {curriculum.chapters.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-12 text-center text-slate-500">
+                  <div className="rounded-2xl border border-dashed border-slate-300/80 bg-white/40 p-12 text-center text-slate-500">
                     <BookOpen className="mx-auto mb-3 size-10 text-slate-300" />
-                    <p className="font-semibold">Chưa có chương nào</p>
-                    <p className="text-sm mt-1">Hãy thêm chương và bài học ở bước Giáo trình trước.</p>
+                    <p className="font-semibold text-foreground">Chưa có chương nào</p>
+                    <p className="text-sm mt-1 text-muted-foreground">Hãy thêm chương và bài học ở bước Giáo trình trước.</p>
                   </div>
                 ) : (
                   <div className="space-y-5">
                     {curriculum.chapters.map((chapter, chapterIndex) => (
-                      <div key={chapter.id} className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-                        <div className="bg-slate-50 px-5 py-3 border-b border-slate-200">
-                          <p className="font-bold text-slate-800 flex items-center gap-2">
+                      <div key={chapter.id} className="rounded-2xl border border-white/70 bg-white/70 overflow-hidden shadow-xs">
+                        <div className="bg-white/60 px-5 py-3 border-b border-white/50">
+                          <p className="font-bold text-foreground flex items-center gap-2">
                             <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">{chapterIndex + 1}</span>
                             {stripChapterPrefix(chapter.title)}
                           </p>
                         </div>
-                        <div className="divide-y divide-slate-100">
+                        <div className="divide-y divide-white/50">
                           {chapter.lessons.length === 0 ? (
-                            <div className="px-5 py-6 text-sm text-slate-500">Chưa có bài học.</div>
+                            <div className="px-5 py-6 text-sm text-muted-foreground">Chưa có bài học.</div>
                           ) : (
                             chapter.lessons.map((lesson) => {
                               const flatPayload = flatLessons.find((item) => item.lesson.id === lesson.id && item.chapterId === chapter.id);
@@ -1749,7 +1749,7 @@ export default function CourseWizardPage() {
                                 <div key={lesson.id} className="p-5 space-y-4">
                                   <div className="flex items-center justify-between gap-2">
                                     <div>
-                                      <p className="font-semibold text-slate-800">{lesson.title}</p>
+                                      <p className="font-semibold text-foreground">{lesson.title}</p>
                                       <p className="text-xs text-muted-foreground">
                                         {(lesson.videoUrl || lesson.mediaAssetId) ? (lesson.sourceType === 'YOUTUBE' ? 'YouTube' : 'Video') : 'Chỉ nội dung văn bản'}
                                       </p>
@@ -1761,7 +1761,7 @@ export default function CourseWizardPage() {
 
                                   {/* Upload / YouTube */}
                                   <div className="grid gap-3 md:grid-cols-[auto_1fr_auto]">
-                                    <label className="flex h-10 cursor-pointer items-center rounded-xl border border-dashed border-slate-300 bg-white px-3 text-sm font-semibold text-slate-600 hover:border-primary hover:text-primary transition-colors">
+                                    <label className="flex h-10 cursor-pointer items-center rounded-xl border border-dashed border-slate-300/80 bg-white/70 px-3 text-sm font-semibold text-slate-600 hover:border-primary hover:text-primary transition-colors">
                                       <UploadCloud className="mr-2 size-4" />
                                       {uploadingLessonId === lesson.id
                                         ? `Đang upload ${uploadProgressByLesson[lesson.id] || 0}% · lần ${uploadAttemptByLesson[lesson.id] || 1}/3`
@@ -1771,9 +1771,9 @@ export default function CourseWizardPage() {
                                     </label>
                                     <Input value={youtubeInput}
                                       onChange={(e) => setYoutubeUrlByLesson((prev) => ({ ...prev, [lesson.id]: e.target.value }))}
-                                      placeholder="https://www.youtube.com/watch?v=..." className="h-10 rounded-xl text-sm" disabled={isBusy} />
+                                      placeholder="https://www.youtube.com/watch?v=..." className="h-10 rounded-xl text-sm bg-background/80" disabled={isBusy} />
                                     <Button variant="outline" onClick={() => void handleAttachYoutube(flatPayload)} disabled={isBusy || !youtubeInput}
-                                      className="h-10 rounded-xl font-semibold gap-1.5">
+                                      className="h-10 rounded-xl font-semibold gap-1.5 bg-white/70 shadow-xs">
                                       Lưu YouTube
                                     </Button>
                                   </div>
@@ -1781,7 +1781,7 @@ export default function CourseWizardPage() {
                                   {(lesson.videoUrl || lesson.mediaAssetId || youtubeInput) && (
                                     <div className="flex justify-start">
                                       <Button variant="ghost" size="sm" onClick={() => void handleClearLessonMedia(flatPayload)} disabled={isBusy}
-                                        className="rounded-lg h-9 gap-1.5 text-slate-600 hover:text-red-600">
+                                        className="rounded-xl h-9 gap-1.5 text-muted-foreground hover:text-destructive">
                                         <X className="size-3.5" /> Bỏ media
                                       </Button>
                                     </div>
@@ -1789,14 +1789,14 @@ export default function CourseWizardPage() {
 
                                   {/* Description */}
                                   <div className="space-y-1.5">
-                                    <label className="text-sm font-semibold">Mô tả bài học</label>
-                                    <textarea className="min-h-20 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm"
+                                    <label className="text-sm font-semibold text-foreground">Mô tả bài học</label>
+                                    <textarea className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                       value={contentInput}
                                       onChange={(e) => setContentByLesson((prev) => ({ ...prev, [lesson.id]: e.target.value }))}
                                       placeholder="Nhập nội dung/mô tả (không bắt buộc)" disabled={isBusy} />
                                     <div className="flex justify-end">
                                       <Button variant="outline" size="sm" onClick={() => void handleSaveLessonContent(flatPayload)} disabled={isBusy}
-                                        className="rounded-xl font-semibold gap-1.5">
+                                        className="rounded-xl font-semibold gap-1.5 bg-white/70 shadow-xs">
                                         {savingLessonId === lesson.id ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
                                         Lưu mô tả
                                       </Button>
@@ -1813,8 +1813,8 @@ export default function CourseWizardPage() {
                   </div>
                 )}
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-sm font-semibold">Tổng quan</p>
+                <div className="rounded-xl border border-white/70 bg-white/60 p-4 shadow-xs">
+                  <p className="text-sm font-semibold text-foreground">Tổng quan</p>
                   <p className="text-xs text-muted-foreground mt-1">
                     Đã gắn media: {flatLessons.filter((item) => Boolean(item.lesson.videoUrl || item.lesson.mediaAssetId)).length}/{flatLessons.length} bài học
                   </p>
@@ -1826,7 +1826,7 @@ export default function CourseWizardPage() {
               <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">
                 <ArrowLeft className="size-4" /> Quay lại
               </Button>
-              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-md px-8">
+              <Button onClick={() => void handleNext()} className="rounded-xl font-bold gap-2 shadow-xs px-8">
                 Tiếp tục <ChevronRight className="size-4" />
               </Button>
             </div>
@@ -1836,15 +1836,15 @@ export default function CourseWizardPage() {
         {/* ── STEP 5: Publish ── */}
         {currentStep === 5 && (
           <div className="space-y-6">
-            <Card className="rounded-2xl border-white/60 bg-white/70 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardHeader className="border-b border-white/50 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <Check className="size-5 text-primary" />
                   Xuất bản khóa học
                 </CardTitle>
-                <CardDescription>Kiểm tra điều kiện trước khi công khai khóa học cho học viên.</CardDescription>
+                <CardDescription className="text-xs text-muted-foreground">Kiểm tra điều kiện trước khi công khai khóa học cho học viên.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-5 pt-5">
                 <AssessmentAuthorPanel
                   courseId={course.id}
                   onPublished={() => setAssessmentRevision((current) => current + 1)}
@@ -1852,57 +1852,57 @@ export default function CourseWizardPage() {
                 {requiredAssessmentKeys.length > 0 && (
                   <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
                 )}
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+                <div className="rounded-xl border border-white/70 bg-white/70 p-4 space-y-4 shadow-xs">
                   <div>
-                    <p className="font-semibold">Cam kết học tập của phiên bản</p>
+                    <p className="font-semibold text-foreground">Cam kết học tập của phiên bản</p>
                     <p className="text-xs text-muted-foreground">Mỗi dòng là một mục. Nội dung này được đóng băng cùng CourseVersion khi xuất bản.</p>
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
-                      <label htmlFor="course-outcomes" className="mb-1.5 block text-sm font-semibold">Kết quả học tập *</label>
-                      <textarea id="course-outcomes" className="min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm" value={outcomesText} onChange={(event) => setOutcomesText(event.target.value)} placeholder="Xây dựng được một ứng dụng hoàn chỉnh" />
+                      <label htmlFor="course-outcomes" className="mb-1.5 block text-sm font-semibold text-foreground">Kết quả học tập *</label>
+                      <textarea id="course-outcomes" className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={outcomesText} onChange={(event) => setOutcomesText(event.target.value)} placeholder="Xây dựng được một ứng dụng hoàn chỉnh" />
                     </div>
                     <div>
-                      <label htmlFor="target-learners" className="mb-1.5 block text-sm font-semibold">Đối tượng học viên *</label>
-                      <textarea id="target-learners" className="min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm" value={targetLearnersText} onChange={(event) => setTargetLearnersText(event.target.value)} placeholder="Người mới bắt đầu" />
+                      <label htmlFor="target-learners" className="mb-1.5 block text-sm font-semibold text-foreground">Đối tượng học viên *</label>
+                      <textarea id="target-learners" className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={targetLearnersText} onChange={(event) => setTargetLearnersText(event.target.value)} placeholder="Người mới bắt đầu" />
                     </div>
                     <div>
-                      <label htmlFor="course-prerequisites" className="mb-1.5 block text-sm font-semibold">Điều kiện đầu vào</label>
-                      <textarea id="course-prerequisites" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={prerequisitesText} onChange={(event) => setPrerequisitesText(event.target.value)} placeholder="Kiến thức cơ bản về..." />
+                      <label htmlFor="course-prerequisites" className="mb-1.5 block text-sm font-semibold text-foreground">Điều kiện đầu vào</label>
+                      <textarea id="course-prerequisites" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={prerequisitesText} onChange={(event) => setPrerequisitesText(event.target.value)} placeholder="Kiến thức cơ bản về..." />
                     </div>
                     <div>
-                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold">Mô tả thời lượng khóa học *</label>
-                      <input id="course-workload" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={workload} onChange={(event) => setWorkload(event.target.value)} placeholder="4 tuần, 3 giờ mỗi tuần" />
+                      <label htmlFor="course-workload" className="mb-1.5 block text-sm font-semibold text-foreground">Mô tả thời lượng khóa học *</label>
+                      <input id="course-workload" className="h-11 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={workload} onChange={(event) => setWorkload(event.target.value)} placeholder="4 tuần, 3 giờ mỗi tuần" />
                       <p className="mt-1.5 text-xs text-muted-foreground">Media duration lấy từ CourseVersion video lessons. Guided learning và practice estimates được lưu riêng bên dưới.</p>
                     </div>
                     <div className="grid gap-4 md:grid-cols-2">
                       <div>
-                        <label htmlFor="guided-learning-minutes" className="mb-1.5 block text-sm font-semibold">Guided learning estimate (phút)</label>
-                        <input id="guided-learning-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={guidedLearningMinutes} onChange={(event) => setGuidedLearningMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
+                        <label htmlFor="guided-learning-minutes" className="mb-1.5 block text-sm font-semibold text-foreground">Guided learning estimate (phút)</label>
+                        <input id="guided-learning-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={guidedLearningMinutes} onChange={(event) => setGuidedLearningMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
                         <p className="mt-1 text-xs text-muted-foreground">Có số thì provenance là Creator estimate; để trống thì hiển thị Unknown.</p>
                       </div>
                       <div>
-                        <label htmlFor="optional-practice-minutes" className="mb-1.5 block text-sm font-semibold">Optional practice estimate (phút)</label>
-                        <input id="optional-practice-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm" value={optionalPracticeMinutes} onChange={(event) => setOptionalPracticeMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
+                        <label htmlFor="optional-practice-minutes" className="mb-1.5 block text-sm font-semibold text-foreground">Optional practice estimate (phút)</label>
+                        <input id="optional-practice-minutes" type="number" min="0" step="1" className="h-11 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={optionalPracticeMinutes} onChange={(event) => setOptionalPracticeMinutes(event.target.value)} placeholder="Để trống nếu chưa ước tính" />
                         <p className="mt-1 text-xs text-muted-foreground">Không cộng phần thực hành tự chọn vào guided learning.</p>
                       </div>
                     </div>
                   </div>
                   <div>
-                    <label htmlFor="completion-summary" className="mb-1.5 block text-sm font-semibold">Điều kiện hoàn thành *</label>
-                    <textarea id="completion-summary" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={completionSummary} onChange={(event) => setCompletionSummary(event.target.value)} placeholder="Hoàn thành toàn bộ bài bắt buộc và bài đánh giá được chỉ định." />
+                    <label htmlFor="completion-summary" className="mb-1.5 block text-sm font-semibold text-foreground">Điều kiện hoàn thành *</label>
+                    <textarea id="completion-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={completionSummary} onChange={(event) => setCompletionSummary(event.target.value)} placeholder="Hoàn thành toàn bộ bài bắt buộc và bài đánh giá được chỉ định." />
                   </div>
                   <div>
-                    <label htmlFor="accessibility-summary" className="mb-1.5 block text-sm font-semibold">Hỗ trợ tiếp cận</label>
-                    <textarea id="accessibility-summary" className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm" value={accessibilitySummary} onChange={(event) => setAccessibilitySummary(event.target.value)} placeholder="Video có transcript/caption đã được duyệt; nội dung hỗ trợ bàn phím." />
+                    <label htmlFor="accessibility-summary" className="mb-1.5 block text-sm font-semibold text-foreground">Hỗ trợ tiếp cận</label>
+                    <textarea id="accessibility-summary" className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={accessibilitySummary} onChange={(event) => setAccessibilitySummary(event.target.value)} placeholder="Video có transcript/caption đã được duyệt; nội dung hỗ trợ bàn phím." />
                   </div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+                  <div className="rounded-xl border border-white/60 bg-white/60 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <p className="font-semibold text-sm">Cam kết hỗ trợ từ Creator (Support Promise)</p>
+                        <p className="font-semibold text-sm text-foreground">Cam kết hỗ trợ từ Creator (Support Promise)</p>
                         <p className="text-xs text-muted-foreground">Cam kết hỗ trợ giải đáp thực tế. Thông tin này sẽ hiển thị trung thực cho học viên.</p>
                       </div>
-                      <label className="flex items-center gap-2 cursor-pointer text-sm font-semibold">
+                      <label className="flex items-center gap-2 cursor-pointer text-sm font-semibold text-foreground">
                         <input
                           type="checkbox"
                           id="has-direct-support"
@@ -1916,23 +1916,23 @@ export default function CourseWizardPage() {
                     {hasDirectSupport && (
                       <div className="grid gap-3 pt-2 sm:grid-cols-2">
                         <div>
-                          <label htmlFor="response-window-hours" className="mb-1 block text-xs font-semibold">Thời gian phản hồi dự kiến (giờ)</label>
+                          <label htmlFor="response-window-hours" className="mb-1 block text-xs font-semibold text-foreground">Thời gian phản hồi dự kiến (giờ)</label>
                           <input
                             id="response-window-hours"
                             type="number"
                             min="1"
                             max="168"
-                            className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                            className="h-10 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             value={expectedResponseWindowHours}
                             onChange={(e) => setExpectedResponseWindowHours(e.target.value)}
                             placeholder="Ví dụ: 48"
                           />
                         </div>
                         <div>
-                          <label htmlFor="support-terms-summary" className="mb-1 block text-xs font-semibold">Phạm vi hỗ trợ</label>
+                          <label htmlFor="support-terms-summary" className="mb-1 block text-xs font-semibold text-foreground">Phạm vi hỗ trợ</label>
                           <input
                             id="support-terms-summary"
-                            className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                            className="h-10 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             value={supportTermsSummary}
                             onChange={(e) => setSupportTermsSummary(e.target.value)}
                             placeholder="Giải đáp thắc mắc bài tập trong tab Hỏi đáp khóa học"
@@ -1947,10 +1947,10 @@ export default function CourseWizardPage() {
                     )}
                   </div>
                   <div>
-                    <label htmlFor="instructor-relevance-statement" className="mb-1.5 block text-sm font-semibold">Giải trình chuyên môn của Creator đối với khóa học này</label>
+                    <label htmlFor="instructor-relevance-statement" className="mb-1.5 block text-sm font-semibold text-foreground">Giải trình chuyên môn của Creator đối với khóa học này</label>
                     <textarea
                       id="instructor-relevance-statement"
-                      className="min-h-20 w-full rounded-xl border border-slate-200 p-3 text-sm"
+                      className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       value={instructorRelevanceStatement}
                       onChange={(event) => setInstructorRelevanceStatement(event.target.value)}
                       placeholder="Mô tả kinh nghiệm thực tế, dự án đã làm hoặc chuyên môn trực tiếp chứng minh năng lực giảng dạy nội dung khóa học này..."
@@ -1971,23 +1971,25 @@ export default function CourseWizardPage() {
                   />
                 </div>
                 {currentPublishPreflight && (
-                  <div role="status" aria-live="polite" className={`rounded-xl border p-4 text-sm ${currentPublishPreflight.ready ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-950'}`}>
+                  <div role="status" aria-live="polite" className={`rounded-xl border p-4 text-sm shadow-xs ${currentPublishPreflight.ready ? 'border-emerald-300/80 bg-emerald-50/70 text-emerald-900' : 'border-amber-300/80 bg-amber-50/70 text-amber-950'}`}>
                     <p className="font-semibold">{currentPublishPreflight.ready ? 'Publisher xác nhận đã sẵn sàng' : 'Publisher yêu cầu chỉnh sửa trước khi xuất bản'}</p>
                     {currentPublishPreflight.ready
                       ? <p className="mt-1 text-xs">Đã kiểm tra {currentPublishPreflight.lessonCount ?? 0} bài học và {currentPublishPreflight.assessmentCount ?? 0} assessment. Kiểm tra readiness chưa tạo Course version.</p>
                       : <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{currentPublishPreflight.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul>}
                   </div>
                 )}
-                <Button type="button" variant="outline" className="w-full rounded-xl font-semibold sm:w-fit" onClick={() => void handleCheckPublisherReadiness()} disabled={checkingPublishReadiness || publishing}>
-                  {checkingPublishReadiness ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4" />}
-                  Kiểm tra readiness theo Publisher
-                </Button>
-                <Button type="button" variant="outline" className="w-full rounded-xl font-semibold sm:w-fit" onClick={() => void saveAuthoringDraft()} disabled={savingStep || publishing || checkingPublishReadiness}>
-                  {savingStep ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
-                  Lưu bản nháp cam kết và mapping
-                </Button>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
-                  <p className="font-semibold">Chi tiết</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => void handleCheckPublisherReadiness()} disabled={checkingPublishReadiness || publishing}>
+                    {checkingPublishReadiness ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4 text-primary" />}
+                    Kiểm tra readiness theo Publisher
+                  </Button>
+                  <Button type="button" variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => void saveAuthoringDraft()} disabled={savingStep || publishing || checkingPublishReadiness}>
+                    {savingStep ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
+                    Lưu bản nháp cam kết và mapping
+                  </Button>
+                </div>
+                <div className="rounded-xl border border-white/70 bg-white/70 p-4 text-sm shadow-xs">
+                  <p className="font-semibold text-foreground">Chi tiết</p>
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                     <span>Tổng bài học: {flatLessons.length}</span>
                     <span>Bài trả phí: {flatLessons.filter(({ lesson }) => !lesson.isFree).length}</span>
@@ -1998,15 +2000,15 @@ export default function CourseWizardPage() {
                     )}
                   </div>
                 </div>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 pt-4">
-                  <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-white/50 pt-4">
+                  <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12 bg-white/70 shadow-xs">
                     <Link href={`/instructor/courses/${course.id}/detail`} target="_blank">
                       <Eye className="size-4" /> Xem trang Preview khóa học
                     </Link>
                   </Button>
 
                   {course.status === 'PUBLISHED' && (
-                    <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12">
+                    <Button variant="outline" asChild className="rounded-xl font-semibold gap-1.5 h-12 bg-white/70 shadow-xs">
                       <Link href={`/courses/${course.slug}`} target="_blank">
                         <ExternalLink className="size-4" /> Xem trang công khai
                       </Link>
@@ -2015,7 +2017,7 @@ export default function CourseWizardPage() {
                   <Button
                     onClick={() => setConfirmPublishOpen(true)}
                     disabled={publishing || checkingPublishReadiness}
-                    className="rounded-xl font-bold text-base h-12 shadow-lg gap-2 px-8"
+                    className="rounded-xl font-bold text-base h-12 shadow-xs gap-2 px-8"
                   >
                     {publishing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />}
                     {course.status === 'PUBLISHED' ? 'Xuất bản bản cập nhật' : 'Xuất bản khóa học'}
