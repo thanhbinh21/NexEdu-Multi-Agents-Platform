@@ -14,7 +14,6 @@ const services = [
   ['payment', '@lms/payment-service'],
   ['learning', '@lms/learning-service'],
   ['course', '@lms/course-service'],
-  ['ops_evidence', '@lms/ops-evidence-service'],
 ];
 
 function run(command, args, options = {}) {
@@ -86,7 +85,7 @@ try {
     assertOwnedContainer(runId);
     sql(runId, `CREATE DATABASE "${database}"`);
     const env = migrationEnv(port, database);
-    const serviceDir = path.join(repoRoot, 'services', database === 'ops_evidence' ? 'ops-evidence-service' : `${database}-service`);
+    const serviceDir = path.join(repoRoot, 'services', `${database}-service`);
     if (!existsSync(path.join(serviceDir, 'prisma', 'schema.prisma'))) throw new Error(`Missing Prisma schema for ${workspace}`);
     run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['prisma:migrate:deploy'], { cwd: serviceDir, env });
     run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['prisma:migrate:status'], { cwd: serviceDir, env });

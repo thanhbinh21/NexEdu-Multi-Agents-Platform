@@ -2,9 +2,13 @@
 
 import { cookies } from 'next/headers';
 import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@/lib/schemas/auth.schema';
+import { callApi } from '@/lib/api-client';
+import { normalizeReturnIntent } from '@/lib/return-intent';
+import { googleOAuthPkceCookieName } from '@lms/types';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
 const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const AUTH_REQUEST_TIMEOUT_MS = 12_000;
 
 interface AuthResponse {
   success: boolean;
@@ -42,12 +46,12 @@ function getAuthCookieOptions() {
   };
 }
 
-function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge: number) {
+function setAuthCookie(cookieStore: CookieStore, name: string, value: string, maxAge?: number) {
   const options = getAuthCookieOptions();
   if (options.domain) {
     cookieStore.set(name, '', { ...options, domain: undefined, maxAge: 0 });
   }
-  cookieStore.set(name, value, { ...options, httpOnly: true, maxAge });
+  cookieStore.set(name, value, { ...options, httpOnly: true, ...(maxAge === undefined ? {} : { maxAge }) });
 }
 
 function clearAuthCookie(cookieStore: CookieStore, name: string) {
@@ -103,39 +107,58 @@ async function clearAuthCookies() {
   clearAuthCookie(cookieStore, 'userName');
   clearAuthCookie(cookieStore, 'userUsername');
   clearAuthCookie(cookieStore, 'userAvatar');
+  clearAuthCookie(cookieStore, 'userAvatarOwnerId');
+  clearAuthCookie(cookieStore, 'authPersistence');
 }
 
-async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null }) {
+async function writeAuthCookies(params: { accessToken?: string; refreshToken?: string; userName?: string; userUsername?: string | null; userAvatar?: string | null; userAvatarOwnerId?: string; rememberMe?: boolean }) {
   const cookieStore = await cookies();
+  const rememberMe = params.rememberMe ?? cookieStore.get('authPersistence')?.value !== 'session';
+  const maxAge = rememberMe ? 7 * 24 * 60 * 60 : undefined;
+
+  setAuthCookie(cookieStore, 'authPersistence', rememberMe ? 'persistent' : 'session', maxAge);
 
   if (params.accessToken) {
-    setAuthCookie(cookieStore, 'accessToken', params.accessToken, 15 * 60);
+    setAuthCookie(cookieStore, 'accessToken', params.accessToken, rememberMe ? 15 * 60 : undefined);
   }
 
   if (params.refreshToken) {
-    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, 7 * 24 * 60 * 60);
+    setAuthCookie(cookieStore, 'refreshToken', params.refreshToken, maxAge);
   }
 
   if (params.userName) {
     // Luu ten de hydrate UI sau refresh token ma khong can goi them API profile.
-    setAuthCookie(cookieStore, 'userName', params.userName, 7 * 24 * 60 * 60);
+    setAuthCookie(cookieStore, 'userName', params.userName, maxAge);
   }
   
   if (params.userUsername !== undefined) {
     if (params.userUsername) {
-      setAuthCookie(cookieStore, 'userUsername', params.userUsername, 7 * 24 * 60 * 60);
+      setAuthCookie(cookieStore, 'userUsername', params.userUsername, maxAge);
     } else {
       clearAuthCookie(cookieStore, 'userUsername');
     }
   }
 
   if (params.userAvatar !== undefined) {
-    if (params.userAvatar) {
-      setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, 7 * 24 * 60 * 60);
+    if (params.userAvatar && params.userAvatarOwnerId) {
+      setAuthCookie(cookieStore, 'userAvatar', params.userAvatar, maxAge);
+      setAuthCookie(cookieStore, 'userAvatarOwnerId', params.userAvatarOwnerId, maxAge);
     } else {
       clearAuthCookie(cookieStore, 'userAvatar');
+      clearAuthCookie(cookieStore, 'userAvatarOwnerId');
     }
   }
+}
+
+function readOwnedAvatar(cookieStore: CookieStore, userId: string): string | null {
+  const avatar = cookieStore.get('userAvatar')?.value;
+  const ownerId = cookieStore.get('userAvatarOwnerId')?.value;
+  if (avatar && ownerId === userId) return avatar;
+  if (avatar || ownerId) {
+    clearAuthCookie(cookieStore, 'userAvatar');
+    clearAuthCookie(cookieStore, 'userAvatarOwnerId');
+  }
+  return null;
 }
 
 async function refreshWithToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null> {
@@ -145,6 +168,7 @@ async function refreshWithToken(refreshToken: string): Promise<{ accessToken: st
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ refreshToken }),
+    signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
   });
 
   const result = await response.json();
@@ -189,6 +213,7 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(validated),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -203,11 +228,14 @@ export async function loginAction(data: LoginInput): Promise<AuthResponse> {
     // Extract data from backend response structure
     const { user, accessToken, refreshToken } = result.data;
 
-    await writeAuthCookies({ 
-      accessToken, 
-      refreshToken, 
+    await writeAuthCookies({
+      accessToken,
+      refreshToken,
       userName: user?.name,
-      userUsername: user?.username 
+      userUsername: user?.username,
+      userAvatar: user?.avatar ?? null,
+      userAvatarOwnerId: user?.id,
+      rememberMe: validated.rememberMe,
     });
 
     return {
@@ -240,6 +268,7 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(registerData),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const result = await response.json();
@@ -258,7 +287,9 @@ export async function registerAction(data: RegisterInput): Promise<AuthResponse>
       accessToken, 
       refreshToken, 
       userName: user?.name,
-      userUsername: user?.username
+      userUsername: user?.username,
+      userAvatar: user?.avatar ?? null,
+      userAvatarOwnerId: user?.id,
     });
 
     return {
@@ -283,7 +314,6 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
     const currentRefreshToken = cookieStore.get('refreshToken')?.value;
     const savedUserName = cookieStore.get('userName')?.value;
     const savedUserUsername = cookieStore.get('userUsername')?.value;
-    const savedUserAvatar = cookieStore.get('userAvatar')?.value;
 
     if (!currentAccessToken && !currentRefreshToken) {
       return { success: false, code: 401, message: 'Khong tim thay phien dang nhap' };
@@ -334,6 +364,7 @@ export async function restoreSessionAction(): Promise<AuthResponse> {
       return { success: false, code: 401, message: 'Phien dang nhap da het han' };
     }
 
+    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
     const userName = savedUserName?.trim() || payload.email.split('@')[0] || 'User';
 
     return {
@@ -366,7 +397,6 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
     const currentRefreshToken = cookieStore.get('refreshToken')?.value;
     const savedUserName = cookieStore.get('userName')?.value;
     const savedUserUsername = cookieStore.get('userUsername')?.value;
-    const savedUserAvatar = cookieStore.get('userAvatar')?.value;
 
     if (!currentRefreshToken) {
       return { success: false, code: 401, message: 'Không tìm thấy refresh token' };
@@ -385,6 +415,7 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
       return { success: false, code: 401, message: 'Token không hợp lệ' };
     }
 
+    const savedUserAvatar = readOwnedAvatar(cookieStore, payload.userId);
     return {
       success: true,
       code: 200,
@@ -408,9 +439,19 @@ export async function forceRefreshSessionAction(): Promise<AuthResponse> {
   }
 }
 
-export async function updateProfileAvatarAction(avatarUrl: string | null) {
+export async function updateProfileAvatarAction(avatarUrl: string | null, expectedUserId?: string) {
   try {
-    await writeAuthCookies({ userAvatar: avatarUrl || null });
+    const result = await callApi<{ user: { avatar: string | null } }>('/auth/profile/avatar', {
+      method: 'PATCH',
+      body: JSON.stringify({ avatarUrl }),
+    }, true, undefined, expectedUserId);
+    if (!result.success || !result.data) {
+      return { success: false, code: result.code, message: result.message || 'Không thể cập nhật ảnh đại diện' };
+    }
+    if (result.data.user.avatar !== avatarUrl || !expectedUserId) {
+      return { success: false, code: 502, message: 'Avatar owner confirmation did not match the requested update.' };
+    }
+    await writeAuthCookies({ userAvatar: result.data.user.avatar, userAvatarOwnerId: expectedUserId });
     return {
       success: true,
       code: 200,
@@ -438,16 +479,15 @@ export async function logoutAction(): Promise<{ success: boolean }> {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
         },
+        signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
       });
     }
 
-    await clearAuthCookies();
-
-    return { success: true };
-  } catch (error) {
-    console.error('Logout action error:', error);
-    return { success: false };
+  } catch {
+    // Local logout must finish even when the session owner is unavailable.
   }
+  await clearAuthCookies();
+  return { success: true };
 }
 
 export async function requestPasswordResetAction(email: string) {
@@ -456,6 +496,7 @@ export async function requestPasswordResetAction(email: string) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -477,6 +518,7 @@ export async function confirmPasswordResetAction(token: string, newPassword: str
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token, newPassword }),
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -489,5 +531,76 @@ export async function confirmPasswordResetAction(token: string, newPassword: str
       success: false,
       message: 'Không thể kết nối đến máy chủ, vui lòng thử lại sau.',
     };
+  }
+}
+
+export async function getGoogleOAuthCapabilitiesAction(): Promise<{ available: boolean }> {
+  try {
+    const response = await fetch(`${GATEWAY_URL}${AUTH_PREFIX}/google/capabilities`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+    });
+    const result = await response.json();
+    return { available: Boolean(response.ok && result?.success && result?.data?.googleLoginEnabled) };
+  } catch {
+    return { available: false };
+  }
+}
+
+export async function startGoogleLinkAction(returnTo: string): Promise<{ success: boolean; authorizationUrl?: string; message?: string }> {
+  const safeReturnTo = normalizeReturnIntent(returnTo);
+  if (!safeReturnTo) return { success: false, message: 'Đường dẫn quay lại không hợp lệ. Hãy tải lại phần cài đặt bảo mật.' };
+
+  try {
+    const cookieStore = await cookies();
+    let accessToken = cookieStore.get('accessToken')?.value;
+    const refreshToken = cookieStore.get('refreshToken')?.value;
+    const payload = accessToken ? decodeTokenPayload(accessToken) : null;
+    if (!accessToken || !payload?.userId || !payload.exp || payload.exp * 1000 <= Date.now() + 30_000) {
+      if (!refreshToken) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
+      const refreshed = await refreshWithToken(refreshToken);
+      if (!refreshed) return { success: false, message: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' };
+      accessToken = refreshed.accessToken;
+      await writeAuthCookies({ accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken });
+    }
+
+    const authorizationUrl = new URL(`${AUTH_PREFIX}/google/link`, GATEWAY_URL);
+    authorizationUrl.searchParams.set('returnTo', safeReturnTo);
+    const response = await fetch(authorizationUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+    });
+    const location = response.headers.get('location');
+    let providerUrl: URL | null = null;
+    try { providerUrl = location ? new URL(location) : null; } catch { providerUrl = null; }
+    const pkceCookieName = googleOAuthPkceCookieName(providerUrl?.searchParams.get('state'));
+    const escapedCookieName = pkceCookieName?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pkceCookie = escapedCookieName
+      ? response.headers.get('set-cookie')?.match(new RegExp(`(?:^|,\\s*)${escapedCookieName}=([^;]+)`))?.[1]
+      : undefined;
+    if (response.status !== 302 || !providerUrl || providerUrl.origin !== 'https://accounts.google.com' || providerUrl.pathname !== '/o/oauth2/v2/auth' || !pkceCookieName || !pkceCookie) {
+      return { success: false, message: response.status === 401 ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử liên kết Google.' : 'Chưa thể bắt đầu liên kết Google. Thử lại sau ít phút.' };
+    }
+
+    const cookieDomain = process.env.AUTH_COOKIE_DOMAIN || undefined;
+    const cookieOptions = {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax' as const,
+      path: '/auth/google',
+      maxAge: 10 * 60,
+    };
+    cookieStore.set(pkceCookieName, decodeURIComponent(pkceCookie), {
+      ...cookieOptions,
+      ...(cookieDomain ? { domain: cookieDomain } : {}),
+    });
+    return { success: true, authorizationUrl: providerUrl.toString() };
+  } catch {
+    return { success: false, message: 'Chưa thể bắt đầu liên kết Google. Giữ nguyên trang này và thử lại sau.' };
   }
 }

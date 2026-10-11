@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   Card,
@@ -29,6 +29,15 @@ import {
   type NotificationDto,
   type NotificationType,
 } from '@/app/actions/notification';
+import { useAppSelector } from '@/lib/redux/hooks';
+import {
+  acquireNotificationMutation,
+  isCurrentNotificationRequest,
+  isNotificationLoadErrorCurrent,
+  reconcileNotificationSnapshot,
+  releaseNotificationMutation,
+  type NotificationMutationOwner,
+} from '@/lib/notification-request';
 
 const TYPE_META: Record<
   NotificationType,
@@ -97,55 +106,151 @@ function relativeTime(iso: string): string {
 }
 
 export function NotificationsPanel() {
+  const ownerId = useAppSelector((state) => state.auth.user?.id);
   const [items, setItems] = useState<NotificationDto[] | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorScope, setLoadErrorScope] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [markingAll, setMarkingAll] = useState(false);
+  const [markingIds, setMarkingIds] = useState<string[]>([]);
+  const scope = JSON.stringify([ownerId ?? null, filter]);
+  const currentScope = useRef(scope);
+  const requestGeneration = useRef(0);
+  const mutationOwner = useRef<NotificationMutationOwner | null>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await getMyNotificationsAction({
-      unreadOnly: filter === 'unread',
-      limit: 50,
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+  }, [scope]);
+
+  const load = useCallback(async (requestOwnerId = ownerId, requestFilter = filter) => {
+    const request = { scope: JSON.stringify([requestOwnerId ?? null, requestFilter]), generation: ++requestGeneration.current };
+    const isCurrent = () => isCurrentNotificationRequest(request, {
+      scope: currentScope.current,
+      generation: requestGeneration.current,
     });
-    if (res.success && res.data) {
-      setItems(res.data.items);
-      setUnreadCount(res.data.unreadCount);
-    } else {
-      setItems([]);
-      setError(res.message || 'Không thể tải thông báo. Kiểm tra notification-service đang chạy.');
+    setLoading(true);
+    setLoadError(null);
+    setLoadErrorScope(null);
+    setActionError(null);
+    setLoadedScope(null);
+    setMarkingIds([]);
+    setMarkingAll(false);
+    if (!requestOwnerId) {
+      setItems(null);
+      setUnreadCount(0);
+      setLoadError('Tài khoản hiện tại chưa được xác nhận. Hãy đăng nhập lại.');
+      setLoadErrorScope(request.scope);
+      setLoading(false);
+      return;
     }
-  }, [filter]);
+    try {
+      const res = await getMyNotificationsAction({ unreadOnly: requestFilter === 'unread', limit: 50 }, requestOwnerId);
+      if (!isCurrent()) return;
+      if (res.success && res.data) {
+        setItems(res.data.items);
+        setUnreadCount(res.data.unreadCount);
+        setLoadedScope(request.scope);
+      } else {
+        setItems(null);
+        setLoadError(res.message || 'Không thể tải thông báo lúc này. Hãy kiểm tra kết nối và thử tải lại.');
+        setLoadErrorScope(request.scope);
+      }
+    } catch {
+      if (isCurrent()) {
+        setItems(null);
+        setLoadError('Chưa thể kết nối để tải thông báo. Hãy kiểm tra kết nối rồi thử tải lại.');
+        setLoadErrorScope(request.scope);
+      }
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
+  }, [filter, ownerId]);
 
   useEffect(() => {
-    return scheduleTask(() => {
-      setItems(null);
-      void load();
-    });
-  }, [load]);
+    const cancel = scheduleTask(() => void load(ownerId, filter));
+    return () => {
+      requestGeneration.current += 1;
+      cancel();
+    };
+  }, [filter, load, ownerId]);
+
+  const visibleItems = loadedScope === scope ? items : null;
+  const visibleUnreadCount = loadedScope === scope ? unreadCount : 0;
+  const currentLoadError = isNotificationLoadErrorCurrent(loadErrorScope, scope) ? loadError : null;
+
+  const refreshOwnerSnapshot = async (
+    request: { scope: string; generation: number },
+    requestOwnerId: string,
+    requestFilter: 'all' | 'unread',
+    isCurrent: () => boolean,
+  ) => {
+    const unverifiedMessage = 'Lệnh đã được gửi, nhưng chưa thể tải lại danh sách để xác nhận trạng thái hiện tại. Danh sách đang hiển thị được giữ nguyên.';
+    try {
+      const readback = await getMyNotificationsAction({ unreadOnly: requestFilter === 'unread', limit: 50 }, requestOwnerId);
+      if (!isCurrent()) return;
+      const reconciled = reconcileNotificationSnapshot({ items: items ?? [], unreadCount }, readback);
+      if (!reconciled.confirmed) {
+        setActionError(unverifiedMessage);
+        return;
+      }
+      setItems(reconciled.snapshot.items);
+      setUnreadCount(reconciled.snapshot.unreadCount);
+      setLoadedScope(request.scope);
+    } catch {
+      if (isCurrent()) setActionError(unverifiedMessage);
+    }
+  };
 
   const handleMarkOne = async (id: string) => {
-    setItems((prev) =>
-      prev
-        ? prev.map((n) => (n.id === id && !n.readAt ? { ...n, readAt: new Date().toISOString() } : n))
-        : prev,
-    );
-    setUnreadCount((c) => Math.max(0, c - 1));
-    await markNotificationReadAction(id);
+    if (!ownerId || loadedScope !== scope) return;
+    const request = { scope, generation: requestGeneration.current };
+    const mutation = acquireNotificationMutation(mutationOwner, request, `one:${id}`);
+    if (!mutation) return;
+    const isCurrent = () => isCurrentNotificationRequest(request, { scope: currentScope.current, generation: requestGeneration.current });
+    setActionError(null);
+    setMarkingIds((current) => [...current, id]);
+    try {
+      const result = await markNotificationReadAction(id, ownerId);
+      if (!isCurrent()) return;
+      if (result.success) {
+        await refreshOwnerSnapshot(request, ownerId, filter, isCurrent);
+      } else {
+        setActionError(result.message || 'Không thể đánh dấu thông báo đã đọc. Trạng thái chưa thay đổi.');
+      }
+    } catch {
+      if (isCurrent()) setActionError('Chưa xác minh được trạng thái đã đọc. Thông báo được giữ nguyên để đối chiếu.');
+    } finally {
+      releaseNotificationMutation(mutationOwner, mutation);
+      if (isCurrent()) setMarkingIds((current) => current.filter((item) => item !== id));
+    }
   };
 
   const handleMarkAll = async () => {
-    if (unreadCount === 0) return;
+    if (!ownerId || loadedScope !== scope || visibleUnreadCount === 0) return;
+    const request = { scope, generation: requestGeneration.current };
+    const mutation = acquireNotificationMutation(mutationOwner, request, 'all');
+    if (!mutation) return;
+    const isCurrent = () => isCurrentNotificationRequest(request, { scope: currentScope.current, generation: requestGeneration.current });
     setMarkingAll(true);
-    const res = await markAllNotificationsReadAction();
-    if (res.success) {
-      setUnreadCount(0);
-      setItems((prev) =>
-        prev ? prev.map((n) => (n.readAt ? n : { ...n, readAt: new Date().toISOString() })) : prev,
-      );
+    setActionError(null);
+    try {
+      const res = await markAllNotificationsReadAction(ownerId);
+      if (!isCurrent()) return;
+      if (res.success) {
+        await refreshOwnerSnapshot(request, ownerId, filter, isCurrent);
+      } else {
+        setActionError(res.message || 'Không thể đánh dấu tất cả đã đọc. Trạng thái chưa thay đổi.');
+      }
+    } catch {
+      if (isCurrent()) setActionError('Chưa xác minh được trạng thái đã đọc. Danh sách được giữ nguyên để đối chiếu.');
+    } finally {
+      releaseNotificationMutation(mutationOwner, mutation);
+      if (isCurrent()) setMarkingAll(false);
     }
-    setMarkingAll(false);
   };
 
   return (
@@ -160,9 +265,9 @@ export function NotificationsPanel() {
               <CardTitle className="text-2xl font-bold">Thông báo</CardTitle>
               <CardDescription className="text-sm font-medium">
                 Cập nhật về thanh toán, ghi danh và hoạt động tài khoản.
-                {unreadCount > 0 && (
+                {visibleUnreadCount > 0 && (
                   <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary">
-                    {unreadCount} chưa đọc
+                    {visibleUnreadCount} chưa đọc
                   </span>
                 )}
               </CardDescription>
@@ -171,8 +276,8 @@ export function NotificationsPanel() {
           <Button
             variant="outline"
             size="sm"
-            onClick={handleMarkAll}
-            disabled={markingAll || unreadCount === 0}
+            onClick={() => void handleMarkAll()}
+            disabled={markingAll || markingIds.length > 0 || visibleUnreadCount === 0 || loadedScope !== scope}
             className="gap-2 rounded-xl font-bold"
           >
             {markingAll ? (
@@ -190,6 +295,7 @@ export function NotificationsPanel() {
               key={f}
               type="button"
               onClick={() => setFilter(f)}
+              aria-pressed={filter === f}
               className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all ${
                 filter === f
                   ? 'bg-primary text-white shadow-md'
@@ -203,16 +309,18 @@ export function NotificationsPanel() {
       </CardHeader>
 
       <CardContent className="p-8 pt-2">
-        {items === null ? (
+        {actionError && <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-700">{actionError}</p>}
+        {currentLoadError ? (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-700">
+            <p>{currentLoadError}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => void load(ownerId, filter)}>Thử tải lại</Button>
+          </div>
+        ) : loading || loadedScope !== scope ? (
           <div className="flex flex-col items-center justify-center py-12 opacity-60">
             <Loader2 className="size-8 animate-spin text-primary mb-3" />
             <p className="text-sm font-medium text-muted-foreground">Đang tải thông báo...</p>
           </div>
-        ) : error ? (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-700">
-            {error}
-          </div>
-        ) : items.length === 0 ? (
+        ) : visibleItems?.length === 0 ? (
           <div className="py-12 text-center">
             <Bell className="mx-auto size-12 text-muted-foreground/30 mb-3" />
             <p className="text-sm font-medium text-muted-foreground">
@@ -221,7 +329,7 @@ export function NotificationsPanel() {
           </div>
         ) : (
           <ul className="space-y-2">
-            {items.map((n) => {
+            {visibleItems?.map((n) => {
               const meta = TYPE_META[n.type] || TYPE_META.SYSTEM;
               const Icon = meta.icon;
               const unread = !n.readAt;
@@ -229,7 +337,8 @@ export function NotificationsPanel() {
                 <li key={n.id}>
                   <button
                     type="button"
-                    onClick={() => unread && handleMarkOne(n.id)}
+                    onClick={() => unread && void handleMarkOne(n.id)}
+                    disabled={!unread || markingAll || markingIds.length > 0}
                     className={`w-full text-left rounded-xl border p-4 transition-all ${
                       unread
                         ? 'border-primary/30 bg-primary/5 hover:bg-primary/10'

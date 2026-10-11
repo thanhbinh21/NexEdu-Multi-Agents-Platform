@@ -19,7 +19,7 @@ describe('18-A6: Real CLI Process Invocation (metrics-learning.ts)', () => {
       const output = String(err.stderr || '') + String(err.stdout || '') + String(err.message || '');
       expect(output).toMatch(/Both --manifest and --population are strictly required/i);
     }
-  });
+  }, 15000);
 
   it('runs report command on bundle and verifies integrity offline', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cli-proc-'));

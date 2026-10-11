@@ -2,11 +2,11 @@ import type { ReactNode } from 'react';
 import { AlertCircle, Loader2, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { SharedNavbar } from './shared-navbar';
-import { SharedFooter } from './shared-footer';
+import { AppShell } from '@/components/layout/AppShell';
+import { PageHeader } from '@/components/ui/page-header';
 import { cn } from '@/lib/utils';
 
-interface PublicPageShellProps {
+export interface PublicPageShellProps {
   children: ReactNode;
   withFooter?: boolean;
   className?: string;
@@ -20,17 +20,18 @@ export function PublicPageShell({
   mainClassName,
 }: PublicPageShellProps) {
   return (
-    <div className={cn('glass-page min-h-screen overflow-hidden text-foreground', className)}>
-      <SharedNavbar />
-      <main className={cn('relative z-10 mx-auto w-full max-w-7xl px-4 py-8 md:px-8', mainClassName)}>
-        {children}
-      </main>
-      {withFooter ? <SharedFooter /> : null}
-    </div>
+    <AppShell
+      variant="public"
+      withFooter={withFooter}
+      className={className}
+      mainClassName={mainClassName}
+    >
+      {children}
+    </AppShell>
   );
 }
 
-interface PublicPageHeaderProps {
+export interface PublicPageHeaderProps {
   eyebrow?: string;
   title: ReactNode;
   description?: ReactNode;
@@ -48,30 +49,19 @@ export function PublicPageHeader({
   className,
 }: PublicPageHeaderProps) {
   return (
-    <header
-      className={cn(
-        'space-y-4 py-6',
-        centered ? 'mx-auto max-w-3xl text-center' : 'max-w-4xl',
-        className,
-      )}
-    >
-      {eyebrow ? (
-        <p className="text-sm font-semibold uppercase tracking-wide text-primary">{eyebrow}</p>
-      ) : null}
-      <div className="space-y-3">
-        <h1 className="text-3xl font-bold tracking-tight md:text-5xl">{title}</h1>
-        {description ? (
-          <p className={cn('text-sm font-medium leading-relaxed text-muted-foreground md:text-base', centered && 'mx-auto max-w-2xl')}>
-            {description}
-          </p>
-        ) : null}
-      </div>
-      {actions ? <div className={cn('flex flex-wrap gap-3', centered && 'justify-center')}>{actions}</div> : null}
-    </header>
+    <PageHeader
+      eyebrow={eyebrow}
+      title={title}
+      description={description}
+      actions={actions}
+      centered={centered}
+      variant="public"
+      className={className}
+    />
   );
 }
 
-interface PublicStateProps {
+export interface PublicStateProps {
   icon?: LucideIcon;
   title: string;
   description?: string;
@@ -93,11 +83,11 @@ export function PublicState({
   return (
     <Card className={cn('glass-panel border-dashed border-white/70', className)}>
       <CardContent className="flex min-h-48 flex-col items-center justify-center gap-3 p-8 text-center">
-        <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary shadow-xs ring-1 ring-primary/20">
           <StateIcon className={cn('size-6', variant === 'loading' && 'animate-spin')} />
         </div>
         <div className="space-y-1">
-          <h2 className="text-lg font-bold">{title}</h2>
+          <h2 className="text-lg font-bold text-foreground">{title}</h2>
           {description ? <p className="max-w-md text-sm font-medium text-muted-foreground">{description}</p> : null}
         </div>
         {action ? <div className="pt-2">{action}</div> : null}

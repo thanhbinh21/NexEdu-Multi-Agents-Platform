@@ -1,0 +1,67 @@
+{
+  "observedAt": "2026-10-05T18:26:16.286Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "environment": "normal Course build restarted after safe-off ENV changes",
+  "keysPresent": {
+    "gemini": true,
+    "groq": true
+  },
+  "flags": {
+    "DRAFT_ASSISTANCE_ENABLED": "false",
+    "DRAFT_ASSISTANCE_FALLBACK_ENABLED": "false",
+    "UNIT_EXPLANATION_ENABLED": "false",
+    "UNIT_EXPLANATION_DEV_FIXTURE_ENABLED": "false",
+    "M5_REJECTED_OUTPUT_DIAGNOSTICS_ENABLED": "false"
+  },
+  "creator": {
+    "httpStatus": 200,
+    "body": {
+      "success": true,
+      "code": 200,
+      "message": "Draft assistance config loaded",
+      "data": {
+        "enabled": false,
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b",
+        "schemaVersion": "m5-s2-grounded-v6",
+        "promptVersion": "m5-s2-grounded-v6",
+        "operations": [
+          "draft",
+          "rewrite",
+          "summary",
+          "source_digest"
+        ],
+        "applyRequiresExplicitAction": true,
+        "publishRemainsSeparate": true
+      },
+      "trace_id": "d7bca302-90b0-4834-b537-8177f34cc529"
+    }
+  },
+  "learner": {
+    "unitId": "9c6e8f26-3ee3-4616-ada8-cfdca074ede0",
+    "httpStatus": 200,
+    "body": {
+      "success": true,
+      "code": 200,
+      "message": "Unit assistance loaded",
+      "data": {
+        "intent": "EXPLAIN",
+        "question": "What is the central idea in this Unit?",
+        "answer": "",
+        "claims": [],
+        "status": "DISABLED",
+        "fallback": {
+          "kind": "READ_UNIT",
+          "unitId": "9c6e8f26-3ee3-4616-ada8-cfdca074ede0"
+        },
+        "attemptCount": 0,
+        "attempts": []
+      },
+      "trace_id": "7b7c708f-f852-4bf6-98fc-01fdbb41770a"
+    }
+  },
+  "sourceBuild": {
+    "s2-operations": "f08bc67757e92c708f51c82b4b4d2dc46536612e10ebaac9ae762b73cc41127e",
+    "unit-explanation.domain": "a4c6f1658dd080ca25149098d4fad3e6c5589ceebe882481c1977a35c0d976dc"
+  }
+}

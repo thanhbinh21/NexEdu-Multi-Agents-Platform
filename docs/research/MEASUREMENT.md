@@ -1,8 +1,10 @@
 # NexEdu Measurement Definitions & Source Map (Phase 17)
 
-**Status:** `CANONICAL SPECIFICATION — PHASE 17`  
-**Version:** `1.0.0`  
-**Effective Date:** 2026-09-09  
+**Status:** `MEASUREMENT CONTRACT v1 — FIXTURE EVIDENCE, NOT HUMAN EFFECTIVENESS`
+**Version:** `1.0.0`
+**Effective Date:** 2026-09-09
+
+Contract đo lường riêng cho thesis/instrumentation; không là product roadmap. [Master Roadmap](../roadmap/MASTER-PRODUCT-ROADMAP.md) và M-registers giữ current product authority. Phase identifiers dưới đây là provenance của baseline; human study chưa activate.
 
 ---
 

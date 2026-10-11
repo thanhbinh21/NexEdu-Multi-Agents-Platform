@@ -1,10 +1,11 @@
-import { Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import type { ApiResponse } from '@lms/types';
+import { creatorAllowsDedicatedQa } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseById, getLessonById, getCourseVersionById } from '../lib/course-client.js';
-import { getUsersBatch } from '../lib/auth-client.js';
-import { AdminGuard, AuthGuard, InternalGuard } from '@lms/nestjs-common';
+import { checkCreatorMutationEligibility, getUsersBatch } from '../lib/auth-client.js';
+import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 import { CompletionService } from './completion.service.js';
 import { computeEvidenceHash, validateLessonCompletionEvidence } from './lesson-evidence.js';
@@ -16,6 +17,76 @@ import {
   normalizeLearnerReportQuery,
 } from './learner-report.js';
 import { recordLearningJourneyEvent } from '../metrics/learning-journey.js';
+import { getPaymentEntitlementEvidence, type PaymentEntitlementEvidence } from '../lib/payment-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+
+type RestoreEnrollmentRequest = {
+  userId: string;
+  courseId: string;
+  courseVersionId: string;
+  expectedRevokedAt: string;
+  reason: string;
+  idempotencyKey: string;
+};
+
+type RestoreEnrollmentEvidence =
+  | { type: 'FREE_ORDER'; orderId: string; courseVersionPrice: number }
+  | ({ type: 'PAYMENT' } & PaymentEntitlementEvidence);
+
+class RestoreEnrollmentConflictError extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isIsoDateTime(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day
+    && hour <= 23
+    && minute <= 59
+    && second <= 59
+    && Number.isFinite(Date.parse(value));
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function matchesRestoreEnrollmentAudit(
+  audit: unknown,
+  actorId: string,
+  request: RestoreEnrollmentRequest,
+): audit is { result: Record<string, unknown> } {
+  if (
+    !isRecord(audit)
+    || audit.action !== 'RESTORE_ENROLLMENT'
+    || audit.resourceType !== 'ENROLLMENT'
+    || audit.actorId !== actorId
+    || !isRecord(audit.request)
+    || !isRecord(audit.result)
+    || audit.result.outcome !== 'RESTORED'
+    || audit.result.userId !== request.userId
+    || audit.result.courseId !== request.courseId
+    || audit.result.courseVersionId !== request.courseVersionId
+    || typeof audit.result.enrollmentId !== 'string'
+    || audit.resourceId !== audit.result.enrollmentId
+  ) {
+    return false;
+  }
+  const stored = audit.request;
+  const fields = Object.keys(request) as Array<keyof RestoreEnrollmentRequest>;
+  return Object.keys(stored).length === fields.length
+    && fields.every((field) => stored[field] === request[field]);
+}
+
+function isPrismaUniqueConflict(error: unknown): boolean {
+  return isRecord(error) && error.code === 'P2002';
+}
 
 function maskPublicName(name: string | null): string | null {
   if (!name) return null;
@@ -74,7 +145,7 @@ export class LearningController {
   // ─── Controllers ─────────────────────────────────────────────────────────────
 
   @Get('api/learn/:courseId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getLearnData(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -86,7 +157,7 @@ export class LearningController {
         this.prisma.enrollment.findUnique({
           where: { userId_courseId: { userId, courseId } },
         }),
-        getCourseById(courseId),
+        getCourseById(courseId, { throwOnUnavailable: true }),
       ]);
 
       if (!course) {
@@ -96,8 +167,23 @@ export class LearningController {
         return res.status(404).json(response);
       }
 
+      if (course.servingStatus !== 'AVAILABLE' && course.servingStatus !== 'UNAVAILABLE') {
+        throw new ServiceUnavailableException('Course serving status is unavailable');
+      }
+
       const actorRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      const canPreviewAsOwnerOrAdmin = actorRole === 'ADMIN' || course.instructorId === userId;
+      const hasActiveLearnerPin = Boolean(enrollment && !enrollment.revokedAt && enrollment.courseVersionId && course.servingStatus === 'AVAILABLE');
+      let canPreviewAsOwnerOrAdmin = actorRole === 'ADMIN';
+      if (!canPreviewAsOwnerOrAdmin
+        && !hasActiveLearnerPin
+        && course.instructorId === userId
+        && ['CREATOR', 'INSTRUCTOR'].includes(actorRole)) {
+        const eligibility = await checkCreatorMutationEligibility(userId, actorRole, traceId);
+        if (!eligibility.allowed && eligibility.statusCode === 503) {
+          throw new ServiceUnavailableException(eligibility.message);
+        }
+        canPreviewAsOwnerOrAdmin = eligibility.allowed;
+      }
       if (!enrollment && !canPreviewAsOwnerOrAdmin) {
         const response: ApiResponse<null> = {
           success: false, code: 403, message: 'Bạn chưa được ghi danh khóa học này', data: null, trace_id: traceId,
@@ -110,6 +196,12 @@ export class LearningController {
         };
         return res.status(403).json(response);
       }
+      if (!canPreviewAsOwnerOrAdmin && course.servingStatus === 'UNAVAILABLE') {
+        const response: ApiResponse<null> = {
+          success: false, code: 403, message: 'Course content is temporarily unavailable', data: null, trace_id: traceId,
+        };
+        return res.status(403).json(response);
+      }
 
       const versionId = enrollment?.courseVersionId ?? (canPreviewAsOwnerOrAdmin ? course.activeVersionId : null);
       if (!versionId) {
@@ -117,7 +209,7 @@ export class LearningController {
           success: false, code: 409, message: 'Khóa học chưa có CourseVersion khả dụng', data: null, trace_id: traceId,
         });
       }
-      const version = await getCourseVersionById(versionId);
+      const version = await getCourseVersionById(versionId, { throwOnUnavailable: true });
       if (!version || version.courseId !== courseId) {
         return res.status(409).json({
           success: false, code: 409, message: 'Không thể tải phiên bản đã ghi danh', data: null, trace_id: traceId,
@@ -200,6 +292,7 @@ export class LearningController {
           courseVersionId: version.id,
           courseVersionNumber: version.versionNumber,
           completionPolicy: version.completionPolicy,
+          creatorContent: version.creatorContent ?? null,
         },
         enrolled: !!enrollment,
         chapters,
@@ -220,6 +313,17 @@ export class LearningController {
       };
       return res.status(200).json(response);
     } catch (err) {
+      if (err instanceof ServiceUnavailableException) {
+        logger.warn({ err, userId, courseId, traceId }, 'getLearnData owner dependency unavailable');
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 503,
+          message: 'Course service is temporarily unavailable; retry the learning request',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(503).json(response);
+      }
       logger.error({ err, userId, courseId, traceId }, 'getLearnData failed');
       const response: ApiResponse<null> = {
         success: false, code: 500, message: 'Lỗi hệ thống', data: null, trace_id: traceId,
@@ -229,7 +333,7 @@ export class LearningController {
   }
 
   @Get('api/courses/:courseId/progress')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getCourseProgress(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -278,7 +382,7 @@ export class LearningController {
         ? new Set(version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id))
         : null;
 
-      const [resumeStates, evidence, legacyProgress] = await Promise.all([
+      const [resumeStates, evidence, legacyProgress, latestDecision] = await Promise.all([
         this.prisma.lessonResumeState.findMany({
           where: { enrollmentId: enrollment.id },
           orderBy: { updatedAt: 'desc' },
@@ -290,6 +394,13 @@ export class LearningController {
               where: { userId, courseId },
               orderBy: { updatedAt: 'desc' },
             }),
+        enrollment.courseVersionId
+          ? this.prisma.completionDecision.findFirst({
+              where: { enrollmentId: enrollment.id, courseVersionId: enrollment.courseVersionId },
+              orderBy: { evaluatedAt: 'desc' },
+              select: { outcome: true, missingRequirements: true, evaluatedAt: true },
+            })
+          : Promise.resolve(null),
       ]);
       const visibleResumeStates = versionLessonIds
         ? resumeStates.filter((state) => versionLessonIds.has(state.lessonVersionId))
@@ -358,11 +469,16 @@ export class LearningController {
         (left, right) => right.updatedAt.getTime() - left.updatedAt.getTime(),
       );
 
-      const response: ApiResponse<typeof progressList> = {
+      const responseData = {
+        lessons: progressList,
+        completionDecision: latestDecision ?? null,
+      };
+
+      const response: ApiResponse<typeof responseData> = {
         success: true,
         code: 200,
         message: 'OK',
-        data: progressList,
+        data: responseData,
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -380,13 +496,13 @@ export class LearningController {
   }
 
   @Post('api/lessons/:lessonId/complete')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async completeLesson(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const userId = req.user?.userId || '';
     const { lessonId } = req.params;
-    const body = (req.body ?? {}) as { courseId?: string; acknowledged?: boolean };
+    const body = (req.body ?? {}) as { courseId?: string; acknowledged?: boolean; mediaDurationSec?: number };
 
     try {
       const legacyLesson = body.courseId ? null : await getLessonById(lessonId);
@@ -432,8 +548,21 @@ export class LearningController {
       const resume = await this.prisma.lessonResumeState.findUnique({
         where: { enrollmentId_lessonVersionId: { enrollmentId: enrollment.id, lessonVersionId: versionLesson.id } },
       });
+      if (body.mediaDurationSec !== undefined && (
+        typeof body.mediaDurationSec !== 'number'
+        || !Number.isFinite(body.mediaDurationSec)
+        || body.mediaDurationSec < 1
+        || body.mediaDurationSec > 86_400
+      )) {
+        return res.status(400).json({
+          success: false, code: 400, message: 'mediaDurationSec must be between 1 and 86400 seconds', data: null, trace_id: traceId,
+        });
+      }
+      const evidenceDuration = body.mediaDurationSec !== undefined && versionLesson.type === 'VIDEO'
+        ? Math.floor(body.mediaDurationSec)
+        : versionLesson.duration;
       const evidencePayload = versionLesson.completionRule.type === 'WATCH_THRESHOLD'
-        ? { watchedSeconds: resume?.positionSec ?? 0, totalDuration: versionLesson.duration }
+        ? { watchedSeconds: resume?.positionSec ?? 0, totalDuration: evidenceDuration }
         : { acknowledged: body.acknowledged === true };
       const qualification = validateLessonCompletionEvidence(versionLesson.completionRule, evidencePayload);
       if (!qualification.isSatisfied) {
@@ -448,7 +577,15 @@ export class LearningController {
         versionLesson.completionRule.type,
         evidencePayload,
       );
-      const progress = await this.prisma.$transaction(async (tx) => {
+      const progressResult = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+        const currentEnrollment = await tx.enrollment.findUnique({
+          where: { id: enrollment.id },
+          select: { revokedAt: true, courseVersionId: true },
+        });
+        if (!currentEnrollment || currentEnrollment.revokedAt) return { kind: 'FORBIDDEN' as const };
+        if (currentEnrollment.courseVersionId !== version.id) return { kind: 'VERSION_CHANGED' as const };
+
         // A completion acknowledgement is itself learner progress. Persist a
         // resume row even when the learner never emitted a separate heartbeat
         // (for example, an article lesson completed with one click), so the
@@ -496,8 +633,15 @@ export class LearningController {
             metadata: { courseId, lessonId, dayKey },
           });
         }
-        return lessonProgress;
+        return { kind: 'COMPLETED' as const, progress: lessonProgress };
       });
+      if (progressResult.kind === 'FORBIDDEN') {
+        return res.status(403).json({ success: false, code: 403, message: 'Enrollment access has been revoked', data: null, trace_id: traceId });
+      }
+      if (progressResult.kind === 'VERSION_CHANGED') {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment course version changed', data: null, trace_id: traceId });
+      }
+      const progress = progressResult.progress;
 
       const totalLessons = version.sections.flatMap((section) => section.lessons).filter((lesson) => lesson.isRequired).length;
 
@@ -548,7 +692,7 @@ export class LearningController {
   }
 
   @Post('api/lessons/:lessonId/progress')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async updateLessonProgress(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -636,7 +780,7 @@ export class LearningController {
   }
 
   @Get('api/certificates')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getMyCertificates(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -676,7 +820,7 @@ export class LearningController {
   }
 
   @Get('api/certificates/:certificateNumber')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getCertificateByNumber(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -757,6 +901,7 @@ export class LearningController {
 
   @Post('internal/certificates/:certificateNumber/revoke')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:certificate:revoke')
   async revokeCertificate(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -779,10 +924,12 @@ export class LearningController {
 
   @Get('internal/enrollment/check')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:enrollment:check')
   async internalCheckEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
     const { userId, courseId } = req.query;
+    const requestedVersionId = typeof req.query.courseVersionId === 'string' ? req.query.courseVersionId : undefined;
     if (!userId || !courseId) {
       return res.status(400).json({ success: false, code: 400, message: 'Missing userId or courseId', data: null, trace_id: traceId });
     }
@@ -790,10 +937,13 @@ export class LearningController {
     try {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { userId_courseId: { userId: userId as string, courseId: courseId as string } },
-        select: { id: true, revokedAt: true },
+        select: { id: true, courseVersionId: true, revokedAt: true },
       });
+      const active = Boolean(enrollment && !enrollment.revokedAt);
+      const versionMatches = !requestedVersionId || enrollment?.courseVersionId === requestedVersionId;
+      const reason = !enrollment ? 'NOT_ENROLLED' : enrollment.revokedAt ? 'REVOKED' : !versionMatches ? 'COURSE_VERSION_MISMATCH' : 'ACTIVE';
 
-      return res.status(200).json({ success: true, code: 200, message: 'Enrollment status fetched', data: { enrolled: Boolean(enrollment && !enrollment.revokedAt) }, trace_id: traceId });
+      return res.status(200).json({ success: true, code: 200, message: 'Enrollment status fetched', data: { enrolled: active && versionMatches, courseVersionId: enrollment?.courseVersionId ?? null, reason }, trace_id: traceId });
     } catch (err) {
       return res.status(500).json({ success: false, code: 500, message: 'Internal error', data: null, trace_id: traceId });
     }
@@ -801,6 +951,7 @@ export class LearningController {
 
   @Get('internal/courses/:courseId/completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:read')
   async internalGetCourseCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -872,6 +1023,7 @@ export class LearningController {
 
   @Get('internal/lessons/:lessonId/completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:read')
   async internalCheckLessonCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -928,9 +1080,10 @@ export class LearningController {
       },
     });
     if (!enrollment) {
+      const snapshotHash = hashEvidence({ userId, courseId, enrollment: null });
       return res.status(200).json({
         success: true, code: 200, message: 'No enrollment evidence found',
-        data: { enrollment: null, lessonEvidence: [], completionDecisions: [], certificates: [], attempts: [], supportActions: [], timeline: [] },
+        data: { enrollment: null, lessonEvidence: [], completionDecisions: [], certificates: [], attempts: [], supportActions: [], timeline: [], snapshotHash },
         trace_id: traceId,
       });
     }
@@ -983,10 +1136,19 @@ export class LearningController {
       ...certificates.map((item) => ({ type: 'CERTIFICATE_ISSUED', occurredAt: item.issuedAt, resourceId: item.id, summary: `${item.certificateNumber} · ${item.status}` })),
       ...supportActions.map((item) => ({ type: 'SUPPORT_ACTION', occurredAt: item.createdAt, resourceId: item.id, summary: item.action })),
     ].sort((left, right) => left.occurredAt.getTime() - right.occurredAt.getTime());
+    const snapshotHash = hashEvidence({
+      userId,
+      courseId,
+      enrollment,
+      lessonEvidence,
+      completionDecisions,
+      certificates,
+      attempts: attempts.map((attempt) => ({ id: attempt.id, status: attempt.status, submittedAt: attempt.submittedAt })),
+    });
 
     return res.status(200).json({
       success: true, code: 200, message: 'Support evidence loaded',
-      data: { enrollment, lessonEvidence, completionDecisions, certificates, attempts, supportActions, timeline },
+      data: { enrollment, lessonEvidence, completionDecisions, certificates, attempts, supportActions, timeline, snapshotHash },
       trace_id: traceId,
     });
   }
@@ -997,6 +1159,202 @@ export class LearningController {
     const actorId = (req as Request & { userId?: string }).userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
     return this.internalReconcileEnrollment(req);
+  }
+
+  /**
+   * Restores an existing entitlement only when its exact revocation, pinned
+   * version, and original free/payment evidence still match the support case.
+   */
+  @Post('api/admin/support/restore-enrollment')
+  @UseGuards(AdminGuard)
+  async adminRestoreEnrollment(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const actorId = (req as Request & { userId?: string }).userId || req.user?.userId || '';
+    const body = (req.body ?? {}) as Partial<RestoreEnrollmentRequest>;
+    const { userId, courseId, courseVersionId, expectedRevokedAt, reason, idempotencyKey } = body;
+
+    if (
+      typeof userId !== 'string' || !userId.trim()
+      || typeof courseId !== 'string' || !courseId.trim()
+      || typeof courseVersionId !== 'string' || !courseVersionId.trim()
+      || typeof expectedRevokedAt !== 'string' || !isIsoDateTime(expectedRevokedAt)
+      || typeof reason !== 'string' || reason.trim().length < 5 || reason.length > 1000
+      || typeof idempotencyKey !== 'string' || !isUuid(idempotencyKey)
+      || !actorId
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 400,
+        message: 'userId, courseId, courseVersionId, expectedRevokedAt, reason and UUID idempotencyKey are required',
+        data: null,
+        trace_id: traceId,
+      });
+    }
+
+    const request: RestoreEnrollmentRequest = {
+      userId,
+      courseId,
+      courseVersionId,
+      expectedRevokedAt,
+      reason,
+      idempotencyKey,
+    };
+    const expectedRevocationDate = new Date(expectedRevokedAt);
+
+    const replayOrConflict = (audit: unknown) => matchesRestoreEnrollmentAudit(audit, actorId, request)
+      ? res.status(200).json({
+          success: true, code: 200, message: 'Enrollment restoration already applied',
+          data: audit.result, trace_id: traceId,
+        })
+      : res.status(409).json({
+          success: false, code: 409, message: 'Idempotency key was used for a different support request',
+          data: null, trace_id: traceId,
+        });
+
+    try {
+      const priorAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey } });
+      if (priorAudit) return replayOrConflict(priorAudit);
+
+      const current = await this.prisma.enrollment.findUnique({
+        where: { userId_courseId: { userId, courseId } },
+        select: {
+          id: true, userId: true, courseId: true, courseVersionId: true, orderId: true,
+          enrolledAt: true, revokedAt: true, revocationReason: true,
+        },
+      });
+      if (!current) {
+        return res.status(404).json({ success: false, code: 404, message: 'Enrollment not found', data: null, trace_id: traceId });
+      }
+      if (
+        current.courseVersionId !== courseVersionId
+        || !current.revokedAt
+        || current.revokedAt.getTime() !== expectedRevocationDate.getTime()
+      ) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'Enrollment version or revocation changed; reload the support case',
+          data: null, trace_id: traceId,
+        });
+      }
+
+      let version;
+      try {
+        version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
+      } catch {
+        return res.status(503).json({
+          success: false, code: 503, message: 'Course version evidence unavailable', data: null, trace_id: traceId,
+        });
+      }
+      if (!version || version.id !== courseVersionId || version.courseId !== courseId || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
+        return res.status(409).json({
+          success: false, code: 409, message: 'Course version precondition failed', data: null, trace_id: traceId,
+        });
+      }
+      const courseVersionPrice = (version as unknown as { price?: unknown }).price;
+      if (typeof courseVersionPrice !== 'number' || !Number.isFinite(courseVersionPrice)) {
+        return res.status(503).json({
+          success: false, code: 503, message: 'Course version price evidence unavailable', data: null, trace_id: traceId,
+        });
+      }
+
+      let evidence: RestoreEnrollmentEvidence;
+      if (current.orderId.startsWith('FREE-')) {
+        if (courseVersionPrice !== 0) {
+          return res.status(409).json({
+            success: false, code: 409, message: 'Free enrollment does not match the pinned version price', data: null, trace_id: traceId,
+          });
+        }
+        evidence = { type: 'FREE_ORDER', orderId: current.orderId, courseVersionPrice };
+      } else {
+        const paymentEvidence = await getPaymentEntitlementEvidence({
+          orderId: current.orderId, userId, courseId, courseVersionId, traceId,
+        });
+        if (!paymentEvidence.ok) {
+          const status = paymentEvidence.status >= 500 ? 503 : 409;
+          return res.status(status).json({
+            success: false, code: status, message: paymentEvidence.message, data: null, trace_id: traceId,
+          });
+        }
+        const payment = paymentEvidence.data;
+        if (
+          payment.orderId !== current.orderId
+          || payment.userId !== userId
+          || payment.courseId !== courseId
+          || payment.courseVersionId !== courseVersionId
+          || payment.status !== 'COMPLETED'
+          || payment.authoritative !== true
+          || typeof payment.evidenceHash !== 'string'
+          || !payment.evidenceHash
+        ) {
+          return res.status(409).json({
+            success: false, code: 409, message: 'Payment evidence does not match the original enrollment', data: null, trace_id: traceId,
+          });
+        }
+        evidence = { type: 'PAYMENT', ...payment };
+      }
+
+      const originalRevocation = {
+        revokedAt: current.revokedAt.toISOString(),
+        reason: current.revocationReason,
+      };
+      const result = {
+        enrollmentId: current.id,
+        userId,
+        courseId,
+        courseVersionId,
+        orderId: current.orderId,
+        outcome: 'RESTORED',
+        originalRevocation,
+        evidence,
+      };
+
+      await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.enrollment.updateMany({
+          where: {
+            id: current.id,
+            userId,
+            courseId,
+            courseVersionId,
+            revokedAt: expectedRevocationDate,
+          },
+          data: { revokedAt: null, revocationReason: null },
+        });
+        if (updated.count !== 1) throw new RestoreEnrollmentConflictError('Enrollment revocation changed');
+        await tx.supportActionAudit.create({
+          data: {
+            actorId,
+            action: 'RESTORE_ENROLLMENT',
+            resourceType: 'ENROLLMENT',
+            resourceId: current.id,
+            reason: reason.trim(),
+            idempotencyKey,
+            traceId,
+            request,
+            result,
+          },
+        });
+      });
+
+      return res.status(200).json({ success: true, code: 200, message: 'Enrollment access restored', data: result, trace_id: traceId });
+    } catch (err) {
+      if (err instanceof RestoreEnrollmentConflictError || isPrismaUniqueConflict(err)) {
+        try {
+          const racedAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey } });
+          if (racedAudit) return replayOrConflict(racedAudit);
+        } catch (auditError) {
+          logger.error({ err: auditError, traceId }, 'Support restore enrollment replay check failed');
+          return res.status(503).json({
+            success: false, code: 503, message: 'Could not verify support command replay', data: null, trace_id: traceId,
+          });
+        }
+        return res.status(409).json({
+          success: false, code: 409, message: 'Enrollment changed during restoration; reload the support case',
+          data: null, trace_id: traceId,
+        });
+      }
+      logger.error({ err, traceId }, 'Support restore enrollment failed');
+      return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
+    }
   }
 
   /**
@@ -1023,10 +1381,11 @@ export class LearningController {
 
   @Post('internal/support/reconcile-enrollment')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:enrollment:reconcile')
   async internalReconcileEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
-    const { userId, courseId, orderId, courseVersionId, reason, actorId, idempotencyKey } = (req.body ?? {}) as {
+    const { userId, courseId, orderId, courseVersionId, reason, actorId, idempotencyKey, expectedPaymentEvidenceHash } = (req.body ?? {}) as {
       userId?: string;
       courseId?: string;
       orderId?: string;
@@ -1034,6 +1393,7 @@ export class LearningController {
       reason?: string;
       actorId?: string;
       idempotencyKey?: string;
+      expectedPaymentEvidenceHash?: string;
     };
 
     if (!userId || !courseId || !orderId || !courseVersionId || !actorId || !idempotencyKey || !reason || reason.trim().length < 5) {
@@ -1053,6 +1413,14 @@ export class LearningController {
       if (!version || version.courseId !== courseId) {
         return res.status(409).json({ success: false, code: 409, message: 'Course version precondition failed', data: null, trace_id: traceId });
       }
+      const paymentEvidence = await getPaymentEntitlementEvidence({ orderId, userId, courseId, courseVersionId, traceId });
+      if (!paymentEvidence.ok) {
+        const status = paymentEvidence.status >= 500 ? 503 : 409;
+        return res.status(status).json({ success: false, code: status, message: paymentEvidence.message, data: null, trace_id: traceId });
+      }
+      if (expectedPaymentEvidenceHash && expectedPaymentEvidenceHash !== paymentEvidence.data.evidenceHash) {
+        return res.status(409).json({ success: false, code: 409, message: 'Payment evidence changed; reload the support case before retrying', data: null, trace_id: traceId });
+      }
       const current = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
       if (current && current.courseVersionId !== courseVersionId) {
         return res.status(409).json({ success: false, code: 409, message: 'Existing enrollment is pinned to a different version', data: null, trace_id: traceId });
@@ -1063,8 +1431,8 @@ export class LearningController {
           data: {
             actorId, action: 'RECONCILE_ENROLLMENT', resourceType: 'ENROLLMENT', resourceId: resolved.id,
             reason: reason.trim(), idempotencyKey, traceId,
-            request: { userId, courseId, orderId, courseVersionId },
-            result: { enrollmentId: resolved.id, courseVersionId: resolved.courseVersionId, outcome: current ? 'ALREADY_RECONCILED' : 'CREATED' },
+            request: { userId, courseId, orderId, courseVersionId, expectedPaymentEvidenceHash: expectedPaymentEvidenceHash || null, paymentEvidenceHash: paymentEvidence.data.evidenceHash },
+            result: { enrollmentId: resolved.id, courseVersionId: resolved.courseVersionId, outcome: current ? 'ALREADY_RECONCILED' : 'CREATED', paymentEvidenceHash: paymentEvidence.data.evidenceHash },
           },
         });
         return resolved;
@@ -1093,6 +1461,7 @@ export class LearningController {
 
   @Post('internal/support/revoke-enrollment')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:enrollment:revoke')
   async internalRevokeEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1144,6 +1513,10 @@ export class LearningController {
             where: { id: current.id },
             data: { revokedAt, revocationReason: reason.trim() },
           });
+          await tx.certificate.updateMany({
+            where: { enrollmentId: current.id, status: 'ISSUED' },
+            data: { status: 'REVOKED', revokedAt, revokeReason: reason.trim() },
+          });
         }
         await tx.supportActionAudit.create({
           data: {
@@ -1173,6 +1546,7 @@ export class LearningController {
    */
   @Post('internal/support/reconcile-completion')
   @UseGuards(InternalGuard)
+  @InternalScopes('learning:completion:reconcile')
   async internalReconcileCompletion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1254,7 +1628,7 @@ export class LearningController {
   // ─── Instructor Learner Report & Gradebook (Phase 6) ─────────────────────────
 
   @Get('api/instructor/courses/:courseId/learners')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getInstructorCourseLearners(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1516,7 +1890,7 @@ export class LearningController {
   }
 
   @Get('api/qa/my')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listMyQuestions(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1539,7 +1913,7 @@ export class LearningController {
         this.prisma.question.count({ where }),
         this.prisma.question.findMany({
           where,
-          include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+          include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
           orderBy: { createdAt: 'desc' },
           skip: (page - 1) * limit,
           take: limit,
@@ -1565,7 +1939,7 @@ export class LearningController {
   }
 
   @Get('api/qa/:questionId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async getQuestion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1574,23 +1948,41 @@ export class LearningController {
     const questionId = req.params.questionId;
 
     try {
-      const question = await this.prisma.question.findUnique({
-        where: { id: questionId },
-        include: { answers: { where: { isHidden: false }, orderBy: { createdAt: 'asc' } } },
+      const question = await this.prisma.question.findFirst({
+        where: { id: questionId, visibility: 'COURSE', deletedAt: null },
+        select: { id: true, courseId: true, userId: true, isHidden: true },
       });
       if (!question || question.isHidden) {
         return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
       }
 
-      const course = await getCourseById(question.courseId);
-      const canAccess = userRole === 'ADMIN'
-        || question.userId === userId
-        || ((userRole === 'INSTRUCTOR' || userRole === 'CREATOR') && course?.instructorId === userId);
+      const isAuthor = question.userId === userId;
+      const isAdmin = userRole === 'ADMIN';
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let isCourseOwner = false;
+      if (!isAuthor && !isAdmin && hasCreatorRole && question.courseId) {
+        let course;
+        try {
+          course = await getCourseById(question.courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this thread', data: null, trace_id: traceId });
+        }
+        isCourseOwner = course?.instructorId === userId;
+      }
+      const canAccess = isAdmin || isAuthor || isCourseOwner;
       if (!canAccess) {
         return res.status(403).json({ success: false, code: 403, message: 'Bạn không có quyền xem thread Q&A này', data: null, trace_id: traceId });
       }
 
-      const [item] = await this.enrichQaQuestionRows([question]);
+      const questionWithAnswers = await this.prisma.question.findFirst({
+        where: { id: questionId, visibility: 'COURSE', deletedAt: null },
+        include: { answers: { where: { isHidden: false, deletedAt: null }, orderBy: { createdAt: 'asc' } } },
+      });
+      if (!questionWithAnswers || questionWithAnswers.isHidden) {
+        return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });
+      }
+
+      const [item] = await this.enrichQaQuestionRows([questionWithAnswers]);
       return res.status(200).json({ success: true, code: 200, message: 'Q&A question fetched', data: item, trace_id: traceId });
     } catch (err) {
       logger.error({ err, questionId, userId, traceId }, 'getQuestion failed');
@@ -1599,7 +1991,7 @@ export class LearningController {
   }
 
   @Get('api/courses/:courseId/qa')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async listQuestions(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1613,8 +2005,20 @@ export class LearningController {
       });
 
       const userRole = String(req.user?.userRole || req.headers['x-user-role'] || '').toUpperCase();
-      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
-      const canAccess = Boolean(enrollment && !enrollment.revokedAt) || userRole === 'ADMIN' || course?.instructorId === userId;
+      const isEnrolled = Boolean(enrollment && !enrollment.revokedAt);
+      const isAdmin = userRole === 'ADMIN';
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let isCourseOwner = false;
+      if (!isAdmin && hasCreatorRole) {
+        let course;
+        try {
+          course = await getCourseById(courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this Q&A list', data: null, trace_id: traceId });
+        }
+        isCourseOwner = course?.instructorId === userId;
+      }
+      const canAccess = isEnrolled || isAdmin || isCourseOwner;
 
       if (!canAccess) {
         return res.status(403).json({
@@ -1626,16 +2030,41 @@ export class LearningController {
         });
       }
 
+      if (isEnrolled && !isAdmin && !isCourseOwner && !enrollment?.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
+
+      let includesLegacyThreads = false;
+      if (isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId) {
+        let pinnedVersion;
+        try {
+          pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this Q&A list', data: null, trace_id: traceId });
+        }
+        if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+        }
+        includesLegacyThreads = pinnedVersion.creatorContent === null || pinnedVersion.creatorContent === undefined;
+      }
+
       const questions = await this.prisma.question.findMany({
         where: {
           courseId,
+          visibility: 'COURSE',
+          deletedAt: null,
+          ...(isEnrolled && !isAdmin && !isCourseOwner && enrollment?.courseVersionId
+            ? includesLegacyThreads
+              ? { OR: [{ courseVersionId: enrollment.courseVersionId }, { courseVersionId: null }] }
+              : { courseVersionId: enrollment.courseVersionId }
+            : {}),
           ...(lessonId ? { lessonId } : {}),
           isHidden: false,
-          ...(req.query.unanswered === 'true' ? { answers: { none: {} } } : {}),
+          ...(req.query.unanswered === 'true' ? { answers: { none: { isHidden: false, deletedAt: null } } } : {}),
         },
         include: {
           answers: {
-            where: { isHidden: false },
+            where: { isHidden: false, deletedAt: null },
             orderBy: { createdAt: 'asc' },
           },
         },
@@ -1676,7 +2105,7 @@ export class LearningController {
   }
 
   @Post('api/courses/:courseId/qa')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createQuestion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1697,11 +2126,22 @@ export class LearningController {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên ghi danh mới được đặt câu hỏi', data: null, trace_id: traceId });
       }
 
+      if (!enrollment.courseVersionId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
+      }
+      let version;
+      try {
+        version = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+      } catch {
+        return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this question', data: null, trace_id: traceId });
+      }
+      if (!version || version.courseId !== courseId) {
+        return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+      }
+      if (!creatorAllowsDedicatedQa(version.creatorContent)) {
+        return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
+      }
       if (lessonId) {
-        if (!enrollment.courseVersionId) {
-          return res.status(409).json({ success: false, code: 409, message: 'Enrollment chưa được pin vào CourseVersion', data: null, trace_id: traceId });
-        }
-        const version = await getCourseVersionById(enrollment.courseVersionId);
         const versionLesson = version?.sections.flatMap((section) => section.lessons).find((lesson) =>
           lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
         );
@@ -1716,6 +2156,11 @@ export class LearningController {
       }
 
       const question = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+        const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
+        if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
+          throw new RestoreEnrollmentConflictError('Enrollment changed; reload before asking a question');
+        }
         const created = await tx.question.create({
           data: {
             courseId,
@@ -1725,6 +2170,7 @@ export class LearningController {
             userId,
             title: title.trim(),
             content: content.trim(),
+            visibility: 'COURSE',
           },
         });
         await enqueueQaQuestionCreatedOutbox(tx, {
@@ -1748,12 +2194,15 @@ export class LearningController {
         trace_id: traceId,
       });
     } catch (err) {
+      if (err instanceof RestoreEnrollmentConflictError) {
+        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }
 
   @Post('api/courses/:courseId/qa/:questionId/answers')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async createAnswer(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1767,8 +2216,8 @@ export class LearningController {
     }
 
     try {
-      const question = await this.prisma.question.findUnique({
-        where: { id: questionId, courseId },
+      const question = await this.prisma.question.findFirst({
+        where: { id: questionId, courseId, visibility: 'COURSE', deletedAt: null },
       });
 
       if (!question || question.isHidden) {
@@ -1779,14 +2228,84 @@ export class LearningController {
         where: { userId_courseId: { userId, courseId } },
       });
 
-      const course = (userRole === 'INSTRUCTOR' || userRole === 'CREATOR') ? await getCourseById(courseId) : null;
+      const hasCreatorRole = userRole === 'INSTRUCTOR' || userRole === 'CREATOR';
+      let course = null;
+      if (hasCreatorRole) {
+        try {
+          course = await getCourseById(courseId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!course) {
+          return res.status(404).json({ success: false, code: 404, message: 'Course not found', data: null, trace_id: traceId });
+        }
+        if (typeof course.instructorId !== 'string' || course.instructorId.trim().length === 0) {
+          return res.status(503).json({ success: false, code: 503, message: 'Course owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+      }
       const isInstructor = userRole === 'ADMIN' || course?.instructorId === userId;
 
       if ((!enrollment || enrollment.revokedAt) && !isInstructor) {
         return res.status(403).json({ success: false, code: 403, message: 'Chỉ học viên hoặc giảng viên mới được trả lời', data: null, trace_id: traceId });
       }
 
+      if (isInstructor && userRole !== 'ADMIN') {
+        const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
+        if (!eligibility.allowed) {
+          return res.status(eligibility.statusCode).json({
+            success: false,
+            code: eligibility.statusCode,
+            message: eligibility.message,
+            data: null,
+            trace_id: traceId,
+          });
+        }
+      }
+
+      if (
+        question.courseVersionId &&
+        !isInstructor &&
+        enrollment?.courseVersionId !== question.courseVersionId
+      ) {
+        return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A này thuộc phiên bản khóa học khác', data: null, trace_id: traceId });
+      }
+
+      // Explicit threads are checked against their pinned version. Null-version
+      // threads keep their legacy reply path only for legacy enrollments.
+      if (question.courseVersionId) {
+        let threadVersion;
+        try { threadVersion = await getCourseVersionById(question.courseVersionId, { throwOnUnavailable: true }); }
+        catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!threadVersion || threadVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Thread course version is unavailable', data: null, trace_id: traceId });
+        }
+        if (!creatorAllowsDedicatedQa(threadVersion.creatorContent)) {
+          return res.status(403).json({ success: false, code: 403, message: 'Nội dung này không bao gồm Q&A riêng với Creator', data: null, trace_id: traceId });
+        }
+      } else if (!isInstructor && enrollment?.courseVersionId) {
+        let pinnedVersion;
+        try {
+          pinnedVersion = await getCourseVersionById(enrollment.courseVersionId, { throwOnUnavailable: true });
+        } catch {
+          return res.status(503).json({ success: false, code: 503, message: 'Support policy owner is unavailable; retry this answer', data: null, trace_id: traceId });
+        }
+        if (!pinnedVersion || pinnedVersion.courseId !== courseId) {
+          return res.status(409).json({ success: false, code: 409, message: 'Pinned course version is unavailable', data: null, trace_id: traceId });
+        }
+        if (pinnedVersion.creatorContent !== null && pinnedVersion.creatorContent !== undefined) {
+          return res.status(403).json({ success: false, code: 403, message: 'Thread Q&A is only available to legacy enrollments', data: null, trace_id: traceId });
+        }
+      }
       const answer = await this.prisma.$transaction(async (tx) => {
+        if (!isInstructor && enrollment) {
+          await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+          const current = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
+          if (!current || current.revokedAt || current.courseVersionId !== enrollment.courseVersionId) {
+            throw new RestoreEnrollmentConflictError('Enrollment changed; reload before answering this question');
+          }
+        }
         const created = await tx.answer.create({
           data: {
             questionId,
@@ -1827,12 +2346,15 @@ export class LearningController {
         trace_id: traceId,
       });
     } catch (err) {
+      if (err instanceof RestoreEnrollmentConflictError) {
+        return res.status(409).json({ success: false, code: 409, message: err.message, data: null, trace_id: traceId });
+      }
       return res.status(500).json({ success: false, code: 500, message: 'Internal Server Error', data: null, trace_id: traceId });
     }
   }
 
   @Post('api/courses/:courseId/qa/:questionId/moderate')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard)
   async moderateQuestion(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1841,7 +2363,7 @@ export class LearningController {
     const reason = String((req.body as { reason?: unknown } | undefined)?.reason || '').trim();
     if (reason.length < 3) return res.status(400).json({ success: false, code: 400, message: 'Moderation reason is required', data: null, trace_id: traceId });
     const updated = await this.prisma.question.updateMany({
-      where: { id: req.params.questionId, courseId: req.params.courseId },
+      where: { id: req.params.questionId, courseId: req.params.courseId, visibility: 'COURSE', deletedAt: null },
       data: { isHidden: true, hiddenReason: reason },
     });
     if (updated.count === 0) return res.status(404).json({ success: false, code: 404, message: 'Question not found', data: null, trace_id: traceId });

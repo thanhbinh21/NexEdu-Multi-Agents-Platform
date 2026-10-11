@@ -1,0 +1,671 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "tests/e2e/creator-studio-public-overview.spec.ts",
+      "tests/e2e/creator-earnings-statement.spec.ts",
+      "tests/e2e/creator-earnings-disabled-payout.spec.ts",
+      "tests/e2e/pre-m6-demo-consumption.spec.ts",
+      "tests/e2e/community-learning-bridge.spec.ts",
+      "tests/e2e/pre-m6-product-journey.spec.ts",
+      "tests/e2e/m5-capability-disposition.spec.ts",
+      "--grep",
+      "Course-free Creator|Creator analytics|Creator sees verified|Creator application and Admin review|populated Creator and Community|authenticated community thread|guest discovery is usable at 390|Creator AI SAFE-OFF|Learner rejected AI",
+      "--reporter=line,json",
+      "--output",
+      "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-retained-read-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-retained-read-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "line"
+      ],
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "community-learning-bridge.spec.ts",
+      "file": "community-learning-bridge.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "authenticated community thread hydrates its reply control without mismatch",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 6668,
+                  "error": {
+                    "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveURL\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected pattern: \u001b[32m/\\/dashboard(?:\\/|$)/\u001b[39m\nReceived string:  \u001b[31m\"http://localhost:3000/login\"\u001b[39m\nTimeout: 5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveURL\" with timeout 5000ms\u001b[22m\n\u001b[2m    14 × locator resolved to <html lang=\"vi\">…</html>\u001b[22m\n\u001b[2m       - unexpected value \"http://localhost:3000/login\"\u001b[22m\n",
+                    "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveURL\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected pattern: \u001b[32m/\\/dashboard(?:\\/|$)/\u001b[39m\nReceived string:  \u001b[31m\"http://localhost:3000/login\"\u001b[39m\nTimeout: 5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveURL\" with timeout 5000ms\u001b[22m\n\u001b[2m    14 × locator resolved to <html lang=\"vi\">…</html>\u001b[22m\n\u001b[2m       - unexpected value \"http://localhost:3000/login\"\u001b[22m\n\n    at loginAsPaidLearner (F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts:13:22)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts:24:3",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts",
+                      "column": 22,
+                      "line": 13
+                    },
+                    "snippet": "  11 |   await page.locator('input[name=\"password\"]').fill(password);\n  12 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 13 |   await expect(page).toHaveURL(/\\/dashboard(?:\\/|$)/);\n     |                      ^\n  14 | }\n  15 |\n  16 | test('authenticated community thread hydrates its reply control without mismatch', async ({ page }) => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts",
+                        "column": 22,
+                        "line": 13
+                      },
+                      "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveURL\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected pattern: \u001b[32m/\\/dashboard(?:\\/|$)/\u001b[39m\nReceived string:  \u001b[31m\"http://localhost:3000/login\"\u001b[39m\nTimeout: 5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveURL\" with timeout 5000ms\u001b[22m\n\u001b[2m    14 × locator resolved to <html lang=\"vi\">…</html>\u001b[22m\n\u001b[2m       - unexpected value \"http://localhost:3000/login\"\u001b[22m\n\n\n  11 |   await page.locator('input[name=\"password\"]').fill(password);\n  12 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 13 |   await expect(page).toHaveURL(/\\/dashboard(?:\\/|$)/);\n     |                      ^\n  14 | }\n  15 |\n  16 | test('authenticated community thread hydrates its reply control without mismatch', async ({ page }) => {\n    at loginAsPaidLearner (F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts:13:22)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts:24:3"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:59:35.522Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\community-learning-bridge--8ebe2-ly-control-without-mismatch\\test-failed-1.png"
+                    },
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\community-learning-bridge--8ebe2-ly-control-without-mismatch\\video.webm"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\community-learning-bridge--8ebe2-ly-control-without-mismatch\\error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\community-learning-bridge--8ebe2-ly-control-without-mismatch\\trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\community-learning-bridge.spec.ts",
+                    "column": 22,
+                    "line": 13
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "7645c53b024133e66686-98e3c8030a967c752640",
+          "file": "community-learning-bridge.spec.ts",
+          "line": 16,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "creator-earnings-disabled-payout.spec.ts",
+      "file": "creator-earnings-disabled-payout.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Creator sees verified zero earnings and cannot request a disabled payout",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 64293,
+                  "error": {
+                    "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================",
+                    "stack": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts:11:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts:21:3",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts",
+                      "column": 14,
+                      "line": 11
+                    },
+                    "snippet": "   9 |   await page.getByLabel('Mật khẩu').fill(password);\n  10 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 11 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  12 | }\n  13 |\n  14 | test('Creator sees verified zero earnings and cannot request a disabled payout', async ({ page }) => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts",
+                        "column": 14,
+                        "line": 11
+                      },
+                      "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n\n   9 |   await page.getByLabel('Mật khẩu').fill(password);\n  10 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 11 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  12 | }\n  13 |\n  14 | test('Creator sees verified zero earnings and cannot request a disabled payout', async ({ page }) => {\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts:11:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts:21:3"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T16:59:43.244Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-disabled--82b0c-t-request-a-disabled-payout\\test-failed-1.png"
+                    },
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-disabled--82b0c-t-request-a-disabled-payout\\video.webm"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-disabled--82b0c-t-request-a-disabled-payout\\error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-disabled--82b0c-t-request-a-disabled-payout\\trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-disabled-payout.spec.ts",
+                    "column": 14,
+                    "line": 11
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "fff55572127a8a22d7f1-41582317c09f2514641c",
+          "file": "creator-earnings-disabled-payout.spec.ts",
+          "line": 14,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "creator-earnings-statement.spec.ts",
+      "file": "creator-earnings-statement.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Creator analytics explains per-order fees, refunds, reserved and paid payout states",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 65169,
+                  "error": {
+                    "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================",
+                    "stack": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts:11:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts:21:3",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts",
+                      "column": 14,
+                      "line": 11
+                    },
+                    "snippet": "   9 |   await page.getByLabel('Mật khẩu').fill(password);\n  10 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 11 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  12 | }\n  13 |\n  14 | test('Creator analytics explains per-order fees, refunds, reserved and paid payout states', async ({ page }) => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts",
+                        "column": 14,
+                        "line": 11
+                      },
+                      "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n\n   9 |   await page.getByLabel('Mật khẩu').fill(password);\n  10 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 11 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  12 | }\n  13 |\n  14 | test('Creator analytics explains per-order fees, refunds, reserved and paid payout states', async ({ page }) => {\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts:11:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts:21:3"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:00:48.713Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-statement-1f492-rved-and-paid-payout-states\\test-failed-1.png"
+                    },
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-statement-1f492-rved-and-paid-payout-states\\video.webm"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-statement-1f492-rved-and-paid-payout-states\\error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-earnings-statement-1f492-rved-and-paid-payout-states\\trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-earnings-statement.spec.ts",
+                    "column": 14,
+                    "line": 11
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "04649187f38933bbaeda-0bcfe0203cdeca4cc114",
+          "file": "creator-earnings-statement.spec.ts",
+          "line": 14,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "creator-studio-public-overview.spec.ts",
+      "file": "creator-studio-public-overview.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Course-free Creator sees published public work in Studio after reload",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 120000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 3,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 70313,
+                  "error": {
+                    "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================",
+                    "stack": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts:13:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts:23:3",
+                    "location": {
+                      "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts",
+                      "column": 14,
+                      "line": 13
+                    },
+                    "snippet": "  11 |   await page.getByLabel('Mật khẩu').fill(password);\n  12 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 13 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  14 | }\n  15 |\n  16 | test('Course-free Creator sees published public work in Studio after reload', async ({ page }) => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts",
+                        "column": 14,
+                        "line": 13
+                      },
+                      "message": "TimeoutError: page.waitForURL: Timeout 60000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n\n  11 |   await page.getByLabel('Mật khẩu').fill(password);\n  12 |   await page.getByRole('button', { name: 'Đăng nhập' }).click();\n> 13 |   await page.waitForURL((url: URL) => url.pathname.startsWith('/instructor'), { timeout: 60_000 });\n     |              ^\n  14 | }\n  15 |\n  16 | test('Course-free Creator sees published public work in Studio after reload', async ({ page }) => {\n    at login (F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts:13:14)\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts:23:3"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:01:55.055Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "screenshot",
+                      "contentType": "image/png",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-studio-public-over-5ebe3-work-in-Studio-after-reload\\test-failed-1.png"
+                    },
+                    {
+                      "name": "video",
+                      "contentType": "video/webm",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-studio-public-over-5ebe3-work-in-Studio-after-reload\\video.webm"
+                    },
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-studio-public-over-5ebe3-work-in-Studio-after-reload\\error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-retained-read-artifacts\\creator-studio-public-over-5ebe3-work-in-Studio-after-reload\\trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\creator-studio-public-overview.spec.ts",
+                    "column": 14,
+                    "line": 13
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "e8c7103f89df87ce13ad-c88a5dba65585e2656f7",
+          "file": "creator-studio-public-overview.spec.ts",
+          "line": 16,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "m5-capability-disposition.spec.ts",
+      "file": "m5-capability-disposition.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Creator AI SAFE-OFF retains manual authoring",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Requires owned development fixture.",
+                  "location": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\m5-capability-disposition.spec.ts",
+                    "line": 55,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "skipped",
+                  "duration": 138,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:03:06.535Z",
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "Requires owned development fixture.",
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\m5-capability-disposition.spec.ts",
+                        "line": 55,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "skipped"
+            }
+          ],
+          "id": "dcae05e119bbcbe0f36b-c77a465d7f5a6dc6dcc8",
+          "file": "m5-capability-disposition.spec.ts",
+          "line": 54,
+          "column": 5
+        },
+        {
+          "title": "Learner rejected AI retains exact Unit manual reading",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Requires owned development fixture.",
+                  "location": {
+                    "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\m5-capability-disposition.spec.ts",
+                    "line": 64,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "skipped",
+                  "duration": 84,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:03:06.818Z",
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "Requires owned development fixture.",
+                      "location": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\m5-capability-disposition.spec.ts",
+                        "line": 64,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "skipped"
+            }
+          ],
+          "id": "dcae05e119bbcbe0f36b-2bb50fd9bfc2662c4de0",
+          "file": "m5-capability-disposition.spec.ts",
+          "line": 63,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "pre-m6-demo-consumption.spec.ts",
+      "file": "pre-m6-demo-consumption.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "Creator application and Admin review retain the published development identity",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 14409,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:03:06.986Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "c6698cefd52ac70ec43e-efa2cbcbc345882e6773",
+          "file": "pre-m6-demo-consumption.spec.ts",
+          "line": 47,
+          "column": 5
+        },
+        {
+          "title": "populated Creator and Community are readable demo surfaces",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 9768,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:03:21.415Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "c6698cefd52ac70ec43e-5379d7f0761936b7298c",
+          "file": "pre-m6-demo-consumption.spec.ts",
+          "line": 73,
+          "column": 5
+        }
+      ]
+    },
+    {
+      "title": "pre-m6-product-journey.spec.ts",
+      "file": "pre-m6-product-journey.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "guest discovery is usable at 390px",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5696,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-10-07T17:03:31.254Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "6a96d72823f94a3d67f4-cf8ebaaa790800fcba52",
+          "file": "pre-m6-product-journey.spec.ts",
+          "line": 62,
+          "column": 7
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:59:26.197Z",
+    "duration": 251650.98500000002,
+    "expected": 3,
+    "skipped": 2,
+    "unexpected": 4,
+    "flaky": 0
+  }
+}

@@ -73,6 +73,31 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   if (bankAccount !== accountNumber) {
     throw new Error('SEPAY_BANK_ACCOUNT must match SEPAY_ACCOUNT_NUMBER');
   }
+  const apiUrl = required('SEPAY_API_URL').replace(/\/$/, '');
+  let apiHost: string;
+  try {
+    const parsedApiUrl = new URL(apiUrl);
+    if (parsedApiUrl.protocol !== 'https:') throw new Error('HTTPS is required');
+    apiHost = parsedApiUrl.hostname.toLowerCase();
+  } catch {
+    throw new Error('SEPAY_API_URL must be a valid HTTPS endpoint');
+  }
+  if (env.NODE_ENV === 'development') {
+    if (apiHost !== 'userapi-sandbox.sepay.vn') {
+      throw new Error('Development payment requires the SePay sandbox API host');
+    }
+    const sandboxAccount = env.SEPAY_SANDBOX_ACCOUNT?.trim();
+    if (!sandboxAccount || sandboxAccount !== accountNumber || env.SEPAY_SANDBOX_CONFIRMED !== 'true') {
+      throw new Error('Development payment requires an explicitly confirmed SePay sandbox account');
+    }
+  } else if (apiHost === 'userapi-sandbox.sepay.vn') {
+    throw new Error('The SePay sandbox API host cannot be used outside development');
+  }
+  const webhookSecret = required('SEPAY_WEBHOOK_SECRET');
+  if (/^(replace-with|change-this)/i.test(webhookSecret)) {
+    throw new Error('SEPAY_WEBHOOK_SECRET must be configured with a non-placeholder value');
+  }
+
   return {
     accountNumber,
     bankAccount,
@@ -80,9 +105,9 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     accountName: required('SEPAY_ACCOUNT_NAME'),
     qrTemplate: env.SEPAY_QR_TEMPLATE?.trim() || 'compact',
     currency: 'VND',
-    webhookSecret: required('SEPAY_WEBHOOK_SECRET'),
+    webhookSecret,
     verifyTimeoutMs: parseDurationMs(env.SEPAY_VERIFY_TIMEOUT || '30s'),
-    apiUrl: required('SEPAY_API_URL').replace(/\/$/, ''),
+    apiUrl,
     apiToken: required('SEPAY_API_TOKEN'),
   };
 }

@@ -1,7 +1,7 @@
 import { fetchWithTimeout } from './http.js';
+import { internalHeaders } from '@lms/nestjs-common';
 
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 export interface InternalAssessmentVersion {
   id: string;
@@ -12,6 +12,8 @@ export interface InternalAssessmentVersion {
   attemptLimit: number;
   timeLimitSec: number;
   versionNumber: number;
+  itemKeys?: string[];
+  purpose?: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
 }
 
 export async function fetchInternalAssessmentVersion(
@@ -24,10 +26,8 @@ export async function fetchInternalAssessmentVersion(
       {
         method: 'GET',
         headers: {
+          ...internalHeaders('course-service', traceId),
           'Content-Type': 'application/json',
-          'x-internal-call': 'course-service',
-          'x-internal-secret': INTERNAL_SERVICE_SECRET,
-          'x-trace-id': traceId || '',
         },
       },
     );
@@ -52,9 +52,9 @@ export async function fetchInternalAssessmentVersion(
 }
 
 export interface GoalPackProducerPreflightInput {
-  objective: Array<{ versionId: string; courseId: string; itemKeys: string[] }>;
+  objective: Array<{ versionId: string; courseId: string; courseVersionId: string; unitKeys: string[]; itemKeys: string[] }>;
   practical: Array<{ definitionId: string; rubricKeys: string[]; goalId?: string }>;
-  retrieval: Array<{ definitionId: string }>;
+  retrieval: Array<{ definitionId: string; itemIds: string[] }>;
 }
 
 export interface GoalPackProducerPreflightResult {
@@ -72,10 +72,8 @@ export async function fetchGoalPackProducerPreflight(
     const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/goal-pack-producers/preflight`, {
       method: 'POST',
       headers: {
+        ...internalHeaders('course-service', traceId),
         'Content-Type': 'application/json',
-        'x-internal-call': 'course-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-        'x-trace-id': traceId || '',
       },
       body: JSON.stringify(input),
     });

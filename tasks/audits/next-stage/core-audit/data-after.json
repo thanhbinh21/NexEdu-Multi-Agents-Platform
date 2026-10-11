@@ -1,0 +1,1651 @@
+{
+  "capturedAt": "2026-10-07T16:35:01.313Z",
+  "mode": "BEGIN READ ONLY; statement_timeout12s; hashes/aggregates/no PII",
+  "owners": {
+    "auth": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 20,
+          "after": 20,
+          "delta": 0
+        },
+        {
+          "table": "audit_logs",
+          "before": 151,
+          "after": 152,
+          "delta": 1
+        },
+        {
+          "table": "creator_credential_decisions",
+          "before": 34,
+          "after": 34,
+          "delta": 0
+        },
+        {
+          "table": "creator_credentials",
+          "before": 10,
+          "after": 10,
+          "delta": 0
+        },
+        {
+          "table": "instructor_requests",
+          "before": 23,
+          "after": 23,
+          "delta": 0
+        },
+        {
+          "table": "notification_outbox",
+          "before": 65,
+          "after": 65,
+          "delta": 0
+        },
+        {
+          "table": "oauth_handoffs",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "oauth_identities",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "oauth_states",
+          "before": 7,
+          "after": 7,
+          "delta": 0
+        },
+        {
+          "table": "password_reset_tokens",
+          "before": 25,
+          "after": 25,
+          "delta": 0
+        },
+        {
+          "table": "refresh_tokens",
+          "before": 264,
+          "after": 274,
+          "delta": 10
+        },
+        {
+          "table": "support_case_events",
+          "before": 50,
+          "after": 50,
+          "delta": 0
+        },
+        {
+          "table": "support_ticket_replies",
+          "before": 13,
+          "after": 13,
+          "delta": 0
+        },
+        {
+          "table": "support_tickets",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "system_configs",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "users",
+          "before": 46,
+          "after": 46,
+          "delta": 0
+        }
+      ],
+      "historyComparison": {},
+      "migrationChecksums": [
+        {
+          "name": "20260125000000_init",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260331123000_phase_9_1_auth_fields",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260418063050_add_user_status",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260421000000_add_became_instructor_at",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260428000000_add_username",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260505000000_add_audit_logs",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260514010000_add_support_tickets",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260527020000_add_instructor_request_rejection_reason",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820010000_password_reset_tokens",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820040000_google_oauth_identity_handoff",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260831000000_add_support_ticket_context",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907010000_canonical_account_roles",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260922101000_add_user_avatar",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260926020000_system_configs",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260927101000_optional_creator_application_course_proposal",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260927111500_creator_evidence_update_type",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928090000_platform_governance_auth",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928092000_support_case_context",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928132000_notification_intent_outbox",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261007150000_google_oauth_register_origin",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {
+        "scenarioUsers": [
+          {
+            "total": 4
+          }
+        ]
+      }
+    },
+    "course": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 35,
+          "after": 35,
+          "delta": 0
+        },
+        {
+          "table": "answer_upvotes",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "answers",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "categories",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "certificate_templates",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "chapters",
+          "before": 48,
+          "after": 48,
+          "delta": 0
+        },
+        {
+          "table": "community_groups",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "community_members",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "community_posts",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "content_freshness_records",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "course_certificate_templates",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "course_moderation_actions",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        },
+        {
+          "table": "course_skill_version_mappings",
+          "before": 10,
+          "after": 10,
+          "delta": 0
+        },
+        {
+          "table": "course_skills",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "course_versions",
+          "before": 52,
+          "after": 52,
+          "delta": 0
+        },
+        {
+          "table": "courses",
+          "before": 23,
+          "after": 23,
+          "delta": 0
+        },
+        {
+          "table": "draft_assistance_proposals",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "enrollment_signals",
+          "before": 27,
+          "after": 27,
+          "delta": 0
+        },
+        {
+          "table": "enrollments",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "failed_events",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "goal_learning_pack_versions",
+          "before": 50,
+          "after": 50,
+          "delta": 0
+        },
+        {
+          "table": "goal_learning_packs",
+          "before": 29,
+          "after": 29,
+          "delta": 0
+        },
+        {
+          "table": "instructor_profiles",
+          "before": 14,
+          "after": 14,
+          "delta": 0
+        },
+        {
+          "table": "learning_path_items",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "learning_path_version_items",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "learning_path_versions",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "learning_paths",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "learning_units",
+          "before": 118,
+          "after": 118,
+          "delta": 0
+        },
+        {
+          "table": "lesson_progress",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "lesson_transcripts",
+          "before": 50,
+          "after": 50,
+          "delta": 0
+        },
+        {
+          "table": "lesson_versions",
+          "before": 292,
+          "after": 292,
+          "delta": 0
+        },
+        {
+          "table": "lessons",
+          "before": 122,
+          "after": 122,
+          "delta": 0
+        },
+        {
+          "table": "platform_learning_path_versions",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        },
+        {
+          "table": "platform_learning_paths",
+          "before": 10,
+          "after": 10,
+          "delta": 0
+        },
+        {
+          "table": "question_upvotes",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "questions",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "review_moderation_actions",
+          "before": 4,
+          "after": 4,
+          "delta": 0
+        },
+        {
+          "table": "reviews",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "section_versions",
+          "before": 118,
+          "after": 118,
+          "delta": 0
+        },
+        {
+          "table": "skill_associations",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "skill_definitions",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "skill_domains",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "skill_framework_versions",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "skill_frameworks",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "skill_level_descriptors",
+          "before": 15,
+          "after": 15,
+          "delta": 0
+        },
+        {
+          "table": "skills",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "technology_ingestion_leases",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "technology_moderation_actions",
+          "before": 2,
+          "after": 2,
+          "delta": 0
+        },
+        {
+          "table": "technology_opportunities",
+          "before": 2297,
+          "after": 2297,
+          "delta": 0
+        },
+        {
+          "table": "technology_sources",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "transcript_jobs",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        }
+      ],
+      "historyComparison": {
+        "goal_learning_pack_versions": {
+          "beforeCount": 50,
+          "afterCount": 50,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "learning_units": {
+          "beforeCount": 118,
+          "afterCount": 118,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "course_versions": {
+          "beforeCount": 52,
+          "afterCount": 52,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "section_versions": {
+          "beforeCount": 118,
+          "afterCount": 118,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "lesson_versions": {
+          "beforeCount": 292,
+          "afterCount": 292,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        }
+      },
+      "migrationChecksums": [
+        {
+          "name": "20260331104829_init_phase_9",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260404061200_add_lesson_progress_and_enrollment_type",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260415142748_migration",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260418063147_add_review_and_dlq",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260418064324_",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260422053639_add_composite_indexes",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260427100000_add_community_feature_phase_c",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260428000000_community_redesign",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260505020000_add_instructor_profiles",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260506144000_global_qa_and_community_archive",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260518090000_add_lesson_transcripts",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260518120000_transcript_stt_pipeline",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820005000_course_enrollment_signal_baseline",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820010000_phase2_course_versions_and_transcript_review",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820020000_add_course_draft_revision",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820021000_course_schema_parity",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829100000_phase2_content_foundation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260831000000_add_course_moderation_actions",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260904120000_phase7_2_versioned_foundation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260906100000_phase9_goal_learning_packs",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907130000_phase13_requirements",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907160000_phase16_technology_opportunities",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260920150000_phase23_draft_assistance",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260922102000_technology_ingestion",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260924100000_technology_radar_lifecycle",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260924110000_technology_semantic_presentation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260926140000_course_workload_breakdown",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260927130000_published_course_draft_price",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260927162000_course_authoring_draft",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928091000_platform_governance_moderation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260930090000_m2_knowledge_foundation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261003103000_m4_contribution_metadata",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261007103000_platform_learning_path_catalog",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261007113000_tighten_platform_learning_path_lifecycle",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261007160000_product_simplification_snapshots",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {
+        "salePolicies": [
+          {
+            "status": "DRAFT",
+            "sale_status": "OPEN",
+            "rows": 2
+          },
+          {
+            "status": "PUBLISHED",
+            "sale_status": "OPEN",
+            "rows": 21
+          }
+        ],
+        "versionMedia": [
+          {
+            "status": "PUBLISHED",
+            "media_asset_id": "62d33d08-ec7f-4368-ba6c-e2d50e5b2253",
+            "version_count": 1
+          },
+          {
+            "status": "PUBLISHED",
+            "media_asset_id": "79920d46-0f97-489f-9924-9aedc2d05ecb",
+            "version_count": 1
+          },
+          {
+            "status": "PUBLISHED",
+            "media_asset_id": "7c58f589-17e9-4d4a-af76-12bc543cfd79",
+            "version_count": 1
+          },
+          {
+            "status": "RETIRED",
+            "media_asset_id": "79920d46-0f97-489f-9924-9aedc2d05ecb",
+            "version_count": 1
+          }
+        ],
+        "resourceMedia": [
+          {
+            "status": "PUBLISHED",
+            "media_asset_id": "c4e9ad44-d89a-40e1-8248-966415a530b8",
+            "version_count": 1
+          },
+          {
+            "status": "RETIRED",
+            "media_asset_id": "250ed612-102b-4996-b786-7c5145b63bc5",
+            "version_count": 1
+          },
+          {
+            "status": "PUBLISHED",
+            "media_asset_id": "372167c0-248d-40c3-b1a0-0ac8b8dfac0e",
+            "version_count": 1
+          }
+        ],
+        "versionJson": [
+          {
+            "status": "RETIRED",
+            "total": 31,
+            "legacy_null": 30
+          },
+          {
+            "status": "PUBLISHED",
+            "total": 21,
+            "legacy_null": 19
+          }
+        ],
+        "sourceUpserts": [
+          {
+            "total": 8,
+            "last_update": "2026-10-07T09:18:29.440Z"
+          }
+        ]
+      }
+    },
+    "learning": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 32,
+          "after": 32,
+          "delta": 0
+        },
+        {
+          "table": "answers",
+          "before": 65,
+          "after": 65,
+          "delta": 0
+        },
+        {
+          "table": "assessment_attempts",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "assessment_item_versions",
+          "before": 128,
+          "after": 128,
+          "delta": 0
+        },
+        {
+          "table": "assessment_sessions",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "assessment_versions",
+          "before": 62,
+          "after": 62,
+          "delta": 0
+        },
+        {
+          "table": "assessments",
+          "before": 62,
+          "after": 62,
+          "delta": 0
+        },
+        {
+          "table": "attempt_answers",
+          "before": 9,
+          "after": 9,
+          "delta": 0
+        },
+        {
+          "table": "certificates",
+          "before": 5,
+          "after": 5,
+          "delta": 0
+        },
+        {
+          "table": "community_moderation_actions",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "community_reports",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "completion_decisions",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        },
+        {
+          "table": "enrollments",
+          "before": 18,
+          "after": 18,
+          "delta": 0
+        },
+        {
+          "table": "failed_events",
+          "before": 10,
+          "after": 10,
+          "delta": 0
+        },
+        {
+          "table": "foundation_practice_attempts",
+          "before": 28,
+          "after": 28,
+          "delta": 0
+        },
+        {
+          "table": "goal_plans",
+          "before": 26,
+          "after": 26,
+          "delta": 0
+        },
+        {
+          "table": "grading_decisions",
+          "before": 9,
+          "after": 9,
+          "delta": 0
+        },
+        {
+          "table": "knowledge_state_projections",
+          "before": 96,
+          "after": 96,
+          "delta": 0
+        },
+        {
+          "table": "learner_path_snapshots",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "learning_journey_events",
+          "before": 293,
+          "after": 294,
+          "delta": 1
+        },
+        {
+          "table": "lesson_completion_evidences",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        },
+        {
+          "table": "lesson_progress",
+          "before": 12,
+          "after": 12,
+          "delta": 0
+        },
+        {
+          "table": "lesson_resume_states",
+          "before": 13,
+          "after": 13,
+          "delta": 0
+        },
+        {
+          "table": "mastery_evidence",
+          "before": 2,
+          "after": 2,
+          "delta": 0
+        },
+        {
+          "table": "mastery_projections",
+          "before": 2,
+          "after": 2,
+          "delta": 0
+        },
+        {
+          "table": "objective_assessment_evidence",
+          "before": 6,
+          "after": 6,
+          "delta": 0
+        },
+        {
+          "table": "outbox_events",
+          "before": 30,
+          "after": 30,
+          "delta": 0
+        },
+        {
+          "table": "practical_disputes",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "practical_reviews",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "practical_submissions",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "practical_tasks",
+          "before": 66,
+          "after": 66,
+          "delta": 0
+        },
+        {
+          "table": "questions",
+          "before": 38,
+          "after": 38,
+          "delta": 0
+        },
+        {
+          "table": "recommendation_snapshots",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "retrieval_definitions",
+          "before": 83,
+          "after": 83,
+          "delta": 0
+        },
+        {
+          "table": "skill_gap_projections",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "spaced_review_attempts",
+          "before": 4,
+          "after": 4,
+          "delta": 0
+        },
+        {
+          "table": "spaced_review_cohorts",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "spaced_review_items",
+          "before": 63,
+          "after": 63,
+          "delta": 0
+        },
+        {
+          "table": "support_action_audits",
+          "before": 18,
+          "after": 18,
+          "delta": 0
+        }
+      ],
+      "historyComparison": {
+        "goal_plans": {
+          "beforeCount": 26,
+          "afterCount": 26,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "foundation_practice_attempts": {
+          "beforeCount": 28,
+          "afterCount": 28,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "assessment_attempts": {
+          "beforeCount": 8,
+          "afterCount": 8,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "completion_decisions": {
+          "beforeCount": 12,
+          "afterCount": 12,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "certificates": {
+          "beforeCount": 5,
+          "afterCount": 5,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        },
+        "mastery_evidence": {
+          "beforeCount": 2,
+          "afterCount": 2,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        }
+      },
+      "migrationChecksums": [
+        {
+          "name": "20260418000000_learning_legacy_baseline",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260513090000_add_outbox_events",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260815120000_add_assessment_sessions",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820010000_phase2_versioned_learning_and_phase3_qa",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820204000_add_outbox_causation_id",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820204999_learning_index_parity_precondition",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820205000_learning_index_parity",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820205001_learning_index_parity_postcondition",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829090000_add_enrollment_revocation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829100000_phase2_learning_foundation",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829103000_allow_goal_plan_history",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829110000_add_practical_reviews",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829111000_backfill_practical_reviews",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829120000_add_spaced_review_cohorts",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260831000000_add_learning_journey_dedupe_key",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260904120000_phase7_2_learning_projections",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260906130000_phase10_objective_evidence",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260906140000_phase11_practical_review_lineage",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907110000_phase12_retrieval_contract",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907140000_phase13_knowledge_state",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260907150000_phase13_projection_history",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260908010000_phase16_delayed_due_snapshot",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260910090000_phase16_submission_idempotency",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260920120000_phase22_retrieval_definitions",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260922100000_public_community",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260925010000_dlq_consumer_identity",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260926030000_reissuable_certificates",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260926110000_drop_legacy_dlq_unique_index",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928101000_platform_governance_disputes",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928120000_dlq_governance",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260930100000_m2_foundation_practice",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20261007160000_catalog_selection_snapshot",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {
+        "catalogSelections": [
+          {
+            "status": "ACTIVE",
+            "total": 14,
+            "legacy_null": 12
+          },
+          {
+            "status": "ARCHIVED",
+            "total": 12,
+            "legacy_null": 12
+          }
+        ],
+        "enrollmentPins": [
+          {
+            "revoked": false,
+            "total": 17,
+            "missing_pin": 0
+          },
+          {
+            "revoked": true,
+            "total": 1,
+            "missing_pin": 0
+          }
+        ]
+      }
+    },
+    "payment": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 18,
+          "after": 18,
+          "delta": 0
+        },
+        {
+          "table": "commercial_policies",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "instructor_earnings",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "instructor_payout_profiles",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "notification_outbox",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "order_events",
+          "before": 35,
+          "after": 35,
+          "delta": 0
+        },
+        {
+          "table": "orders",
+          "before": 14,
+          "after": 14,
+          "delta": 0
+        },
+        {
+          "table": "outbox_events",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "payment_provider_transactions",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "payment_reconciliation_items",
+          "before": 5,
+          "after": 5,
+          "delta": 0
+        },
+        {
+          "table": "payment_webhook_audits",
+          "before": 10,
+          "after": 10,
+          "delta": 0
+        },
+        {
+          "table": "payout_allocations",
+          "before": 4,
+          "after": 4,
+          "delta": 0
+        },
+        {
+          "table": "payout_attempts",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        },
+        {
+          "table": "payouts",
+          "before": 4,
+          "after": 4,
+          "delta": 0
+        },
+        {
+          "table": "reconciliation_findings",
+          "before": 8,
+          "after": 8,
+          "delta": 0
+        },
+        {
+          "table": "refund_events",
+          "before": 5,
+          "after": 5,
+          "delta": 0
+        },
+        {
+          "table": "refunds",
+          "before": 1,
+          "after": 1,
+          "delta": 0
+        },
+        {
+          "table": "vnpay_audits",
+          "before": 0,
+          "after": 0,
+          "delta": 0
+        }
+      ],
+      "historyComparison": {
+        "orders": {
+          "beforeCount": 14,
+          "afterCount": 14,
+          "changed": [],
+          "missing": [],
+          "newIds": [],
+          "allBeforeHashesPreserved": true
+        }
+      },
+      "migrationChecksums": [
+        {
+          "name": "20260418083118_",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260429060303_add_instructor_earnings",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260429060442_add_instructor_earnings",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260505000000_add_payouts",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260505000000_add_payouts",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260513090000_add_outbox_events",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260523090000_add_order_events",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "202608190002_add_payout_allocations",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820010000_pin_order_course_version",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820015000_add_sepay_payment_method",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820020000_add_sepay_payment_boundary",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820021000_payment_schema_parity",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260829010000_add_refunded_earning_status",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260926010000_order_revenue_split_snapshot",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928100000_platform_governance_settlement",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928103000_payment_reconciliation_queue",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928104000_reconciliation_findings",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928132000_notification_intent_outbox",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {}
+    },
+    "media": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 3,
+          "after": 3,
+          "delta": 0
+        },
+        {
+          "table": "media_assets",
+          "before": 11,
+          "after": 11,
+          "delta": 0
+        }
+      ],
+      "historyComparison": {},
+      "migrationChecksums": [
+        {
+          "name": "20260401144524_",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "202608190001_add_media_access_class",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "202610020001_add_private_delivery_provenance",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {
+        "assets": [
+          {
+            "id": "250ed612-102b-4996-b786-7c5145b63bc5",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "DOCUMENT"
+          },
+          {
+            "id": "372167c0-248d-40c3-b1a0-0ac8b8dfac0e",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "DOCUMENT"
+          },
+          {
+            "id": "62d33d08-ec7f-4368-ba6c-e2d50e5b2253",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "VIDEO"
+          },
+          {
+            "id": "730cffbd-2db8-4c00-a455-7a7d0a43c2b8",
+            "status": "UPLOADED",
+            "access_class": "PUBLIC_CATALOG",
+            "type": "IMAGE"
+          },
+          {
+            "id": "79920d46-0f97-489f-9924-9aedc2d05ecb",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "VIDEO"
+          },
+          {
+            "id": "7c58f589-17e9-4d4a-af76-12bc543cfd79",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "VIDEO"
+          },
+          {
+            "id": "c4e9ad44-d89a-40e1-8248-966415a530b8",
+            "status": "UPLOADED",
+            "access_class": "COURSE_CONTENT",
+            "type": "DOCUMENT"
+          },
+          {
+            "id": "e557583f-92bf-4431-97c4-55f8851bc110",
+            "status": "UPLOADED",
+            "access_class": "PRIVATE_DRAFT",
+            "type": "VIDEO"
+          },
+          {
+            "id": "nexedu-canonical-media-1",
+            "status": "PROCESSED",
+            "access_class": "PUBLIC_CATALOG",
+            "type": "IMAGE"
+          },
+          {
+            "id": "nexedu-canonical-media-2",
+            "status": "PROCESSED",
+            "access_class": "PUBLIC_CATALOG",
+            "type": "IMAGE"
+          },
+          {
+            "id": "nexedu-canonical-media-3",
+            "status": "FAILED",
+            "access_class": "PUBLIC_CATALOG",
+            "type": "IMAGE"
+          }
+        ]
+      }
+    },
+    "notification": {
+      "counts": [
+        {
+          "table": "_prisma_migrations",
+          "before": 4,
+          "after": 4,
+          "delta": 0
+        },
+        {
+          "table": "notifications",
+          "before": 108,
+          "after": 109,
+          "delta": 1
+        }
+      ],
+      "historyComparison": {},
+      "migrationChecksums": [
+        {
+          "name": "20260418082732_",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820010000_certificate_notification_type",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260820030000_qa_notification_types",
+          "sourceExists": true,
+          "checksumMatches": true
+        },
+        {
+          "name": "20260928130000_notification_intent_projection",
+          "sourceExists": true,
+          "checksumMatches": true
+        }
+      ],
+      "references": {}
+    }
+  }
+}

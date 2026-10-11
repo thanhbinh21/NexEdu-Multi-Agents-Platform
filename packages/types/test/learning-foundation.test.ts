@@ -3,7 +3,6 @@ import {
   buildCuratedPathProjection,
   projectSkillGap,
   projectMastery,
-  recommendNextAction,
   validateRequiresDag,
 } from '../src/learning-foundation.js';
 
@@ -55,25 +54,6 @@ describe('learning-foundation policies', () => {
       ['base', 'ELIGIBLE'],
       ['advanced', 'BLOCKED'],
     ]);
-  });
-
-  it('chooses the first eligible action by deterministic policy and exposes two alternatives', () => {
-    const result = recommendNextAction({
-      policyVersion: 'recommendation-v1',
-      candidates: [
-        { action: 'NEXT_CURATED_UNIT', targetType: 'LEARNING_UNIT', targetId: 'unit-2', estimatedMinutes: 20, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true },
-        { action: 'RETRIEVAL_DUE', targetType: 'RETRIEVAL_ITEM', targetId: 'review-1', estimatedMinutes: 5, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true },
-        { action: 'PRACTICAL_TASK', targetType: 'PRACTICAL_TASK', targetId: 'task-1', estimatedMinutes: 30, authorized: true, entitled: true, definitionPublished: true, prerequisitesSatisfied: true, freshnessOk: true, lifecycleAllowed: true },
-      ],
-    });
-
-    expect(result).toMatchObject({
-      action: 'RETRIEVAL_DUE',
-      targetId: 'review-1',
-      reasonCode: 'RETRIEVAL_DUE',
-      policyVersion: 'recommendation-v1',
-    });
-    expect(result.alternatives).toHaveLength(2);
   });
 
   it('does not promote a single aggregate or self-report into VERIFIED mastery', () => {

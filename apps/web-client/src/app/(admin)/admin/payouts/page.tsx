@@ -2,14 +2,24 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { CheckCircle2, Loader2, Search, Wallet, XCircle } from 'lucide-react';
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
-import { AdminStatCard } from '@/components/admin/AdminStatCard';
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock, DollarSign, Search, Wallet, XCircle } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
-import { StatusBadge } from '@/components/admin/StatusBadge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { toast } from '@/components/ui/toast';
 import { getAdminPayoutsAction, updateAdminPayoutAction, type AdminPayoutDto } from '@/app/actions/admin';
 import type { PaginationDto } from '@/app/actions/admin/types';
@@ -74,29 +84,33 @@ export default function AdminPayoutsPage() {
   }
 
   async function submitUpdate() {
-    if (!confirmDialog.payout || !confirmDialog.nextStatus) return;
+    if (!confirmDialog.payout || !confirmDialog.nextStatus) return false;
     setActionLoading(true);
-    const result = await updateAdminPayoutAction(
-      confirmDialog.payout.id,
-      confirmDialog.nextStatus,
-      confirmDialog.nextStatus === 'REJECTED' ? rejectReason.trim() : undefined,
-    );
-    setActionLoading(false);
+    try {
+      const result = await updateAdminPayoutAction(
+        confirmDialog.payout.id,
+        confirmDialog.nextStatus,
+        confirmDialog.nextStatus === 'REJECTED' ? rejectReason.trim() : undefined,
+      );
 
-    if (!result.success) {
-      toast('error', 'Cập nhật payout thất bại', result.message || 'Vui lòng thử lại.');
-      return;
+      if (!result.success) {
+        toast('error', 'Cập nhật payout thất bại', result.message || 'Vui lòng thử lại.');
+        return false;
+      }
+
+      const successTitle =
+        confirmDialog.nextStatus === 'REJECTED'
+          ? 'Đã từ chối yêu cầu rút tiền'
+          : confirmDialog.nextStatus === 'PAID'
+            ? 'Đã đánh dấu chi trả'
+            : 'Đã duyệt yêu cầu rút tiền';
+      toast('success', successTitle, 'Thao tác đã được ghi audit log.');
+      setRejectReason('');
+      await fetchPayouts();
+      return true;
+    } finally {
+      setActionLoading(false);
     }
-
-    const successTitle =
-      confirmDialog.nextStatus === 'REJECTED'
-        ? 'Đã từ chối yêu cầu rút tiền'
-        : confirmDialog.nextStatus === 'PAID'
-          ? 'Đã đánh dấu chi trả'
-          : 'Đã duyệt yêu cầu rút tiền';
-    toast('success', successTitle, 'Thao tác đã được ghi audit log.');
-    setRejectReason('');
-    await fetchPayouts();
   }
 
   const formatMoney = (value: number) => `${value.toLocaleString('vi-VN')} đ`;
@@ -108,101 +122,125 @@ export default function AdminPayoutsPage() {
         : 'Duyệt yêu cầu rút tiền';
 
   return (
-    <div className="workspace-page space-y-6">
-      <AdminPageHeader
-        eyebrow={
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <Wallet className="size-3.5" />
-            Payout
-          </div>
-        }
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Tài chính"
         title="Quản lý rút tiền"
         description="Duyệt, từ chối hoặc xác nhận đã chi trả các yêu cầu rút tiền của Creator. Từ chối phải có lý do rõ ràng."
+        variant="workspace"
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStatCard label="Đang chờ duyệt" value={loading ? '...' : summary.pending} hint="Trong trang hiện tại" tone={summary.pending > 0 ? 'warning' : 'default'} />
-        <AdminStatCard label="Đã duyệt chờ chi" value={loading ? '...' : summary.approved} hint="Cần đối soát ngân hàng" />
-        <AdminStatCard label="Số tiền chờ duyệt" value={loading ? '...' : formatMoney(summary.amount)} hint="Tổng PENDING đang hiển thị" />
-        <AdminStatCard label="Tổng kết quả" value={pagination?.total ?? items.length} hint="Theo bộ lọc hiện tại" />
+        <MetricCard
+          label="Đang chờ duyệt"
+          value={loading ? '...' : String(summary.pending)}
+          hint="Trong trang hiện tại"
+          icon={<Clock className="size-5" />}
+          tone={summary.pending > 0 ? 'warning' : 'default'}
+        />
+        <MetricCard
+          label="Đã duyệt chờ chi"
+          value={loading ? '...' : String(summary.approved)}
+          hint="Cần đối soát ngân hàng"
+          icon={<CheckCircle2 className="size-5" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Số tiền chờ duyệt"
+          value={loading ? '...' : formatMoney(summary.amount)}
+          hint="Tổng PENDING đang hiển thị"
+          icon={<DollarSign className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Tổng kết quả"
+          value={pagination?.total ?? items.length}
+          hint="Theo bộ lọc hiện tại"
+          icon={<Wallet className="size-5" />}
+          tone="default"
+        />
       </div>
 
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
-      <Card className="glass-panel rounded-xl border-white/60">
-        <CardHeader>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
-              <CardTitle className="text-lg">Danh sách yêu cầu rút tiền</CardTitle>
-              <CardDescription>Ưu tiên xử lý PENDING, sau đó đối soát các yêu cầu đã duyệt.</CardDescription>
+              <CardTitle className="text-base font-bold text-foreground">Danh sách yêu cầu rút tiền</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Ưu tiên xử lý PENDING, sau đó đối soát các yêu cầu đã duyệt.</CardDescription>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input placeholder="Lọc theo instructorId" className="pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
+                <Input placeholder="Lọc theo instructorId" className="h-10 rounded-xl pl-9" value={instructorFilter} onChange={(event) => setInstructorFilter(event.target.value)} />
               </div>
-              <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-                <option value="">Tất cả trạng thái</option>
-                <option value="PENDING">Chờ xử lý</option>
-                <option value="APPROVED">Đã duyệt</option>
-                <option value="REJECTED">Từ chối</option>
-                <option value="PAID">Đã chi trả</option>
-              </select>
-              <Input placeholder="Lý do từ chối payout" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} />
+              <Select
+                aria-label="Lọc theo trạng thái"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                options={[
+                  { label: 'Tất cả trạng thái', value: '' },
+                  { label: 'Chờ xử lý', value: 'PENDING' },
+                  { label: 'Đã duyệt', value: 'APPROVED' },
+                  { label: 'Từ chối', value: 'REJECTED' },
+                  { label: 'Đã chi trả', value: 'PAID' },
+                ]}
+              />
+              <Input placeholder="Lý do từ chối payout" className="h-10 rounded-xl" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} />
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="flex items-center justify-center py-12 text-muted-foreground">
-              <Loader2 className="mr-2 size-5 animate-spin" />
-              Đang tải yêu cầu rút tiền...
-            </div>
+            <LoadingState title="Đang tải yêu cầu rút tiền..." />
           ) : items.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-sm text-muted-foreground">
-              Không có yêu cầu rút tiền phù hợp với bộ lọc hiện tại.
-            </div>
+            <EmptyState
+              icon={Wallet}
+              title="Không có yêu cầu rút tiền"
+              description="Không tìm thấy yêu cầu rút tiền phù hợp với bộ lọc hiện tại."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">Creator</th>
-                    <th className="pb-3 pr-4">Số tiền</th>
-                    <th className="pb-3 pr-4">Tài khoản</th>
-                    <th className="pb-3 pr-4">Trạng thái</th>
-                    <th className="pb-3 pr-4">Xử lý</th>
-                    <th className="pb-3">Ngày tạo</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="font-bold text-muted-foreground">Creator</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Số tiền</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Tài khoản</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Xử lý</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {items.map((payout) => (
-                    <tr key={payout.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                      <td className="py-3 pr-4">
-                        <div className="space-y-1">
-                          <p className="font-medium">{payout.instructorName || payout.instructorId}</p>
+                    <TableRow key={payout.id} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell className="align-top">
+                        <div className="space-y-0.5">
+                          <p className="font-bold text-foreground">{payout.instructorName || payout.instructorId}</p>
                           <p className="text-xs text-muted-foreground">{payout.instructorEmail || payout.instructorId}</p>
                         </div>
-                      </td>
-                      <td className="py-3 pr-4 font-semibold">{formatMoney(payout.amount)}</td>
-                      <td className="py-3 pr-4 font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</td>
-                      <td className="py-3 pr-4"><StatusBadge status={payout.status} /></td>
-                      <td className="py-3 pr-4">
+                      </TableCell>
+                      <TableCell className="align-top font-bold text-foreground">{formatMoney(payout.amount)}</TableCell>
+                      <TableCell className="align-top font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
+                      <TableCell className="align-top"><StatusBadge status={payout.status} size="sm" /></TableCell>
+                      <TableCell className="align-top">
                         <div className="flex flex-wrap items-center gap-2">
                           {payout.status === 'PENDING' && (
                             <>
-                              <Button size="sm" className="gap-2 text-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'APPROVED')}>
-                                <CheckCircle2 className="size-3" />
+                              <Button size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'APPROVED')}>
+                                <CheckCircle2 className="size-3.5" />
                                 Duyệt
                               </Button>
-                              <Button size="sm" variant="destructive" className="gap-2 text-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
-                                <XCircle className="size-3" />
+                              <Button size="sm" variant="destructive" className="rounded-xl gap-1 text-xs font-bold shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'REJECTED')}>
+                                <XCircle className="size-3.5" />
                                 Từ chối
                               </Button>
                             </>
                           )}
                           {payout.status === 'APPROVED' && (
-                            <Button size="sm" variant="outline" className="text-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
+                            <Button size="sm" variant="outline" className="rounded-xl text-xs font-semibold bg-white/70 shadow-xs" disabled={actionLoading} onClick={() => openUpdateConfirm(payout, 'PAID')}>
                               Đã chi trả
                             </Button>
                           )}
@@ -210,26 +248,26 @@ export default function AdminPayoutsPage() {
                             <span className="text-xs text-muted-foreground">Không còn thao tác</span>
                           )}
                         </div>
-                      </td>
-                      <td className="whitespace-nowrap py-3 text-muted-foreground">{new Date(payout.createdAt).toLocaleString('vi-VN')}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">{new Date(payout.createdAt).toLocaleString('vi-VN')}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
+              <p className="text-xs font-semibold text-muted-foreground">
                 Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
               </p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
-                  Trước
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
+                  <ChevronLeft className="size-4 mr-1" /> Trước
                 </Button>
-                <Button variant="outline" size="sm" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
-                  Sau
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
+                  Sau <ChevronRight className="size-4 ml-1" />
                 </Button>
               </div>
             </div>

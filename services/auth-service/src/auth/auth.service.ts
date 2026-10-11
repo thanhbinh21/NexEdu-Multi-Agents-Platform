@@ -4,12 +4,14 @@ import bcrypt from 'bcryptjs';
 import axios from 'axios';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
-import type { ApiResponse } from '@lms/types';
+import { googleOAuthPkceCookieName, normalizeGoogleOAuthOrigin, normalizeReturnIntent, type ApiResponse, type GoogleOAuthOrigin } from '@lms/types';
+import { internalHeaders } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateTokenPair, verifyToken } from '../lib/jwt';
 import { setSession, deleteSession } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
+import { lockUserSessions, updatePasswordAndRevokeSessions } from './session-security';
 import { withRetry } from '@lms/db-prisma';
 import { randomBytes } from 'node:crypto';
 import {
@@ -22,14 +24,15 @@ import {
 
 const registerSchema = z.object({
   accountType: z.enum(['LEARNER', 'CREATOR']).default('LEARNER'),
-  email: z.string().email('Email không hợp lệ'),
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
   password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự'),
   name: z.string().min(2, 'Tên tối thiểu 2 ký tự'),
 });
 
 const loginSchema = z.object({
-  email: z.string().email('Email khong hop le'),
+  email: z.string().trim().toLowerCase().email('Email khong hop le'),
   password: z.string().min(1, 'Vui long nhap mat khau'),
+  rememberMe: z.boolean().default(true),
 });
 
 const refreshSchema = z.object({
@@ -37,7 +40,11 @@ const refreshSchema = z.object({
 });
 
 const forgotPasswordSchema = z.object({
-  email: z.string().email('Email không hợp lệ'),
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
+});
+
+const avatarSchema = z.object({
+  avatarUrl: z.string().trim().url().max(2_000).refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'Avatar URL must use http or https').nullable(),
 });
 
 const resetPasswordSchema = z.object({
@@ -63,6 +70,7 @@ type OAuthUser = {
   email: string;
   name: string;
   username: string | null;
+  avatar: string | null;
   role: 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT' | 'INSTRUCTOR';
   status: string;
 };
@@ -82,8 +90,8 @@ export class AuthService {
       );
     }
 
-    const existingUser = await withRetry(() => this.prisma.user.findUnique({ where: { email: parsed.data.email } }));
-    if (existingUser) {
+    const matchingUsers = await this.findUsersByNormalizedEmail(parsed.data.email);
+    if (matchingUsers.length > 0) {
       throw new HttpException(
         { success: false, code: 409, message: 'Email đã được đăng ký', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.CONFLICT,
@@ -93,33 +101,59 @@ export class AuthService {
     const hashedPassword = await bcrypt.hash(parsed.data.password, BCRYPT_SALT_ROUNDS);
     const username = await this.generateUniqueUsername(parsed.data.email);
 
-    const user = await withRetry(() => this.prisma.user.create({
-      data: {
-        email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
-        username, role: parsed.data.accountType as any, sourceType: 'CREDENTIALS',
-      },
-      select: { id: true, email: true, name: true, username: true, role: true, createdAt: true },
-    }));
+    let user;
+    try {
+      user = await withRetry(() => this.prisma.user.create({
+        data: {
+          email: parsed.data.email, password: hashedPassword, name: parsed.data.name,
+          username, role: 'LEARNER', sourceType: 'CREDENTIALS',
+        },
+        select: { id: true, email: true, name: true, username: true, avatar: true, role: true, createdAt: true },
+      }));
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        throw new HttpException(
+          { success: false, code: 409, message: 'Email hoặc tên người dùng đã được sử dụng', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.CONFLICT,
+        );
+      }
+      throw error;
+    }
 
     const env = getEnv();
-    const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, env.JWT_SECRET);
+    const issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
+      });
+      if (!currentUser || currentUser.password !== hashedPassword) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Registration account credentials changed before session creation', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
+      this.assertActiveAccount(currentUser.status, traceId);
 
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
-
-    await withRetry(() => this.prisma.refreshToken.create({
-      data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
+      const tokens = generateTokenPair({ userId: currentUser.id, email: currentUser.email, role: currentUser.role }, env.JWT_SECRET);
+      const loginAt = new Date();
+      const refreshTokenExpiry = new Date(loginAt);
+      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+      await tx.refreshToken.create({
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
+      });
+      return { user: currentUser, tokens, loginAt };
     }));
 
-    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
+    await setSession(issued.user.id, { email: issued.user.email, role: issued.user.role, loginAt: issued.loginAt.toISOString() });
 
     logger.info({ userId: user.id }, 'User registered successfully');
 
     return {
       success: true, code: 201, message: 'Đăng ký thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username, role: user.role },
-        accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+        user: { id: issued.user.id, email: issued.user.email, name: issued.user.name, username: issued.user.username, avatar: issued.user.avatar, role: issued.user.role },
+        accessToken: issued.tokens.accessToken, refreshToken: issued.tokens.refreshToken,
       },
       trace_id: traceId,
     } as ApiResponse<any>;
@@ -136,10 +170,14 @@ export class AuthService {
       );
     }
 
-    const user = await withRetry(() => this.prisma.user.findUnique({
-      where: { email: parsed.data.email },
-      select: { id: true, email: true, password: true, name: true, username: true, role: true, status: true },
-    }));
+    const matchingUsers = await this.findUsersByNormalizedEmail(parsed.data.email);
+    if (matchingUsers.length > 1) {
+      throw new HttpException(
+        { success: false, code: 409, message: 'Email đang khớp nhiều hồ sơ. Vui lòng liên hệ hỗ trợ để xác minh tài khoản.', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.CONFLICT,
+      );
+    }
+    const user = matchingUsers[0];
 
     if (!user) {
       throw new HttpException(
@@ -159,27 +197,46 @@ export class AuthService {
     }
 
     const env = getEnv();
-    const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, env.JWT_SECRET);
+    const issued = await withRetry(() => this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, password: true, name: true, username: true, avatar: true, role: true, status: true },
+      });
+      if (!currentUser) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Invalid email or password', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
+      this.assertActiveAccount(currentUser.status, traceId);
+      if (currentUser.password !== user.password) {
+        throw new HttpException(
+          { success: false, code: 401, message: 'Invalid email or password', data: null, trace_id: traceId } as ApiResponse<null>,
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
 
-    const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
+      const tokens = generateTokenPair({ userId: currentUser.id, email: currentUser.email, role: currentUser.role }, env.JWT_SECRET);
+      const refreshTokenExpiry = new Date();
+      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + (parsed.data.rememberMe ? REFRESH_TOKEN_DAYS : 1));
+      const now = new Date();
+      await tx.user.update({ where: { id: currentUser.id }, data: { lastLoginAt: now } });
+      await tx.refreshToken.create({
+        data: { token: hashRefreshToken(tokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
+      });
+      return { user: currentUser, tokens, loginAt: now };
+    }));
 
-    await withRetry(() => this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
-      this.prisma.refreshToken.create({
-        data: { token: hashRefreshToken(tokens.refreshToken), userId: user.id, expiresAt: refreshTokenExpiry },
-      }),
-    ]));
+    await setSession(issued.user.id, { email: issued.user.email, role: issued.user.role, loginAt: issued.loginAt.toISOString() }, parsed.data.rememberMe ? REFRESH_TOKEN_DAYS * 24 * 60 * 60 : 24 * 60 * 60);
 
-    await setSession(user.id, { email: user.email, role: user.role, loginAt: new Date().toISOString() });
-
-    logger.info({ userId: user.id }, 'User logged in successfully');
+    logger.info({ userId: issued.user.id }, 'User logged in successfully');
 
     return {
       success: true, code: 200, message: 'Đăng nhập thành công',
       data: {
-        user: { id: user.id, email: user.email, name: user.name, username: user.username ?? null, role: user.role },
-        accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+        user: { id: issued.user.id, email: issued.user.email, name: issued.user.name, username: issued.user.username ?? null, avatar: issued.user.avatar, role: issued.user.role },
+        accessToken: issued.tokens.accessToken, refreshToken: issued.tokens.refreshToken,
       },
       trace_id: traceId,
     } as ApiResponse<any>;
@@ -215,12 +272,6 @@ export class AuthService {
       );
     }
 
-    if (storedToken.user.status !== 'ACTIVE') {
-      await this.prisma.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
-      await deleteSession(storedToken.user.id);
-      this.assertActiveAccount(storedToken.user.status, traceId);
-    }
-
     const env = getEnv();
     const payload = verifyToken(parsed.data.refreshToken, env.JWT_SECRET);
 
@@ -232,51 +283,70 @@ export class AuthService {
       );
     }
 
-    if (storedToken.expiresAt < new Date()) {
-      await this.prisma.refreshToken.deleteMany({ where: { id: storedToken.id } });
+    const now = new Date();
+
+    const rotated = await this.prisma.$transaction(async (tx) => {
+      await lockUserSessions(tx, storedToken.user.id);
+      const currentUser = await tx.user.findUnique({
+        where: { id: storedToken.user.id },
+        select: { id: true, email: true, role: true, status: true },
+      });
+      if (!currentUser || currentUser.status !== 'ACTIVE') {
+        await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+        return { kind: 'RESTRICTED' as const, status: currentUser?.status ?? 'DELETED' };
+      }
+      if (storedToken.expiresAt <= new Date()) {
+        await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
+        return { kind: 'EXPIRED' as const };
+      }
+
+      const deleted = await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
+      if (deleted.count === 0) return { kind: 'ALREADY_ROTATED' as const };
+
+      const nextTokens = generateTokenPair(
+        { userId: currentUser.id, email: currentUser.email, role: currentUser.role },
+        env.JWT_SECRET,
+      );
+
+      // Rotation must not silently turn a session-only login into a persistent
+      // session. Retain the expiry chosen at login.
+      const refreshTokenExpiry = storedToken.expiresAt;
+
+      await tx.refreshToken.create({
+        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: currentUser.id, expiresAt: refreshTokenExpiry },
+      });
+
+      return { kind: 'ROTATED' as const, tokens: nextTokens, user: currentUser };
+    });
+
+    if (rotated.kind === 'RESTRICTED') {
+      await deleteSession(storedToken.user.id);
+      this.assertActiveAccount(rotated.status, traceId);
+      return;
+    }
+    if (rotated.kind === 'EXPIRED') {
       throw new HttpException(
         { success: false, code: 401, message: 'Refresh token has expired', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.UNAUTHORIZED,
       );
     }
-
-    const rotated = await this.prisma.$transaction(async (tx) => {
-      const deleted = await tx.refreshToken.deleteMany({
-        where: { id: storedToken.id, token: storedToken.token },
-      });
-      if (deleted.count === 0) return null;
-
-      const nextTokens = generateTokenPair(
-        { userId: storedToken.user.id, email: storedToken.user.email, role: storedToken.user.role },
-        env.JWT_SECRET,
-      );
-
-      const refreshTokenExpiry = new Date();
-      refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + REFRESH_TOKEN_DAYS);
-
-      await tx.refreshToken.create({
-        data: { token: hashRefreshToken(nextTokens.refreshToken), userId: storedToken.user.id, expiresAt: refreshTokenExpiry },
-      });
-
-      return nextTokens;
-    });
-
-    if (!rotated) {
+    if (rotated.kind === 'ALREADY_ROTATED') {
       throw new HttpException(
         { success: false, code: 409, message: 'Refresh token already rotated — concurrent refresh detected', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.CONFLICT,
       );
     }
 
-    await setSession(storedToken.user.id, {
-      email: storedToken.user.email, role: storedToken.user.role, refreshedAt: new Date().toISOString(),
-    });
+    const remainingSessionSeconds = Math.max(1, Math.floor((storedToken.expiresAt.getTime() - now.getTime()) / 1000));
+    await setSession(rotated.user.id, {
+      email: rotated.user.email, role: rotated.user.role, refreshedAt: new Date().toISOString(),
+    }, remainingSessionSeconds);
 
-    logger.info({ userId: storedToken.user.id }, 'Token refreshed successfully');
+    logger.info({ userId: rotated.user.id }, 'Token refreshed successfully');
 
     return {
       success: true, code: 200, message: 'Token refreshed successfully',
-      data: { accessToken: rotated.accessToken, refreshToken: rotated.refreshToken },
+      data: { accessToken: rotated.tokens.accessToken, refreshToken: rotated.tokens.refreshToken },
       trace_id: traceId,
     } as ApiResponse<any>;
   }
@@ -322,6 +392,38 @@ export class AuthService {
     );
   }
 
+  async updateAvatar(req: Request, body: { avatarUrl?: string | null }, traceId: string) {
+    const parsed = avatarSchema.safeParse({ avatarUrl: body?.avatarUrl ?? null });
+    if (!parsed.success) {
+      throw new HttpException(
+        { success: false, code: 400, message: parsed.error.issues[0]?.message || 'Invalid avatar URL', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const userId = (req as Request & { userId?: string }).userId || String(req.headers['x-user-id'] || '');
+    if (!userId) {
+      throw new HttpException(
+        { success: false, code: 401, message: 'User identity is required', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { avatar: parsed.data.avatarUrl || null },
+      select: { id: true, email: true, name: true, username: true, avatar: true, role: true },
+    });
+
+    return {
+      success: true,
+      code: 200,
+      message: parsed.data.avatarUrl ? 'Avatar updated successfully' : 'Avatar removed successfully',
+      data: { user },
+      trace_id: traceId,
+    } as ApiResponse<{ user: typeof user }>;
+  }
+
   // ─── Password Recovery ────────────────────────────────────────────────────────
 
   async requestPasswordReset(body: any, traceId: string) {
@@ -334,7 +436,8 @@ export class AuthService {
     }
 
     const { email } = parsed.data;
-    const user = await withRetry(() => this.prisma.user.findUnique({ where: { email } }));
+    const matchingUsers = await this.findUsersByNormalizedEmail(email);
+    const user = matchingUsers.length === 1 ? matchingUsers[0] : null;
 
     if (user && user.status === 'ACTIVE') {
       const crypto = await import('node:crypto');
@@ -363,10 +466,8 @@ export class AuthService {
           {
             timeout: 5_000,
             headers: {
+              ...internalHeaders('auth-service', traceId, env.INTERNAL_SERVICE_SECRET),
               'Content-Type': 'application/json',
-              'x-internal-call': 'auth-service',
-              'x-internal-secret': env.INTERNAL_SERVICE_SECRET,
-              'x-trace-id': traceId,
             },
           },
         );
@@ -376,7 +477,16 @@ export class AuthService {
           where: { tokenHash, usedAt: null },
           data: { usedAt: new Date() },
         }));
-        logger.error({ err, userId: user.id, traceId }, 'Password reset email delivery failed');
+        const providerError = typeof err === 'object' && err !== null
+          ? err as { code?: unknown; response?: { status?: unknown } }
+          : {};
+        const errorCode = typeof providerError.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(providerError.code)
+          ? providerError.code
+          : undefined;
+        const httpStatus = typeof providerError.response?.status === 'number' && Number.isInteger(providerError.response.status)
+          ? providerError.response.status
+          : undefined;
+        logger.error({ httpStatus, errorCode, userId: user.id, traceId }, 'Password reset email delivery failed');
       }
     } else {
       logger.info({ traceId }, 'Password reset requested for unknown or inactive email (non-enumerated)');
@@ -386,7 +496,7 @@ export class AuthService {
     return {
       success: true,
       code: 200,
-      message: 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
+      message: 'Yêu cầu đặt lại mật khẩu đã được tiếp nhận. Kiểm tra email; nếu chưa nhận được hướng dẫn, thử lại sau.',
       data: null,
       trace_id: traceId,
     } as ApiResponse<null>;
@@ -431,15 +541,23 @@ export class AuthService {
         );
       }
 
-      await tx.user.update({
-        where: { id: resetRecord.userId },
-        data: { password: hashedPassword },
+      const user = await updatePasswordAndRevokeSessions(tx, {
+        userId: resetRecord.userId,
+        hashedPassword,
+        lockAlreadyHeld: false,
+        audit: (currentUser) => ({
+          actorId: currentUser.id,
+          actorRole: currentUser.role,
+          action: 'USER_PASSWORD_RESET',
+          targetLabel: currentUser.id,
+          payload: { passwordReset: true, method: 'PUBLIC_RESET' },
+          traceId,
+        }),
       });
-
-      // Revoke all existing sessions and refresh tokens
-      await tx.refreshToken.deleteMany({
-        where: { userId: resetRecord.userId },
-      });
+      if (!user) throw new HttpException(
+        { success: false, code: 400, message: 'Password reset target no longer exists', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
     }));
 
     await deleteSession(resetRecord.userId);
@@ -459,10 +577,11 @@ export class AuthService {
 
   async startGoogleAuthorization(params: {
     intent: GoogleOAuthIntent;
+    origin?: unknown;
     userId?: string;
     returnTo?: string;
     traceId: string;
-  }): Promise<{ authorizationUrl: string; codeVerifier: string }> {
+  }): Promise<{ authorizationUrl: string; codeVerifier: string; pkceCookieName: string }> {
     const config = this.getGoogleOAuthConfig(params.traceId);
     if (params.intent === 'LINK') {
       if (!params.userId) {
@@ -477,6 +596,8 @@ export class AuthService {
       clientId: config.clientId,
       redirectUrl: config.redirectUrl,
     });
+    const pkceCookieName = googleOAuthPkceCookieName(request.state);
+    if (!pkceCookieName) throw this.oauthException(500, 'Google authorization state is invalid', params.traceId);
     const expiresAt = new Date(Date.now() + OAUTH_STATE_MINUTES * 60_000);
     await this.prisma.googleOAuthState.create({
       data: {
@@ -484,6 +605,7 @@ export class AuthService {
         nonceHash: hashOAuthSecret(request.nonce),
         codeVerifierHash: hashOAuthSecret(request.codeVerifier),
         intent: params.intent,
+        origin: params.intent === 'LOGIN' ? normalizeGoogleOAuthOrigin(params.origin) : 'LOGIN',
         userId: params.intent === 'LINK' ? params.userId : null,
         returnTo: this.safeOAuthReturnTo(params.returnTo),
         expiresAt,
@@ -491,7 +613,7 @@ export class AuthService {
     });
 
     logger.info({ event: 'auth.google.authorization_started', intent: params.intent, userId: params.userId, traceId: params.traceId }, 'auth.google.authorization_started');
-    return { authorizationUrl: request.authorizationUrl, codeVerifier: request.codeVerifier };
+    return { authorizationUrl: request.authorizationUrl, codeVerifier: request.codeVerifier, pkceCookieName };
   }
 
   async completeGoogleCallback(params: {
@@ -501,6 +623,8 @@ export class AuthService {
     traceId: string;
   }): Promise<{ redirectUrl: string }> {
     const config = this.getGoogleOAuthConfig(params.traceId);
+    const pkceCookieName = googleOAuthPkceCookieName(params.state);
+    if (!pkceCookieName) throw this.oauthException(400, 'Google authorization state is invalid', params.traceId);
     const stateHash = hashOAuthSecret(params.state);
     const savedState = await this.prisma.googleOAuthState.findUnique({ where: { stateHash } });
     const now = new Date();
@@ -532,19 +656,19 @@ export class AuthService {
       expectedNonceHash: savedState.nonceHash,
     });
 
-    const user = await this.prisma.$transaction(async (tx) => {
+    const resolveIdentity = () => this.prisma.$transaction(async (tx) => {
       const existingIdentity = await tx.googleOAuthIdentity.findUnique({
         where: { provider_providerSubject: { provider: 'GOOGLE', providerSubject: claims.sub } },
       });
 
       if (existingIdentity) {
         if (savedState.intent === 'LINK' && existingIdentity.userId !== savedState.userId) {
-          throw this.oauthException(409, 'This Google account is already linked to another user', params.traceId);
+          return { kind: 'LINK_CONFLICT' as const };
         }
         const identityUser = await tx.user.findUnique({ where: { id: existingIdentity.userId } }) as OAuthUser | null;
         if (!identityUser) throw this.oauthException(404, 'Linked user not found', params.traceId);
         this.assertActiveAccount(identityUser.status, params.traceId);
-        return identityUser;
+        return { kind: 'USER' as const, user: identityUser };
       }
 
       if (savedState.intent === 'LINK') {
@@ -552,24 +676,16 @@ export class AuthService {
         const target = await tx.user.findUnique({ where: { id: savedState.userId } }) as OAuthUser | null;
         if (!target) throw this.oauthException(404, 'User not found', params.traceId);
         this.assertActiveAccount(target.status, params.traceId);
-        const emailOwner = await tx.user.findUnique({ where: { email: claims.email } }) as OAuthUser | null;
-        if (emailOwner && emailOwner.id !== target.id) {
-          throw this.oauthException(409, 'Google email belongs to a different NexEdu account', params.traceId);
-        }
+        const emailOwners = await this.findUsersByNormalizedEmail(claims.email, tx);
+        if (emailOwners.length > 1 || (emailOwners.length === 1 && emailOwners[0]?.id !== target.id)) return { kind: 'LINK_CONFLICT' as const };
         await tx.googleOAuthIdentity.create({
           data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: target.id, email: claims.email },
         });
-        return target;
+        return { kind: 'USER' as const, user: target };
       }
 
-      const emailUser = await tx.user.findUnique({ where: { email: claims.email } }) as OAuthUser | null;
-      if (emailUser) {
-        this.assertActiveAccount(emailUser.status, params.traceId);
-        await tx.googleOAuthIdentity.create({
-          data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: emailUser.id, email: claims.email },
-        });
-        return emailUser;
-      }
+      const emailOwners = await this.findUsersByNormalizedEmail(claims.email, tx);
+      if (emailOwners.length > 0) return { kind: 'EXISTING_ACCOUNT' as const };
 
       const created = await tx.user.create({
         data: {
@@ -577,7 +693,7 @@ export class AuthService {
           password: await bcrypt.hash(randomBytes(32).toString('hex'), BCRYPT_SALT_ROUNDS),
           name: claims.name?.trim().slice(0, 200) || claims.email.split('@')[0] || 'Google user',
           username: await this.generateUniqueUsername(claims.email),
-          role: 'STUDENT',
+          role: 'LEARNER',
           sourceType: 'GOOGLE',
           lastLoginAt: new Date(),
         },
@@ -585,28 +701,59 @@ export class AuthService {
       await tx.googleOAuthIdentity.create({
         data: { provider: 'GOOGLE', providerSubject: claims.sub, userId: created.id, email: claims.email },
       });
-      return created;
+      return { kind: 'USER' as const, user: created };
     });
+
+    let resolution: Awaited<ReturnType<typeof resolveIdentity>> | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        resolution = await resolveIdentity();
+        break;
+      } catch (error) {
+        if (!this.isUniqueConstraintError(error) || attempt === 1) throw error;
+      }
+    }
+    if (!resolution) throw new Error('Google identity resolution did not complete');
+    const safeReturnTo = normalizeReturnIntent(savedState.returnTo);
+
+    if (resolution.kind === 'EXISTING_ACCOUNT') {
+      const url = new URL('/login', getEnv().WEB_APP_URL);
+      url.searchParams.set('oauthError', 'existing_account_required');
+      if (savedState.returnTo) url.searchParams.set('returnTo', savedState.returnTo);
+      return { redirectUrl: url.toString() };
+    }
+    if (resolution.kind === 'LINK_CONFLICT') {
+      return { redirectUrl: this.googleOutcomeRedirect('google_link_conflict', savedState.returnTo || '/profile?tab=security') };
+    }
+    const user = resolution.user;
 
     const handoff = randomBytes(32).toString('base64url');
     await this.prisma.googleOAuthHandoff.create({
       data: {
         codeHash: hashOAuthSecret(handoff),
         userId: user.id,
-        returnTo: savedState.returnTo,
+        returnTo: safeReturnTo,
         expiresAt: new Date(Date.now() + OAUTH_HANDOFF_MINUTES * 60_000),
       },
     });
 
     logger.info({ event: 'auth.google.callback_completed', userId: user.id, traceId: params.traceId }, 'auth.google.callback_completed');
-    return { redirectUrl: this.webOAuthUrl('/auth/google/callback', { handoff }) };
+    return {
+        redirectUrl: this.webOAuthUrl('/auth/google/callback', {
+          handoff,
+          oauthCookieName: pkceCookieName,
+          ...(savedState.intent === 'LOGIN' ? { oauthOrigin: normalizeGoogleOAuthOrigin(savedState.origin) } : {}),
+          ...(savedState.intent === 'LINK' ? { oauthLink: '1' } : {}),
+          ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
+        }),
+    };
   }
 
   async exchangeGoogleHandoff(params: {
     handoff: string;
     traceId: string;
   }): Promise<ApiResponse<{
-    user: { id: string; email: string; name: string; username: string | null; role: string };
+    user: { id: string; email: string; name: string; username: string | null; avatar: string | null; role: string };
     accessToken: string;
     refreshToken: string;
     returnTo: string | null;
@@ -627,6 +774,7 @@ export class AuthService {
       if (claimed.count !== 1) {
         throw this.oauthException(409, 'Google sign-in handoff was already used', params.traceId);
       }
+      await lockUserSessions(tx, handoff.userId);
       const user = await tx.user.findUnique({ where: { id: handoff.userId } }) as OAuthUser | null;
       if (!user) throw this.oauthException(404, 'User not found', params.traceId);
       this.assertActiveAccount(user.status, params.traceId);
@@ -650,6 +798,7 @@ export class AuthService {
           email: result.user.email,
           name: result.user.name,
           username: result.user.username,
+          avatar: result.user.avatar,
           role: result.user.role,
         },
         accessToken: result.tokens.accessToken,
@@ -660,8 +809,70 @@ export class AuthService {
     };
   }
 
-  googleFailureRedirect(reason: 'cancelled' | 'callback_failed'): string {
-    return this.webOAuthUrl('/login', { oauthError: reason });
+  googleOAuthCapabilities(traceId: string): ApiResponse<{ googleLoginEnabled: boolean; missingConfiguration: string[] }> {
+    const env = getEnv();
+    const required = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URL', 'WEB_APP_URL'] as const;
+    const missingConfiguration = required.filter((key) => !env[key]);
+    return {
+      success: true,
+      code: 200,
+      message: 'Google sign-in availability fetched',
+      data: {
+        googleLoginEnabled: missingConfiguration.length === 0,
+        missingConfiguration: [...missingConfiguration],
+      },
+      trace_id: traceId,
+    };
+  }
+
+  async googleCallbackFailureRedirect(
+    reason: 'cancelled' | 'callback_failed',
+    state?: string,
+  ): Promise<string> {
+    let returnTo: string | null = null;
+    let intent: GoogleOAuthIntent | null = null;
+    let origin: GoogleOAuthOrigin = 'LOGIN';
+    if (state && state.length <= 256) {
+      const stored = await this.prisma.googleOAuthState.findUnique({ where: { stateHash: hashOAuthSecret(state) } });
+      if (stored && stored.expiresAt > new Date()) {
+        intent = stored.intent;
+        origin = normalizeGoogleOAuthOrigin(stored.origin);
+        returnTo = normalizeReturnIntent(stored.returnTo);
+      }
+      const now = new Date();
+      if (stored && !stored.consumedAt && stored.expiresAt > now) {
+        const consumed = await this.prisma.googleOAuthState.updateMany({
+          where: { id: stored.id, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now },
+        });
+        if (consumed.count !== 1) returnTo = null;
+      }
+    }
+    if (intent === 'LINK') {
+      const destination = new URL(returnTo || '/profile?tab=security', getEnv().WEB_APP_URL);
+      destination.searchParams.set('oauthError', reason === 'cancelled' ? 'google_link_cancelled' : 'google_link_failed');
+      return destination.toString();
+    }
+    return this.webOAuthUrl(origin === 'REGISTER' ? '/register' : '/login', { oauthError: reason, ...(returnTo ? { returnTo } : {}) });
+  }
+
+  private googleOutcomeRedirect(
+    reason: 'existing_account_required' | 'google_link_conflict',
+    returnTo: string,
+  ): string {
+    if (reason === 'existing_account_required') {
+      const destination = new URL('/login', getEnv().WEB_APP_URL);
+      destination.searchParams.set('oauthError', reason);
+      const safeReturnTo = normalizeReturnIntent(returnTo);
+      if (safeReturnTo) destination.searchParams.set('returnTo', safeReturnTo);
+      return destination.toString();
+    }
+    const safeReturnTo = normalizeReturnIntent(returnTo) || (reason === 'google_link_conflict' ? '/profile?tab=security' : null);
+    if (!safeReturnTo) return this.webOAuthUrl('/login', { oauthError: reason });
+
+    const destination = new URL(safeReturnTo, getEnv().WEB_APP_URL);
+    destination.searchParams.set('oauthError', reason);
+    return destination.toString();
   }
 
   // ─── Update Role (Admin) ─────────────────────────────────────────────────────
@@ -717,13 +928,18 @@ export class AuthService {
   }
 
   private safeOAuthReturnTo(value: string | undefined): string | null {
-    if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
-    try {
-      const parsed = new URL(value, 'http://nexedu.local');
-      return parsed.origin === 'http://nexedu.local' ? `${parsed.pathname}${parsed.search}${parsed.hash}` : null;
-    } catch {
-      return null;
-    }
+    return normalizeReturnIntent(value);
+  }
+
+  private findUsersByNormalizedEmail(email: string, client: Pick<PrismaService, 'user'> = this.prisma) {
+    return withRetry(() => client.user.findMany({
+      where: { email: { equals: email.trim().toLowerCase(), mode: 'insensitive' } },
+      take: 2,
+    }));
+  }
+
+  private isUniqueConstraintError(error: unknown): boolean {
+    return !!error && typeof error === 'object' && 'code' in error && error.code === 'P2002';
   }
 
   private webOAuthUrl(pathname: string, params: Record<string, string>): string {

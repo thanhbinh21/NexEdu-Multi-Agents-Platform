@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import type { CreatorContentSnapshot } from '@lms/types';
+import { resolveCreatorCourseEntry } from './creator-course-entry';
+
+const creatorContent = {
+  schemaVersion: 1,
+  format: 'SINGLE_VIDEO',
+  primaryLessonKey: 'lesson:lesson-1',
+  tips: [],
+  resources: [{ key: 'worksheet', title: 'Worksheet', kind: 'FILE' }],
+  sources: [],
+  support: { mode: 'NONE' },
+} satisfies CreatorContentSnapshot;
+
+describe('Creator Course entry', () => {
+  it('checks the pinned version for retained Course items without a resource key', () => {
+    expect(resolveCreatorCourseEntry({
+      courseVersionId: 'version-2',
+      requestedCreatorVersionId: 'version-1',
+      requestedCreatorResourceKey: null,
+      creatorContent,
+    })).toEqual({ status: 'invalid' });
+
+    expect(resolveCreatorCourseEntry({
+      courseVersionId: 'version-2',
+      requestedCreatorVersionId: 'version-2',
+      requestedCreatorResourceKey: null,
+      creatorContent,
+    })).toEqual({ status: 'continue' });
+  });
+
+  it('requires a matching version and resource before redirecting to a lesson', () => {
+    expect(resolveCreatorCourseEntry({
+      courseVersionId: 'version-2',
+      requestedCreatorVersionId: 'version-2',
+      requestedCreatorResourceKey: 'worksheet',
+      creatorContent,
+    })).toEqual({ status: 'redirect', lessonId: 'lesson-1' });
+
+    expect(resolveCreatorCourseEntry({
+      courseVersionId: 'version-2',
+      requestedCreatorVersionId: null,
+      requestedCreatorResourceKey: 'worksheet',
+      creatorContent,
+    })).toEqual({ status: 'invalid' });
+  });
+
+});

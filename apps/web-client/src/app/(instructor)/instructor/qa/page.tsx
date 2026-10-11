@@ -15,6 +15,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
+import { Select } from '@/components/ui/select';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import {
@@ -104,53 +107,44 @@ export default function InstructorQaInboxPage() {
   const unansweredCount = questions.filter((q) => !q.answers || q.answers.length === 0).length;
 
   return (
-    <div className="workspace-page space-y-6">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/10 px-3 py-0.5 text-xs font-bold uppercase tracking-wide text-primary">
-            <MessageSquare className="size-3.5" />
-            Q&A Hub
-          </div>
-          <h1 className="workspace-page-title mt-1">Hộp thư Hỏi & Đáp (Q&A)</h1>
-          <p className="workspace-page-description">
-            Theo dõi và giải đáp thắc mắc của học viên theo từng khóa học.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Q&A Hub"
+        title="Hộp thư Hỏi & Đáp"
+        description="Theo dõi và giải đáp thắc mắc của học viên theo từng khóa học."
+        variant="workspace"
+        actions={
           <Button
             variant="outline"
-            className="rounded-xl font-semibold gap-2"
+            className="rounded-xl font-semibold gap-2 bg-white/70 shadow-xs"
             onClick={() => loadQuestions(selectedCourseId, filterUnanswered)}
             disabled={loading || loadingQuestions || !selectedCourseId}
           >
             <RefreshCw className={`size-4 ${loadingQuestions ? 'animate-spin' : ''}`} />
             Làm mới
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {errorMessage && <StatusMessage type="error" message={errorMessage} />}
 
       {/* Course Selector & Filters */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-white/60 bg-white/50 p-4 backdrop-blur-md">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-white/70 bg-white/60 p-4 shadow-xs">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground shrink-0">
             Khóa học:
           </span>
-          <select
+          <Select
             aria-label="Chọn khóa học để xem Q&A"
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 min-w-48 max-w-xs truncate"
+            className="min-w-48 max-w-xs truncate"
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
             disabled={loading || courses.length === 0}
-          >
-            {courses.map((course) => (
-              <option key={course.id} value={course.id}>
-                {course.title}
-              </option>
-            ))}
-          </select>
+            options={courses.map((course) => ({
+              label: course.title,
+              value: course.id,
+            }))}
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -174,30 +168,25 @@ export default function InstructorQaInboxPage() {
       {/* Questions list */}
       <div className="space-y-4">
         {loading || loadingQuestions ? (
-          <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-            <Loader2 className="mb-3 size-8 animate-spin text-primary" />
-            <p className="text-sm font-medium">Đang tải danh sách câu hỏi...</p>
-          </div>
+          <LoadingState title="Đang tải danh sách câu hỏi..." />
         ) : courses.length === 0 ? (
-          <Card className="rounded-2xl border-white/60 bg-white/50 p-12 text-center">
-            <HelpCircle className="mx-auto mb-3 size-12 text-muted-foreground/40" />
-            <h3 className="text-base font-bold">Chưa có khóa học nào</h3>
-            <p className="text-xs text-muted-foreground mt-1">
-              Bạn cần tạo khóa học để nhận câu hỏi từ học viên.
-            </p>
-          </Card>
+          <EmptyState
+            icon={HelpCircle}
+            title="Chưa có khóa học nào"
+            description="Bạn cần tạo khóa học để nhận câu hỏi từ học viên."
+            actionLabel="Tạo khóa học"
+            actionHref="/instructor/courses/create"
+          />
         ) : questions.length === 0 ? (
-          <Card className="rounded-2xl border-white/60 bg-white/50 p-12 text-center">
-            <CheckCircle2 className="mx-auto mb-3 size-12 text-emerald-500/50" />
-            <h3 className="text-base font-bold">
-              {filterUnanswered ? 'Không có câu hỏi nào chưa trả lời!' : 'Chưa có câu hỏi nào trong khóa học này'}
-            </h3>
-            <p className="text-xs text-muted-foreground mt-1">
-              {filterUnanswered
+          <EmptyState
+            icon={CheckCircle2}
+            title={filterUnanswered ? 'Không có câu hỏi nào chưa trả lời!' : 'Chưa có câu hỏi nào trong khóa học này'}
+            description={
+              filterUnanswered
                 ? 'Tất cả câu hỏi của học viên đều đã được phản hồi.'
-                : 'Khi học viên đặt câu hỏi trong các bài học, câu hỏi sẽ xuất hiện tại đây.'}
-            </p>
-          </Card>
+                : 'Khi học viên đặt câu hỏi trong các bài học, câu hỏi sẽ xuất hiện tại đây.'
+            }
+          />
         ) : (
           questions.map((q) => {
             const hasAnswers = q.answers && q.answers.length > 0;

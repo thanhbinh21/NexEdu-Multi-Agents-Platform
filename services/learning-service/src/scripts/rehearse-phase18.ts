@@ -9,7 +9,7 @@ import { generateMarkdownReport } from '../measurement/report.js';
 type Arm = 'CONTROL' | 'TREATMENT';
 
 const OUTPUT = process.env.PHASE18_REHEARSAL_OUT
-  || path.resolve(process.cwd(), '../../docs/evidence/phase-18-frozen-rehearsal-2026-09-10.json');
+  || path.resolve(process.cwd(), '../../docs/evidence/phase-18/phase-18-frozen-rehearsal-2026-09-10.json');
 
 const units = [
   { id: 'unit-retry', key: 'UNIT_RETRY', title: 'Retry mental model', conceptKey: 'RETRY_CONCEPT', prerequisiteKeys: [], entitled: true, definitionPublished: true, lifecycleAllowed: true, freshness: 'CURRENT' as const, order: 1 },

@@ -1,169 +1,154 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Compass, ShieldCheck, Sparkles, Users } from 'lucide-react';
-import { getPublicCoursesAction } from '@/app/actions/instructor';
+import { ArrowRight, BookOpen, FileText, UserRound } from 'lucide-react';
+import { getRoadmapCatalog } from '@/app/actions/roadmap';
+import { getPublicCourseDetailAction, getPublicCoursesAction } from '@/app/actions/instructor';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
-import { HomeAuthActions } from '@/components/home/home-auth-actions';
-import { PublicCourseCard } from '@/components/shared/public-course-card';
+import { HomeLearningCta } from '@/components/home/home-learning-cta';
+import { HomeRetryButton } from '@/components/home/home-retry-button';
+
 import { PublicPageShell } from '@/components/shared/public-page';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import type { CourseCurriculumDto, CourseDto } from '@/app/actions/instructor/types';
+import { withNestedReturnIntent } from '@/lib/return-intent';
 
-const highlights = [
-  {
-    title: 'Học theo mục tiêu',
-    description: 'Bắt đầu từ điều bạn muốn làm, xác định phần còn thiếu rồi học đúng đơn vị kiến thức cần thiết.',
-    icon: BookOpen,
-  },
-  {
-    title: 'Kiến thức có căn cứ',
-    description: 'Nguồn, phạm vi áp dụng, ví dụ và cách kiểm chứng được đặt ngay cạnh phần kiến thức.',
-    icon: ShieldCheck,
-  },
-  {
-    title: 'Học từ Creator đáng tin',
-    description: 'Xem chuyên môn, kinh nghiệm và proof-of-work để chọn người tạo nội dung phù hợp.',
-    icon: Users,
-  },
-  {
-    title: 'Theo kịp công nghệ',
-    description: 'Cập nhật có nguồn được nối với concept và cơ hội học tập, thay vì chỉ là một feed tin tức.',
-    icon: Compass,
-  },
-];
+function HomeCreatorCard({ course, detail }: { course: CourseDto; detail?: CourseCurriculumDto }) {
+  const availableTypes = new Set(
+    detail?.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => lesson.type).filter(Boolean)) ?? [],
+  );
+  const support = detail?.promise?.supportPromise;
+  const supportSummary = support
+    ? support.hasDirectSupport
+      ? support.supportTermsSummary || 'Có hỗ trợ trực tiếp theo điều kiện của khóa học.'
+      : detail?.creatorContent
+        ? 'Không có hỗ trợ trực tiếp đi kèm theo nội dung Creator này.'
+        : 'Không có cam kết hỗ trợ trực tiếp được công bố. Quyền Hỏi đáp của khóa học hiện hữu vẫn theo chính sách phiên bản và quyền truy cập.'
+    : 'Xem điều kiện hỗ trợ tại trang khóa học.';
+  const price = Number(detail?.price ?? course.price);
+  const isFree = price <= 0;
+  const author = detail?.instructor?.displayName;
+  const targetLearner = detail?.promise?.targetLearners?.[0];
 
-export default async function Home() {
-  const publicCoursesResult = await getPublicCoursesAction(1, 6);
-  const featuredCourses = publicCoursesResult.success && publicCoursesResult.data
-    ? publicCoursesResult.data.courses
+  return (
+    <Card className="glass-panel glass-card-hover flex h-full flex-col rounded-2xl border-white/70 shadow-xs transition-all">
+      <CardHeader className="gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={isFree ? 'secondary' : 'outline'}>{isFree ? 'Miễn phí' : 'Trả phí'}</Badge>
+          {availableTypes.has('VIDEO') ? <Badge variant="outline">Video</Badge> : null}
+          {availableTypes.has('ARTICLE') ? <Badge variant="outline">Bài đọc</Badge> : null}
+        </div>
+        <CardTitle className="text-xl leading-snug">{course.title}</CardTitle>
+        <CardDescription className="line-clamp-3 leading-relaxed">{course.description || 'Thông tin nội dung do Creator công bố tại trang khóa học.'}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex-1 space-y-3 text-sm leading-relaxed text-muted-foreground">
+        <p className="flex items-start gap-2">
+          <UserRound aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{author ? `Creator: ${author}` : 'Thông tin Creator xem tại trang khóa học.'}</span>
+        </p>
+        <p className="flex items-start gap-2">
+          <BookOpen aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{targetLearner ? `Theo Creator, nội dung phù hợp với: ${targetLearner}` : 'Xem nội dung và đối tượng phù hợp tại trang khóa học.'}</span>
+        </p>
+        <p className="flex items-start gap-2">
+          <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{availableTypes.size ? `Tài liệu học: ${[...availableTypes].map((type) => type === 'VIDEO' ? 'video' : type === 'ARTICLE' ? 'bài đọc' : 'nội dung').join(', ')}.` : 'Xem tài liệu học tại trang khóa học.'}</span>
+        </p>
+        <p className="border-t border-border/70 pt-3">{supportSummary}</p>
+      </CardContent>
+      <CardFooter className="flex items-center justify-between gap-3">
+        <p className="font-bold text-foreground">{isFree ? 'Miễn phí' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(price)}</p>
+        <Button asChild variant="outline">
+          <Link href={withNestedReturnIntent(
+            `/courses/${encodeURIComponent(course.slug)}${detail?.activeVersionId ? `?resourceVersionId=${encodeURIComponent(detail.activeVersionId)}` : ''}`,
+            '/',
+          )}>Xem nội dung</Link>
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+async function KnowledgeSection() {
+  const result = await getRoadmapCatalog();
+  return <section className="space-y-5" aria-labelledby="knowledge-title"><h2 id="knowledge-title" className="text-h2">Khám phá Roadmap</h2><p>Chọn hướng nghề nghiệp hoặc một kỹ năng. Mở Item để học kiến thức cốt lõi và tài nguyên.</p><div className="flex flex-wrap gap-4"><Button asChild><Link href="/roadmaps?kind=ROLE_BASED">Role-based</Link></Button><Button asChild variant="outline"><Link href="/roadmaps?kind=SKILL_BASED">Skill-based</Link></Button></div>{result.success && result.data ? <ul className="grid gap-3 md:grid-cols-2">{result.data.dataset.roadmaps.filter(r => ['backend', 'frontend', 'java', 'python'].includes(r.slug)).map(r => <li key={r.id}><Link className="text-primary underline" href={`/roadmaps/${r.slug}`}>{r.title}</Link></li>)}</ul> : <ErrorState compact title="Chưa tải được roadmap" description={result.message} />}</section>;
+}
+
+async function CreatorSection() {
+  const result = await getPublicCoursesAction(1, 3).catch(() => null);
+  const courses = result?.success ? result.data?.courses ?? [] : null;
+  const details = courses?.length
+    ? await Promise.all(courses.map((course) => getPublicCourseDetailAction(course.slug).catch(() => null)))
     : [];
 
   return (
-    <PublicPageShell mainClassName="space-y-16 py-10 md:py-14">
+    <section className="space-y-6" aria-labelledby="creator-content-title">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <h2 id="creator-content-title" className="text-h2">Học kinh nghiệm thực tế từ Creator</h2>
+          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
+            Nội dung theo chủ đề do Creator xuất bản; xem giá, tài liệu và điều kiện hỗ trợ cụ thể trên từng khóa học.
+          </p>
+        </div>
+        <Button asChild variant="outline" className="shrink-0">
+          <Link href="/courses">Xem tất cả nội dung</Link>
+        </Button>
+      </div>
+
+      {courses === null ? (
+        <div className="space-y-3" role="alert">
+          <ErrorState compact title="Chưa tải được nội dung Creator" description={!result ? 'Không thể kết nối tới danh mục nội dung.' : result.message || 'Danh mục nội dung hiện không khả dụng.'} />
+          <HomeRetryButton />
+        </div>
+      ) : courses.length === 0 ? (
+        <EmptyState
+          compact
+          title="Chưa có nội dung Creator công khai"
+          description="Khi Creator xuất bản nội dung, thông tin chủ đề và điều kiện sẽ xuất hiện tại đây."
+        />
+      ) : (
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {courses.map((course, index) => {
+            const detailResult = details[index];
+            const detail = detailResult?.success ? detailResult.data ?? undefined : undefined;
+            return <HomeCreatorCard key={course.id} course={course} detail={detail} />;
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function Home() {
+  return (
+    <PublicPageShell mainClassName="space-y-14 py-10 md:space-y-16 md:py-14">
       <Suspense fallback={null}>
         <InstructorRequestFlash />
       </Suspense>
-
-      <section className="grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr]">
-        <div className="space-y-7">
-          <span className="inline-flex rounded-full border border-primary/20 bg-primary/10 px-4 py-1.5 text-sm font-semibold text-primary">
-            Nền tảng học tập thế hệ mới
-          </span>
-          <div className="space-y-4">
-            <h1 className="text-4xl font-bold leading-tight tracking-tight md:text-6xl">
-              Học kỹ năng thực chiến cùng <span className="text-primary">NexEdu</span>
-            </h1>
-            <p className="max-w-2xl text-base font-medium leading-relaxed text-muted-foreground">
-              Khám phá khóa học chất lượng và theo dõi tiến độ học tập của bạn theo từng bài học.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <HomeAuthActions context="hero" />
-          </div>
-          <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
-            {[
-              { label: 'Biết cần học gì', icon: BookOpen },
-              { label: 'Hiểu từ ai và vì sao', icon: ShieldCheck },
-              { label: 'Lấp đúng phần còn thiếu', icon: Sparkles },
-              { label: 'Theo kịp thay đổi mới', icon: Compass },
-            ].map((item) => (
-              <div key={item.label} className="glass-panel flex items-center gap-3 rounded-2xl border-white/70 p-4">
-                <item.icon className="size-5 shrink-0 text-primary" />
-                <p className="text-sm font-bold">{item.label}</p>
-              </div>
-            ))}
-          </div>
+      <section className="grid gap-7 border-b border-border/70 pb-10 md:pb-12 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+        <div className="max-w-3xl space-y-4">
+          <h1 className="text-display font-extrabold tracking-tight text-foreground">Học kiến thức nền theo lộ trình</h1>
+          <p className="max-w-2xl text-body font-medium leading-relaxed text-muted-foreground">
+            Khám phá kiến thức nền miễn phí theo điều bạn muốn học. Nội dung Creator là lựa chọn học sâu hơn, có thể miễn phí hoặc trả phí.
+          </p>
         </div>
-
-        <Card className="glass-panel overflow-hidden rounded-2xl border-white/70">
-          <CardContent className="p-6">
-            <div className="rounded-2xl border border-white/70 bg-white/60 p-5">
-              <div className="mb-5 flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-primary">Không gian học tập</p>
-                  <h2 className="mt-1 text-2xl font-bold">Curriculum và tiến độ học tập</h2>
-                </div>
-                <div className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
-                  <ShieldCheck className="size-6" />
-                </div>
-              </div>
-              <div className="space-y-3">
-                {['Theo dõi tiến độ từng bài', 'Tiếp tục từ bài học gần nhất', 'Gửi ticket khi cần hỗ trợ'].map((item) => (
-                  <div key={item} className="flex items-center gap-3 rounded-xl bg-white/70 px-4 py-3 text-sm font-semibold">
-                    <span className="size-2 rounded-full bg-primary" />
-                    {item}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-
-      <section className="space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-primary">Khóa học nổi bật</p>
-            <h2 className="mt-1 text-2xl font-bold md:text-3xl">Bắt đầu với nội dung đã xuất bản</h2>
-            <p className="mt-2 max-w-2xl text-sm font-medium text-muted-foreground">
-              Các khóa học được cập nhật theo lộ trình nghề nghiệp và đồng bộ với trải nghiệm học tập mới.
-            </p>
-          </div>
-          <Button asChild variant="outline" className="rounded-xl bg-white/70 font-semibold">
-            <Link href="/courses">
-              Xem tất cả
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
-          </Button>
-        </div>
-
-        {featuredCourses.length === 0 ? (
-          <Card className="glass-panel rounded-2xl border-white/70">
-            <CardContent className="p-8 text-center text-sm font-medium text-muted-foreground">
-              Hiện chưa có khóa học công khai.
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {featuredCourses.map((course) => (
-              <PublicCourseCard key={course.id} course={course} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="grid gap-6 md:grid-cols-3">
-        {highlights.map((item) => (
-          <Card key={item.title} className="glass-panel rounded-2xl border-white/70">
-            <CardContent className="space-y-4 p-6">
-              <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <item.icon className="size-6" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold">{item.title}</h3>
-                <p className="mt-2 text-sm font-medium leading-relaxed text-muted-foreground">{item.description}</p>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </section>
-
-      <section className="gradient-hero rounded-2xl p-6 text-white shadow-xl shadow-primary/20 md:p-10">
-        <div className="grid gap-6 md:grid-cols-[1fr_auto] md:items-center">
-          <div>
-            <p className="inline-flex items-center gap-2 text-sm font-semibold text-white/80">
-              Học tập cùng NexEdu
-            </p>
-            <h2 className="mt-2 text-3xl font-bold">Sẵn sàng xây dựng lộ trình học của bạn?</h2>
-            <p className="mt-2 max-w-2xl text-sm font-medium text-white/85">
-              Chọn một mục tiêu để bắt đầu. NexEdu sẽ giúp bạn biết bước tiếp theo và lý do của nó.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <HomeAuthActions context="cta" />
-          </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <HomeLearningCta />
+          <Link href="/courses" className="inline-flex min-h-11 items-center gap-2 rounded-lg font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+            Khám phá nội dung Creator
+            <ArrowRight aria-hidden="true" />
+          </Link>
         </div>
       </section>
+
+      <Suspense fallback={<LoadingState compact title="Đang tải kiến thức nền..." />}>
+        <KnowledgeSection />
+      </Suspense>
+      <Suspense fallback={<LoadingState compact title="Đang tải nội dung Creator..." />}>
+        <CreatorSection />
+      </Suspense>
     </PublicPageShell>
   );
 }

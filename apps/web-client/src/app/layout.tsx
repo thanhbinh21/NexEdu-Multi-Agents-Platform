@@ -5,8 +5,15 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'NexEdu - Nền tảng học tập trực tuyến',
-  description: 'Nền tảng học tập trực tuyến theo mô hình microservices với trải nghiệm hiện đại.',
+  title: 'NEXEDU | Lộ trình học công nghệ',
+  description: 'Chọn lộ trình học công nghệ theo chủ đề và mục tiêu. Xem phạm vi nội dung nền và các khóa học Creator.',
+  openGraph: {
+    title: 'NEXEDU | Lộ trình học công nghệ',
+    description: 'Chọn lộ trình học công nghệ theo chủ đề và mục tiêu. Xem phạm vi nội dung nền và các khóa học Creator.',
+    siteName: 'NEXEDU',
+    locale: 'vi_VN',
+    type: 'website',
+  },
 };
 
 export default function RootLayout({

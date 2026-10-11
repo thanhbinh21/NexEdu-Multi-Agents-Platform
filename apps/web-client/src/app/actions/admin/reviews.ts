@@ -19,6 +19,7 @@ export async function getAdminReviews(params: {
   page?: number;
   limit?: number;
   isFlagged?: boolean;
+  status?: 'VISIBLE' | 'HIDDEN';
   courseId?: string;
   search?: string;
 }): Promise<ApiResponse<{ reviews: AdminReviewDto[]; pagination: PaginationDto }>> {
@@ -26,6 +27,7 @@ export async function getAdminReviews(params: {
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.isFlagged !== undefined) query.set('isFlagged', String(params.isFlagged));
+  if (params.status) query.set('status', params.status);
   if (params.courseId) query.set('courseId', params.courseId);
   if (params.search) query.set('search', params.search);
 
@@ -39,10 +41,12 @@ export async function getAdminReviews(params: {
 export async function flagAdminReview(
   reviewId: string,
   isFlagged: boolean,
+  reason: string,
+  commandId?: string,
 ): Promise<ApiResponse<unknown>> {
   const result = await callApi<unknown>(
     `/course/api/admin/reviews/${reviewId}/flag`,
-    { method: 'PATCH', body: JSON.stringify({ isFlagged }) },
+    { method: 'PATCH', body: JSON.stringify({ action: isFlagged ? 'HIDE' : 'REINSTATE', reason, commandId }) },
     true,
   );
   if (result.success) {

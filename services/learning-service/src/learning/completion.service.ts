@@ -1,5 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { CompletionPolicySnapshot } from '@lms/types';
+import { isCertificateEligible } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getCourseVersionById } from '../lib/course-client.js';
@@ -26,39 +28,52 @@ export class CompletionService {
 
     const policy = version.completionPolicy as CompletionPolicySnapshot;
     const versionLessonIds = version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id);
-    const [lessonEvidence, passedAttempts, recipientName] = await Promise.all([
-      this.prisma.lessonCompletionEvidence.findMany({
-        where: {
-          enrollmentId,
-          lessonVersionId: { in: versionLessonIds },
-          stableLessonKey: { in: policy.requiredLessonKeys },
-        },
-        select: { lessonVersionId: true, stableLessonKey: true },
-      }).then((rows) => rows.filter((row) => (
-        versionLessonIds.includes(row.lessonVersionId)
-        && policy.requiredLessonKeys.includes(row.stableLessonKey)
-      ))),
-      this.prisma.assessmentAttempt.findMany({
-        where: {
-          enrollmentId,
-          isPassed: true,
-          assessmentVersionId: { in: policy.requiredAssessmentKeys },
-        },
-        select: { assessmentVersionId: true },
-      }),
-      getUserDisplayName(enrollment.userId),
-    ]);
-
-    const evaluated = evaluateCourseCompletion({
-      enrollmentId,
-      courseId: enrollment.courseId,
-      courseVersionId: enrollment.courseVersionId,
-      policy,
-      completedLessonKeys: lessonEvidence.map((item) => item.stableLessonKey),
-      passedAssessmentKeys: passedAttempts.map((item) => item.assessmentVersionId),
-    });
+    const recipientName = await getUserDisplayName(enrollment.userId);
 
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollmentId} FOR UPDATE`;
+      const currentEnrollment = await tx.enrollment.findUnique({ where: { id: enrollmentId } });
+      if (!currentEnrollment) throw new NotFoundException('Enrollment not found');
+      if (currentEnrollment.revokedAt) throw new ConflictException('Enrollment access has been revoked');
+      if (currentEnrollment.courseVersionId !== enrollment.courseVersionId) {
+        throw new ConflictException('Enrollment course version changed during reconciliation');
+      }
+
+      // Read mutable evidence after the enrollment lock so concurrent grading and
+      // lesson completion serialize with the decision that records their result.
+      const [lessonEvidence, passedAttempts] = await Promise.all([
+        tx.lessonCompletionEvidence.findMany({
+          where: {
+            enrollmentId,
+            lessonVersionId: { in: versionLessonIds },
+            stableLessonKey: { in: policy.requiredLessonKeys },
+          },
+          select: { lessonVersionId: true, stableLessonKey: true },
+        }).then((rows) => rows.filter((row) => (
+          versionLessonIds.includes(row.lessonVersionId)
+          && policy.requiredLessonKeys.includes(row.stableLessonKey)
+        ))),
+        tx.assessmentAttempt.findMany({
+          where: {
+            enrollmentId,
+            isPassed: true,
+            assessmentVersionId: { in: policy.requiredAssessmentKeys },
+            ...(policy.minPassScore !== undefined && policy.minPassScore !== null
+              ? { percentage: { gte: policy.minPassScore } }
+              : {}),
+          },
+          select: { assessmentVersionId: true },
+        }),
+      ]);
+      const evaluated = evaluateCourseCompletion({
+        enrollmentId,
+        courseId: enrollment.courseId,
+        courseVersionId: enrollment.courseVersionId!,
+        policy,
+        completedLessonKeys: lessonEvidence.map((item) => item.stableLessonKey),
+        passedAssessmentKeys: passedAttempts.map((item) => item.assessmentVersionId),
+      });
+
       let decision = await tx.completionDecision.findUnique({
         where: { decisionFingerprint: evaluated.decisionFingerprint },
       });
@@ -90,11 +105,26 @@ export class CompletionService {
         evaluated_at: decision.evaluatedAt.toISOString(),
       }, traceId);
 
-      if (decision.outcome !== 'COMPLETED') return { decision, certificate: null };
+      // Consumption-only policies never issue or alter historical certificates.
+      if (!isCertificateEligible(policy)) return { decision, certificate: null };
 
-      let certificate = await tx.certificate.findUnique({
-        where: { completionDecisionId: decision.id },
+      if (decision.outcome !== 'COMPLETED') {
+        await tx.certificate.updateMany({
+          where: { enrollmentId, status: 'ISSUED' },
+          data: {
+            status: 'REVOKED',
+            revokedAt: new Date(),
+            revokeReason: 'Completion requirements are no longer satisfied',
+          },
+        });
+        return { decision, certificate: null };
+      }
+
+      let certificate = await tx.certificate.findFirst({
+        where: { completionDecisionId: decision.id, status: 'ISSUED' },
+        orderBy: [{ issuedAt: 'desc' }, { createdAt: 'desc' }],
       });
+      let issuedTransition = false;
       if (!certificate) {
         await tx.certificate.updateMany({
           where: { enrollmentId, status: 'ISSUED' },
@@ -102,7 +132,7 @@ export class CompletionService {
         });
         certificate = await tx.certificate.create({
           data: {
-            certificateNumber: generateCertificateNumber(enrollment.courseId, enrollment.userId, enrollment.courseVersionId!),
+            certificateNumber: generateCertificateNumber(enrollment.courseId, enrollment.userId, `${decision.decisionFingerprint}:${randomUUID()}`),
             userId: enrollment.userId,
             courseId: enrollment.courseId,
             courseVersionId: enrollment.courseVersionId!,
@@ -113,17 +143,20 @@ export class CompletionService {
             status: 'ISSUED',
           },
         });
+        issuedTransition = true;
       }
 
-      await enqueueCertificateIssuedOutbox(tx, {
-        certificate_number: certificate.certificateNumber,
-        user_id: enrollment.userId,
-        course_id: enrollment.courseId,
-        course_version_id: enrollment.courseVersionId!,
-        enrollment_id: enrollment.id,
-        completion_decision_id: decision.id,
-        issued_at: certificate.issuedAt.toISOString(),
-      }, traceId);
+      if (issuedTransition) {
+        await enqueueCertificateIssuedOutbox(tx, {
+          certificate_number: certificate.certificateNumber,
+          user_id: enrollment.userId,
+          course_id: enrollment.courseId,
+          course_version_id: enrollment.courseVersionId!,
+          enrollment_id: enrollment.id,
+          completion_decision_id: decision.id,
+          issued_at: certificate.issuedAt.toISOString(),
+        }, traceId);
+      }
 
       return { decision, certificate };
     });

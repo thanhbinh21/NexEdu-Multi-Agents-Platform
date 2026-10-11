@@ -14,8 +14,8 @@ export default function LoginPage() {
       <div className="hidden lg:flex w-[55%] relative z-10 flex-col justify-center px-16 xl:px-24">
         <div className="space-y-8">
           <Link href="/" className="flex items-center gap-3 mb-10 inline-flex w-fit hover:opacity-80 transition-opacity">
-            <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={80} height={80} priority />
-            <span className="text-3xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={80} height={80} priority />
+            <span className="text-3xl font-bold tracking-tight">NEXEDU</span>
           </Link>
           
           <div className="space-y-4">
@@ -23,15 +23,15 @@ export default function LoginPage() {
               Trở Lại Với <span className="text-primary">Hành Trình</span><br />Học Tập Của Bạn
             </h1>
             <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg">
-              Đăng nhập để tiếp tục mục tiêu đang theo đuổi, xem phần kiến thức còn thiếu và bắt đầu đúng hoạt động tiếp theo.
+              Đăng nhập để lưu nhu cầu, kiểm tra phạm vi đã công bố và theo dõi bước tiếp theo khi có nội dung phù hợp.
             </p>
           </div>
 
           <div className="pt-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
             {[
-              ['Mục tiêu rõ ràng', 'Biết mình cần học gì để tiến bộ.'],
-              ['Kiến thức có nguồn', 'Học qua ví dụ, phản ví dụ và cách kiểm chứng.'],
-              ['Bước tiếp theo', 'Tiếp tục đúng hoạt động thay vì tự tìm trong khóa học.'],
+              ['Mục tiêu rõ ràng', 'Ghi lại nhu cầu học; nội dung đã công bố xác định phạm vi hỗ trợ.'],
+              ['Kiến thức có nguồn', 'Kiểm tra phạm vi, prerequisite và nguồn được công bố của từng resource.'],
+              ['Bước tiếp theo', 'Theo dõi hoạt động tiếp theo gắn với nội dung đã chọn.'],
             ].map(([title, description]) => (
               <div key={title} className="rounded-2xl border border-border/60 bg-white/60 p-4 shadow-sm">
                 <p className="text-sm font-semibold">{title}</p>
@@ -47,8 +47,8 @@ export default function LoginPage() {
         {/* Mobile Logo Fallback */}
         <div className="absolute top-6 left-6 lg:hidden">
           <Link href="/" className="flex items-center gap-2">
-            <Image src="/nexedu-logo.svg" alt="NexEdu Logo" width={44} height={44} priority />
-            <span className="text-xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="NEXEDU Logo" width={44} height={44} priority />
+            <span className="text-xl font-bold tracking-tight">NEXEDU</span>
           </Link>
         </div>
 

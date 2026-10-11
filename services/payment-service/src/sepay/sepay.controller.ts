@@ -12,8 +12,8 @@ import {
   type SePayWebhookTransaction,
 } from '../lib/sepay.js';
 import { enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
-import { getInstructorRevenueShareRatio } from '../lib/revenue-share.js';
 import { appendOrderEvents, lockOrderForEventAppend, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
 
 type CompletionOutcome =
   | { status: 'SIGNATURE_INVALID' }
@@ -43,13 +43,9 @@ function buildPaymentCompletedEvent(order: Order, transactionId: string): Paymen
     payment_reference: order.paymentCode,
     provider_transaction_id: transactionId,
     paid_at: (order.paidAt || new Date()).toISOString(),
-    instructor_share_ratio: getInstructorRevenueShareRatio(),
-    platform_fee_ratio: Number((1 - getInstructorRevenueShareRatio()).toFixed(4)),
+    instructor_share_ratio: order.revenueSharePct.toNumber(),
+    platform_fee_ratio: order.platformFeePct.toNumber(),
   };
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
 @Controller()
@@ -83,30 +79,105 @@ export class SePayController {
 
       if (current.status === 'COMPLETED') {
         await audit('DUPLICATE_COMPLETED');
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: 'DUPLICATE_PROVIDER_TRANSACTION',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
         return { status: 'ALREADY_CONFIRMED' };
       }
       if (current.status !== 'PENDING') {
         await audit('IGNORED_ORDER_STATUS', current.status);
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: current.status === 'EXPIRED' ? 'LATE_PAYMENT' : 'MANUAL_REVIEW',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
         return { status: 'IGNORED_STATUS', orderStatus: current.status };
+      }
+      const receivedAt = new Date();
+      if (!current.expiresAt || current.expiresAt.getTime() <= receivedAt.getTime()) {
+        await appendOrderEvents(tx, current.id, [
+          {
+            eventType: ORDER_EVENT_TYPES.ORDER_EXPIRED,
+            payload: {
+              orderId: current.id,
+              expiredAt: receivedAt.toISOString(),
+              reason: 'payment_url_expired',
+            },
+            metadata: { traceId, source: 'payment-service' },
+            occurredAt: receivedAt,
+          },
+        ]);
+        await tx.order.update({
+          where: { id: current.id },
+          data: {
+            status: 'EXPIRED',
+            failureReason: 'Payment URL expired before payment completion',
+          },
+        });
+        await audit('IGNORED_ORDER_STATUS', 'EXPIRED');
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: 'LATE_PAYMENT',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
+        return { status: 'IGNORED_STATUS', orderStatus: 'EXPIRED' };
       }
       if (Math.round(current.amount.toNumber()) !== webhook.amount) {
         await audit('AMOUNT_MISMATCH', `expected=${Math.round(current.amount.toNumber())}`);
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: 'AMOUNT_MISMATCH',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
         return { status: 'AMOUNT_INVALID' };
       }
 
-      try {
-        await tx.paymentProviderTransaction.create({
-          data: {
-            provider: 'sepay',
-            providerTransactionId: webhook.transactionId,
-            orderId: current.id,
-            amount: webhook.amount,
-            accountNumber: webhook.accountNumber,
-          },
-        });
-      } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
+      // Use ON CONFLICT DO NOTHING semantics so a duplicate provider receipt
+      // does not abort the PostgreSQL transaction before its audit can persist.
+      const receipt = await tx.paymentProviderTransaction.createMany({
+        data: [{
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          amount: webhook.amount,
+          accountNumber: webhook.accountNumber,
+        }],
+        skipDuplicates: true,
+      });
+      if (receipt.count !== 1) {
         await audit('DUPLICATE_PROVIDER_TRANSACTION');
+        await recordPaymentReconciliationItem(tx, {
+          provider: 'sepay',
+          providerTransactionId: webhook.transactionId,
+          orderId: current.id,
+          paymentCode: current.paymentCode,
+          amount: webhook.amount,
+          currency: current.currency,
+          reason: 'DUPLICATE_PROVIDER_TRANSACTION',
+          payload: webhook.raw as Prisma.InputJsonObject,
+        });
         return { status: 'ALREADY_CONFIRMED' };
       }
 
@@ -202,6 +273,15 @@ export class SePayController {
           outcome: 'ACCOUNT_MISMATCH', payload: webhook.raw as Prisma.InputJsonObject,
         },
       });
+      await recordPaymentReconciliationItem(this.prisma, {
+        provider: 'sepay',
+        providerTransactionId: webhook.transactionId,
+        paymentCode: webhook.orderCode,
+        amount: webhook.amount,
+        currency: config.currency,
+        reason: 'ACCOUNT_MISMATCH',
+        payload: webhook.raw as Prisma.InputJsonObject,
+      }).catch((error) => logger.error({ error, traceId }, 'SePay account mismatch reconciliation record failed'));
       return response(res, 200, 'Webhook ignored', { outcome: 'ACCOUNT_INVALID' }, traceId);
     }
 
@@ -213,6 +293,15 @@ export class SePayController {
           outcome: 'ORDER_NOT_FOUND', payload: webhook.raw as Prisma.InputJsonObject,
         },
       });
+      await recordPaymentReconciliationItem(this.prisma, {
+        provider: 'sepay',
+        providerTransactionId: webhook.transactionId,
+        paymentCode: webhook.orderCode,
+        amount: webhook.amount,
+        currency: config.currency,
+        reason: 'UNMATCHED_PROVIDER_TRANSACTION',
+        payload: webhook.raw as Prisma.InputJsonObject,
+      }).catch((error) => logger.error({ error, traceId }, 'SePay unmatched reconciliation record failed'));
       return response(res, 200, 'Webhook ignored', { outcome: 'NOT_FOUND' }, traceId);
     }
 

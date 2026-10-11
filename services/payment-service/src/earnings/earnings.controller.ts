@@ -4,6 +4,27 @@ import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { z } from 'zod';
 import { AuthGuard, InstructorGuard } from '@lms/nestjs-common';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { summarizeCreatorEarnings } from './earnings-summary.js';
+
+interface CreatorEarningStatement {
+  id: string;
+  orderId: string;
+  courseId: string;
+  courseTitle: string | null;
+  orderAmount: number | null;
+  grossAmount: number;
+  platformFee: number;
+  netAmount: number;
+  revenueSharePct: number;
+  platformFeePct: number;
+  status: string;
+  orderStatus: string | null;
+  payoutStatus: string | null;
+  payoutAllocationAmount: number | null;
+  createdAt: Date;
+}
 
 function apiError(res: Response, code: number, message: string, traceId: string): Response {
   return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } as ApiResponse<null>);
@@ -22,9 +43,60 @@ function maskBankAccount(value: string): string {
 }
 
 @Controller('api/instructor')
-@UseGuards(AuthGuard, InstructorGuard)
+@UseGuards(AuthGuard, InstructorGuard, ActiveAccountGuard)
 export class EarningsController {
   constructor(private readonly prisma: PrismaService) {}
+
+  private async listCreatorEarnings(instructorId: string): Promise<CreatorEarningStatement[]> {
+    const earnings = await this.prisma.instructorEarning.findMany({
+      where: { instructorId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        orderId: true,
+        courseId: true,
+        grossAmount: true,
+        platformFee: true,
+        netAmount: true,
+        revenueSharePct: true,
+        platformFeePct: true,
+        status: true,
+        createdAt: true,
+        payoutAllocation: {
+          select: {
+            amount: true,
+            payout: { select: { status: true } },
+          },
+        },
+      },
+    });
+    const orders = await this.prisma.order.findMany({
+      where: { instructorId, id: { in: earnings.map((earning) => earning.orderId) } },
+      select: { id: true, status: true, amount: true, courseTitle: true },
+    });
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+
+    return earnings.map((earning) => {
+      const order = orderById.get(earning.orderId);
+      return {
+        id: earning.id,
+        orderId: earning.orderId,
+        courseId: earning.courseId,
+        courseTitle: order?.courseTitle ?? null,
+        orderAmount: order?.amount.toNumber() ?? null,
+        grossAmount: earning.grossAmount.toNumber(),
+        platformFee: earning.platformFee.toNumber(),
+        netAmount: earning.netAmount.toNumber(),
+        revenueSharePct: earning.revenueSharePct.toNumber(),
+        platformFeePct: earning.platformFeePct.toNumber(),
+        status: earning.status,
+        orderStatus: order?.status ?? null,
+        payoutStatus: earning.payoutAllocation?.payout.status ?? null,
+        payoutAllocationAmount: earning.payoutAllocation?.amount.toNumber() ?? null,
+        createdAt: earning.createdAt,
+      };
+    });
+  }
 
   @Get('earnings')
   async getInstructorEarnings(
@@ -35,48 +107,15 @@ export class EarningsController {
     const instructorId = res.locals.userId as string;
 
     try {
-      const earnings = await this.prisma.instructorEarning.findMany({
-        where: { instructorId },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          orderId: true,
-          courseId: true,
-          grossAmount: true,
-          platformFee: true,
-          netAmount: true,
-          revenueSharePct: true,
-          platformFeePct: true,
-          status: true,
-          createdAt: true,
-        },
-      });
+      const earnings = await this.listCreatorEarnings(instructorId);
 
       const response: ApiResponse<
-        Array<{
-          id: string;
-          orderId: string;
-          courseId: string;
-          grossAmount: number;
-          platformFee: number;
-          netAmount: number;
-          revenueSharePct: number;
-          platformFeePct: number;
-          status: string;
-          createdAt: Date;
-        }>
+        CreatorEarningStatement[]
       > = {
         success: true,
         code: 200,
         message: 'Earnings fetched',
-        data: earnings.map((e) => ({
-          ...e,
-          grossAmount: e.grossAmount.toNumber(),
-          platformFee: e.platformFee.toNumber(),
-          netAmount: e.netAmount.toNumber(),
-          revenueSharePct: e.revenueSharePct.toNumber(),
-          platformFeePct: e.platformFeePct.toNumber(),
-        })),
+        data: earnings,
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -135,6 +174,13 @@ export class EarningsController {
       return apiError(res, 400, parsed.error.issues[0]?.message || 'Invalid payload', traceId);
     }
 
+    const eligibility = await checkCreatorMutationEligibility(
+      instructorId,
+      res.locals.userRole as string | undefined,
+      traceId,
+    );
+    if (!eligibility.allowed) return apiError(res, eligibility.statusCode, eligibility.message, traceId);
+
     const normalizedAccount = parsed.data.bankAccount.replace(/\s+/g, '');
     const masked = maskBankAccount(normalizedAccount);
 
@@ -184,38 +230,13 @@ export class EarningsController {
     const instructorId = res.locals.userId as string;
 
     try {
-      const [available, withdrawn] = await Promise.all([
-        this.prisma.instructorEarning.aggregate({
-          where: { instructorId, status: 'AVAILABLE' },
-          _sum: { netAmount: true },
-        }),
-        this.prisma.instructorEarning.aggregate({
-          where: { instructorId, status: 'WITHDRAWN' },
-          _sum: { netAmount: true },
-        }),
-      ]);
-
-      const totalEarned = await this.prisma.instructorEarning.aggregate({
-        where: { instructorId },
-        _sum: { netAmount: true },
-        _count: true,
-      });
-
-      const response: ApiResponse<{
-        totalEarned: number;
-        availableBalance: number;
-        withdrawnBalance: number;
-        totalOrders: number;
-      }> = {
+      const earnings = await this.listCreatorEarnings(instructorId);
+      const summary = summarizeCreatorEarnings(earnings);
+      const response: ApiResponse<typeof summary> = {
         success: true,
         code: 200,
         message: 'Earnings summary fetched',
-        data: {
-          totalEarned: totalEarned._sum.netAmount?.toNumber() ?? 0,
-          availableBalance: available._sum.netAmount?.toNumber() ?? 0,
-          withdrawnBalance: withdrawn._sum.netAmount?.toNumber() ?? 0,
-          totalOrders: totalEarned._count ?? 0,
-        },
+        data: summary,
         trace_id: traceId,
       };
       return res.status(200).json(response);

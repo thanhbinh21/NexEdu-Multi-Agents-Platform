@@ -2,7 +2,8 @@ import { HttpException, type ExecutionContext } from '@nestjs/common';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthGuard } from '../../src/guards/auth.guard';
 import { InternalGuard } from '../../src/guards/internal.guard';
-import { canonicalRole } from '../../src/guards/roles.guard';
+import { AdminGuard, InstructorGuard, canonicalRole } from '../../src/guards/roles.guard';
+import { createInternalToken } from '../../src/governance';
 
 function makeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
@@ -18,6 +19,8 @@ function createHttpContext(headers: Record<string, string | string[] | undefined
       getRequest: () => req,
       getResponse: () => res,
     }),
+    getHandler: () => ({}),
+    getClass: () => ({}),
   } as ExecutionContext;
   return { context, req, res };
 }
@@ -64,14 +67,15 @@ describe('AuthGuard', () => {
     }
   });
 
-  it('allows JWT fallback in development when gateway headers missing', () => {
+  it('requires explicit JWT fallback opt-in in development', () => {
     process.env.NODE_ENV = 'development';
-    delete process.env.ALLOW_DIRECT_JWT_FALLBACK;
     const token = makeJwt({ userId: 'jwt-user', role: 'instructor', email: 'i@x.com' });
     const { context, req } = createHttpContext({
       authorization: `Bearer ${token}`,
     });
 
+    expect(() => guard.canActivate(context)).toThrow();
+    process.env.ALLOW_DIRECT_JWT_FALLBACK = 'true';
     expect(guard.canActivate(context)).toBe(true);
     expect(req.userId).toBe('jwt-user');
     expect(req.userRole).toBe('instructor');
@@ -91,24 +95,110 @@ describe('canonical account roles', () => {
 describe('InternalGuard', () => {
   const guard = new InternalGuard();
   const prevSecret = process.env.INTERNAL_SERVICE_SECRET;
+  const prevScopedToken = process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
+  const prevScopes = process.env.INTERNAL_SERVICE_SCOPES;
 
   afterEach(() => {
     if (prevSecret === undefined) delete process.env.INTERNAL_SERVICE_SECRET;
     else process.env.INTERNAL_SERVICE_SECRET = prevSecret;
+    if (prevScopedToken === undefined) delete process.env.INTERNAL_REQUIRE_SCOPED_TOKEN;
+    else process.env.INTERNAL_REQUIRE_SCOPED_TOKEN = prevScopedToken;
+    if (prevScopes === undefined) delete process.env.INTERNAL_SERVICE_SCOPES;
+    else process.env.INTERNAL_SERVICE_SCOPES = prevScopes;
   });
 
-  it('accepts matching x-internal-secret', () => {
+  it('accepts a matching scoped caller token', () => {
     process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
     const { context, req } = createHttpContext({
       'x-internal-secret': 'test-internal-secret',
-      'x-internal-call': 'ai-service',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
       'x-user-id': 'svc-user',
       'x-user-role': 'admin',
     });
 
     expect(guard.canActivate(context)).toBe(true);
-    expect(req.internalCaller).toBe('ai-service');
+    expect(req.internalCaller).toBe('course-service');
     expect(req.userId).toBe('svc-user');
+  });
+
+  it('allows media-service to read account status for private-media authorization', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const authUserReadReflector = { getAllAndOverride: () => ['auth:user:read'] } as any;
+    const mediaGuard = new InternalGuard(authUserReadReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'media-service',
+      'x-internal-token': createInternalToken('media-service', 'test-internal-secret'),
+    });
+
+    expect(mediaGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain('auth:user:read');
+  });
+
+  it.each([
+    'learning:assessment:read',
+    'learning:producer:preflight',
+    'learning:completion:read',
+    'learning:enrollment:check',
+  ])('allows course-service to call Learning operation %s through its default caller scopes', (scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const learningGuard = new InternalGuard(scopeReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+    });
+
+    expect(learningGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain(scope);
+  });
+
+  it.each([
+    ['payment-service', 'learning:enrollment:check'],
+    ['payment-service', 'learning:enrollment:reconcile'],
+  ])('keeps the existing Payment caller grant for %s operation %s', (caller, scope) => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const scopeReflector = { getAllAndOverride: () => [scope] } as any;
+    const learningGuard = new InternalGuard(scopeReflector);
+    const { context, req } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': caller,
+      'x-internal-token': createInternalToken(caller, 'test-internal-secret'),
+    });
+
+    expect(learningGuard.canActivate(context)).toBe(true);
+    expect(req.internalScopes).toContain(scope);
+  });
+
+  it('does not give course-service default access to Learning support mutations', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    delete process.env.INTERNAL_SERVICE_SCOPES;
+    const supportMutationReflector = { getAllAndOverride: () => ['learning:enrollment:revoke'] } as any;
+    const learningGuard = new InternalGuard(supportMutationReflector);
+    const { context } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'course-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+    });
+
+    expect(() => learningGuard.canActivate(context)).toThrow('internal scope is not allowed');
+  });
+
+  it('rejects a spoofed caller without its scoped token', () => {
+    process.env.INTERNAL_SERVICE_SECRET = 'test-internal-secret';
+    const { context } = createHttpContext({
+      'x-internal-secret': 'test-internal-secret',
+      'x-internal-call': 'payment-service',
+      'x-internal-token': createInternalToken('course-service', 'test-internal-secret'),
+      'x-trace-id': 'trace-spoof',
+    });
+
+    expect(() => guard.canActivate(context)).toThrow('scoped caller token is required');
   });
 
   it('rejects missing or wrong internal secret with 403 ApiResponse', () => {
@@ -127,6 +217,110 @@ describe('InternalGuard', () => {
       expect(body.success).toBe(false);
       expect(body.code).toBe(403);
       expect(body.trace_id).toBe('trace-403');
+    }
+  });
+});
+
+describe('InstructorGuard', () => {
+  const guard = new InstructorGuard();
+
+  it('allows CREATOR and INSTRUCTOR roles', () => {
+    const { context: ctxCreator, req: reqCreator } = createHttpContext({
+      'x-user-id': 'creator-1',
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-inst-1',
+    });
+    expect(guard.canActivate(ctxCreator)).toBe(true);
+    expect(reqCreator.userId).toBe('creator-1');
+
+    const { context: ctxInstructor, req: reqInstructor } = createHttpContext({
+      'x-user-id': 'instructor-1',
+      'x-user-role': 'INSTRUCTOR',
+      'x-trace-id': 'trace-inst-2',
+    });
+    expect(guard.canActivate(ctxInstructor)).toBe(true);
+    expect(reqInstructor.userId).toBe('instructor-1');
+  });
+
+  it('allows ADMIN role to access creator routes', () => {
+    const { context, req } = createHttpContext({
+      'x-user-id': 'admin-1',
+      'x-user-role': 'ADMIN',
+      'x-trace-id': 'trace-admin',
+    });
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('admin-1');
+  });
+
+  it('denies STUDENT role with 403 Forbidden', () => {
+    const { context } = createHttpContext({
+      'x-user-id': 'student-1',
+      'x-user-role': 'STUDENT',
+      'x-trace-id': 'trace-student-denied',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 403');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(403);
+      expect(body.message).toContain('Forbidden — Creator only');
+      expect(body.trace_id).toBe('trace-student-denied');
+    }
+  });
+
+  it('denies missing userId with 401 Unauthorized', () => {
+    const { context } = createHttpContext({
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-missing-user',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 401');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(401);
+      expect(body.message).toBe('Unauthorized');
+    }
+  });
+});
+
+describe('AdminGuard', () => {
+  const guard = new AdminGuard();
+
+  it('allows ADMIN role', () => {
+    const { context, req } = createHttpContext({
+      'x-user-id': 'admin-1',
+      'x-user-role': 'ADMIN',
+      'x-trace-id': 'trace-admin-ok',
+    });
+    expect(guard.canActivate(context)).toBe(true);
+    expect(req.userId).toBe('admin-1');
+  });
+
+  it('denies non-admin roles with 403 Forbidden', () => {
+    const { context } = createHttpContext({
+      'x-user-id': 'creator-1',
+      'x-user-role': 'CREATOR',
+      'x-trace-id': 'trace-creator-denied',
+    });
+
+    try {
+      guard.canActivate(context);
+      expect.unreachable('should throw 403');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      const body = (err as HttpException).getResponse() as Record<string, unknown>;
+      expect(body.success).toBe(false);
+      expect(body.code).toBe(403);
+      expect(body.message).toContain('Forbidden — admin only');
+      expect(body.trace_id).toBe('trace-creator-denied');
     }
   });
 });

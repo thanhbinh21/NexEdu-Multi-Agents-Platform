@@ -2,13 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { ChevronLeft, ChevronRight, KeyRound, Search, UserCog, X } from 'lucide-react';
-import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
-import { AdminStatCard } from '@/components/admin/AdminStatCard';
+import { CheckCircle2, ChevronLeft, ChevronRight, KeyRound, Search, ShieldAlert, UserCheck, Users, X } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { StatusBadge } from '@/components/admin/StatusBadge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import {
@@ -33,7 +43,7 @@ export default function AdminUsersPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void | Promise<void>;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
     confirmLabel?: string;
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
@@ -99,14 +109,18 @@ export default function AdminUsersPage() {
       confirmLabel: 'Đổi vai trò',
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await updateAdminUserRole(userId, nextRole);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', 'Đã cập nhật vai trò người dùng', 'Thao tác đã được ghi audit log.');
-          await fetchUsers();
-          return;
+        try {
+          const result = await updateAdminUserRole(userId, nextRole);
+          if (result.success) {
+            toast('success', 'Đã cập nhật vai trò người dùng', 'Thao tác đã được ghi audit log.');
+            await fetchUsers();
+            return true;
+          }
+          toast('error', 'Cập nhật vai trò thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật vai trò thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -122,14 +136,18 @@ export default function AdminUsersPage() {
       confirmLabel: label,
       onConfirm: async () => {
         setActionLoading(true);
-        const result = await updateAdminUserStatus(userId, nextStatus);
-        setActionLoading(false);
-        if (result.success) {
-          toast('success', 'Đã cập nhật trạng thái người dùng', 'Thao tác đã được ghi audit log.');
-          await fetchUsers();
-          return;
+        try {
+          const result = await updateAdminUserStatus(userId, nextStatus);
+          if (result.success) {
+            toast('success', 'Đã cập nhật trạng thái người dùng', 'Thao tác đã được ghi audit log.');
+            await fetchUsers();
+            return true;
+          }
+          toast('error', 'Cập nhật trạng thái thất bại', result.message || 'Vui lòng thử lại.');
+          return false;
+        } finally {
+          setActionLoading(false);
         }
-        toast('error', 'Cập nhật trạng thái thất bại', result.message || 'Vui lòng thử lại.');
       },
     });
   }
@@ -170,98 +188,130 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="workspace-page space-y-6">
-      <AdminPageHeader
-        eyebrow={
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <UserCog className="size-3.5" />
-            Người dùng
-          </div>
-        }
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Người dùng"
         title="Quản lý người dùng"
         description="Tìm kiếm, phân quyền, khóa hoặc kích hoạt tài khoản. Các thao tác nhạy cảm đều yêu cầu xác nhận."
+        variant="workspace"
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStatCard label="Tổng kết quả" value={pagination?.total ?? users.length} hint="Theo bộ lọc hiện tại" />
-        <AdminStatCard label="Đang hoạt động" value={loading ? '...' : summary.active} hint="Trong trang hiện tại" tone="success" />
-        <AdminStatCard label="Creator" value={loading ? '...' : summary.instructors} hint="Trong trang hiện tại" />
-        <AdminStatCard label="Bị cấm" value={loading ? '...' : summary.banned} hint="Cần theo dõi" tone={summary.banned > 0 ? 'danger' : 'default'} />
+        <MetricCard
+          label="Tổng kết quả"
+          value={pagination?.total ?? users.length}
+          hint="Theo bộ lọc hiện tại"
+          icon={<Users className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Đang hoạt động"
+          value={loading ? '...' : summary.active}
+          hint="Trong trang hiện tại"
+          icon={<CheckCircle2 className="size-5" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Creator"
+          value={loading ? '...' : summary.instructors}
+          hint="Trong trang hiện tại"
+          icon={<UserCheck className="size-5" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Bị cấm"
+          value={loading ? '...' : summary.banned}
+          hint="Cần theo dõi"
+          icon={<ShieldAlert className="size-5" />}
+          tone={summary.banned > 0 ? 'danger' : 'default'}
+        />
       </div>
 
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
-      <Card className="glass-panel rounded-xl border-white/60">
-        <CardHeader>
-          <CardTitle className="text-lg">Danh sách người dùng</CardTitle>
-          <CardDescription>Lọc theo tên, email, vai trò hoặc trạng thái tài khoản.</CardDescription>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Danh sách người dùng</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">Lọc theo tên, email, vai trò hoặc trạng thái tài khoản.</CardDescription>
           <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_180px_180px]">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input placeholder="Tìm theo tên hoặc email..." className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <Input placeholder="Tìm theo tên hoặc email..." className="h-10 rounded-xl pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
             </div>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
-              <option value="">Tất cả vai trò</option>
-              <option value="STUDENT">Học viên</option>
-              <option value="CREATOR">Creator</option>
-              <option value="ADMIN">Admin</option>
-            </select>
-            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="">Tất cả trạng thái</option>
-              <option value="ACTIVE">Đang hoạt động</option>
-              <option value="BANNED">Bị cấm</option>
-              <option value="SUSPENDED">Tạm khóa</option>
-            </select>
+            <Select
+              aria-label="Lọc theo vai trò"
+              value={roleFilter}
+              onChange={(event) => setRoleFilter(event.target.value)}
+              options={[
+                { label: 'Tất cả vai trò', value: '' },
+                { label: 'Học viên', value: 'STUDENT' },
+                { label: 'Creator', value: 'CREATOR' },
+                { label: 'Admin', value: 'ADMIN' },
+              ]}
+            />
+            <Select
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              options={[
+                { label: 'Tất cả trạng thái', value: '' },
+                { label: 'Đang hoạt động', value: 'ACTIVE' },
+                { label: 'Bị cấm', value: 'BANNED' },
+                { label: 'Tạm khóa', value: 'SUSPENDED' },
+              ]}
+            />
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           {loading ? (
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, index) => (
-                <div key={index} className="h-12 animate-pulse rounded-lg bg-zinc-100" />
-              ))}
-            </div>
+            <LoadingState title="Đang tải danh sách người dùng..." />
           ) : users.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/60 bg-white/40 p-8 text-center text-sm text-muted-foreground">
-              Không tìm thấy người dùng phù hợp với bộ lọc hiện tại.
-            </div>
+            <EmptyState
+              icon={Users}
+              title="Không tìm thấy người dùng"
+              description="Không tìm thấy người dùng phù hợp với bộ lọc hiện tại."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="pb-3 pr-4">Người dùng</th>
-                    <th className="pb-3 pr-4">Email</th>
-                    <th className="pb-3 pr-4">Vai trò</th>
-                    <th className="pb-3 pr-4">Trạng thái</th>
-                    <th className="pb-3 pr-4">Ngày tạo</th>
-                    <th className="pb-3">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="overflow-x-auto rounded-xl border border-white/70">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-white/50 hover:bg-transparent">
+                    <TableHead className="font-bold text-muted-foreground">Người dùng</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Email</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Vai trò</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Trạng thái</TableHead>
+                    <TableHead className="font-bold text-muted-foreground">Ngày tạo</TableHead>
+                    <TableHead className="font-bold text-muted-foreground text-right">Hành động</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {users.map((user) => (
-                    <tr key={user.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                      <td className="py-3 pr-4 font-medium">{user.name}</td>
-                      <td className="py-3 pr-4 text-muted-foreground">{user.email}</td>
-                      <td className="py-3 pr-4"><StatusBadge status={user.role} /></td>
-                      <td className="py-3 pr-4"><StatusBadge status={user.status} /></td>
-                      <td className="py-3 pr-4 text-muted-foreground">{new Date(user.createdAt).toLocaleDateString('vi-VN')}</td>
-                      <td className="py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            className="rounded-md border border-input bg-background px-2 py-1 text-xs"
-                            value={user.role}
-                            onChange={(event) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, event.target.value))}
-                            disabled={user.role === 'ADMIN' || actionLoading}
-                          >
-                            <option value={user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER'}>Học viên</option>
-                            {(user.role === 'INSTRUCTOR' || user.role === 'CREATOR') && <option value={user.role === 'INSTRUCTOR' ? 'INSTRUCTOR' : 'CREATOR'}>Creator</option>}
-                            <option value="ADMIN">Admin</option>
-                          </select>
+                    <TableRow key={user.id} className="border-b border-white/40 hover:bg-white/50">
+                      <TableCell className="font-bold text-foreground">{user.name}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{user.email}</TableCell>
+                      <TableCell><StatusBadge status={user.role} size="sm" /></TableCell>
+                      <TableCell><StatusBadge status={user.status} size="sm" /></TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{new Date(user.createdAt).toLocaleDateString('vi-VN')}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <div className="w-28 text-left">
+                            <Select
+                              aria-label={`Đổi vai trò cho ${user.name}`}
+                              className="h-8 text-xs rounded-xl"
+                              value={user.role}
+                              onChange={(event) => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleRoleChange(user.id, user.role, event.target.value))}
+                              disabled={user.role === 'ADMIN' || actionLoading}
+                              options={[
+                                { label: 'Học viên', value: user.role === 'STUDENT' ? 'STUDENT' : 'LEARNER' },
+                                ...((user.role === 'INSTRUCTOR' || user.role === 'CREATOR') ? [{ label: 'Creator', value: user.role === 'INSTRUCTOR' ? 'INSTRUCTOR' : 'CREATOR' }] : []),
+                                { label: 'Admin', value: 'ADMIN' },
+                              ]}
+                            />
+                          </div>
                           <Button
                             variant="outline"
                             size="sm"
-                            className="gap-1 text-xs"
+                            className="rounded-xl gap-1 text-xs font-semibold bg-white/70 shadow-xs"
                             onClick={() => (user.role === 'ADMIN' ? showCannotEditAdmin() : openPasswordDialog({ id: user.id, email: user.email }))}
                             disabled={user.role === 'ADMIN' || actionLoading}
                           >
@@ -271,32 +321,32 @@ export default function AdminUsersPage() {
                           <Button
                             variant={user.status === 'ACTIVE' ? 'destructive' : 'default'}
                             size="sm"
-                            className="text-xs"
+                            className="rounded-xl text-xs font-bold shadow-xs"
                             onClick={() => (user.role === 'ADMIN' ? showCannotEditAdmin() : handleStatusToggle(user.id, user.status))}
                             disabled={user.role === 'ADMIN' || actionLoading}
                           >
                             {user.status === 'ACTIVE' ? 'Cấm' : 'Kích hoạt'}
                           </Button>
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">
+            <div className="mt-6 flex items-center justify-between border-t border-white/50 pt-4">
+              <p className="text-xs font-semibold text-muted-foreground">
                 Trang {pagination.page} / {pagination.totalPages} ({pagination.total} kết quả)
               </p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
-                  <ChevronLeft className="size-4" /> Trước
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
+                  <ChevronLeft className="size-4 mr-1" /> Trước
                 </Button>
-                <Button variant="outline" size="sm" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
-                  Sau <ChevronRight className="size-4" />
+                <Button variant="outline" size="sm" className="rounded-xl text-xs bg-white/70 shadow-xs" disabled={page >= pagination.totalPages} onClick={() => setPage((current) => current + 1)}>
+                  Sau <ChevronRight className="size-4 ml-1" />
                 </Button>
               </div>
             </div>
@@ -317,37 +367,37 @@ export default function AdminUsersPage() {
 
       {passwordDialogOpen && passwordTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={() => (!passwordSaving ? setPasswordDialogOpen(false) : null)}>
-          <div className="w-full max-w-md rounded-xl border border-white/60 bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
+          <div className="w-full max-w-md glass-panel rounded-2xl border-white/80 p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-start justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex size-10 items-center justify-center rounded-full bg-zinc-100">
-                  <KeyRound className="size-5 text-zinc-700" />
+                <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <KeyRound className="size-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold">Đổi mật khẩu</h3>
+                  <h3 className="text-base font-bold text-foreground">Đổi mật khẩu</h3>
                   <p className="text-xs text-muted-foreground">{passwordTarget.email}</p>
                 </div>
               </div>
-              <button onClick={() => (!passwordSaving ? setPasswordDialogOpen(false) : null)} className="rounded-lg p-1 hover:bg-zinc-100" aria-label="Đóng">
+              <button onClick={() => (!passwordSaving ? setPasswordDialogOpen(false) : null)} className="rounded-lg p-1 text-muted-foreground hover:bg-white/60 hover:text-foreground" aria-label="Đóng">
                 <X className="size-4" />
               </button>
             </div>
 
             <div className="space-y-3">
               <div>
-                <label htmlFor="admin-new-password" className="mb-1 block text-xs font-semibold text-muted-foreground">Mật khẩu mới</label>
-                <Input id="admin-new-password" type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Tối thiểu 8 ký tự" />
+                <label htmlFor="admin-new-password" className="mb-1 block text-xs font-bold uppercase tracking-wider text-muted-foreground">Mật khẩu mới</label>
+                <Input id="admin-new-password" type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Tối thiểu 8 ký tự" className="rounded-xl" />
               </div>
               <div>
-                <label htmlFor="admin-confirm-password" className="mb-1 block text-xs font-semibold text-muted-foreground">Xác nhận mật khẩu</label>
-                <Input id="admin-confirm-password" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Nhập lại mật khẩu" />
+                <label htmlFor="admin-confirm-password" className="mb-1 block text-xs font-bold uppercase tracking-wider text-muted-foreground">Xác nhận mật khẩu</label>
+                <Input id="admin-confirm-password" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Nhập lại mật khẩu" className="rounded-xl" />
               </div>
-              {passwordError && <p className="text-sm font-medium text-red-600">{passwordError}</p>}
+              {passwordError && <p className="text-sm font-semibold text-destructive">{passwordError}</p>}
             </div>
 
             <div className="mt-6 flex justify-end gap-3">
-              <Button variant="outline" onClick={() => setPasswordDialogOpen(false)} disabled={passwordSaving}>Hủy</Button>
-              <Button onClick={submitPasswordChange} disabled={passwordSaving}>{passwordSaving ? 'Đang lưu...' : 'Lưu'}</Button>
+              <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => setPasswordDialogOpen(false)} disabled={passwordSaving}>Hủy</Button>
+              <Button className="rounded-xl font-bold shadow-xs" onClick={submitPasswordChange} disabled={passwordSaving}>{passwordSaving ? 'Đang lưu...' : 'Lưu'}</Button>
             </div>
           </div>
         </div>

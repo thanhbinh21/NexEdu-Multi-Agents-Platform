@@ -1,0 +1,66 @@
+{
+  "course.course_versions": {
+    "rows": 54,
+    "hash": "e735ea8900d4b6636ebf3d5253d687b5508824be74d3a8cbded6268da1a70cb0"
+  },
+  "course.goal_learning_pack_versions": {
+    "rows": 52,
+    "hash": "b58beb3fb335fb41f8dd5f9ca82ba723552fa9f51045472894e039c82e91ce13"
+  },
+  "course.learning_units": {
+    "rows": 124,
+    "hash": "2601eda4916b27a2b43f57272e8d1037580f8a837ff75d58a5a640e16c5fd160"
+  },
+  "learning.enrollments": {
+    "rows": 20,
+    "hash": "94bfdf5b9dd805465f8cca9ed37cb5c495f637c1b52efdd84e821fb05978e237"
+  },
+  "learning.lesson_progress": {
+    "rows": 12,
+    "hash": "fe7477a12f90c3fc87494d8d00d337046e6855323c2453e2a9e390ebab3592ff"
+  },
+  "learning.assessment_attempts": {
+    "rows": 8,
+    "hash": "d89734935ee7b8c7e0b488ee02236e42cfd7914511f78f1af62cb444f4d96556"
+  },
+  "learning.attempt_answers": {
+    "rows": 9,
+    "hash": "606da76c2734f22a53a11ddb154212a117e466b6d8b9b3c081d189d65cae5385"
+  },
+  "learning.grading_decisions": {
+    "rows": 9,
+    "hash": "861ce9cc1503c12ff243be6103c59f550ff2dd4f1cb5a71a937392ae7388e718"
+  },
+  "learning.foundation_practice_attempts": {
+    "rows": 33,
+    "hash": "5833f81829588feda04ac55ae9a305cc2d442d365f1f26c1503fad89aba1dd91"
+  },
+  "learning.knowledge_state_projections": {
+    "rows": 100,
+    "hash": "6ee9d7d3b5be514a0cd42c5c1fa8a42d357e391123885cbcce9c83ef3a97b9c6"
+  },
+  "learning.goal_plans": {
+    "rows": 29,
+    "hash": "b26fc165a6a15bd423c6da77a309422a320f8fc34c92be4608e619cbecbafec8"
+  },
+  "learning.mastery_evidence": {
+    "rows": 2,
+    "hash": "922c17c8e71e94688c6fc6d624ff90a4364535512d0ddf3a85b9c264dec70b4c"
+  },
+  "payment.orders": {
+    "rows": 14,
+    "hash": "6e2ebb5807ee9e92aaedcc69b006a9b3527a0a0d8ca74d7d07163f8ef97aebca"
+  },
+  "payment.order_events": {
+    "rows": 35,
+    "hash": "fd5bd4ef0955c31ee18329dd78130a8e2b866640e0b6613703c94684cce57281"
+  },
+  "payment.payment_provider_transactions": {
+    "rows": 1,
+    "hash": "e5b795ab3e0a35f34a666cc3605487efd8752d65f2d07f551bd50e0b57f6afc4"
+  },
+  "payment.refunds": {
+    "rows": 1,
+    "hash": "a09bdcb3256fe20ef5f929dbf77ab1758f31bbeb837985d0fda67ed5d8660f52"
+  }
+}

@@ -1,14 +1,15 @@
 ﻿'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { loginAction } from '@/app/actions/auth';
+import { loginSchema, type LoginFormInput, type LoginInput } from '@/lib/schemas/auth.schema';
 import { useAppDispatch } from '@/lib/redux/hooks';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { setUser } from '@/lib/redux/authSlice';
-import { Loader2, QrCode, LogIn } from 'lucide-react';
+import { Loader2, LogIn } from 'lucide-react';
 import Link from 'next/link';
 import {
   Form,
@@ -25,28 +26,49 @@ import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
+import { GoogleOAuthButton } from './google-oauth-button';
 
-const loginSchema = z.object({
-  email: z.string().email('Email không đúng định dạng'),
-  password: z.string().min(8, 'Mật khẩu phải từ 8 ký tự'),
-});
-type LoginInput = z.infer<typeof loginSchema>;
+const AUTH_RETURN_INTENT_KEY = 'nexedu.auth.return-intent.v1';
 
 export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
+  const isHydrated = useHydrated();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const queryReturnTo = normalizeReturnIntent(searchParams.get('returnTo'));
+  const [returnTo, setReturnTo] = useState<string | null>(queryReturnTo);
+  const oauthError = searchParams.get('oauthError');
 
-  const form = useForm<LoginInput>({
+  useEffect(() => {
+    if (queryReturnTo) {
+      try {
+        sessionStorage.setItem(AUTH_RETURN_INTENT_KEY, queryReturnTo);
+      } catch {
+        window.setTimeout(() => setError('Trình duyệt không thể lưu đường dẫn quay lại. Bạn vẫn có thể đăng nhập và tiếp tục từ trang hiện tại.'), 0);
+      }
+      window.setTimeout(() => setReturnTo(queryReturnTo), 0);
+      return;
+    }
+    try {
+      const storedReturnTo = normalizeReturnIntent(sessionStorage.getItem(AUTH_RETURN_INTENT_KEY));
+      window.setTimeout(() => setReturnTo(storedReturnTo), 0);
+    } catch {
+      window.setTimeout(() => setReturnTo(null), 0);
+    }
+  }, [queryReturnTo]);
+
+  const form = useForm<LoginFormInput, unknown, LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: '', password: '', rememberMe: true },
   });
 
   const onSubmit = async (data: LoginInput) => {
     setIsLoading(true);
     setError('');
+    let navigationStarted = false;
 
     try {
       const result = await loginAction(data);
@@ -56,9 +78,15 @@ export default function LoginForm() {
         dispatch(setUser({ user, accessToken: result.accessToken }));
         toast('success', 'Đăng nhập thành công', `Chào mừng ${user.name}!`);
 
-        const redirectPath = loginDestination(user.role, searchParams.get('returnTo'));
+        const redirectPath = loginDestination(user.role, returnTo);
+        try {
+          sessionStorage.removeItem(AUTH_RETURN_INTENT_KEY);
+        } catch {
+          // A blocked storage API must not prevent a completed login.
+        }
 
-        setTimeout(() => router.push(redirectPath), 800);
+        navigationStarted = true;
+        router.replace(redirectPath);
       } else {
         const msg = mapUiErrorMessage(result.message, 'Tài khoản hoặc mật khẩu không chính xác.');
         setError(msg);
@@ -69,17 +97,11 @@ export default function LoginForm() {
       setError(msg);
       toast('error', 'Lỗi đăng nhập', msg);
     } finally {
-      setIsLoading(false);
+      if (!navigationStarted) setIsLoading(false);
     }
   };
 
-  const startGoogleLogin = () => {
-    const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000';
-    const returnTo = normalizeReturnIntent(searchParams.get('returnTo'));
-    const url = new URL('/auth/google', gateway);
-    if (returnTo) url.searchParams.set('returnTo', returnTo);
-    window.location.assign(url.toString());
-  };
+  const oauthMessage = googleOAuthErrorMessage(oauthError);
 
   return (
     <Card className="glass-panel w-full border-white/60 shadow-2xl shadow-primary/10 rounded-3xl overflow-hidden relative">
@@ -93,8 +115,9 @@ export default function LoginForm() {
       </CardHeader>
 
       <CardContent className="px-8 flex flex-col gap-6">
+        {oauthMessage ? <StatusMessage type="error" message={oauthMessage} /> : null}
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={!isHydrated || isLoading}>
             <FormField
               control={form.control}
               name="email"
@@ -107,7 +130,7 @@ export default function LoginForm() {
                       placeholder="nhapemail@domain.com"
                       className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
                       {...field}
-                      disabled={isLoading}
+                      disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
                   <FormMessage className="text-xs text-destructive font-medium" />
@@ -132,7 +155,7 @@ export default function LoginForm() {
                       placeholder="Nhập mật khẩu của bạn"
                       className="h-12 rounded-xl bg-white/60 backdrop-blur-sm border-white/80 focus-visible:ring-primary/40 focus-visible:border-primary shadow-sm transition-all text-sm px-4"
                       {...field}
-                      disabled={isLoading}
+                      disabled={isLoading || !isHydrated}
                     />
                   </FormControl>
                   <FormMessage className="text-xs text-destructive font-medium" />
@@ -140,31 +163,32 @@ export default function LoginForm() {
               )}
             />
 
-            <div className="flex items-center justify-between pt-1">
-              <label className="flex items-center gap-2 cursor-pointer group">
-                <input
-                  type="checkbox"
-                  disabled={isLoading}
-                  className="w-4 h-4 rounded appearance-none border-2 border-primary/30 checked:bg-primary checked:border-primary transition-all relative checked:after:content-[''] checked:after:absolute checked:after:w-1.5 checked:after:h-2.5 checked:after:border-r-2 checked:after:border-b-2 checked:after:border-white checked:after:left-[5px] checked:after:top-[1px] checked:after:rotate-45 disabled:opacity-50"
-                  defaultChecked
-                />
-                <span className="text-sm font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                  Ghi nhớ đăng nhập
-                </span>
-              </label>
-
-              <Button type="button" variant="ghost" size="sm" className="h-auto p-0 text-sm font-semibold text-primary hover:text-primary/80 hover:bg-transparent" disabled={isLoading}>
-                <QrCode className="w-4 h-4 mr-1.5" />
-                Quét mã QR
-              </Button>
+            <div className="flex items-center pt-1">
+              <FormField
+                control={form.control}
+                name="rememberMe"
+                render={({ field }) => (
+                  <label className="flex cursor-pointer items-center gap-2 group">
+                    <input
+                      type="checkbox"
+                      disabled={isLoading || !isHydrated}
+                      checked={field.value}
+                      onChange={(event) => field.onChange(event.target.checked)}
+                      className="h-4 w-4 rounded border-2 border-primary/30 transition-all checked:border-primary checked:bg-primary disabled:opacity-50"
+                    />
+                    <span className="text-sm font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                      Ghi nhớ đăng nhập trên thiết bị này
+                    </span>
+                  </label>
+                )}
+              />
             </div>
-
             {error && <StatusMessage type="error" message={error} />}
 
             <Button
               type="submit"
               className="w-full h-12 rounded-xl text-base font-bold shadow-lg shadow-primary/20 hover:shadow-primary/30 transition-all hover:-translate-y-0.5 mt-2"
-              disabled={isLoading}
+              disabled={isLoading || !isHydrated}
             >
               {isLoading ? (
                 <>
@@ -194,14 +218,12 @@ export default function LoginForm() {
           </div>
         </div>
 
-        <Button type="button" variant="outline" className="w-full rounded-xl font-semibold" disabled={isLoading} onClick={startGoogleLogin}>
-          Tiếp tục với Google
-        </Button>
+        <GoogleOAuthButton mode="login" returnTo={returnTo} disabled={isLoading} className="w-full rounded-xl font-semibold" />
 
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">
             Chưa có tài khoản?{' '}
-            <Link href={withReturnIntent('/register', normalizeReturnIntent(searchParams.get('returnTo')) || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
+            <Link href={withReturnIntent('/register', returnTo || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
               Đăng ký ngay
             </Link>
           </p>

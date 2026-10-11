@@ -6,6 +6,8 @@ import { MessageCircle, RefreshCw } from 'lucide-react';
 import { listMyQuestionsAction, type QaQuestion, type QaQuestionList } from '@/app/actions/qa';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { scheduleTask } from '@/lib/schedule-task';
 
@@ -38,58 +40,85 @@ export default function DashboardQaPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <MessageCircle className="size-3.5" /> Learning continuity
-          </div>
-          <h1 className="workspace-page-title">Hỏi đáp của tôi</h1>
-          <p className="workspace-page-description">Tất cả thread được giữ lại để bạn tiếp tục từ đúng ngữ cảnh khóa học và bài học.</p>
-        </div>
-        <Button variant="outline" className="rounded-xl font-semibold" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} /> Làm mới
-        </Button>
-      </div>
+      <PageHeader
+        eyebrow="Hỏi đáp học tập"
+        title="Hỏi đáp của tôi"
+        description="Tất cả thread trao đổi được lưu lại để bạn tiếp tục theo dõi tiến trình học từ đúng ngữ cảnh bài học."
+        variant="workspace"
+        actions={
+          <Button
+            variant="outline"
+            className="rounded-xl font-bold bg-white/70 shadow-xs"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            <RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} />
+            Làm mới
+          </Button>
+        }
+      />
 
       {errorMessage && <StatusMessage type="error" message={errorMessage} />}
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Lọc trạng thái câu hỏi">
         {STATUS_OPTIONS.map((option) => (
-          <Button key={option.value} type="button" variant={status === option.value ? 'default' : 'outline'} className="rounded-xl" onClick={() => setStatus(option.value)} role="tab" aria-selected={status === option.value}>
+          <Button
+            key={option.value}
+            type="button"
+            variant={status === option.value ? 'default' : 'outline'}
+            className="rounded-xl font-semibold shadow-xs"
+            onClick={() => setStatus(option.value)}
+            role="tab"
+            aria-selected={status === option.value}
+          >
             {option.label}
           </Button>
         ))}
       </div>
 
-      <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-        <CardHeader>
-          <CardTitle className="text-base">Thread của bạn</CardTitle>
-          <CardDescription className="text-xs">{data ? `${data.pagination.total} câu hỏi` : 'Đang tải dữ liệu'}</CardDescription>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Thread của bạn</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">
+            {data ? `${data.pagination.total} câu hỏi` : 'Đang tải dữ liệu'}
+          </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-6">
           {loading ? (
-            <p className="py-10 text-center text-sm text-muted-foreground" role="status">Đang tải câu hỏi…</p>
+            <LoadingState title="Đang tải câu hỏi..." />
           ) : questions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-white/40 py-12 text-center">
-              <MessageCircle className="mx-auto mb-3 size-10 text-muted-foreground/40" />
-              <p className="text-sm font-semibold">Chưa có thread phù hợp</p>
-              <p className="mt-1 text-xs text-muted-foreground">Bạn có thể đặt câu hỏi ngay trong trang học của khóa học.</p>
-            </div>
+            <EmptyState
+              icon={MessageCircle}
+              title="Chưa có thread phù hợp"
+              description="Bạn có thể đặt câu hỏi trực tiếp ngay trong từng bài giảng của khóa học."
+              actionLabel="Xem khóa học của tôi"
+              actionHref="/dashboard/courses"
+            />
           ) : (
             <div className="space-y-3">
               {questions.map((question: QaQuestion) => (
-                <Link key={question.id} href={`/qa/${encodeURIComponent(question.id)}`} className="block rounded-xl border border-slate-200 bg-white/60 p-4 transition-colors hover:border-primary/40 hover:bg-white">
+                <Link
+                  key={question.id}
+                  href={`/qa/${encodeURIComponent(question.id)}`}
+                  className="block glass-panel rounded-xl border-white/70 p-4 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass"
+                >
                   <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="font-bold text-foreground">{question.title}</p>
                       <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{question.content}</p>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${question.isAnswered ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                        question.isAnswered ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
                       {question.isAnswered ? 'Đã trả lời' : 'Đang chờ'}
                     </span>
                   </div>
-                  <p className="mt-3 text-xs font-medium text-muted-foreground">
-                    {question.courseTitle || 'Khóa học'}{question.lessonTitle ? ` · ${question.lessonTitle}` : ''} · {new Date(question.createdAt).toLocaleDateString('vi-VN')}
+                  <p className="mt-3 text-xs font-semibold text-muted-foreground">
+                    {question.courseTitle || 'Khóa học'}
+                    {question.lessonTitle ? ` · ${question.lessonTitle}` : ''} ·{' '}
+                    {new Date(question.createdAt).toLocaleDateString('vi-VN')}
                   </p>
                 </Link>
               ))}

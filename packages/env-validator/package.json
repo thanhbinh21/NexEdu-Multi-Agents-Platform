@@ -13,7 +13,8 @@
   },
   "scripts": {
     "dev": "tsc --watch",
-    "build": "tsc"
+    "build": "tsc",
+    "test": "vitest run --exclude \"dist/**\""
   },
   "dependencies": {
     "zod": "^3.22.4"

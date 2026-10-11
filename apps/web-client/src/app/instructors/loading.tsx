@@ -8,7 +8,7 @@ export default function InstructorsLoading() {
         centered
         eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NexEdu."
+        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXEDU."
       />
 
       {/* Placeholder bộ lọc */}

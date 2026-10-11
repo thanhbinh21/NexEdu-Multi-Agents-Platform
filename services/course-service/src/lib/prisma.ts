@@ -1,5 +1,6 @@
 import './load-env.js';
 import { PrismaClient } from '../generated/prisma/index.js';
+import { createCoursePrismaAdapter } from './prisma-adapter.js';
 
 // Prisma Singleton — prevents "too many connections" during HMR
 declare global {
@@ -10,6 +11,7 @@ declare global {
 const prisma: PrismaClient =
   global.prismaGlobal ??
   new PrismaClient({
+    adapter: createCoursePrismaAdapter(),
     // Chỉ log query và warn từ Prisma engine.
     // Error sẽ được catch và log bởi @lms/logger trong ứng dụng.
     log: process.env.NODE_ENV === 'development' ? ['query', 'warn'] : [],

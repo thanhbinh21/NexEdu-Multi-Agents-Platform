@@ -1,19 +1,29 @@
 import { logger } from '@lms/logger';
+import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
+import { fetchWithTimeout } from './http.js';
 
 const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
+
+export type CreatorMutationDecision =
+  | { allowed: true }
+  | { allowed: false; statusCode: 403 | 503; message: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 export interface UserSummary {
   name: string;
   email: string;
   username: string | null;
+  avatar?: string | null;
   role: string;
 }
 
 export async function getUserDisplayName(userId: string): Promise<string | null> {
   try {
     const response = await fetch(`${AUTH_SERVICE_URL}/internal/users/${encodeURIComponent(userId)}`, {
-      headers: { 'x-internal-call': 'learning-service', 'x-internal-secret': INTERNAL_SERVICE_SECRET },
+      headers: internalHeaders('learning-service'),
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) return null;
@@ -31,9 +41,8 @@ export async function getUsersBatch(userIds: string[]): Promise<Record<string, U
     const response = await fetch(`${AUTH_SERVICE_URL}/internal/users/batch`, {
       method: 'POST',
       headers: {
+        ...internalHeaders('learning-service'),
         'Content-Type': 'application/json',
-        'x-internal-call': 'learning-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
       },
       body: JSON.stringify({ userIds }),
       signal: AbortSignal.timeout(8000),
@@ -44,5 +53,55 @@ export async function getUsersBatch(userIds: string[]): Promise<Record<string, U
   } catch (error) {
     logger.warn({ error, userIdsCount: userIds.length }, '[learning-service] getUsersBatch failed');
     return {};
+  }
+}
+
+export async function checkCreatorMutationEligibility(
+  userId: string,
+  userRole: string | undefined,
+  traceId = '',
+): Promise<CreatorMutationDecision> {
+  if (canonicalRole(userRole) !== 'creator') return { allowed: true };
+
+  try {
+    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+      method: 'GET',
+      headers: {
+        ...internalHeaders('learning-service', traceId),
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!response.ok) {
+      return {
+        allowed: false,
+        statusCode: response.status === 404 ? 403 : 503,
+        message: response.status === 404
+          ? 'Creator credential is not available for mutation'
+          : 'Creator eligibility service is unavailable; mutation remains blocked',
+      };
+    }
+    const body: unknown = await response.json();
+    if (!isRecord(body)
+      || body.success !== true
+      || body.code !== response.status
+      || !isRecord(body.data)
+      || typeof body.data.eligible !== 'boolean') {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (body.data.eligible === false) return { allowed: false, statusCode: 403, message: 'Creator account or credential is not eligible for mutation' };
+
+    const eligibility = body.data;
+    const creatorRole = eligibility.role === 'CREATOR' || eligibility.role === 'INSTRUCTOR';
+    if (!creatorRole || eligibility.accountStatus !== 'ACTIVE' || eligibility.credentialStatus !== 'ACTIVE') {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    if (!Object.prototype.hasOwnProperty.call(eligibility, 'credential')
+      || (eligibility.credential !== null
+        && (!isRecord(eligibility.credential) || eligibility.credential.status !== eligibility.credentialStatus))) {
+      return { allowed: false, statusCode: 503, message: 'Creator eligibility response is unavailable; mutation remains blocked' };
+    }
+    return { allowed: true };
+  } catch {
+    return { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' };
   }
 }

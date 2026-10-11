@@ -1,0 +1,100 @@
+import { isSupportTicketId } from './support-ticket';
+
+type NotificationTargetInput = {
+  type: string;
+  metadata: unknown;
+};
+
+const APP_ORIGIN = 'https://nexedu.invalid';
+const ALLOWED_ROUTE_ROOTS = [
+  '/dashboard',
+  '/learn',
+  '/instructor',
+  '/studio',
+  '/admin',
+  '/qa',
+  '/support',
+  '/courses',
+  '/certificates',
+];
+const ALLOWED_EXACT_ROUTES = ['/creator/apply'];
+
+function fallbackRouteByRole(role?: string) {
+  const normalizedRole = role?.toUpperCase();
+  if (normalizedRole === 'ADMIN') return '/admin';
+  if (normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR') return '/studio';
+  return '/dashboard';
+}
+
+function recordMetadata(metadata: unknown): Record<string, unknown> | null {
+  return metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+    ? metadata as Record<string, unknown>
+    : null;
+}
+
+function isKnownRelativeRoute(value: string, role?: string): boolean {
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\u0000-\u001f\u007f]/.test(value)) return false;
+
+  let url: URL;
+  try {
+    url = new URL(value, APP_ORIGIN);
+  } catch {
+    return false;
+  }
+  if (url.origin !== APP_ORIGIN || url.username || url.password) return false;
+
+  const rawPath = value.split(/[?#]/, 1)[0];
+  const segments = rawPath.split('/').slice(1);
+  for (const rawSegment of segments) {
+    if (!rawSegment) continue;
+    let segment: string;
+    try {
+      segment = decodeURIComponent(rawSegment);
+    } catch {
+      return false;
+    }
+    if (segment === '.' || segment === '..' || /[\/\\\u0000-\u001f\u007f]/.test(segment)) return false;
+  }
+
+  const pathname = url.pathname;
+  if (pathname.startsWith('/support/') || pathname.startsWith('/admin/support/')) return false;
+  if (ALLOWED_EXACT_ROUTES.includes(pathname)) return true;
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return role?.toUpperCase() === 'ADMIN';
+  return ALLOWED_ROUTE_ROOTS.some((root) => root !== '/admin' && (pathname === root || (root !== '/support' && pathname.startsWith(`${root}/`))));
+}
+
+export function resolveNotificationTarget(notification: NotificationTargetInput, role?: string): string {
+  const metadata = recordMetadata(notification.metadata);
+  const routeValue = typeof metadata?.route === 'string'
+    ? metadata.route
+    : typeof metadata?.href === 'string'
+      ? metadata.href
+      : '';
+  const metadataRoute = routeValue.trim();
+
+  const userSupportMatch = /^\/support\/([^/?#]+)$/.exec(metadataRoute);
+  if (userSupportMatch && isSupportTicketId(userSupportMatch[1])) {
+    return `/dashboard/support?ticketId=${encodeURIComponent(userSupportMatch[1])}`;
+  }
+
+  const adminSupportMatch = /^\/admin\/support\/([^/?#]+)$/.exec(metadataRoute);
+  if (adminSupportMatch && isSupportTicketId(adminSupportMatch[1])) {
+    return role?.toUpperCase() === 'ADMIN'
+      ? `/admin/support?ticketId=${encodeURIComponent(adminSupportMatch[1])}`
+      : fallbackRouteByRole(role);
+  }
+
+  if (isKnownRelativeRoute(metadataRoute, role)) return metadataRoute;
+
+  const courseId = typeof metadata?.courseId === 'string' ? metadata.courseId : '';
+  const orderId = typeof metadata?.orderId === 'string' ? metadata.orderId : '';
+
+  if (notification.type === 'PAYMENT_SUCCESS' || orderId) return '/dashboard/orders';
+  if (notification.type === 'ENROLLMENT_CREATED' && courseId) return `/learn/${encodeURIComponent(courseId)}`;
+  if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/courses';
+  if ((notification.type === 'COURSE_COMPLETED' || notification.type === 'LESSON_COMPLETED') && courseId) {
+    return `/learn/${encodeURIComponent(courseId)}`;
+  }
+
+  return fallbackRouteByRole(role);
+}

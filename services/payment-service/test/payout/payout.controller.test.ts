@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PayoutController } from '../../src/payout/payout.controller.js';
 
 const prismaMock = vi.hoisted(() => ({
@@ -25,12 +25,15 @@ const prismaMock = vi.hoisted(() => ({
 const auditMock = vi.hoisted(() => ({
   writeAuditLog: vi.fn(),
 }));
-
+const eligibilityMock = vi.hoisted(() => ({
+  checkCreatorMutationEligibility: vi.fn(),
+}));
 vi.mock('../../src/lib/audit.js', () => auditMock);
 vi.mock('../../src/lib/auth-client.js', () => ({
   createInternalNotification: vi.fn().mockResolvedValue(undefined),
   fetchAdminUsers: vi.fn().mockResolvedValue([]),
   fetchUsersByIds: vi.fn().mockResolvedValue({}),
+  checkCreatorMutationEligibility: eligibilityMock.checkCreatorMutationEligibility,
 }));
 
 function decimal(value: number) {
@@ -52,10 +55,13 @@ function mockResponse(userId = 'instructor-1', userRole = 'INSTRUCTOR') {
 
 describe('payout controller', () => {
   let controller: PayoutController;
+  let originalPayoutCreationEnabled: string | undefined;
 
   beforeEach(() => {
+    originalPayoutCreationEnabled = process.env.PAYOUT_CREATION_ENABLED;
     vi.clearAllMocks();
     process.env.PAYOUT_CREATION_ENABLED = 'true';
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
     prismaMock.$transaction.mockImplementation(async (callback: any) =>
       callback({
         instructorEarning: prismaMock.instructorEarning,
@@ -66,6 +72,12 @@ describe('payout controller', () => {
     controller = new PayoutController(prismaMock as any);
   });
 
+  afterEach(() => {
+    if (originalPayoutCreationEnabled === undefined) delete process.env.PAYOUT_CREATION_ENABLED;
+    else process.env.PAYOUT_CREATION_ENABLED = originalPayoutCreationEnabled;
+    expect(process.env.PAYOUT_CREATION_ENABLED === originalPayoutCreationEnabled).toBe(true);
+  });
+
   it('fails closed when payout creation has not been explicitly enabled', async () => {
     delete process.env.PAYOUT_CREATION_ENABLED;
     const res = mockResponse();
@@ -74,6 +86,28 @@ describe('payout controller', () => {
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(prismaMock.instructorPayoutProfile.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.payout.create).not.toHaveBeenCalled();
+    expect(eligibilityMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['CREATOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['CREATOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['INSTRUCTOR', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+    ['INSTRUCTOR', { allowed: false, statusCode: 503, message: 'Creator eligibility service is unavailable; mutation remains blocked' }, 503],
+    ['ADMIN', { allowed: false, statusCode: 403, message: 'Creator credential is not available for mutation' }, 403],
+  ] as const)('does not read or reserve payout funds for an ineligible %s identity', async (role, decision, statusCode) => {
+    eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue(decision);
+    const res = mockResponse('creator-1', role);
+
+    await controller.createPayout({ body: { amount: 50_000 }, headers: { 'x-trace-id': 'trace-payout-guard' } } as any, res);
+
+    expect(eligibilityMock.checkCreatorMutationEligibility).toHaveBeenCalledWith('creator-1', role, 'trace-payout-guard');
+    expect(res.status).toHaveBeenCalledWith(statusCode);
+    expect(prismaMock.instructorPayoutProfile.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.payout.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.instructorEarning.aggregate).not.toHaveBeenCalled();
+    expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.payout.create).not.toHaveBeenCalled();
   });
 
@@ -166,7 +200,7 @@ describe('payout controller', () => {
     expect(res.status).toHaveBeenCalledWith(500);
   });
 
-  it('admin PAID chuyen earning sang WITHDRAWN va ghi audit', async () => {
+  it('rejects a manual PAID label before settlement evidence exists', async () => {
     const existing = {
       id: 'payout-1',
       instructorId: 'instructor-1',
@@ -174,25 +208,15 @@ describe('payout controller', () => {
       status: 'APPROVED',
       adminNote: null,
     };
-    const paid = { ...existing, status: 'PAID', processedAt: new Date() };
     prismaMock.payout.findUnique.mockResolvedValue(existing);
-    prismaMock.payoutAllocation.findMany.mockResolvedValue([{ earningId: 'earning-1', amount: decimal(100_000) }]);
-    prismaMock.instructorEarning.updateMany.mockResolvedValue({ count: 1 });
-    prismaMock.payout.update.mockResolvedValue(paid);
 
     const res = mockResponse('admin-1', 'ADMIN');
     await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res, 'payout-1');
 
-    expect(prismaMock.instructorEarning.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: { in: ['earning-1'] }, status: 'PENDING' }),
-        data: { status: 'WITHDRAWN' },
-      }),
-    );
-    expect(auditMock.writeAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({ actorId: 'admin-1', action: 'PAYOUT_PAID', resourceId: 'payout-1' }),
-    );
-    expect(res.status).toHaveBeenCalledWith(200);
+    expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.payout.update).not.toHaveBeenCalled();
+    expect(eligibilityMock.checkCreatorMutationEligibility).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
   });
 
   it('rejects a payout finalization when it has no immutable earning allocations', async () => {
@@ -203,7 +227,7 @@ describe('payout controller', () => {
     prismaMock.payoutAllocation.findMany.mockResolvedValue([]);
     const res = mockResponse('admin-1', 'ADMIN');
 
-    await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'PAID' }, headers: {} } as any, res, 'payout-1');
+    await controller.updatePayout({ params: { id: 'payout-1' }, body: { status: 'REJECTED', adminNote: 'Duplicate request' }, headers: {} } as any, res, 'payout-1');
 
     expect(res.status).toHaveBeenCalledWith(500);
     expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();

@@ -70,6 +70,7 @@ services:
       <<: *service-environment
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
+      MEDIA_SERVICE_URL: http://media-service:3004
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
       COURSE_FAULT_DELAY_MS: ${COURSE_FAULT_DELAY_MS:-0}
@@ -193,33 +194,13 @@ services:
     environment:
       <<: *service-environment
       COURSE_SERVICE_URL: http://course-service:3002
+      PAYMENT_SERVICE_URL: http://payment-service:3003
+      NOTIFICATION_SERVICE_URL: http://notification-service:3005
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-10}
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3006/readyz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  ops-evidence-service:
-    <<: *service-defaults
-    build:
-      context: .
-      dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/ops-evidence-service" }
-    env_file: ${OPS_EVIDENCE_ENV_FILE:-./services/ops-evidence-service/.env}
-    environment:
-      <<: *service-environment
-      PORT: 3008
-      ENABLE_EVIDENCE_KAFKA_CONSUMER: ${ENABLE_EVIDENCE_KAFKA_CONSUMER:-false}
-      ENABLE_EVIDENCE_ANOMALY_SWEEP: ${ENABLE_EVIDENCE_ANOMALY_SWEEP:-false}
-      ENABLE_EVIDENCE_QUARANTINE_EXPIRY: ${ENABLE_EVIDENCE_QUARANTINE_EXPIRY:-false}
-      ENABLE_OWNER_METRICS_COLLECTOR: ${ENABLE_OWNER_METRICS_COLLECTOR:-false}
-      PAYMENT_SERVICE_URL: http://payment-service:3004
-      LEARNING_SERVICE_URL: http://learning-service:3006
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3008/health"]
       interval: 30s
       timeout: 5s
       retries: 3

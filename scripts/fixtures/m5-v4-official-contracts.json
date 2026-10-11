@@ -1,0 +1,98 @@
+{
+  "observedAt": "2026-10-04T16:12:57.953Z",
+  "observations": [
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/structured-output",
+      "status": 200,
+      "terms": {
+        "response_format": true,
+        "mime_type": true,
+        "json_object": false,
+        "include_reasoning": false,
+        "application/json": true,
+        "generation_config": false,
+        "schema": true
+      },
+      "snippets": [
+        {
+          "term": "response_format",
+          "excerpt": " class=\"devsite-syntax-p\">, response_format = { \"type\" : <span class=\"dev"
+        },
+        {
+          "term": "mime_type",
+          "excerpt": "=\"devsite-syntax-p\">, \"mime_type\" : \"application/json\" , \"schema\" <"
+        },
+        {
+          "term": "application/json",
+          "excerpt": "an class=\"devsite-syntax-p\">: \"application/json\" , \"schema\" : Recipe <span c"
+        },
+        {
+          "term": "schema",
+          "excerpt": "age\"> { \"@context\": \"https://schema.org\", \"@type\": \"Article\", \"headline\": \"Structured outputs\" } { \"@context\": \"https://schema.org\", \"@type\": \"BreadcrumbList\", \"item"
+        }
+      ]
+    },
+    {
+      "url": "https://ai.google.dev/gemini-api/docs/interactions-overview",
+      "status": 200,
+      "terms": {
+        "response_format": false,
+        "mime_type": false,
+        "json_object": false,
+        "include_reasoning": false,
+        "application/json": true,
+        "generation_config": true,
+        "schema": true
+      },
+      "snippets": [
+        {
+          "term": "application/json",
+          "excerpt": "site-syntax-w\"> \"Content-Type: application/json\" \\ -H <span class=\"devsite-synt"
+        },
+        {
+          "term": "generation_config",
+          "excerpt": "tr\">system_instruction generation_config (including thinking_level , temperature , etc.) This means you must re-specify these parameters "
+        },
+        {
+          "term": "schema",
+          "excerpt": "age\"> { \"@context\": \"https://schema.org\", \"@type\": \"Article\", \"headline\": \"Interactions API\" } { \"@context\": \"https://schema.org\", \"@type\": \"BreadcrumbList\", \"itemLi"
+        }
+      ]
+    },
+    {
+      "url": "https://console.groq.com/docs/structured-outputs",
+      "status": 200,
+      "terms": {
+        "response_format": true,
+        "mime_type": false,
+        "json_object": true,
+        "include_reasoning": true,
+        "application/json": true,
+        "generation_config": false,
+        "schema": true
+      },
+      "snippets": [
+        {
+          "term": "response_format",
+          "excerpt": " &quot;response_format&quot; : { <span class=\"token\" style=\"color:#9cd"
+        },
+        {
+          "term": "json_object",
+          "excerpt": "g-gray-800 py-0.5 px-[0.5em] rounded-[4px]\">{ &quot;type&quot;: &quot;json_object&quot; } . Requirements and limitations: Include explicit JSON instruc"
+        },
+        {
+          "term": "include_reasoning",
+          "excerpt": "items\\\":{\\\"type\\\":\\\"string\\\"},\\\"nullable\\\":true,\\\"type\\\":\\\"array\\\"},\\\"include_reasoning\\\":{\\\"description\\\":\\\"Whether to include reasoning in the response. If true, the response will include a `reasoning` field. If false, the model's reasoning will not be included in the response"
+        },
+        {
+          "term": "application/json",
+          "excerpt": ";Authorization: Bearer $GROQ_API_KEY&quot; \\ -H &quot;Content-Type: application/json&quot; \\ -d &#x27;{ &quot;model&quot;: &quot;openai/gpt-oss-20b&quot;, &quot;messages&quot;: [ { &quot;role&quot;: &quot;system&quot;, &quot;content&quot;: &quot;"
+        },
+        {
+          "term": "schema",
+          "excerpt": "ion\" content=\"Guarantee model responses strictly conform to your JSON schema for reliable, type-safe data structures.\"/> <meta property=\"og:description\" content=\"Guarantee model responses strictly conform to your J"
+        }
+      ]
+    }
+  ]
+}

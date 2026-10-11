@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
-import type { ApiResponse } from '@lms/types';
+import type { ApiResponse, ContributionSupportEvidence, GoalPackLifecycleDto } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { logger } from '@lms/logger';
 import type { Prisma } from '../generated/prisma/index.js';
-import { AuthGuard, InternalGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, InternalScopes } from '@lms/nestjs-common';
 import {
   computeContentHash,
   pickBestTranscript,
@@ -16,6 +16,11 @@ import {
 import { buildLessonAiContext } from '../lib/lesson-ai-context.js';
 import { enqueueAutoSttJob } from '../lib/transcript-jobs.js';
 import { canDeliverLearnerTranscript } from './transcript-entitlement.js';
+import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
+import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
+import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
+import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -107,6 +112,26 @@ function parseSubtitleContent(raw: string): { fullText: string; segments: Array<
 export class InternalController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Post('internal/dlq/replay')
+  @UseGuards(InternalGuard)
+  async replayDlqEvent(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = req.body as { consumerId?: unknown; topic?: unknown; event?: unknown };
+    if (body?.consumerId !== 'course-service.enrollment-count' || body.topic !== 'learning.enrollment.created') {
+      const response: ApiResponse<null> = { success: false, code: 400, message: 'Unsupported Course Service DLQ owner or topic', data: null, trace_id: traceId };
+      return res.status(400).json(response);
+    }
+    try {
+      await replayEnrollmentCreatedEvent(body.event);
+      const response: ApiResponse<{ replayed: true }> = { success: true, code: 200, message: 'Course enrollment event replayed', data: { replayed: true }, trace_id: traceId };
+      return res.status(200).json(response);
+    } catch (error) {
+      logger.error({ error, traceId, topic: body.topic }, 'Internal Course Service DLQ replay failed');
+      const response: ApiResponse<null> = { success: false, code: 500, message: 'Course Service DLQ replay failed', data: null, trace_id: traceId };
+      return res.status(500).json(response);
+    }
+  }
+
   /**
    * GET /internal/courses/:id — tra ve thong tin toi thieu de tinh gia.
    */
@@ -125,6 +150,8 @@ export class InternalController {
           slug: true,
           price: true,
           status: true,
+          saleStatus: true,
+          servingStatus: true,
           instructorId: true,
           totalLessons: true,
           totalDuration: true,
@@ -150,10 +177,25 @@ export class InternalController {
         return res.status(404).json(response);
       }
 
+      if (!['OPEN', 'STOPPED'].includes(course.saleStatus)) {
+        const unavailable: ApiResponse<null> = {
+          success: false, code: 503, message: 'Course sale status is unavailable', data: null, trace_id: traceId,
+        };
+        return res.status(503).json(unavailable);
+      }
+      if (!['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
+        const unavailable: ApiResponse<null> = {
+          success: false, code: 503, message: 'Course serving status is unavailable', data: null, trace_id: traceId,
+        };
+        return res.status(503).json(unavailable);
+      }
+
       const activeVersion = course.versions?.[0];
       const serializedCourse = {
         ...course,
         price: course.price.toNumber(),
+        saleStatus: course.saleStatus,
+        servingStatus: course.servingStatus,
         activeVersionId: activeVersion?.id ?? null,
         activeVersionNumber: activeVersion?.versionNumber ?? null,
       };
@@ -177,6 +219,131 @@ export class InternalController {
       };
       return res.status(500).json(response);
     }
+  }
+
+  /**
+   * Exact-version, sanitized Creator metadata for optional Learning path refs.
+   * This projection never grants access or exposes resource bodies.
+   */
+  @Get('internal/courses/:id/creator-resources/:versionId')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getCreatorResourceManifest(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id: courseId, versionId } = req.params;
+    try {
+      const version = await this.prisma.courseVersion.findFirst({
+        where: { id: versionId, courseId, status: { in: ['PUBLISHED', 'RETIRED'] } },
+        select: {
+          id: true, versionNumber: true, status: true, price: true, title: true, creatorContent: true,
+          course: { select: {
+            id: true, slug: true, instructorId: true, status: true,
+            discoveryStatus: true, saleStatus: true, servingStatus: true,
+          } },
+        },
+      });
+      if (!version?.course) {
+        return res.status(404).json({ success: false, code: 404, message: 'Published Course version not found', data: null, trace_id: traceId });
+      }
+      const { course } = version;
+      if (!['PUBLISHED', 'RETIRED'].includes(version.status)
+        || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(course.status)
+        || !['VISIBLE', 'REMOVED'].includes(course.discoveryStatus)
+        || !['OPEN', 'STOPPED'].includes(course.saleStatus)
+        || !['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource lifecycle is unavailable', data: null, trace_id: traceId });
+      }
+      if (version.creatorContent === null || version.creatorContent === undefined) {
+        return res.status(409).json({ success: false, code: 409, message: 'Course version does not support Creator resources', data: null, trace_id: traceId });
+      }
+      const rawPrice = version.price as unknown;
+      if (rawPrice === null || rawPrice === undefined || typeof rawPrice === 'boolean'
+        || (typeof rawPrice === 'string' && rawPrice.trim().length === 0)
+        || !Number.isFinite(Number(rawPrice)) || Number(rawPrice) < 0) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
+      }
+      const parsed = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
+      if (!parsed.success) {
+        return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is unavailable', data: null, trace_id: traceId });
+      }
+
+      const currentPublished = version.status === 'PUBLISHED'
+        ? await this.prisma.courseVersion.findFirst({
+            where: { courseId, status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, select: { id: true },
+          })
+        : null;
+      const courseCanServe = course.servingStatus === 'AVAILABLE';
+      const currentOffer = version.status === 'PUBLISHED'
+        && currentPublished?.id === version.id
+        && course.status === 'PUBLISHED'
+        && course.discoveryStatus === 'VISIBLE'
+        && course.saleStatus === 'OPEN'
+        && courseCanServe;
+      let creatorEligible = false;
+      let eligibilityUnavailable = false;
+      if (currentOffer) {
+        const eligibility = await checkCreatorMutationEligibility(course.instructorId, 'CREATOR', traceId);
+        creatorEligible = eligibility.allowed;
+        eligibilityUnavailable = !eligibility.allowed && eligibility.statusCode === 503;
+      }
+
+      const data = {
+        courseId: course.id,
+        slug: course.slug,
+        title: version.title,
+        courseVersionId: version.id,
+        versionNumber: version.versionNumber,
+        publicationStatus: version.status as 'PUBLISHED' | 'RETIRED',
+        saleStatus: course.saleStatus as 'OPEN' | 'STOPPED',
+        servingStatus: course.servingStatus as 'AVAILABLE' | 'UNAVAILABLE',
+        discoveryStatus: course.discoveryStatus as 'VISIBLE' | 'REMOVED',
+        price: Number(version.price),
+        access: Number(version.price) === 0 ? 'FREE' as const : 'ENROLLMENT_REQUIRED' as const,
+        newSelectable: currentOffer && creatorEligible,
+        retainedDeliverable: courseCanServe,
+        selectionReason: !currentOffer
+          ? courseCanServe ? 'VERSION_NOT_CURRENT_OR_OFFER_CLOSED' : 'COURSE_UNAVAILABLE'
+          : eligibilityUnavailable ? 'CREATOR_AUTH_UNAVAILABLE' : creatorEligible ? null : 'CREATOR_INELIGIBLE',
+        resources: parsed.data.resources.map((resource) => ({
+          resourceKey: resource.key,
+          kind: resource.kind,
+          title: resource.title,
+          summary: safeCreatorResourceSummary(resource.description),
+        })),
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Course resource manifest fetched', data, trace_id: traceId });
+    } catch (error) {
+      logger.warn({ error, courseId, versionId, traceId }, 'Course resource manifest unavailable');
+      return res.status(503).json({ success: false, code: 503, message: 'Course resource manifest is temporarily unavailable', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('internal/technology-opportunities/:id')
+  @UseGuards(InternalGuard)
+  async getTechnologyOpportunityInternal(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const row = await this.prisma.technologyOpportunity.findFirst({
+      where: {
+        id: req.params.id,
+        OR: [
+          { status: 'PUBLISHED', isHidden: false },
+          { status: 'ARCHIVED', contentType: 'INGESTED', ownerId: null },
+        ],
+      },
+      select: { id: true, slug: true, title: true, sourceUrl: true, contentType: true, status: true, isHidden: true },
+    });
+    if (!row) return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
+    const archived = row.status === 'ARCHIVED';
+    if (!archived && (row.status !== 'PUBLISHED' || row.isHidden)) {
+      return res.status(404).json({ success: false, code: 404, message: 'Technology opportunity not found', data: null, trace_id: traceId });
+    }
+    return res.status(200).json({
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { id: row.id, slug: row.slug, title: row.title, sourceUrl: row.sourceUrl, contentType: row.contentType, status: row.status, archived, availableForNewContext: !archived },
+      trace_id: traceId,
+    });
   }
 
   @Get('internal/course-versions/:id')
@@ -217,6 +384,117 @@ export class InternalController {
     }
   }
 
+  @Get('internal/media-assets/:id/course-versions')
+  @UseGuards(InternalGuard)
+  async getCourseVersionsForMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const versions = await this.prisma.lessonVersion.findMany({
+      where: {
+        mediaAssetId: req.params.id,
+        sectionVersion: { courseVersion: { status: { in: ['PUBLISHED', 'RETIRED'] } } },
+      },
+      select: {
+        sectionVersion: {
+          select: { courseVersion: { select: { id: true, courseId: true } } },
+        },
+      },
+    });
+    const byVersionId = new Map(versions.map(({ sectionVersion }) => {
+      const version = sectionVersion.courseVersion;
+      return [version.id, { courseId: version.courseId, courseVersionId: version.id }] as const;
+    }));
+    const resourceVersions = await this.prisma.courseVersion.findMany({
+      where: {
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+        creatorContent: { path: ['resources'], array_contains: [{ mediaAssetId: req.params.id }] },
+      },
+      select: { id: true, courseId: true, creatorContent: true },
+    });
+    for (const version of resourceVersions) {
+      const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
+      if (manifest.success && manifest.data.resources.some((resource) => resource.mediaAssetId === req.params.id)) {
+        byVersionId.set(version.id, { courseId: version.courseId, courseVersionId: version.id });
+      }
+    }
+    return res.status(200).json({
+      success: true, code: 200, message: 'Media course versions fetched',
+      data: { versions: [...byVersionId.values()] }, trace_id: traceId,
+    });
+  }
+
+  @Get('internal/goal-pack-versions/:id/lifecycle')
+  @UseGuards(InternalGuard)
+  async getGoalPackVersionLifecycle(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, packId: true, title: true, version: true, status: true, withdrawalReason: true,
+          changeSummary: true, replacementVersionId: true, pack: { select: { key: true } } },
+      });
+      if (!version) return res.status(404).json({ success: false, code: 404, message: 'Goal pack version not found', data: null, trace_id: traceId });
+      if (!['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(version.status)) return res.status(503).json({ success: false, code: 503, message: 'Unknown pack lifecycle', data: null, trace_id: traceId });
+      const select = { id: true, title: true, version: true, status: true } as const;
+      const recorded = version.replacementVersionId ? await this.prisma.goalLearningPackVersion.findFirst({
+        where: { id: version.replacementVersionId, packId: version.packId }, select,
+      }) : null;
+      const replacement = ['WITHDRAWN', 'RETIRED'].includes(version.status)
+        && version.replacementVersionId
+        && recorded?.id !== version.id
+        ? recorded
+        : null;
+      const data: GoalPackLifecycleDto = {
+        id: version.id, packKey: version.pack.key, title: version.title, version: version.version, status: version.status as GoalPackLifecycleDto['status'],
+        contentAvailable: ['PUBLISHED', 'RETIRED'].includes(version.status),
+        reason: version.withdrawalReason?.trim() || version.changeSummary?.trim() || (version.status === 'WITHDRAWN' ? 'Nội dung đã được NexEdu rút khỏi phục vụ.' : version.status === 'RETIRED' ? 'Một phiên bản mới đã thay thế nội dung này.' : null),
+        replacement: replacement ? {
+          ...replacement,
+          packKey: version.pack.key,
+          status: replacement.status as GoalPackLifecycleDto['status'],
+          contentAvailable: ['PUBLISHED', 'RETIRED'].includes(replacement.status),
+        } : null,
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Goal pack lifecycle fetched', data, trace_id: traceId } satisfies ApiResponse<GoalPackLifecycleDto>);
+    } catch {
+      return res.status(503).json({ success: false, code: 503, message: 'Course lifecycle unavailable', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('internal/contribution-pack-versions/:id/support-evidence')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getContributionSupportEvidence(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const unitId = req.query.unitId;
+    const userId = req.query.userId;
+    const safeId = /^[A-Za-z0-9:_-]{1,160}$/;
+    if (typeof unitId !== 'string' || !safeId.test(unitId) || typeof userId !== 'string' || !safeId.test(userId)
+      || !safeId.test(req.params.id)) return res.status(400).json({ success: false, code: 400, message: 'Exact contribution context is invalid', data: null, trace_id: traceId });
+    try {
+      const version = await this.prisma.goalLearningPackVersion.findUnique({
+        where: { id: req.params.id }, include: { pack: true, units: { orderBy: { order: 'asc' } } },
+      });
+      if (!version || version.pack.isFoundation || !['DRAFT', 'PUBLISHED', 'RETIRED', 'WITHDRAWN'].includes(version.status)) {
+        return res.status(404).json({ success: false, code: 404, message: 'Contribution revision not found', data: null, trace_id: traceId });
+      }
+      if (version.status === 'DRAFT' && version.pack.ownerId !== userId) return res.status(403).json({ success: false, code: 403, message: 'Private contribution context is not owned by the requester', data: null, trace_id: traceId });
+      const unit = version.units.find(candidate => candidate.id === unitId);
+      if (!unit || unit.courseId || unit.courseVersionId || unit.lessonVersionId) return res.status(409).json({ success: false, code: 409, message: 'Unit does not belong to this exact Course-free contribution revision', data: null, trace_id: traceId });
+      const metadata = parseCreatorContributionMetadata(version.contributionMetadata);
+        const data: ContributionSupportEvidence = {
+          metadata,
+        packVersionId: version.id, packKey: version.pack.key, version: version.version,
+        title: version.title, status: version.status as ContributionSupportEvidence['status'], updatedAt: version.updatedAt.toISOString(),
+        unitId: unit.id, unitKey: unit.key, unitTitle: unit.title, author: metadata?.author ?? null,
+        contentHash: metadata ? creatorContributionContentHash(version) : null,
+        contentAvailable: ['PUBLISHED', 'RETIRED'].includes(version.status),
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Exact contribution context verified', data, trace_id: traceId } satisfies ApiResponse<ContributionSupportEvidence>);
+    } catch {
+      return res.status(503).json({ success: false, code: 503, message: 'Course contribution evidence is unavailable', data: null, trace_id: traceId });
+    }
+  }
+
   @Get('internal/goal-pack-versions/:id/snapshot')
   @UseGuards(InternalGuard)
   async getGoalPackVersionSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
@@ -225,7 +503,7 @@ export class InternalController {
       const version = await this.prisma.goalLearningPackVersion.findUnique({
         where: { id: req.params.id },
         include: {
-          pack: { select: { key: true, title: true } },
+          pack: { select: { key: true, title: true, isFoundation: true } },
           units: { orderBy: { order: 'asc' } },
         },
       });
@@ -236,6 +514,8 @@ export class InternalController {
       if (!version || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
         return res.status(404).json({ success: false, code: 404, message: 'Available goal pack version not found', data: null, trace_id: traceId });
       }
+      const contributionMetadata = parseCreatorContributionMetadata(version.contributionMetadata);
+      const contributionReview = validatedPublicContributionEditorialReview(version);
       return res.status(200).json({
         success: true,
         code: 200,
@@ -243,6 +523,7 @@ export class InternalController {
         data: {
           id: version.id,
           packKey: version.pack.key,
+          isFoundation: version.pack.isFoundation,
           title: version.title,
           description: version.description,
           goalId: version.goalId,
@@ -253,6 +534,8 @@ export class InternalController {
           requirements: version.requirements,
           prerequisites: version.prerequisites,
           sourceReferences: version.sourceReferences,
+          contributionMetadata,
+          contributionReview,
           units: version.units,
         },
         trace_id: traceId,
@@ -1064,4 +1347,16 @@ export class InternalController {
       return res.status(500).json(response);
     }
   }
+}
+
+function safeCreatorResourceSummary(value: string | undefined): string | null {
+  if (!value) return null;
+  const summary = value
+    .replace(/\[[^\]]*\]\(\s*https?:\/\/[^)]+\)/gi, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+  return summary || null;
 }

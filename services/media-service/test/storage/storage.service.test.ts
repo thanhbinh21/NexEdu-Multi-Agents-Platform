@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorageService } from '../../src/storage/storage.service.js';
 import { LocalStorageProvider } from '../../src/storage/local.storage.js';
 
 // Mock resolveStorageProvider
 vi.mock('../../src/storage/index.js', () => {
   return {
+    CloudinaryStorageProvider: class { name = 'mock-cloudinary'; },
     resolveStorageProvider: vi.fn(() => ({
       provider: { name: 'mock-provider' },
       activeStorage: 's3',
@@ -25,12 +26,25 @@ vi.mock('@lms/logger', () => {
 
 describe('StorageService', () => {
   let storageService: StorageService;
+  let originalStorageProvider: string | undefined;
+  let originalCloudinaryUrl: string | undefined;
 
   beforeEach(() => {
+    originalStorageProvider = process.env.STORAGE_PROVIDER;
+    originalCloudinaryUrl = process.env.CLOUDINARY_URL;
     vi.clearAllMocks();
     // Clear process.env settings we modify
     delete process.env.STORAGE_PROVIDER;
     delete process.env.CLOUDINARY_URL;
+  });
+
+  afterEach(() => {
+    if (originalStorageProvider === undefined) delete process.env.STORAGE_PROVIDER;
+    else process.env.STORAGE_PROVIDER = originalStorageProvider;
+    if (originalCloudinaryUrl === undefined) delete process.env.CLOUDINARY_URL;
+    else process.env.CLOUDINARY_URL = originalCloudinaryUrl;
+    expect(process.env.STORAGE_PROVIDER === originalStorageProvider).toBe(true);
+    expect(process.env.CLOUDINARY_URL === originalCloudinaryUrl).toBe(true);
   });
 
   it('should initialize with provider resolved from resolveStorageProvider', async () => {
@@ -39,13 +53,13 @@ describe('StorageService', () => {
     expect(storageService.getActiveProvider()).toBe('s3');
   });
 
-  it('should fallback to local provider on forceLocalFallback', async () => {
+  it('routes new local storage keys to the local provider without changing the configured provider', async () => {
     storageService = new StorageService();
-    const fallbackProvider = storageService.forceLocalFallback(new Error('S3 fail'));
+    const localProvider = storageService.getProviderForStorageKey('local/courses/course-1/asset.mp4');
 
-    expect(fallbackProvider).toBeInstanceOf(LocalStorageProvider);
-    expect(storageService.getActiveProvider()).toBe('local');
-    expect(storageService.getProvider()).toBeInstanceOf(LocalStorageProvider);
+    expect(localProvider).toBeInstanceOf(LocalStorageProvider);
+    expect(storageService.getActiveProvider()).toBe('s3');
+    expect(storageService.getProvider()).toEqual({ name: 'mock-provider' });
   });
 
   describe('shouldEnableLocalRoutes', () => {
@@ -54,10 +68,10 @@ describe('StorageService', () => {
       expect(storageService.shouldEnableLocalRoutes()).toBe(false);
     });
 
-    it('should return true after switching to the local fallback', () => {
+    it('should remain disabled when an old local key is addressed under another configured provider', () => {
       storageService = new StorageService();
-      storageService.forceLocalFallback(new Error('remote storage unavailable'));
-      expect(storageService.shouldEnableLocalRoutes()).toBe(true);
+      storageService.getProviderForStorageKey('local/courses/course-1/asset.mp4');
+      expect(storageService.shouldEnableLocalRoutes()).toBe(false);
     });
   });
 });

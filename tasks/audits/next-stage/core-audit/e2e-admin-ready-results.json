@@ -1,0 +1,345 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "F:\\khoaluan_final\\nexedu\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "tests/e2e/playwright.config.ts",
+      "core-product-journeys.spec.ts",
+      "--grep",
+      "A1 admin|A2 admin|N1 anonymous|critical login surface|student Q&A surface|login surface remains",
+      "--trace=off",
+      "--reporter=json",
+      "--output=tasks/audits/next-stage/core-audit/e2e-admin-ready-artifacts"
+    ],
+    "configFile": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\playwright.config.ts",
+    "rootDir": "F:/khoaluan_final/nexedu/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "F:/khoaluan_final/nexedu/tasks/audits/next-stage/core-audit/e2e-admin-ready-artifacts",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "F:/khoaluan_final/nexedu/tests/e2e",
+        "testIgnore": [
+          "**/m5-ai-development.spec.ts"
+        ],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.62.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "core-product-journeys.spec.ts",
+      "file": "core-product-journeys.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "Core product journeys",
+          "file": "core-product-journeys.spec.ts",
+          "line": 22,
+          "column": 6,
+          "specs": [
+            {
+              "title": "A1 admin can inspect order/refund work queue and status evidence",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 12474,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\nExpected: visible\nError: strict mode violation: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i }) resolved to 2 elements:\n    1) <h1 class=\"font-extrabold tracking-tight text-foreground text-2xl md:text-3xl\">Quản lý đơn thanh toán</h1> aka getByRole('heading', { name: 'Quản lý đơn thanh toán' })\n    2) <h3 class=\"font-bold text-foreground text-lg\">Đang tải danh sách đơn hàng...</h3> aka getByRole('heading', { name: 'Đang tải danh sách đơn hàng...' })\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\u001b[22m\n",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\nExpected: visible\nError: strict mode violation: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i }) resolved to 2 elements:\n    1) <h1 class=\"font-extrabold tracking-tight text-foreground text-2xl md:text-3xl\">Quản lý đơn thanh toán</h1> aka getByRole('heading', { name: 'Quản lý đơn thanh toán' })\n    2) <h3 class=\"font-bold text-foreground text-lg\">Đang tải danh sách đơn hàng...</h3> aka getByRole('heading', { name: 'Đang tải danh sách đơn hàng...' })\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\u001b[22m\n\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts:181:87",
+                        "location": {
+                          "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                          "column": 87,
+                          "line": 181
+                        },
+                        "snippet": "  179 |     await login(page, admin, '/admin');\n  180 |     await page.goto('/admin/orders');\n> 181 |     await expect(page.getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })).toBeVisible();\n      |                                                                                       ^\n  182 |     await expect(page.getByText(/Hoàn tiền|REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();\n  183 |   });\n  184 |"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                            "column": 87,
+                            "line": 181
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\nExpected: visible\nError: strict mode violation: getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i }) resolved to 2 elements:\n    1) <h1 class=\"font-extrabold tracking-tight text-foreground text-2xl md:text-3xl\">Quản lý đơn thanh toán</h1> aka getByRole('heading', { name: 'Quản lý đơn thanh toán' })\n    2) <h3 class=\"font-bold text-foreground text-lg\">Đang tải danh sách đơn hàng...</h3> aka getByRole('heading', { name: 'Đang tải danh sách đơn hàng...' })\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })\u001b[22m\n\n\n  179 |     await login(page, admin, '/admin');\n  180 |     await page.goto('/admin/orders');\n> 181 |     await expect(page.getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })).toBeVisible();\n      |                                                                                       ^\n  182 |     await expect(page.getByText(/Hoàn tiền|REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();\n  183 |   });\n  184 |\n    at F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts:181:87"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:45:55.783Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "screenshot",
+                          "contentType": "image/png",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-ready-artifacts\\core-product-journeys-Core-9df40-k-queue-and-status-evidence\\test-failed-1.png"
+                        },
+                        {
+                          "name": "video",
+                          "contentType": "video/webm",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-ready-artifacts\\core-product-journeys-Core-9df40-k-queue-and-status-evidence\\video.webm"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "F:\\khoaluan_final\\nexedu\\tasks\\audits\\next-stage\\core-audit\\e2e-admin-ready-artifacts\\core-product-journeys-Core-9df40-k-queue-and-status-evidence\\error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "F:\\khoaluan_final\\nexedu\\tests\\e2e\\core-product-journeys.spec.ts",
+                        "column": 87,
+                        "line": 181
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-f558c50aa4cfb63de48e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 178,
+              "column": 7
+            },
+            {
+              "title": "A2 admin moderation view exposes reason and immutable history workflow",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:46:08.678Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-608ce1ddd93fbf9c873e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 185,
+              "column": 7
+            },
+            {
+              "title": "N1 anonymous protected navigation redirects to login",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:46:08.678Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-8aed9312f6825191a9e3",
+              "file": "core-product-journeys.spec.ts",
+              "line": 196,
+              "column": 7
+            },
+            {
+              "title": "critical login surface has no serious or critical axe violations @a11y",
+              "ok": true,
+              "tags": [
+                "a11y"
+              ],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:46:08.678Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-bba822bdcb906d34e56e",
+              "file": "core-product-journeys.spec.ts",
+              "line": 201,
+              "column": 7
+            },
+            {
+              "title": "student Q&A surface has no serious or critical axe violations @a11y",
+              "ok": true,
+              "tags": [
+                "a11y"
+              ],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:46:08.679Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-e221acf3e82b93a8a47c",
+              "file": "core-product-journeys.spec.ts",
+              "line": 207,
+              "column": 7
+            },
+            {
+              "title": "login surface remains usable across supported viewports",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 120000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": -1,
+                      "parallelIndex": -1,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-07T16:46:08.679Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "4ed1d15d682a42f68d33-7668fb3c71b1bcfc0418",
+              "file": "core-product-journeys.spec.ts",
+              "line": 214,
+              "column": 7
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-07T16:45:50.446Z",
+    "duration": 18324.486,
+    "expected": 0,
+    "skipped": 5,
+    "unexpected": 1,
+    "flaky": 0
+  }
+}

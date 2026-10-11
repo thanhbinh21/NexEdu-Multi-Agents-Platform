@@ -1,0 +1,49 @@
+{
+  "observedAt": "2026-10-05T16:22:38.683Z",
+  "classification": "DEVELOPMENT_DIAGNOSTIC_ONLY_NOT_ACCEPTANCE",
+  "intent": "EXPLAIN",
+  "rawPublicDevelopmentOutput": {
+    "claims": [
+      {
+        "text": "The central idea of the Unit is that an HTTP request includes a method, target, headers, and optionally a body that carries input to the server, and the server returns a response with a status code, headers, and possibly a body, so clients must check both the status and the response body before rendering records.",
+        "supports": [
+          {
+            "sourceId": "df02db5fe4c02fa3e22da6d04d65ecef94a8d06201dc21a369b2a2115f7aa529",
+            "version": "m5-v4-synthetic-1",
+            "locator": "HTTP request and response",
+            "quote": "An HTTP request has a method, target, headers, and optionally a body. The request body carries input to the server. ... An HTTP response reports a status code and headers, and may include a body. ... A client should check the status and parse the body before rendering records."
+          }
+        ]
+      },
+      {
+        "text": "Additionally, caching rules such as Cache‑Control: no-store prevent caches from storing responses, and reusing a stored empty array does not create a record.",
+        "supports": [
+          {
+            "sourceId": "31a74b7bdaf9ebad31b4fa559e85858fb1a1e49a0ebce4526fc6987074d61291",
+            "version": "m5-v4-synthetic-1",
+            "locator": "HTTP cache rules",
+            "quote": "Cache-Control: no-store tells caches not to store a response. A stored response preserves its original status and body; reusing an empty array does not create a record."
+          }
+        ]
+      }
+    ]
+  },
+  "validation": {
+    "status": "REJECTED",
+    "diagnostic": {
+      "stage": "CITATION_VALIDATION",
+      "reason": "QUOTE_NOT_IN_SOURCE"
+    },
+    "code": "GROUNDING_FAIL"
+  },
+  "attempts": [
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "code": "OK",
+      "status": 200,
+      "latencyMs": 1737
+    }
+  ],
+  "contextSha256": "5c5ad0baf7afa987da3e8ff2d19bd42703c1a513f78098a3e74deb57197acd3f"
+}

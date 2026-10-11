@@ -1,5 +1,6 @@
-﻿import { redirect } from 'next/navigation';
+import { redirect } from 'next/navigation';
 
-export default function LegacyCommunityGroupPage() {
-  redirect('/support?topic=community');
+export default async function LegacyCommunityGroupPage({ params }: { params: Promise<{ groupId: string }> }) {
+  const { groupId } = await params;
+  redirect(`/community/threads/${encodeURIComponent(groupId)}`);
 }

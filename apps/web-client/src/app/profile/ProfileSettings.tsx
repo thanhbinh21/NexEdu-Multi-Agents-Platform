@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollReveal } from '@/components/ui/scroll-reveal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,6 @@ import {
   LogOut,
   Camera,
   Loader2,
-  CheckCircle2,
   ClipboardList,
   Clapperboard,
 } from 'lucide-react';
@@ -51,8 +50,11 @@ export function ProfileSettings() {
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const { user, isAuthenticated, accessToken } = useAppSelector((state) => state.auth);
+  const identityRef = useRef({ userId: user?.id, accessToken });
+  const previousAvatarOwnerId = useRef(user?.id);
   const normalizedRole = (user?.role || '').toUpperCase();
   const isAdmin = normalizedRole === 'ADMIN';
+  const isLearner = normalizedRole === 'LEARNER' || normalizedRole === 'STUDENT';
   const canAccessInstructorStudio = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
 
   const tabParam = searchParams.get('tab') as TabId | null;
@@ -74,13 +76,26 @@ export function ProfileSettings() {
     return 'personal';
   }, [tabParam, isAdmin]);
 
-  const [isSaving, setIsSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const displayAvatarUrl = avatarUrl ?? user?.avatar ?? '';
+  const [isDeletingAvatar, setIsDeletingAvatar] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [avatarProjection, setAvatarProjection] = useState<{ ownerId: string; avatarUrl: string | null } | null>(null);
+  const displayAvatarUrl = avatarProjection && avatarProjection.ownerId === user?.id
+    ? avatarProjection.avatarUrl || ''
+    : user?.avatar || '';
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [isMounted, setIsMounted] = useState(false);
+
+  useLayoutEffect(() => {
+    identityRef.current = { userId: user?.id, accessToken };
+    if (previousAvatarOwnerId.current !== user?.id) {
+      previousAvatarOwnerId.current = user?.id;
+      setAvatarProjection(null);
+      setProfileMessage(null);
+      setIsUploadingAvatar(false);
+      setIsDeletingAvatar(false);
+    }
+  }, [user?.id, accessToken]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setIsMounted(true));
@@ -111,15 +126,6 @@ export function ProfileSettings() {
     router.push('/login');
   };
 
-  const handleSave = () => {
-    setIsSaving(true);
-    setTimeout(() => {
-      setIsSaving(false);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    }, 1000);
-  };
-
   const uploadWithPresigned = async (presignedUrl: string, file: File, uploadFields?: Record<string, string>) => {
     if (uploadFields) {
       const formData = new FormData();
@@ -145,8 +151,12 @@ export function ProfileSettings() {
 
   const handleAvatarUpload = async (file?: File | null) => {
     if (!file || !user || !accessToken) return;
+    const requestIdentity = { userId: user.id, accessToken };
+    const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
+      && requestIdentity.accessToken === identityRef.current.accessToken;
 
     setIsUploadingAvatar(true);
+    setProfileMessage(null);
 
     try {
       const presigned = await requestMediaUploadAction({
@@ -154,9 +164,12 @@ export function ProfileSettings() {
         mimeType: file.type || 'image/jpeg',
         size: file.size,
         type: 'IMAGE',
-      });
+        accessClass: 'PUBLIC_CATALOG',
+      }, user.id);
+      if (!isCurrentIdentity()) return;
 
       if (!presigned.success || !presigned.data) {
+        setProfileMessage({ kind: 'error', text: presigned.message || 'Không thể bắt đầu tải ảnh lên.' });
         return;
       }
 
@@ -165,19 +178,30 @@ export function ProfileSettings() {
         file,
         presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined,
       );
+      if (!isCurrentIdentity()) return;
 
       if (!uploaded) {
+        setProfileMessage({ kind: 'error', text: 'Ảnh chưa được tải lên. Hồ sơ chưa thay đổi.' });
         return;
       }
 
-      const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
+      const confirmed = await confirmMediaUploadAction(presigned.data.mediaId, user.id);
+      if (!isCurrentIdentity()) return;
       if (!confirmed.success || !confirmed.data?.url) {
+        setProfileMessage({ kind: 'error', text: confirmed.message || 'Ảnh chưa được xác nhận. Hồ sơ chưa thay đổi.' });
         return;
       }
 
       const nextAvatar = confirmed.data.url;
-      setAvatarUrl(nextAvatar);
-      await updateProfileAvatarAction(nextAvatar);
+      const updated = await updateProfileAvatarAction(nextAvatar, user.id);
+      if (!isCurrentIdentity()) return;
+      if (!updated.success) {
+        setProfileMessage({ kind: 'error', text: updated.code >= 500 || updated.code === 409
+          ? 'Chưa xác nhận được cập nhật ảnh. Tải lại hồ sơ để đối chiếu trước khi thử lại.'
+          : updated.message || 'Không thể cập nhật ảnh đại diện.' });
+        return;
+      }
+      setAvatarProjection({ ownerId: user.id, avatarUrl: nextAvatar });
       dispatch(
         setUser({
           user: {
@@ -191,10 +215,37 @@ export function ProfileSettings() {
           accessToken,
         }),
       );
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      setProfileMessage({ kind: 'success', text: 'Ảnh đại diện đã được cập nhật.' });
+    } catch {
+      if (isCurrentIdentity()) setProfileMessage({ kind: 'error', text: 'Chưa xác nhận được cập nhật ảnh. Tải lại hồ sơ để đối chiếu trước khi thử lại.' });
     } finally {
-      setIsUploadingAvatar(false);
+      if (isCurrentIdentity()) setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleAvatarDelete = async () => {
+    if (!user || !accessToken || !displayAvatarUrl || isUploadingAvatar || isDeletingAvatar) return;
+    const requestIdentity = { userId: user.id, accessToken };
+    const isCurrentIdentity = () => requestIdentity.userId === identityRef.current.userId
+      && requestIdentity.accessToken === identityRef.current.accessToken;
+    setIsDeletingAvatar(true);
+    setProfileMessage(null);
+    try {
+      const result = await updateProfileAvatarAction(null, user.id);
+      if (!isCurrentIdentity()) return;
+      if (!result.success) {
+        setProfileMessage({ kind: 'error', text: result.code >= 500 || result.code === 409
+          ? 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ để đối chiếu trước khi thử lại.'
+          : result.message || 'Không thể xóa ảnh đại diện.' });
+        return;
+      }
+      setAvatarProjection({ ownerId: user.id, avatarUrl: null });
+      dispatch(setUser({ user: { ...user, avatar: null }, accessToken }));
+      setProfileMessage({ kind: 'success', text: 'Ảnh đại diện đã được xóa.' });
+    } catch {
+      if (isCurrentIdentity()) setProfileMessage({ kind: 'error', text: 'Chưa xác nhận được xóa ảnh. Tải lại hồ sơ để đối chiếu trước khi thử lại.' });
+    } finally {
+      if (isCurrentIdentity()) setIsDeletingAvatar(false);
     }
   };
 
@@ -244,8 +295,8 @@ export function ProfileSettings() {
       <header className="sticky top-0 z-40 border-b border-white/40 bg-white/50 shadow-sm backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
           <Link href="/dashboard" className="flex items-center gap-2">
-            <Image src="/nexedu-logo.svg" alt="Logo NexEdu" width={40} height={40} priority />
-            <span className="text-xl font-bold tracking-tight">NexEdu</span>
+            <Image src="/nexedu-logo.svg" alt="Logo NEXEDU" width={40} height={40} priority />
+            <span className="text-xl font-bold tracking-tight">NEXEDU</span>
           </Link>
 
           <div className="flex items-center gap-4">
@@ -357,12 +408,12 @@ export function ProfileSettings() {
                           variant="secondary"
                           className="rounded-xl border border-white bg-white/80 font-bold shadow-sm hover:bg-white"
                           onClick={() => avatarInputRef.current?.click()}
-                          disabled={isUploadingAvatar}
+                          disabled={isUploadingAvatar || isDeletingAvatar}
                         >
                           {isUploadingAvatar ? 'Đang tải...' : 'Tải ảnh lên'}
                         </Button>
-                        <Button variant="ghost" className="font-bold text-muted-foreground">
-                          Xóa
+                        <Button type="button" variant="ghost" className="font-bold text-muted-foreground" onClick={() => void handleAvatarDelete()} disabled={!displayAvatarUrl || isUploadingAvatar || isDeletingAvatar}>
+                          {isDeletingAvatar ? 'Đang xóa...' : 'Xóa'}
                         </Button>
                         <input
                           ref={avatarInputRef}
@@ -376,7 +427,7 @@ export function ProfileSettings() {
                           }}
                         />
                       </div>
-                      <p className="text-xs font-medium text-muted-foreground">JPEG hoặc PNG không vượt quá 2MB.</p>
+                      <p className="text-xs font-medium text-muted-foreground">JPEG, PNG, WebP hoặc GIF. Giới hạn kích thước theo Media owner.</p>
                     </div>
                   </div>
 
@@ -395,12 +446,23 @@ export function ProfileSettings() {
                             </Link>
                           </Button>
                         )}
+                        {isLearner && (
+                          <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
+                            <Link href="/creator/apply">
+                              <Clapperboard className="size-4 shrink-0" />
+                              Gửi hồ sơ Creator bằng tài khoản này
+                            </Link>
+                          </Button>
+                        )}
                       </div>
+                      {isLearner && <p className="text-sm text-muted-foreground">Duyệt hồ sơ chỉ cấp quyền đóng góp; danh tính, lịch sử học và quyền truy cập vẫn thuộc tài khoản hiện tại.</p>}
                     </div>
                     <div className="space-y-2">
                       <label className="text-sm font-bold text-foreground">Họ và Tên</label>
                       <Input
                         defaultValue={user.name}
+                        readOnly
+                        aria-label="Họ và tên tài khoản"
                         className="h-12 rounded-xl border-white/80 bg-white/60 px-4 text-base font-medium shadow-sm backdrop-blur-sm focus-visible:border-primary focus-visible:ring-primary/40"
                       />
                     </div>
@@ -412,36 +474,12 @@ export function ProfileSettings() {
                         className="h-12 cursor-not-allowed rounded-xl border-white/80 bg-white/40 px-4 text-base font-medium text-muted-foreground shadow-sm backdrop-blur-sm focus-visible:ring-0"
                       />
                     </div>
-                    <div className="space-y-2 md:col-span-2">
-                      <label className="text-sm font-bold text-foreground">Thành phố / Khu vực</label>
-                      <Input
-                        placeholder="VD: TP. Hồ Chí Minh"
-                        className="h-12 rounded-xl border-white/80 bg-white/60 px-4 text-base font-medium shadow-sm backdrop-blur-sm focus-visible:border-primary focus-visible:ring-primary/40"
-                      />
-                    </div>
-                    <div className="space-y-2 md:col-span-2">
-                      <label className="text-sm font-bold text-foreground">Châm ngôn (Headline)</label>
-                      <Input
-                        placeholder="VD: Software / Devops Engineer"
-                        className="h-12 rounded-xl border-white/80 bg-white/60 px-4 text-base font-medium shadow-sm backdrop-blur-sm focus-visible:border-primary focus-visible:ring-primary/40"
-                      />
-                    </div>
                   </div>
                 </CardContent>
 
-                <CardFooter className="mt-6 flex items-center justify-end gap-4 rounded-b-4xl border-t border-white/50 bg-white/10 p-8 pt-0">
-                  {saved && (
-                    <span className="animate-in fade-in zoom-in slide-in-from-right-4 flex items-center gap-1.5 text-sm font-bold text-emerald-600 duration-300">
-                      <CheckCircle2 className="h-5 w-5" /> Đã cập nhật ảnh đại diện
-                    </span>
-                  )}
-                  <Button variant="ghost" className="mt-6 rounded-xl font-bold hover:bg-white/60">
-                    Hủy
-                  </Button>
-                  <Button className="mt-6 rounded-xl px-8 font-bold shadow-md" onClick={handleSave} disabled={isSaving}>
-                    {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    Lưu thay đổi
-                  </Button>
+                <CardFooter className="mt-6 flex flex-col items-start gap-4 rounded-b-4xl border-t border-white/50 bg-white/10 p-8 pt-5">
+                  <p className="text-sm text-muted-foreground">Họ tên và email lấy từ tài khoản xác thực và hiện chỉ đọc. Ảnh đại diện được lưu trực tiếp qua Auth owner.</p>
+                  {profileMessage && <p role={profileMessage.kind === 'error' ? 'alert' : 'status'} className={profileMessage.kind === 'error' ? 'text-sm font-semibold text-destructive' : 'text-sm font-semibold text-emerald-700'}>{profileMessage.text}</p>}
                 </CardFooter>
               </Card>
             ) : activeTab === 'security' ? (

@@ -1,0 +1,147 @@
+{
+  "capturedAt": "2026-10-07T18:25:38.212Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "scenario": "Existing Admin Catalog owner API lifecycle; Web caller remains separately audited",
+  "key": "core-audit-ba5c0b7a-834d-41ae-b1b9-afd158f51ceb",
+  "results": [
+    {
+      "label": "author-login",
+      "status": 200,
+      "success": true,
+      "code": 200
+    },
+    {
+      "label": "reviewer-login",
+      "status": 200,
+      "success": true,
+      "code": 200
+    },
+    {
+      "label": "create-v1",
+      "status": 201,
+      "success": true,
+      "code": 201,
+      "version": 1
+    },
+    {
+      "label": "duplicate-key",
+      "status": 409,
+      "success": false,
+      "code": 409
+    },
+    {
+      "label": "publish-unreviewed",
+      "status": 400,
+      "success": false,
+      "code": 400
+    },
+    {
+      "label": "self-review",
+      "status": 400,
+      "success": false,
+      "code": 400
+    },
+    {
+      "label": "update-v1",
+      "status": 200,
+      "success": true,
+      "code": 200,
+      "version": 1
+    },
+    {
+      "label": "stale-update",
+      "status": 409,
+      "success": false,
+      "code": 409
+    },
+    {
+      "label": "distinct-review",
+      "status": 200,
+      "success": true,
+      "code": 200,
+      "version": 1,
+      "reviewStatus": "APPROVED"
+    },
+    {
+      "label": "publish-race-1",
+      "status": 200,
+      "success": true,
+      "code": 200,
+      "state": "PUBLISHED",
+      "version": 1
+    },
+    {
+      "label": "publish-race-2",
+      "status": 409,
+      "success": false,
+      "code": 409
+    },
+    {
+      "label": "create-v2",
+      "status": 201,
+      "success": true,
+      "code": 201,
+      "version": 2
+    },
+    {
+      "label": "review-v2",
+      "status": 200,
+      "success": true,
+      "code": 200,
+      "version": 2,
+      "reviewStatus": "APPROVED"
+    },
+    {
+      "label": "publish-v2",
+      "status": 200,
+      "success": true,
+      "code": 200,
+      "state": "PUBLISHED",
+      "version": 2
+    },
+    {
+      "label": "withdraw-v2",
+      "status": 409,
+      "success": false,
+      "code": 409
+    }
+  ],
+  "cleanup": {
+    "status": "EXACT_FIXTURE_REMOVED",
+    "versions": 2,
+    "paths": 1,
+    "remaining": 0,
+    "triggerRestored": true,
+    "persistentSchemaChanges": 0,
+    "authorization": "User explicitly approved temporary trigger disable in this exact cleanup transaction"
+  },
+  "history": {
+    "v1Retired": true,
+    "v1SemanticUnchanged": true
+  },
+  "status": "VERIFIED_BOUNDED_OWNER_API_WITH_RUNNER_TIMESTAMP_CORRECTION",
+  "error": "UNEXPECTED_STATUS_409_EXPECTED_200",
+  "recovery": {
+    "capturedAt": "2026-10-07T18:47:43.750Z",
+    "timestampDiagnostic": {
+      "pgParsedISO": "2026-10-07T11:31:14.283Z",
+      "ownerUTCTimestamp": "2026-10-07T18:31:14.283Z"
+    },
+    "withdraw": {
+      "status": 200,
+      "code": 200,
+      "state": "WITHDRAWN",
+      "alreadyWithdrawn": true
+    },
+    "exactRead": {
+      "status": 200,
+      "state": "WITHDRAWN",
+      "anyCanStart": false
+    }
+  },
+  "recoveryError": "SANITIZED_RECOVERY_ERROR",
+  "cleanupDiagnostic": {
+    "code": "42501",
+    "permissionDenied": true
+  }
+}

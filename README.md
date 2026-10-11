@@ -1,6 +1,6 @@
-# NexEdu LMS Platform
+# NexEdu Roadmap Learning Platform
 
-NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web client và bảy backend service:
+NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế thừa kiến trúc LMS microservices. Người học chọn Role-based hoặc Skill-based roadmap, học kiến thức cốt lõi miễn phí và tài nguyên bổ sung, theo dõi tiến độ và tùy biến lộ trình cá nhân theo Master Plan. Runtime hiện có một web client và sáu backend service:
 
 | Thành phần | Vai trò | Port local |
 |---|---|---:|
@@ -11,59 +11,48 @@ NexEdu là LMS theo kiến trúc microservice. Runtime hiện có một web clie
 | `media-service` | Upload và protected media delivery | 3004 |
 | `notification-service` | Notification | 3005 |
 | `learning-service` | Enrollment, progress, assessment, learning foundation and certificates | 3006 |
-| `ops-evidence-service` | Evidence, projection và anomaly queue Phase 4 (safe-off workers) | 3008 |
 
 Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
 
-## Product truth hiện tại
+## Product authority
 
-- Product direction hiện hành là goal-oriented learning: `Goal → Knowledge Gap → Key Knowledge → Minimal Learning → Practice/Verification → Mastery → Next Action`.
-- Course vẫn là content/commercial container; course version và entitlement tiếp tục là access authority.
-- Phase 19 engineering evaluation vẫn `HOLD`; Phase 20 đang sửa learning correctness, evidence lineage, pinned content lifecycle và exact action context trước khi mở rộng UX/content/AI. Xem [capability register](docs/status/CAPABILITIES.md) và [roadmap](docs/roadmap/ROADMAP.md).
-- Certificate/completion, payment, media và support vẫn thuộc các owner contracts hiện có; payout creation mặc định safe-off (`PAYOUT_CREATION_ENABLED=false`).
-- AI/Agent là hướng dài hạn sau foundation, không phải runtime capability mặc định. Xem [product strategy](docs/product/STRATEGY.md).
+[Final Product Direction & Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md) là authority duy nhất cho direction, domain model, coverage, phases và next work package. Source đã có roadmap foundation; Master Plan phân biệt phần đó với target chưa triển khai. M-register, roadmap và plan cũ là historical evidence, không là backlog active. Technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement; kế hoạch không tự authorize implementation hoặc production operations.
 
 ## Local development
 
-1. Dùng `.env.example` và từng `services/*/.env.example` để tạo file local; không commit secret thật.
-2. Build shared packages:
+Tạo các file local từ `.env.example` và `services/*/.env.example`; không commit secret. Sau đó dùng đúng workflow hằng ngày:
 
-   ```bash
-   pnpm build:shared
-   ```
+```bash
+# Terminal 1: infrastructure, database readiness, migrations, shared packages and backend services
+pnpm dev:services
+pnpm dev:services:bootstrap   # first setup or after schema/dependency changes
+pnpm dev:services:daily       # daily start with lower RAM pressure
 
-3. Render Kong local với một secret development tối thiểu 32 ký tự:
+# Terminal 2: Web
+pnpm dev:web
 
-   ```bash
-   KONG_JWT_SECRET=replace-with-local-development-secret-32-chars node scripts/render-kong-config.mjs local
-   ```
+# Optional development data (idempotent)
+pnpm dev:seed
+pnpm dev:seed:accounts       # synchronize only stable verification accounts; keep learning fixtures
 
-4. Start supporting infrastructure tối thiểu (Kafka KRaft + Kong), rồi kiểm tra health:
+# Optional clean development reset (development targets only)
+pnpm dev:reset
 
-   ```bash
-   pnpm docker:up
-   pnpm docker:health
-   ```
+# Tests prepare their own fixtures and browser seed automatically
+pnpm test
+```
 
-   Kafka UI và ZooKeeper không thuộc default runtime.
+`pnpm dev:services` chạy daily mode: dùng Docker Compose cho Kafka/Kong, kiểm tra target development rồi khởi động sáu core service mà không lặp warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency; `pnpm dev:services:daily` giới hạn Turbo concurrency ở mức 3 để giảm RAM.
 
-5. Chạy service/web theo nhu cầu, tuần tự và chỉ giữ process cần thiết:
+`pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
 
-   ```bash
-   pnpm --filter @lms/course-service dev
-   ```
+Roadmap dùng một canonical model tại `packages/types/src/roadmap.ts`. `pnpm exec tsx scripts/roadmap-centric/export-catalog.ts` validate và xuất corpus/coverage hiện tại; `pnpm exec tsx scripts/roadmap-centric/import.ts` chỉ validate theo mặc định, thêm `--apply` để seed bản nháp qua Kong. Development publish cần `--publish --reviewed-hash <hash> --review-note "<review note>"` và reviewer actor độc lập; `--check-published` đối chiếu draft/publication với dataset. CAS chống ghi đè; Roadmap không có content version, conversion adapter hoặc pinning. Course/enrollment/payment giữ versioning riêng.
 
-   Chỉ khi cần full integration mới chạy `pnpm dev:services` và web ở terminal riêng.
-
-`pnpm dev:services` là workflow integration tùy chọn; với task hẹp, ưu tiên `pnpm --filter <service> dev`. `pnpm dev:web` chỉ start web. Không chạy đồng thời build/test/lint/smoke nặng; cleanup bằng `pnpm docker:down` và `pnpm dev:kill-ports` khi xong.
-
-6. Sau khi tạo `services/ops-evidence-service/.env` từ `.env.example` riêng, có thể chạy evidence service ở chế độ safe-off:
-
-   ```bash
-   pnpm --filter @lms/ops-evidence-service dev
-   ```
+Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports` để dọn process/infrastructure.
 
 ## Baseline runtime verification commands
+
+Reusable Student/Instructor/Admin verification identities use the ignored root `.env`: `E2E_STUDENT_FREE_EMAIL`, `E2E_INSTRUCTOR_EMAIL`, `E2E_ADMIN_EMAIL`, and the existing shared `E2E_PASSWORD`. Set a generated development-only password; the demo/Plan 2 aliases use that same local value. `pnpm dev:seed:accounts` synchronizes password, role and ACTIVE status without resetting learning data or changing stable user IDs. Normal `pnpm dev:seed` and Playwright config load these values; scenario-specific users remain separate. Never put credential values in tracked files or verification reports.
 
 ```bash
 pnpm test:architecture
@@ -74,14 +63,8 @@ pnpm --filter @lms/learning-service test
 pnpm --filter web-client build
 ```
 
-Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Không chạy migration trên database nào nếu chưa có target, backup/rollback plan và approval riêng.
+Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đích generate. Agent được phép kiểm tra và chạy migration trên Neon development database hiện tại, kể cả reset development data hoặc dựng lại migration baseline khi task cần. Không chạy thao tác này trên production/shared database nếu chưa được yêu cầu rõ.
 
 ## Documentation
 
-- [Current documentation index](docs/README.md)
-- [Product strategy](docs/product/STRATEGY.md)
-- [Canonical roadmap](docs/roadmap/ROADMAP.md)
-- [Capability status](docs/status/CAPABILITIES.md)
-- [Historical discovery baseline](docs/discovery/README.md)
-
-Tài liệu discovery là baseline lịch sử/khảo sát. Source, active config và fresh runtime evidence là nguồn sự thật cho runtime hiện tại; các phase documents chỉ là historical evidence khi được gắn nhãn trong canonical index. Mô tả Community/AI trong lịch sử git không biểu thị capability đang bật.
+Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Source/config và fresh runtime quyết định behavior hiện tại.

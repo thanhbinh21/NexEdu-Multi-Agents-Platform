@@ -1,26 +1,30 @@
 'use client';
+import { scheduleTask } from '@/lib/schedule-task';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
   CircleAlert,
+  Inbox,
+  MessageSquare,
   PlusCircle,
   TrendingUp,
   Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
-import { getCoursePublishGuardAction, getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
-
-const STATUS_LABEL: Record<NonNullable<CourseDto['status']>, string> = {
-  DRAFT: 'Bản nháp',
-  PUBLISHED: 'Đã xuất bản',
-  ARCHIVED: 'Đã ẩn',
-};
+import { getCreatorGoalPacksAction, getInstructorCoursesAction, type CourseDto, type CreatorGoalPackDto } from '@/app/actions/instructor';
+import { getCreatorPackOverview } from '@/lib/creator-content-overview';
+import { getPracticalReviewQueueAction } from '@/app/actions/learning';
+import { listQuestionsAction } from '@/app/actions/qa';
 
 function formatDate(value?: string) {
   if (!value) return 'Chưa cập nhật';
@@ -28,194 +32,339 @@ function formatDate(value?: string) {
 }
 
 export default function InstructorStudioHomePage() {
-  const [courses, setCourses] = useState<CourseDto[]>([]);
+  const [courses, setCourses] = useState<CourseDto[] | null>(null);
+  const [creatorPacks, setCreatorPacks] = useState<CreatorGoalPackDto[] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingCreatorPacks, setLoadingCreatorPacks] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
-  const [publishGuardStats, setPublishGuardStats] = useState({ ready: 0, incomplete: 0, unknown: 0 });
+  const [creatorPacksError, setCreatorPacksError] = useState('');
+  const [pendingReviewsCount, setPendingReviewsCount] = useState<number | null>(null);
+  const [pendingQaCount, setPendingQaCount] = useState<number | null>(null);
+  const [loadingWorkQueue, setLoadingWorkQueue] = useState(false);
+
+  const loadWorkQueue = useCallback(async (courseList: CourseDto[]) => {
+    setLoadingWorkQueue(true);
+    try {
+      const reviewRes = await getPracticalReviewQueueAction(25);
+      if (reviewRes.success && Array.isArray(reviewRes.data)) {
+        setPendingReviewsCount(reviewRes.data.length);
+      } else {
+        setPendingReviewsCount(0);
+      }
+    } catch {
+      setPendingReviewsCount(0);
+    }
+
+    try {
+      const published = courseList.filter((c) => c.status === 'PUBLISHED');
+      if (published.length === 0) {
+        setPendingQaCount(0);
+      } else {
+        const qaResults = await Promise.allSettled(
+          published.map((c) => listQuestionsAction(c.id, undefined, true))
+        );
+        let totalUnanswered = 0;
+        for (const res of qaResults) {
+          if (res.status === 'fulfilled' && res.value.success && Array.isArray(res.value.data)) {
+            totalUnanswered += res.value.data.filter((q) => !q.isAnswered).length;
+          }
+        }
+        setPendingQaCount(totalUnanswered);
+      }
+    } catch {
+      setPendingQaCount(0);
+    } finally {
+      setLoadingWorkQueue(false);
+    }
+  }, []);
+
+  const loadCreatorPacks = useCallback(async () => {
+    setLoadingCreatorPacks(true);
+    setCreatorPacksError('');
+    try {
+      const result = await getCreatorGoalPacksAction();
+      if (!result.success || !result.data) {
+        setCreatorPacks(null);
+        setCreatorPacksError(result.message || 'Không xác minh được nội dung kiến thức đã chia sẻ.');
+        return;
+      }
+      setCreatorPacks(result.data);
+    } catch {
+      setCreatorPacks(null);
+      setCreatorPacksError('Không tải được nội dung kiến thức. Hãy thử lại.');
+    } finally {
+      setLoadingCreatorPacks(false);
+    }
+  }, []);
 
   useEffect(() => {
     const fetchCourses = async () => {
       setLoading(true);
-      const result = await getInstructorCoursesAction();
-      if (!result.success || !result.data) {
-        setErrorMessage(result.message || 'Không tải được dữ liệu tổng quan từ API.');
-        setCourses([]);
-        setLoading(false);
-        return;
-      }
-
-      setCourses(result.data);
-      let ready = 0;
-      let incomplete = 0;
-      let unknown = 0;
-      for (const course of result.data) {
-        const guardResult = await getCoursePublishGuardAction(course.id);
-        if (!guardResult.success || !guardResult.data) {
-          unknown += 1;
-          continue;
+      try {
+        const result = await getInstructorCoursesAction();
+        if (!result.success || !result.data) {
+          setErrorMessage(result.message || 'Không tải được dữ liệu khóa học.');
+          setCourses(null);
+          return;
         }
-        const guard = guardResult.data;
-        if (guard.hasAtLeastOneLesson && guard.hasThumbnail && guard.priceValidForPaidCourse) ready += 1;
-        else incomplete += 1;
+        setCourses(result.data);
+        setErrorMessage('');
+        void loadWorkQueue(result.data);
+      } catch {
+        setErrorMessage('Không tải được dữ liệu khóa học. Hãy thử tải lại trang.');
+        setCourses(null);
+      } finally {
+        setLoading(false);
       }
-      setPublishGuardStats({ ready, incomplete, unknown });
-      setErrorMessage('');
-      setLoading(false);
     };
 
     void fetchCourses();
   }, []);
 
+  useEffect(() => {
+    return scheduleTask(() => void loadCreatorPacks());
+  }, [loadCreatorPacks]);
+
   const overviewStats = useMemo(() => {
-    const total = courses.length;
-    const published = courses.filter((course) => course.status === 'PUBLISHED').length;
-    const draft = courses.filter((course) => (course.status || 'DRAFT') === 'DRAFT').length;
-    const totalEnrollments = courses.reduce((acc, course) => acc + (course._count?.enrollments || 0), 0);
+    const availableCourses = courses ?? [];
+    const total = availableCourses.length;
+    const published = availableCourses.filter((course) => course.status === 'PUBLISHED').length;
+    const draft = availableCourses.filter((course) => (course.status || 'DRAFT') === 'DRAFT').length;
+    const totalEnrollments = availableCourses.reduce((acc, course) => acc + (course.enrollmentCount ?? 0), 0);
     return { total, published, draft, totalEnrollments };
   }, [courses]);
 
   const recentCourses = useMemo(
     () =>
-      [...courses]
+      [...(courses ?? [])]
         .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime())
         .slice(0, 4),
     [courses],
   );
 
+  const creatorPackOverview = useMemo(() => getCreatorPackOverview(creatorPacks), [creatorPacks]);
+
   return (
-    <div className="workspace-page">
-      <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
-            <BookOpen className="size-3.5" />
-            Creator Studio
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Creator Studio"
+        title="Tổng quan Creator"
+        description="Theo dõi nội dung, lượt ghi danh và các việc cần xử lý để kênh của bạn vận hành trơn tru."
+        variant="workspace"
+        actions={
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button asChild className="rounded-xl font-bold shadow-xs">
+              <Link href="/instructor/learning-packs">
+                <BookOpen className="mr-2 size-4" />
+                Chia sẻ kiến thức
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="rounded-xl bg-white/70 font-bold shadow-xs">
+              <Link href="/instructor/courses/create">
+                <PlusCircle className="mr-2 size-4" />
+                Tạo Course
+              </Link>
+            </Button>
           </div>
-          <h1 className="workspace-page-title">Tổng quan Creator</h1>
-          <p className="workspace-page-description">
-            Theo dõi nội dung, học viên và các việc cần xử lý để kênh của bạn vận hành trơn tru.
-          </p>
-        </div>
-        <Button asChild className="w-full rounded-xl font-bold shadow-md md:w-auto">
-          <Link href="/instructor/courses/create">
-            <PlusCircle className="mr-2 size-4" />
-            Tạo khóa học mới
-          </Link>
-        </Button>
-      </div>
+        }
+      />
 
       {errorMessage && (
-        <div className="mb-6">
-          <StatusMessage type="error" message={errorMessage} />
-        </div>
+        <StatusMessage type="error" message={errorMessage} />
       )}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Tổng khóa học', value: overviewStats.total, hint: `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`, icon: BookOpen },
-          { label: 'Học viên', value: overviewStats.totalEnrollments, hint: 'Tổng lượt ghi danh', icon: Users },
-          { label: 'Sẵn sàng xuất bản', value: publishGuardStats.ready, hint: loading ? 'Đang kiểm tra điều kiện xuất bản' : `${publishGuardStats.ready}/${overviewStats.total} nội dung đã đủ điều kiện`, icon: CheckCircle2 },
-          { label: 'Cần hoàn thiện', value: publishGuardStats.incomplete + publishGuardStats.unknown, hint: publishGuardStats.unknown > 0 ? `${publishGuardStats.unknown} nội dung chưa kiểm tra được` : 'Theo các điều kiện nội dung', icon: CircleAlert },
-        ].map((stat) => (
-          <Card key={stat.label} className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardDescription className="text-[11px] font-bold uppercase tracking-[0.15em]">{stat.label}</CardDescription>
-              <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <stat.icon className="size-4" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <p className="text-2xl font-bold">{loading ? '...' : stat.value.toLocaleString('vi-VN')}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{loading ? 'Đang tải dữ liệu' : stat.hint}</p>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <MetricCard
+          label="Tổng khóa học"
+          value={loading ? '...' : courses === null ? '—' : overviewStats.total.toLocaleString('vi-VN')}
+          hint={courses === null && !loading ? 'Không tải được dữ liệu khóa học.' : `${overviewStats.published} đã xuất bản · ${overviewStats.draft} bản nháp`}
+          icon={<BookOpen className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Lượt ghi danh"
+          value={loading ? '...' : courses === null ? '—' : overviewStats.totalEnrollments.toLocaleString('vi-VN')}
+          hint={courses === null && !loading ? 'Không tải được dữ liệu lượt ghi danh.' : 'Tổng lượt ghi danh'}
+          icon={<Users className="size-5" />}
+          tone="primary"
+        />
       </div>
 
-      <div className="mb-6 grid gap-4 lg:grid-cols-3">
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
-            <div>
-              <CardTitle className="text-base">Nội dung cập nhật gần đây</CardTitle>
-              <CardDescription className="text-xs">Mở trình biên tập để hoàn thiện, xem trước và publish.</CardDescription>
+      {/* Hàng việc cần xử lý (Actionable Work Queue) */}
+      <Card className="glass-panel rounded-2xl border-white/70 overflow-hidden">
+        <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/50 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600">
+              <Inbox className="size-5" />
             </div>
-            <Button variant="ghost" size="sm" asChild className="rounded-lg text-xs font-semibold">
+            <div>
+              <CardTitle className="text-base font-bold text-foreground">Hàng việc cần xử lý</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                Phản hồi thắc mắc Q&A và chấm bài thực hành để đảm bảo cam kết hỗ trợ người học.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/60 p-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                  <MessageSquare className="size-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-slate-900">Câu hỏi Q&A chưa trả lời</p>
+                  <p className="text-xs text-slate-500">
+                    {loadingWorkQueue ? 'Đang kiểm tra...' : `${pendingQaCount ?? 0} câu hỏi đang chờ`}
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" variant={(pendingQaCount ?? 0) > 0 ? 'default' : 'outline'} className="rounded-xl font-semibold">
+                <Link href="/instructor/qa">
+                  Xem Q&A <ArrowRight className="ml-1 size-3" />
+                </Link>
+              </Button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/60 p-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="size-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-slate-900">Bài thực hành chờ chấm</p>
+                  <p className="text-xs text-slate-500">
+                    {loadingWorkQueue ? 'Đang kiểm tra...' : `${pendingReviewsCount ?? 0} bài nộp đang chờ`}
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" variant={(pendingReviewsCount ?? 0) > 0 ? 'default' : 'outline'} className="rounded-xl font-semibold">
+                <Link href="/instructor/reviews">
+                  Chấm bài <ArrowRight className="ml-1 size-3" />
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/50 pb-4">
+            <div>
+              <CardTitle className="text-base font-bold text-foreground">Nội dung cập nhật gần đây</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">Mở trình biên tập để hoàn thiện, xem trước và xuất bản.</CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" asChild className="rounded-xl text-xs font-bold hover:bg-white/60">
               <Link href="/instructor/courses">
                 Xem tất cả <ArrowRight className="ml-1 size-3" />
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="space-y-2">
-            {loading && (
-              <div className="rounded-xl border border-dashed border-border bg-white/40 py-10 text-center text-sm text-muted-foreground">
-                Đang tải danh sách khóa học...
-              </div>
-            )}
-            {!loading && recentCourses.length === 0 && (
-              <div className="rounded-xl border border-dashed border-border bg-white/40 py-10 text-center">
-                <BookOpen className="mx-auto mb-3 size-8 text-muted-foreground/40" />
-                <p className="text-sm font-semibold">Chưa có khóa học nào</p>
-                <p className="mt-1 text-xs text-muted-foreground">Tạo khóa học đầu tiên để bắt đầu xây dựng nội dung.</p>
-              </div>
-            )}
-
-            {recentCourses.map((course) => (
-              <Link key={course.id} href={`/instructor/courses/${course.id}?step=1`} className="block">
-                <div className="rounded-xl border border-slate-200/60 bg-white/60 p-4 transition-colors hover:border-primary/30 hover:bg-white/80">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="truncate text-sm font-semibold">{course.title}</p>
-                    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${course.status === 'PUBLISHED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
-                      {STATUS_LABEL[course.status || 'DRAFT']}
-                    </span>
+          <CardContent className="space-y-3 pt-5">
+            {loading ? (
+              <LoadingState title="Đang tải danh sách khóa học..." />
+            ) : courses === null ? (
+              <p role="status" className="text-sm text-muted-foreground">Không tải được danh sách khóa học. Hãy tải lại trang để thử lại.</p>
+            ) : recentCourses.length === 0 ? (
+              <EmptyState
+                icon={BookOpen}
+                title="Chưa có Course"
+                description="Bạn có thể chia sẻ kiến thức public miễn phí; tạo Course khi cần một lộ trình học có cấu trúc."
+                actionLabel="Chia sẻ kiến thức"
+                actionHref="/instructor/learning-packs"
+              />
+            ) : (
+              recentCourses.map((course) => (
+                <Link key={course.id} href={`/instructor/courses/${course.id}?step=1`} className="block">
+                  <div className="glass-panel rounded-xl border-white/70 p-4 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="truncate text-sm font-bold text-foreground">{course.title}</p>
+                      <StatusBadge status={course.status || 'DRAFT'} size="sm" />
+                    </div>
+                    <p className="mt-1 text-xs font-semibold text-muted-foreground">
+                      Cập nhật: {formatDate(course.updatedAt || course.createdAt)} · {course.enrollmentCount ?? 0} lượt ghi danh · {course.totalLessons || 0} bài học
+                    </p>
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Cập nhật: {formatDate(course.updatedAt || course.createdAt)} · {course._count?.enrollments || 0} học viên · {course.totalLessons || 0} bài học
-                  </p>
-                </div>
-              </Link>
-            ))}
+                </Link>
+              ))
+            )}
           </CardContent>
         </Card>
-
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader className="pb-3">
-              <CardTitle className="text-base">Checklist publish</CardTitle>
-              <CardDescription className="text-xs">Hoàn thành các bước cần thiết trước khi chia sẻ nội dung.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            {[
-              'Thông tin cơ bản: tiêu đề, mô tả, danh mục, level, giá.',
-              'Ảnh đại diện khóa học và chương trình học.',
-              'Chương, bài học và nội dung video/text cho từng phần.',
-              'Preview trước khi bấm xuất bản.',
-            ].map((item) => (
-              <div key={item} className="flex items-start gap-2">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
-                <p className="text-xs leading-relaxed">{item}</p>
-              </div>
-            ))}
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-              <div className="flex items-center gap-2 text-[11px] font-bold text-amber-800">
-                <CircleAlert className="size-3.5" /> Lưu ý trạng thái
-              </div>
-              <p className="mt-1 text-[11px] text-amber-700">Khóa ở bản nháp hoặc đã ẩn sẽ không hiển thị với học viên.</p>
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="flex flex-col gap-3 border-b border-white/50 pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <CardTitle className="text-base font-bold text-foreground">Kiến thức bạn đã chia sẻ</CardTitle>
+              <CardDescription className="mt-1 text-xs text-muted-foreground">
+                Nội dung public miễn phí, có thể đóng góp độc lập với Course.
+              </CardDescription>
             </div>
+            <Button asChild variant="outline" size="sm" className="rounded-xl bg-white/70 font-semibold shadow-xs">
+              <Link href="/instructor/learning-packs">Quản lý nội dung</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3 pt-4">
+            {loadingCreatorPacks ? (
+              <LoadingState title="Đang tải nội dung kiến thức..." />
+            ) : creatorPacksError ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p role="status" className="text-sm text-muted-foreground">{creatorPacksError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void loadCreatorPacks()} disabled={loadingCreatorPacks}>
+                  Thử tải lại
+                </Button>
+              </div>
+            ) : creatorPackOverview.rows.length === 0 ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-muted-foreground">
+                  {creatorPackOverview.publishedPackCount === 0
+                    ? 'Chưa có pack public hoặc bản nháp. Bạn có thể bắt đầu bằng một Unit hoặc guide miễn phí.'
+                    : 'Không có pack public hoặc bản nháp đang hoạt động.'}
+                </p>
+                <Button asChild size="sm" className="rounded-xl font-semibold">
+                  <Link href="/instructor/learning-packs">Chia sẻ kiến thức</Link>
+                </Button>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs font-semibold text-muted-foreground">
+                  {creatorPackOverview.publishedPackCount === null ? 'Chưa xác minh được số pack public.' : `${creatorPackOverview.publishedPackCount} pack đang public`}
+                </p>
+                <ul className="divide-y divide-border/70">
+                  {creatorPackOverview.rows.map((pack) => (
+                    <li key={pack.id}>
+                      <Link
+                        href={pack.status === 'DRAFT'
+                          ? `/instructor/learning-packs?versionId=${encodeURIComponent(pack.id)}`
+                          : `/learning-packs/${encodeURIComponent(pack.packKey)}`}
+                        className="flex flex-col gap-1 rounded-lg px-3 py-3 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <span className="truncate text-sm font-semibold text-foreground">{pack.title}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {pack.status === 'PUBLISHED' ? 'Public' : 'Bản nháp'} · {pack.unitCount} Unit{pack.unitCount === 1 ? '' : 's'} · {formatDate(pack.updatedAt)}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2">
         {[
           { href: '/instructor/analytics', title: 'Xem doanh thu', description: 'Theo dõi đơn hàng và doanh thu thực tế.', icon: TrendingUp },
           { href: '/instructor/qa', title: 'Hỏi đáp learner', description: 'Xem câu hỏi chưa trả lời và mở đúng bài học.', icon: CircleAlert },
         ].map((item) => (
           <Link key={item.href} href={item.href} className="block">
-            <Card className="h-full rounded-2xl border-white/60 bg-white/50 backdrop-blur-md transition-colors hover:border-primary/30 hover:bg-white/80">
-              <CardContent className="flex items-start gap-3 p-4">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <item.icon className="size-4" />
+            <Card className="h-full glass-panel rounded-2xl border-white/70 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
+              <CardContent className="flex items-start gap-3.5 p-5">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <item.icon className="size-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-bold">{item.title}</p>
+                  <p className="text-sm font-bold text-foreground">{item.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.description}</p>
                 </div>
               </CardContent>

@@ -1,0 +1,42 @@
+{
+  "observedAt": "2026-10-05T18:00:59.839Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "selectedScope": [
+    "rewrite",
+    "summary",
+    "EXPLAIN",
+    "QA_MEANING"
+  ],
+  "maxS2ApiGenerations": 2,
+  "maxS5ApiGenerations": 2,
+  "maxUiGenerations": 2,
+  "maxProviderPosts": 45,
+  "stop": "One API attempt per task and one UI attempt per lane; no quality reruns after integrated protocol",
+  "oracle": "v4 factual/task requirements retained for comparison; fresh approved publicly readable development Unit, no human usefulness/review-time claim",
+  "productionQualified": false,
+  "predecessor": "M5 §19 and v5 integrated protocol; unchanged failures",
+  "files": {
+    "services/course-service/src/draft-assistance/source-quote-spans.ts": "fc5510356797a215b7647c9ba9dae1b65cec7d9a0534e0a90bc696907e365619",
+    "services/course-service/src/draft-assistance/rejected-output-diagnostics.ts": "aa3885afb436e709ac981dbe2b1b6428c84229e491bbf9b585a3a3d23646fe72",
+    "services/course-service/src/draft-assistance/s2-operations.ts": "5e786d07a2c9752941c313e2ebc7e25f20001d85e20c73166202366472557a04",
+    "services/course-service/src/draft-assistance/draft-assistance.schema.ts": "41be2a006ba53ba1b008dd2264eb730a694f03c13cb3f0310755b33c0ca327d2",
+    "services/course-service/src/draft-assistance/draft-assistance.controller.ts": "3b865cf768c6eb60eadb99f1ba08a8d195b3fc51a6924de1cdc311157ca2a0f7",
+    "services/course-service/src/draft-assistance/draft-assistance.service.ts": "05f0d4fc7aa904b738666a236ca3c2e236723a81ab403254a46ba8dd709a75f8",
+    "services/course-service/src/draft-assistance/source-policy.ts": "80cd493bfe4463e5a59c212faedab6d1fe568423394a34e288c10a0c5833a742",
+    "services/course-service/src/draft-assistance/unit-explanation.controller.ts": "4c6f5d986ae236a856c7626eb2a25a362258c41d1c43b62e33950796f2fe93bb",
+    "services/course-service/src/draft-assistance/unit-explanation.domain.ts": "14b66ee3267ddee3447132dd82e7e3c73c23d31989339fd1d753cea43ec9fb5c",
+    "services/course-service/src/draft-assistance/unit-explanation.service.ts": "b21ad96f6e34a8cf17f29ceaf1f8c084a7e10a2c05bc6d48912b9625a009c71d",
+    "services/course-service/src/draft-assistance/grounded-entailment-v4.ts": "fbff0b456cd7dae0e13b6b534eaef5ea27137e974f2be08c722e2ac692e581b5",
+    "services/course-service/src/draft-assistance/text-provider.ts": "0745e3151ed5ac117487ebb18ec3f8124a73e648da30d88c0d8f74db0ce1078b",
+    "services/course-service/src/draft-assistance/text-provider-v4.ts": "cb598d9ffa1187559ed6ec64255bfee061af785d348a7486f0127883e6cf4b85",
+    "apps/web-client/src/app/actions/admin/reviewed-field-baseline.ts": "0250be2df91cbe609a50832f6efcb9c8436fd1374515b7b4a4a13ee3ceaf02db",
+    "apps/web-client/src/components/admin/admin-reviewed-field-baseline-review.tsx": "1e1b344c59ec103622a80889eefbb9ea8d3be1507d733b98c8bac1992c4f9428",
+    "apps/web-client/src/app/(admin)/admin/learning-foundation/page.tsx": "ed117c8437d03e36de3feb4c64ac46733fa89daa763b9a4bbfebd24db9b3d95e",
+    "apps/web-client/src/app/actions/instructor/goal-packs.ts": "37672f51271f257974dd54bbeeb80826bf1b8c2a3fceab9fef23cdf7491eea91",
+    "apps/web-client/src/app/actions/learning.ts": "ab73f30537a4f730f585a222bc4f4e43eb27b73c4b1f99e6d94d1331c26a4c0e",
+    "apps/web-client/src/components/instructor/draft-assistance-panel.tsx": "ba235aa282eb42a11d7c82bc74103c92f738f993e31bea1bc045b6c8ee25354a",
+    "apps/web-client/src/components/learning/unit-assistance-panel.tsx": "36eebb272e1b1bb4861d33f6492640e6b8ac0c3d9b5107c1eb9a7cf6ad6913d8",
+    "scripts/m5-final-verification.mjs": "15df383ef92c6e063fc3a1999821b3efd96aae59a9d852ebdc53197037264940"
+  },
+  "corpusSha256": "91a6a59a9d5b940147cc9a88643d2262495493b141a8d91d2689976676712b05"
+}

@@ -24,11 +24,59 @@ export type AssessmentVersionResult = {
   assessmentId: string;
   title: string;
   status: string;
+  versionNumber?: number;
+  updatedAt: string;
   purpose?: string;
   contentUnitKey?: string | null;
   conceptKeys?: unknown;
   skillKeys?: unknown;
   definitionVersion?: string;
+  items?: Array<{ itemKey: string }>;
+};
+
+export type AssessmentDraftVersion = {
+  id: string;
+  assessmentId: string;
+  versionNumber: number;
+  status: string;
+  purpose: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
+  contentUnitKey?: string | null;
+  conceptKeys: unknown;
+  skillKeys: unknown;
+  definitionVersion: string;
+  sourceReferences: unknown;
+  title: string;
+  description?: string | null;
+  passScore: number;
+  attemptLimit: number;
+  retryDelaySec: number;
+  timeLimitSec?: number | null;
+  feedbackPolicy: 'IMMEDIATE' | 'ON_SUBMIT' | 'AFTER_PASS';
+  updatedAt: string;
+  items: AssessmentItemInput[];
+};
+
+export type AssessmentDraft = {
+  id: string;
+  courseId: string;
+  versions: AssessmentDraftVersion[];
+};
+
+export type AssessmentDraftInput = {
+  purpose: 'COURSE_COMPLETION' | 'KNOWLEDGE_CHECK';
+  contentUnitKey?: string;
+  conceptKeys: string[];
+  skillKeys: string[];
+  definitionVersion: string;
+  sourceReferences: AssessmentSourceReference[];
+  title: string;
+  description?: string;
+  passScore: number;
+  attemptLimit: number;
+  retryDelaySec: number;
+  timeLimitSec?: number;
+  feedbackPolicy: 'IMMEDIATE' | 'ON_SUBMIT' | 'AFTER_PASS';
+  items: AssessmentItemInput[];
 };
 
 export type AssessmentAttemptView = {
@@ -109,8 +157,27 @@ export async function listKnowledgeChecksAction(courseId: string, contentUnitKey
   return callApi(`/learning/api/assessment-attempts/knowledge-checks?${query.toString()}`, { method: 'GET' }, true);
 }
 
-export async function publishAssessmentAction(assessmentId: string): Promise<ApiResponse<AssessmentVersionResult>> {
-  return callApi(`/learning/api/assessments/${assessmentId}/publish`, { method: 'POST' }, true);
+export async function publishAssessmentAction(assessmentId: string, expectedUpdatedAt: string): Promise<ApiResponse<AssessmentVersionResult>> {
+  return callApi(`/learning/api/assessments/${assessmentId}/publish`, {
+    method: 'POST', body: JSON.stringify({ expectedUpdatedAt }),
+  }, true);
+}
+
+export async function listAssessmentDraftsAction(courseId: string): Promise<ApiResponse<AssessmentDraft[]>> {
+  return callApi(`/learning/api/assessments/authoring?courseId=${encodeURIComponent(courseId)}`, { method: 'GET' }, true);
+}
+
+export async function updateAssessmentDraftAction(
+  assessmentId: string,
+  input: AssessmentDraftInput & { expectedUpdatedAt: string },
+): Promise<ApiResponse<AssessmentDraftVersion>> {
+  return callApi(`/learning/api/assessments/${assessmentId}/draft`, {
+    method: 'PUT', body: JSON.stringify(input),
+  }, true);
+}
+
+export async function listPublishedCourseAssessmentsAction(courseId: string): Promise<ApiResponse<Array<AssessmentVersionResult & { versionNumber: number }>>> {
+  return callApi(`/learning/api/assessments?courseId=${encodeURIComponent(courseId)}`, { method: 'GET' }, true);
 }
 
 export async function startAssessmentAttemptAction(assessmentVersionId: string): Promise<ApiResponse<AssessmentAttemptView>> {
@@ -131,7 +198,7 @@ export async function saveAssessmentAnswerAction(
 }
 
 export async function submitAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {
-  return callApi(`/learning/api/assessment-attempts/${attemptId}/submit`, { method: 'POST' }, true);
+  return callApi(`/learning/api/assessment-attempts/${attemptId}/submit`, { method: 'POST', signal: AbortSignal.timeout(45_000) }, true);
 }
 
 export async function getAssessmentAttemptAction(attemptId: string): Promise<ApiResponse<AssessmentAttemptView>> {

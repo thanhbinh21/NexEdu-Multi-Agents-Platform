@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -18,6 +18,9 @@ import { mapUiErrorMessage } from '@/lib/ui-notification';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
 import { loginDestination, normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { GoogleOAuthButton } from './google-oauth-button';
+import { googleOAuthErrorMessage } from '@/lib/google-auth-ui';
+import { clearGoogleRegisterDraft, readGoogleRegisterDraft } from '@/lib/google-register-draft';
 
 export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?: 'LEARNER' | 'CREATOR' }) {
   const router = useRouter();
@@ -25,6 +28,8 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const dispatch = useAppDispatch();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const oauthError = searchParams.get('oauthError');
+  const oauthMessage = googleOAuthErrorMessage(oauthError);
 
   const form = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -36,19 +41,35 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       accountType,
     },
   });
+  const { getValues, setValue } = form;
+
+  useEffect(() => {
+    if (oauthError !== 'cancelled' && oauthError !== 'callback_failed') return;
+    try {
+      const draft = readGoogleRegisterDraft(window.sessionStorage);
+      if (!draft) return;
+      setValue('name', draft.name);
+      setValue('email', draft.email);
+    } catch {
+      // OAuth recovery must not block registration if browser storage is unavailable.
+    }
+  }, [oauthError, setValue]);
 
   const onSubmit = async (data: RegisterInput) => {
     setIsLoading(true);
     setError('');
+    let navigationStarted = false;
 
     try {
       const result = await registerAction({ ...data, accountType });
 
       if (result.success && result.user && result.accessToken) {
+        try { clearGoogleRegisterDraft(window.sessionStorage); } catch { /* registration remains successful when storage is unavailable */ }
         const user = result.user;
         dispatch(setUser({ user, accessToken: result.accessToken }));
-        toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NexEdu!');
-        setTimeout(() => router.push(loginDestination(user.role, searchParams.get('returnTo'))), 800);
+        toast('success', 'Đăng ký thành công', 'Chào mừng bạn đến với NEXEDU!');
+        navigationStarted = true;
+        router.replace(loginDestination(user.role, searchParams.get('returnTo')));
       } else {
         const msg = mapUiErrorMessage(result.message, 'Hệ thống đang bận. Đăng ký thất bại.');
         setError(msg);
@@ -59,7 +80,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       setError(msg);
       toast('error', 'Lỗi đăng ký', msg);
     } finally {
-      setIsLoading(false);
+      if (!navigationStarted) setIsLoading(false);
     }
   };
 
@@ -70,11 +91,12 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
         <CardTitle className="text-3xl font-bold tracking-tight">Tạo Tài Khoản</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
-          Bắt đầu với một mục tiêu học tập cụ thể
+          Nội dung công khai có thể khám phá trước; tài khoản giúp lưu nhu cầu, tiến độ và hoạt động cần nhận diện người học.
         </CardDescription>
       </CardHeader>
 
       <CardContent className="px-8 flex flex-col gap-6">
+        {oauthMessage && <StatusMessage type="error" message={oauthMessage} />}
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <FormField
@@ -193,6 +215,15 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
             </span>
           </div>
         </div>
+
+        {accountType === 'LEARNER' && (
+          <GoogleOAuthButton
+            mode="register"
+            returnTo={normalizeReturnIntent(searchParams.get('returnTo'))}
+            getRegisterDraft={() => ({ name: getValues('name'), email: getValues('email') })}
+            className="w-full rounded-xl font-semibold"
+          />
+        )}
         
         <div className="text-center mt-2">
           <p className="text-sm text-muted-foreground font-medium">

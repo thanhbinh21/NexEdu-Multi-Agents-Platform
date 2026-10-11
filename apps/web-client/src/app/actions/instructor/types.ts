@@ -1,13 +1,16 @@
+import type { PublicCreatorContributionSummary } from '@lms/types';
+
 export interface BecomeInstructorInput {
+  submissionType?: 'APPLICATION' | 'EVIDENCE_UPDATE';
   fullName: string;
   phone: string;
   expertise: string;
   specialization?: string;
   experienceYears: number;
   bio: string;
-  courseTitle: string;
-  courseCategory: string;
-  courseDescription: string;
+  courseTitle?: string;
+  courseCategory?: string;
+  courseDescription?: string;
   email?: string;
   dateOfBirth?: string;
   address?: string;
@@ -26,6 +29,7 @@ export interface BecomeInstructorInput {
 export interface InstructorRequestDto {
   id: string;
   userId: string;
+  requestType?: 'APPLICATION' | 'EVIDENCE_UPDATE';
   fullName: string;
   phone: string;
   email: string;
@@ -44,9 +48,9 @@ export interface InstructorRequestDto {
   certificateFile?: string | null;
   identityCard?: string | null;
   avatar?: string | null;
-  courseTitle: string;
-  courseCategory: string;
-  courseDescription: string;
+  courseTitle?: string | null;
+  courseCategory?: string | null;
+  courseDescription?: string | null;
   targetStudents?: string | null;
   status: string;
   rejectionReason?: string | null;
@@ -61,12 +65,14 @@ export interface InstructorRequestStatsDto {
 }
 
 export interface CourseDto {
+  creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
   slug: string;
   description?: string | null;
   thumbnail?: string | null;
   price: number;
+  draftPrice?: number | null;
   level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   categoryId?: string | null;
   status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
@@ -79,10 +85,16 @@ export interface CourseDto {
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
   promise?: CourseCurriculumDto['promise'] | null;
-  completionPolicy?: { requiredAssessmentKeys?: string[] } | null;
+  completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
+  authoringDraft?: {
+    creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
+    promise: import('@lms/types').CoursePromise;
+    completionPolicy: { requiredAssessmentKeys: string[]; outcomeMappings: import('@lms/types').CourseOutcomeMapping[] };
+  } | null;
+  publishedVersionLessons?: Array<{ id: string; stableLessonKey: string; title: string }>;
+  enrollmentCount: number;
   _count?: {
     chapters: number;
-    enrollments: number;
   };
 }
 
@@ -99,6 +111,7 @@ export interface LessonDto {
   title: string;
   order: number;
   duration: number;
+  type?: 'VIDEO' | 'ARTICLE';
   videoUrl?: string | null;
   mediaAssetId?: string | null;
   content?: string | null;
@@ -120,9 +133,9 @@ export interface MediaUploadDto {
 export interface PresignedUploadDto {
   mediaId: string;
   presignedUrl: string;
-  storageKey: string;
+  storageKey?: string;
   expiresAt: string;
-  uploadMethod?: 'POST_FORM';
+  uploadMethod?: 'POST_FORM' | 'PUT';
   uploadFields?: Record<string, string>;
 }
 
@@ -131,11 +144,13 @@ export interface MediaUploadRequestInput {
   mimeType: string;
   size: number;
   type: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
+  accessClass?: 'PUBLIC_CATALOG';
   courseId?: string;
   lessonId?: string;
 }
 
 export interface CourseCurriculumDto {
+  creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
   id: string;
   title: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
@@ -153,10 +168,14 @@ export interface CourseCurriculumDto {
     targetLearners: string[];
     prerequisites: string[];
     workload: string;
+    workloadBreakdown?: import('@lms/types').CourseWorkloadBreakdown | null;
     language: string;
     completionSummary: string;
     accessibilitySummary?: string | null;
+    supportPromise?: import('@lms/types').CourseSupportPromise | null;
+    instructorRelevanceStatement?: string | null;
   };
+  completionPolicy?: import('@lms/types').CompletionPolicySnapshot | null;
   instructor?: {
     id: string;
     displayName: string;
@@ -168,6 +187,10 @@ export interface CourseCurriculumDto {
     id: string;
     slug: string;
     title: string;
+    description?: string | null;
+    level?: string;
+    totalLessons?: number;
+    totalDuration?: number;
     thumbnail?: string | null;
     price: number;
     averageRating?: number;
@@ -197,14 +220,15 @@ export interface InstructorProfileDto {
 }
 
 export interface CreatorCredibilityDto {
-  status: 'APPROVED';
+  status: 'REVIEWED' | 'APPROVED';
   applicationId: string;
   expertise: string;
   specialization: string;
   experienceYears: number;
   currentJob?: string | null;
   bio: string;
-  proofOfWork: Array<{ label: string; url: string }>;
+  proofOfWork: Array<{ label: string; url: string; evidenceType?: 'PROOF_LINK' }>;
+  selfReportedFields?: string[];
   reviewedAt?: string | null;
 }
 
@@ -243,6 +267,7 @@ export interface InstructorPublicProfileDto {
   courseCount: number;
   averageRating: number;
   courses: InstructorCourseSummaryDto[];
+  contributions?: PublicCreatorContributionSummary[];
 }
 
 export interface CertificateTemplateDto {
@@ -254,32 +279,68 @@ export interface CertificateTemplateDto {
   updatedAt: string;
 }
 
-export interface PublishGuardDto {
-  hasThumbnail: boolean;
-  hasAtLeastOneLesson: boolean;
-  priceValidForPaidCourse: boolean;
-  lessonCount: number;
-  paidLessonCount: number;
+export interface CoursePublishInput {
+  completionMode?: 'CONTENT_ONLY' | 'ASSESSED';
+  thumbnail?: string;
+  expectedSourceFingerprint?: string;
+  requiredAssessmentKeys?: string[];
+  outcomeMappings?: import('@lms/types').CourseOutcomeMapping[];
+  promise: {
+    outcomes: string[];
+    targetLearners: string[];
+    prerequisites: string[];
+    workload: string;
+    guidedLearningMinutes?: number | null;
+    optionalPracticeMinutes?: number | null;
+    language: string;
+    completionSummary: string;
+    accessibilitySummary?: string;
+    supportPromise?: import('@lms/types').CourseSupportPromise | null;
+    instructorRelevanceStatement?: string | null;
+  };
+}
+
+export interface CoursePublishPreflightDto {
+  ready: boolean;
+  blockers: Array<{ code: string; message: string }>;
+  sourceFingerprint?: string;
+  lessonCount?: number;
+  assessmentCount?: number;
 }
 
 export interface InstructorEarningDto {
   id: string;
   orderId: string;
   courseId: string;
+  courseTitle: string | null;
+  orderAmount: number | null;
   grossAmount: number;
   platformFee: number;
   netAmount: number;
   revenueSharePct: number;
   platformFeePct: number;
   status: string;
+  orderStatus: string | null;
+  payoutStatus: string | null;
+  payoutAllocationAmount: number | null;
   createdAt: string;
 }
 
 export interface InstructorEarningsSummary {
+  grossSales: number;
+  platformFees: number;
   totalEarned: number;
   availableBalance: number;
+  pendingBalance: number;
+  allocatedBalance: number;
   withdrawnBalance: number;
   totalOrders: number;
+  refundGrossAmount: number;
+  refundNetAmount: number;
+  refundOrderCount: number;
+  refundedAfterPayoutGrossAmount: number;
+  refundedAfterPayoutNetAmount: number;
+  refundedAfterPayoutCount: number;
 }
 
 export interface InstructorPayoutProfileDto {

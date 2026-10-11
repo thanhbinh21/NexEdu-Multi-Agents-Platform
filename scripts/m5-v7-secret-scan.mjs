@@ -1,0 +1,5 @@
+import fs from 'node:fs';import path from 'node:path';import{parseEnv}from'node:util';
+const roots=['scripts','tests','docs','tasks','.playwright-mcp','test-results'];
+const secrets=[...new Set(['.env','services/course-service/.env'].flatMap(p=>Object.entries(parseEnv(fs.readFileSync(p,'utf8'))).filter(([k,v])=>/(API_KEY|E2E_PASSWORD|INTERNAL_SECRET|WEBHOOK_SECRET)/.test(k)&&v.length>=8).map(([,v])=>v)))];
+let count=0;const matches=[];function scan(p){if(!fs.existsSync(p))return;for(const d of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,d.name);if(d.isDirectory())scan(f);else{count++;const b=fs.readFileSync(f);if(secrets.some(s=>b.includes(Buffer.from(s))))matches.push(f);}}}roots.forEach(scan);
+const result={observedAt:new Date().toISOString(),scannedFiles:count,secretMatches:matches.length,files:matches,scope:roots};fs.writeFileSync('scripts/fixtures/m5-v7-final-secret-scan.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));if(matches.length)process.exitCode=1;

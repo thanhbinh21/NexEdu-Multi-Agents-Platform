@@ -1,0 +1,64 @@
+'use client';
+
+import * as React from 'react';
+import { cn } from '@/lib/utils';
+import { SharedNavbar } from '@/components/shared/shared-navbar';
+import { SharedFooter } from '@/components/shared/shared-footer';
+
+export interface AppShellProps {
+  variant?: 'public' | 'workspace';
+  children: React.ReactNode;
+  sidebar?: React.ReactNode;
+  header?: React.ReactNode;
+  breadcrumb?: React.ReactNode;
+  pageHeader?: React.ReactNode;
+  bottomActions?: React.ReactNode;
+  withFooter?: boolean;
+  className?: string;
+  mainClassName?: string;
+}
+
+export function AppShell({
+  variant = 'public',
+  children,
+  sidebar,
+  header,
+  breadcrumb,
+  pageHeader,
+  bottomActions,
+  withFooter = true,
+  className,
+  mainClassName,
+}: AppShellProps) {
+  if (variant === 'workspace') {
+    return (
+      <div className={cn('glass-page flex min-h-screen text-foreground', className)}>
+        {sidebar}
+        <div className="flex min-h-screen flex-1 flex-col overflow-x-hidden">
+          {header}
+          <main className={cn('workspace-page flex-1 pb-20 pt-16 md:pt-4', mainClassName)}>
+            <div className="workspace-shell relative z-10 w-full space-y-6">
+              {breadcrumb && <div className="mb-2">{breadcrumb}</div>}
+              {pageHeader && <div className="mb-4">{pageHeader}</div>}
+              {children}
+              {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
+            </div>
+          </main>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn('glass-page flex min-h-dvh flex-col overflow-x-clip text-foreground', className)}>
+      <SharedNavbar />
+      <main className={cn('relative z-10 mx-auto w-full max-w-7xl flex-1 px-4 py-8 md:px-8', mainClassName)}>
+        {breadcrumb && <div className="mb-4">{breadcrumb}</div>}
+        {pageHeader && <div className="mb-6">{pageHeader}</div>}
+        {children}
+        {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
+      </main>
+      {withFooter ? <SharedFooter /> : null}
+    </div>
+  );
+}

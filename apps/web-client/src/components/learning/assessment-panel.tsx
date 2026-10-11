@@ -36,10 +36,11 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
   };
 
   const choose = async (itemKey: string, selectedKey: string) => {
-    if (!view) return;
+    if (!view || busy) return;
     const previous = answers[itemKey];
     const revision = previous?.revision ?? 0;
     setAnswers((current) => ({ ...current, [itemKey]: { selectedKey, revision } }));
+    setBusy(true);
     try {
       const result = await saveAssessmentAnswerAction(view.attempt.id, itemKey, selectedKey, revision);
       if (result.success && result.data) {
@@ -61,6 +62,8 @@ export function AssessmentPanel({ assessmentVersionId, onCompleted }: { assessme
         return next;
       });
       setMessage('Không thể lưu lựa chọn. Câu trả lời chưa được ghi nhận.');
+    } finally {
+      setBusy(false);
     }
   };
 

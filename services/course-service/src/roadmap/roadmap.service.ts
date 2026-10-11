@@ -1,0 +1,54 @@
+﻿import crypto from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { emptyRoadmapDataset, validateRoadmapDataset, publicRoadmapDataset, type RoadmapDataset, type RoadmapAdminState, type RoadmapCatalogSnapshot, type RoadmapDetailView, type RoadmapItemView } from '@lms/types';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { KnowledgeResourceMappingService } from '../knowledge/resource-mapping.service.js';
+export class RoadmapError extends Error { constructor(readonly code:string, readonly statusCode:number, message:string){super(message);} }
+export function roadmapDraftHash(dataset:RoadmapDataset):string {
+  const canonical=(v:unknown):string=>Array.isArray(v)?`[${v.map(canonical).join(',')}]`:v&&typeof v==='object'?`{${Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`:JSON.stringify(v);
+  return crypto.createHash('sha256').update(canonical(dataset)).digest('hex');
+}
+@Injectable()
+export class RoadmapService {
+  constructor(private readonly prisma:PrismaService, private readonly resourceMappings:KnowledgeResourceMappingService){}
+  private async state(tx:any){return tx.roadmapCatalogState.upsert({where:{id:'canonical'},create:{id:'canonical',draftDataset:emptyRoadmapDataset() as any},update:{}});}
+  private parse(raw:unknown):RoadmapDataset {const errors=validateRoadmapDataset(raw);if(errors.length)throw new RoadmapError('INVALID_DATASET',400,errors.slice(0,15).join('; '));return structuredClone(raw) as RoadmapDataset;}
+  private view(state:any):RoadmapAdminState{return {revision:state.revision,status:state.status,reviewedBy:state.reviewedBy,reviewNote:state.reviewNote,editedBy:state.editedBy as string[],dataset:state.draftDataset as RoadmapDataset};}
+  async getAdminState():Promise<RoadmapAdminState>{return this.view(await this.state(this.prisma));}
+  private async write<T>(expectedRevision:number,operation:(tx:any,state:any)=>Promise<T>):Promise<T>{
+    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new RoadmapError('INVALID_REVISION',400,'Invalid draft revision');
+    try{return await this.prisma.$transaction(async tx=>{const state=await this.state(tx);if(state.revision!==expectedRevision)throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp đã thay đổi; giữ bản sửa và tải lại để đối chiếu');return operation(tx,state);},{isolationLevel:'Serializable',maxWait:10000,timeout:30000});}
+    catch(error){if(error&&typeof error==='object'&&'code' in error&&['P2034','P2002'].includes(String(error.code)))throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp vừa thay đổi; tải lại để đối chiếu');throw error;}
+  }
+  private async validatePremium(data:RoadmapDataset){for(const resource of data.resources)if(resource.access==='PREMIUM'){const option=await this.resourceMappings.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(!option)throw new RoadmapError('INVALID_PREMIUM_RESOURCE',400,`Unavailable Course resource: ${resource.id}`);}}
+  async replaceDraft(actorId:string,raw:unknown,expectedRevision:number):Promise<RoadmapAdminState>{const dataset=this.parse(raw);await this.validatePremium(dataset);return this.write(expectedRevision,async(tx,state)=>this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{draftDataset:dataset as any,revision:{increment:1},status:'DRAFT',reviewedBy:null,reviewNote:null,reviewedHash:null,editedBy:[...new Set([...(state.editedBy as string[]),actorId])]}})));}
+  async review(actorId:string,expectedRevision:number,note:string):Promise<RoadmapAdminState>{
+    if(typeof note!=='string'||note.trim().length<5||note.length>2000)throw new RoadmapError('INVALID_REVIEW',400,'Review note must have 5–2000 characters');
+    return this.write(expectedRevision,async(tx,state)=>{if((state.editedBy as string[]).includes(actorId))throw new RoadmapError('REVIEWER_IS_EDITOR',403,'Người chỉnh sửa không thể tự review');const dataset=this.parse(state.draftDataset);await this.validatePremium(dataset);return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{status:'REVIEW',reviewedBy:actorId,reviewNote:note.trim(),reviewedHash:roadmapDraftHash(dataset)}}));});
+  }
+  async publish(actorId:string,expectedRevision:number):Promise<RoadmapAdminState>{return this.write(expectedRevision,async(tx,state)=>{
+    const dataset=this.parse(state.draftDataset);
+    if(state.status==='PUBLISHED'&&state.reviewedHash===roadmapDraftHash(dataset))return this.view(state);
+    if(state.status!=='REVIEW'||!state.reviewedBy||state.reviewedHash!==roadmapDraftHash(dataset)||(state.editedBy as string[]).includes(state.reviewedBy))throw new RoadmapError('REVIEW_REQUIRED',409,'Cần review độc lập đúng bản nháp trước khi publish');
+    await this.validatePremium(dataset);
+    return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{status:'PUBLISHED',publishedDataset:dataset as any,publishedBy:actorId,publishedAt:new Date(),editedBy:[]}}));
+  });}
+  async getInternalSnapshot():Promise<RoadmapCatalogSnapshot>{const state=await this.state(this.prisma);return {dataset:state.publishedDataset?this.parse(state.publishedDataset):emptyRoadmapDataset()};}
+  async listPublic(query:{kind?:string;q?:string}={}):Promise<RoadmapCatalogSnapshot>{const snapshot=await this.getInternalSnapshot();const dataset=publicRoadmapDataset(snapshot.dataset);const q=query.q?.trim().toLocaleLowerCase();return {dataset:{...dataset,roadmaps:dataset.roadmaps.filter(r=>(!query.kind||r.kind===query.kind)&&(!q||[r.title,r.description,r.slug].some(t=>t.toLocaleLowerCase().includes(q))))}};}
+  async getPublic(slug:string):Promise<RoadmapDetailView|null>{const snapshot=await this.getInternalSnapshot();const dataset=publicRoadmapDataset(snapshot.dataset);const roadmap=dataset.roadmaps.find(r=>r.slug===slug);if(!roadmap)return null;const ids=new Set(roadmap.placements.map(p=>p.itemId));return {roadmap,items:dataset.items.filter(i=>ids.has(i.id))};}
+  async getPublicItem(id:string):Promise<RoadmapItemView|null>{
+    const snapshot=await this.getInternalSnapshot();const dataset=publicRoadmapDataset(snapshot.dataset);
+    const item=dataset.items.find(i=>i.id===id);if(!item)return null;
+    const mappings=dataset.itemResourceMappings.filter(m=>m.itemId===id&&m.status==='REVIEWED');
+    const ids=new Set(mappings.map(m=>m.resourceId));
+    const resources:RoadmapItemView['resources']=[];
+    for(const resource of dataset.resources.filter(r=>ids.has(r.id)&&r.reviewStatus==='REVIEWED')) {
+      if(resource.access==='FREE'){resources.push(resource);continue;}
+      try {const resolved=await this.resourceMappings.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(resolved)resources.push({...resource,courseSlug:resolved.courseSlug});}
+      catch { /* Unavailable optional Course resource does not block free core. */ }
+    }
+    const available=new Set(resources.map(r=>r.id));
+    const sourceIds=new Set([...item.content.sourceIds,...resources.map(r=>r.sourceId)]);
+    return {item,resourceMappings:mappings.filter(m=>available.has(m.resourceId)),resources,sources:dataset.sources.filter(s=>sourceIds.has(s.id))};
+  }
+}

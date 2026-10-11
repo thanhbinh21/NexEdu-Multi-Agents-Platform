@@ -14,7 +14,6 @@ export async function initRedis(redisUrl: string): Promise<RedisClientType> {
     url: redisUrl,
     socket: {
       tls: redisUrl.startsWith('rediss://'),
-      rejectUnauthorized: false,
       reconnectStrategy: (retries) => {
         if (retries > 3) {
           logger.warn('[Auth Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');

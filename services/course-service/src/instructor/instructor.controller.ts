@@ -3,11 +3,16 @@ import { Controller, Get, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/index.js';
-import type { ApiResponse } from '@lms/types';
+import type { ApiResponse, PublicCreatorContributionSummary } from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
-import { fetchInternalInstructors, fetchInternalUsersBatch } from '../lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchInternalInstructors, fetchInternalUsersBatch, fetchPublicCreators } from '../lib/auth-client.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { publicCourseCatalogWhere } from '../course/public-course-visibility.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
+import { isDevelopmentOnlyGoalPack } from '../goal-pack/goal-pack-visibility.js';
+import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
+import { validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
 
 const listInstructorsQuerySchema = z.object({
   q: z.string().trim().optional(),
@@ -26,19 +31,21 @@ const listCoursesQuerySchema = z.object({
   maxPrice: z.coerce.number().optional(),
 });
 
+const httpUrlSchema = z.string().url().refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use http or https');
+
 const socialLinksSchema = z.object({
-  website: z.string().url().optional().or(z.literal('')),
-  facebook: z.string().url().optional().or(z.literal('')),
-  youtube: z.string().url().optional().or(z.literal('')),
-  twitter: z.string().url().optional().or(z.literal('')),
-  linkedin: z.string().url().optional().or(z.literal('')),
+  website: httpUrlSchema.optional().or(z.literal('')),
+  facebook: httpUrlSchema.optional().or(z.literal('')),
+  youtube: httpUrlSchema.optional().or(z.literal('')),
+  twitter: httpUrlSchema.optional().or(z.literal('')),
+  linkedin: httpUrlSchema.optional().or(z.literal('')),
 });
 
 const instructorProfileSchema = z.object({
   displayName: z.string().trim().min(2, 'Ten hien thi toi thieu 2 ky tu').max(80, 'Ten hien thi toi da 80 ky tu'),
   headline: z.string().trim().max(160, 'Headline toi da 160 ky tu').optional().or(z.literal('')),
   bio: z.string().trim().max(3000, 'Gioi thieu toi da 3000 ky tu').optional().or(z.literal('')),
-  avatar: z.string().url('URL anh khong hop le').optional().or(z.literal('')),
+  avatar: httpUrlSchema.optional().or(z.literal('')),
   slug: z.string().trim().max(100, 'Slug toi da 100 ky tu').optional().or(z.literal('')),
   socialLinks: socialLinksSchema.optional(),
 });
@@ -160,7 +167,7 @@ export class InstructorController {
    */
   @Get('profile')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async getMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const userId = req.user?.userId || '';
@@ -188,10 +195,11 @@ export class InstructorController {
    */
   @Put('profile')
   @Roles('instructor', 'admin')
-  @UseGuards(AuthGuard, RoleGuard)
+  @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   async updateMyInstructorProfile(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
-    const userId = req.user?.userId || '';
+    const userId = req.user?.userId || String(req.headers['x-user-id'] || '');
+    const userRole = req.user?.userRole || String(req.headers['x-user-role'] || '');
 
     const parsedBody = instructorProfileSchema.safeParse(req.body);
     if (!parsedBody.success) {
@@ -203,6 +211,18 @@ export class InstructorController {
         trace_id: traceId,
       };
       return res.status(400).json(response);
+    }
+
+    const eligibility = await checkCreatorMutationEligibility(userId, userRole, traceId);
+    if (!eligibility.allowed) {
+      const response: ApiResponse<null> = {
+        success: false,
+        code: eligibility.statusCode,
+        message: eligibility.message,
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(eligibility.statusCode).json(response);
     }
 
     try {
@@ -291,7 +311,10 @@ export class InstructorController {
     try {
       const { q, sortBy, page, limit } = parsedQuery.data;
 
-      const instructors = await fetchInternalInstructors(traceId);
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      const publicIds = new Set(projection.creatorIds);
+      const instructors = (await fetchInternalInstructors(traceId)).filter(instructor => publicIds.has(instructor.id));
       const sourceInstructorIds = instructors.map((instructor) => instructor.id);
       const existingProfiles = sourceInstructorIds.length > 0
         ? await this.prisma.instructorProfile.findMany({
@@ -354,7 +377,7 @@ export class InstructorController {
       const courseStats = instructorIds.length > 0
         ? await this.prisma.course.groupBy({
             by: ['instructorId'],
-            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED' },
+            where: { instructorId: { in: instructorIds }, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
             _count: { _all: true },
             _avg: { averageRating: true },
           })
@@ -465,9 +488,13 @@ export class InstructorController {
       }
 
       const { q, sortBy, page, limit, level, minPrice, maxPrice } = parsedQuery.data;
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
       const where: Prisma.CourseWhereInput = {
         instructorId: profile.instructorId,
         status: 'PUBLISHED',
+        ...publicCourseCatalogWhere(),
       };
 
       if (q) {
@@ -581,17 +608,20 @@ export class InstructorController {
         return res.status(404).json(response);
       }
 
+      const projection = await fetchPublicCreators(traceId);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
       const creator = (await fetchInternalInstructors(traceId)).find((item) => item.id === profile.instructorId);
       const enrichedProfile = { ...profile, creatorCredibility: creator?.creatorCredibility ?? null };
 
       const [courseStats, courses] = await this.prisma.$transaction([
         this.prisma.course.aggregate({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
           _avg: { averageRating: true },
           _count: { id: true },
         }),
         this.prisma.course.findMany({
-          where: { instructorId: profile.instructorId, status: 'PUBLISHED' },
+          where: { instructorId: profile.instructorId, status: 'PUBLISHED', ...publicCourseCatalogWhere() },
           orderBy: { createdAt: 'desc' },
           take: 6,
           select: {
@@ -609,12 +639,73 @@ export class InstructorController {
           },
         }),
       ]);
+      const contributions: PublicCreatorContributionSummary[] = (await this.prisma.goalLearningPackVersion.findMany({
+        where: {
+          status: 'PUBLISHED',
+          pack: { ownerId: profile.instructorId, isFoundation: false },
+          units: { none: { courseId: { not: null } } },
+        },
+        orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
+        select: {
+          id: true,
+          version: true,
+          goalId: true,
+          title: true,
+          description: true,
+          targetClaims: true,
+          requirements: true,
+          prerequisites: true,
+          sourceReferences: true,
+          publishedAt: true,
+          contributionMetadata: true,
+          internalReview: true,
+          pack: { select: { key: true } },
+          units: {
+            orderBy: { order: 'asc' },
+            select: {
+              id: true,
+              key: true,
+              title: true,
+              order: true,
+              conceptKey: true,
+              summary: true,
+              mentalModel: true,
+              examples: true,
+              counterexamples: true,
+              misconceptions: true,
+              tradeoffs: true,
+              verificationCues: true,
+              prerequisiteKeys: true,
+              assessmentBlueprint: true,
+              workedExample: true,
+              practiceItems: true,
+              sourceReferences: true,
+              freshnessAt: true,
+              estimatedMinutes: true,
+              courseId: true,
+              courseVersionId: true,
+              lessonVersionId: true,
+            },
+          },
+        },
+      }))
+        .filter((version) => !isDevelopmentOnlyGoalPack(version))
+        .map((version) => ({
+          versionId: version.id,
+          key: version.pack.key,
+          title: version.title,
+          version: version.version,
+          publishedAt: version.publishedAt?.toISOString() ?? null,
+          metadata: parseCreatorContributionMetadata(version.contributionMetadata),
+          review: validatedPublicContributionEditorialReview(version),
+        }));
 
       const response: ApiResponse<{
         profile: typeof enrichedProfile;
         courseCount: number;
         averageRating: number;
         courses: Array<ReturnType<typeof mapCourseSummary>>;
+        contributions: PublicCreatorContributionSummary[];
       }> = {
         success: true,
         code: 200,
@@ -624,6 +715,7 @@ export class InstructorController {
           courseCount: courseStats._count.id,
           averageRating: Number((courseStats._avg.averageRating ?? 0).toFixed(2)),
           courses: courses.map(mapCourseSummary),
+          contributions,
         },
         trace_id: traceId,
       };

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Readable } from 'node:stream';
 import { UploadController } from '../../src/upload/upload.controller.js';
 
 const { mockFs, mockFileHandle, mockGetAbsolutePath } = vi.hoisted(() => {
   const fileHandle = {
-    write: vi.fn(),
-    close: vi.fn(),
+    write: vi.fn().mockResolvedValue(undefined),
+    close: vi.fn().mockResolvedValue(undefined),
   };
   const fsMethods = {
     mkdir: vi.fn(),
@@ -64,22 +65,29 @@ describe('UploadController', () => {
           presignedUrl: 'http://localhost:8000/media/api/upload/local/test-key.mp4',
         }),
         update: vi.fn(),
-        updateMany: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
 
     storageProviderMock = {
       generateUploadUrl: vi.fn(),
+      createPrivateStorageKey: vi.fn().mockReturnValue('local/private/user-123/video-uuid.mp4'),
       getFileUrl: vi.fn(),
+      ensurePrivateDelivery: vi.fn().mockImplementation(async (storageKey: string) => storageKey),
+      uploadPrivateFile: vi.fn().mockResolvedValue(undefined),
       fileExists: vi.fn(),
     };
 
     storageServiceMock = {
       getProvider: vi.fn().mockReturnValue(storageProviderMock),
+      getProviderForStorageKey: vi.fn().mockReturnValue(storageProviderMock),
       getActiveProvider: vi.fn().mockReturnValue('s3'),
-      forceLocalFallback: vi.fn().mockReturnValue(storageProviderMock),
     };
-    courseAuthorizationMock = { authorizeAttachment: vi.fn().mockResolvedValue({ allowed: true }) };
+    courseAuthorizationMock = {
+      authorizeAttachment: vi.fn().mockResolvedValue({ allowed: true }),
+      authorizeActiveAccount: vi.fn().mockResolvedValue({ allowed: true }),
+      authorizePrivateCreatorUpload: vi.fn().mockResolvedValue({ allowed: true }),
+    };
 
     uploadController = new UploadController(prismaMock, storageServiceMock, courseAuthorizationMock);
   });
@@ -180,31 +188,91 @@ describe('UploadController', () => {
 
       await uploadController.requestPresignedUpload(req, res);
 
-      expect(storageProviderMock.generateUploadUrl).toHaveBeenCalledWith({
-        filename: 'video.mp4',
-        mimeType: 'video/mp4',
-        folder: 'uploads/user-123',
-      });
+      expect(storageProviderMock.createPrivateStorageKey).toHaveBeenCalledWith(expect.objectContaining({
+        mediaAssetId: expect.any(String), filename: 'video.mp4', mimeType: 'video/mp4', folder: 'uploads/user-123',
+      }));
+      expect(storageProviderMock.generateUploadUrl).not.toHaveBeenCalled();
       expect(prismaMock.mediaAsset.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             filename: 'video.mp4',
-            storageKey: 'uploads/user-123/video-uuid.mp4',
+            storageKey: 'local/private/user-123/video-uuid.mp4',
             uploaderId: 'user-123',
             status: 'PENDING',
+            presignedUrl: expect.stringMatching(/^\/api\/media\/.+\/upload$/),
           }),
         }),
       );
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          presignedUrl: expect.stringMatching(/^\/api\/media\/.+\/upload$/),
+          uploadMethod: 'PUT',
+        }),
+      }));
+      const privateReceipt = jsonMock.mock.calls[0][0].data;
+      expect(privateReceipt).not.toHaveProperty('storageKey');
+      expect(privateReceipt).not.toHaveProperty('uploadFields');
+      expect(privateReceipt.presignedUrl).not.toMatch(/^https?:\/\//i);
       expect(res.status).toHaveBeenCalledWith(201);
     });
 
-    it('should fallback to local if active provider is Cloudinary and throws error', async () => {
+    it('permits public catalog intent only for an image and requests public storage only after account checks', async () => {
+      const req: any = {
+        body: { filename: 'avatar.png', mimeType: 'image/png', size: 512, type: 'IMAGE', accessClass: 'PUBLIC_CATALOG' },
+        headers: { 'x-trace-id': 'trace-public-avatar' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'learner-1', userRole: 'LEARNER' },
+      };
+      storageProviderMock.generateUploadUrl.mockResolvedValue({
+        presignedUrl: 'https://upload.example/presigned', storageKey: 'cloudinary/image/upload/avatars/avatar.png',
+        uploadFields: { signature: 'test-signature' },
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      prismaMock.mediaAsset.create.mockResolvedValue({ id: 'public-avatar' });
+
+      await uploadController.requestPresignedUpload(req, res);
+
+      expect(courseAuthorizationMock.authorizeActiveAccount).toHaveBeenCalledWith('learner-1', 'LEARNER', 'trace-public-avatar');
+      expect(courseAuthorizationMock.authorizePrivateCreatorUpload).not.toHaveBeenCalled();
+      expect(storageProviderMock.generateUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ accessIntent: 'PUBLIC' }));
+      expect(prismaMock.mediaAsset.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ accessClass: 'PUBLIC_CATALOG', uploaderId: 'learner-1' }),
+      }));
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          storageKey: 'cloudinary/image/upload/avatars/avatar.png',
+          uploadFields: expect.any(Object),
+        }),
+      }));
+      expect(res.status).toHaveBeenCalledWith(201);
+    });
+
+    it('rejects public catalog intent for video uploads before storage', async () => {
+      const req: any = {
+        body: { filename: 'public.mp4', mimeType: 'video/mp4', size: 512, type: 'VIDEO', accessClass: 'PUBLIC_CATALOG' },
+        headers: {},
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'learner-1' } };
+
+      await uploadController.requestPresignedUpload(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(storageProviderMock.generateUploadUrl).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
+    });
+
+    it('returns provider unavailable if configured Cloudinary signing fails', async () => {
       const req: any = {
         body: {
           filename: 'image.png',
           mimeType: 'image/png',
           size: 1024,
           type: 'IMAGE',
+          accessClass: 'PUBLIC_CATALOG',
         },
         headers: {},
       };
@@ -217,22 +285,13 @@ describe('UploadController', () => {
       storageServiceMock.getActiveProvider.mockReturnValue('cloudinary');
       storageProviderMock.generateUploadUrl.mockRejectedValueOnce(new Error('Cloudinary failed'));
 
-      const fallbackProviderMock = {
-        generateUploadUrl: vi.fn().mockResolvedValue({
-          presignedUrl: 'http://fallback/presigned',
-          storageKey: 'fallback-key',
-          expiresAt: new Date(),
-        }),
-      };
-      storageServiceMock.forceLocalFallback.mockReturnValue(fallbackProviderMock);
-
-      prismaMock.mediaAsset.create.mockResolvedValue({ id: 'media-123' });
-
       await uploadController.requestPresignedUpload(req, res);
 
-      expect(storageServiceMock.forceLocalFallback).toHaveBeenCalled();
-      expect(fallbackProviderMock.generateUploadUrl).toHaveBeenCalled();
-      expect(res.status).toHaveBeenCalledWith(201);
+      expect(storageProviderMock.generateUploadUrl).toHaveBeenCalledTimes(1);
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        success: false, code: 503, message: 'Configured media provider is unavailable', data: null,
+      }));
     });
   });
 
@@ -271,6 +330,23 @@ describe('UploadController', () => {
           message: 'YouTube URL khong hop le',
         }),
       );
+    });
+
+    it('rejects a hostile subdomain that only contains a YouTube hostname string', async () => {
+      const req: any = {
+        body: {
+          filename: 'External Video', sourceType: 'YOUTUBE',
+          externalUrl: 'https://youtube.com.attacker.example/watch?v=dQw4w9WgXcQ',
+        },
+        headers: {},
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'creator-1' } };
+
+      await uploadController.registerExternalMedia(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(prismaMock.mediaAsset.create).not.toHaveBeenCalled();
     });
 
     it('should register successfully with valid youtube URL', async () => {
@@ -336,7 +412,7 @@ describe('UploadController', () => {
       expect(res.status).toHaveBeenCalledWith(403);
     });
 
-    it('should return 409 if status is not PENDING', async () => {
+    it('returns an idempotent sanitized success for an already uploaded verified object', async () => {
       const req: any = { body: { mediaId: '12345678-1234-1234-1234-123456789012' }, headers: {} };
       const jsonMock = vi.fn();
       const res: any = {
@@ -348,10 +424,20 @@ describe('UploadController', () => {
         id: '12345678-1234-1234-1234-123456789012',
         uploaderId: 'user-owner',
         status: 'UPLOADED',
+        filename: 'lesson.mp4',
+        accessClass: 'PRIVATE_DRAFT',
+        storageKey: 'local/private/lesson.mp4',
       });
+      storageProviderMock.fileExists.mockResolvedValue(true);
 
       await uploadController.confirmUpload(req, res);
-      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
+        data: {
+          id: '12345678-1234-1234-1234-123456789012', filename: 'lesson.mp4', sourceType: 'UPLOAD',
+          status: 'UPLOADED', url: null, lessonId: null,
+        },
+      }));
     });
 
     it('should return 410 and set status to FAILED if presigned URL is expired', async () => {
@@ -366,18 +452,19 @@ describe('UploadController', () => {
         id: '12345678-1234-1234-1234-123456789012',
         uploaderId: 'user-owner',
         status: 'PENDING',
+        storageKey: 'local/private/expired.mp4',
         presignedExp: new Date(Date.now() - 10000), // expired
       });
 
       await uploadController.confirmUpload(req, res);
-      expect(prismaMock.mediaAsset.update).toHaveBeenCalledWith({
-        where: { id: '12345678-1234-1234-1234-123456789012' },
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: '12345678-1234-1234-1234-123456789012', status: 'PENDING' }),
         data: { status: 'FAILED' },
       });
       expect(res.status).toHaveBeenCalledWith(410);
     });
 
-    it('should return 400 if local upload but file does not exist in storage', async () => {
+    it('does not mark any provider upload UPLOADED when the provider confirms the object is missing', async () => {
       const req: any = { body: { mediaId: '12345678-1234-1234-1234-123456789012' }, headers: {} };
       const jsonMock = vi.fn();
       const res: any = {
@@ -398,6 +485,7 @@ describe('UploadController', () => {
 
       await uploadController.confirmUpload(req, res);
       expect(res.status).toHaveBeenCalledWith(400);
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
       expect(jsonMock).toHaveBeenCalledWith(
         expect.objectContaining({
           message: 'File not found in storage. Upload may have failed.',
@@ -405,7 +493,7 @@ describe('UploadController', () => {
       );
     });
 
-    it('should confirm upload, retrieve file URL, and update DB to UPLOADED', async () => {
+    it('confirms upload without persisting a provider delivery URL', async () => {
       const req: any = { body: { mediaId: '12345678-1234-1234-1234-123456789012' }, headers: {} };
       const jsonMock = vi.fn();
       const res: any = {
@@ -423,20 +511,319 @@ describe('UploadController', () => {
       });
 
       storageProviderMock.fileExists.mockResolvedValue(true);
-      storageProviderMock.getFileUrl.mockResolvedValue('http://media-service/file/some-key');
-      prismaMock.mediaAsset.update.mockResolvedValue({ id: '12345678-1234-1234-1234-123456789012', status: 'UPLOADED' });
-
       await uploadController.confirmUpload(req, res);
-      expect(prismaMock.mediaAsset.update).toHaveBeenCalledWith({
-        where: { id: '12345678-1234-1234-1234-123456789012' },
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: '12345678-1234-1234-1234-123456789012', status: 'PENDING' }),
         data: {
           status: 'UPLOADED',
-          url: 'http://media-service/file/some-key',
+          url: null,
           presignedUrl: null,
           presignedExp: null,
         },
       });
+      expect(storageProviderMock.getFileUrl).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('finalizes a private provider object before marking it uploaded and persists the canonical key', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const sourceKey = 'cloudinary/video/authenticated/courses/c1/lesson.mp4';
+      const finalKey = `cloudinary/video/authenticated/nexedu-private/${mediaId}`;
+      const req: any = { body: { mediaId }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+        storageKey: sourceKey, url: null, presignedExp: new Date(Date.now() - 1),
+        privateDeliveryProvenance: null,
+      });
+      storageProviderMock.ensurePrivateDelivery.mockImplementation(async (
+        _sourceKey: string, _id: string, provenance: any, checkpoint: any,
+      ) => {
+        await checkpoint({
+          ...provenance, targetStorageKey: finalKey, sourceVersion: 41,
+          urls: ['https://res.cloudinary.com/test-cloud/video/authenticated/v41/courses/c1/lesson.mp4'],
+        });
+        return finalKey;
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+      await uploadController.confirmUpload(req, res);
+
+      expect(storageProviderMock.ensurePrivateDelivery).toHaveBeenCalledWith(sourceKey, mediaId, expect.objectContaining({
+        sourceStorageKey: sourceKey, uploadSignatureExpiryBasis: 'PRESIGNED_EXP',
+      }), expect.any(Function));
+      expect(storageProviderMock.fileExists).toHaveBeenCalledWith(finalKey);
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: mediaId, status: 'PENDING' }),
+        data: expect.objectContaining({
+          status: 'UPLOADED', storageKey: finalKey, url: null,
+          privateDeliveryProvenance: expect.objectContaining({
+            sourceStorageKey: sourceKey,
+            uploadSignatureExpiresAt: expect.any(String),
+            uploadSignatureExpiryBasis: 'PRESIGNED_EXP',
+            deliveryVerifiedAt: expect.any(String),
+          }),
+        }),
+      });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('uses the supported legacy key layout and createdAt to record an expired signature fallback', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const sourceKey = `cloudinary/video/authenticated/courses/22345678-1234-1234-1234-123456789012/lessons/32345678-1234-1234-1234-123456789012/${mediaId}.mp4`;
+      const createdAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      const req: any = { body: { mediaId }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+        storageKey: sourceKey, createdAt, presignedExp: null, privateDeliveryProvenance: null,
+      });
+      const finalKey = `cloudinary/video/authenticated/nexedu-private/${mediaId}`;
+      storageProviderMock.ensurePrivateDelivery.mockImplementation(async (
+        _sourceKey: string, _id: string, provenance: any, checkpoint: any,
+      ) => {
+        await checkpoint({
+          ...provenance, targetStorageKey: finalKey, sourceVersion: 41,
+          urls: ['https://res.cloudinary.com/test-cloud/video/authenticated/v41/courses/22345678-1234-1234-1234-123456789012/lessons/32345678-1234-1234-1234-123456789012/12345678-1234-1234-1234-123456789012.mp4'],
+        });
+        return finalKey;
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(storageProviderMock.ensurePrivateDelivery).toHaveBeenCalledWith(sourceKey, mediaId, expect.objectContaining({
+        uploadSignatureExpiresAt: new Date(createdAt.getTime() + 3_720_000).toISOString(),
+        uploadSignatureExpiryBasis: 'MEDIA_CREATED_AT_PLUS_ONE_HOUR',
+      }), expect.any(Function));
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          privateDeliveryProvenance: expect.objectContaining({
+            uploadSignatureExpiryBasis: 'MEDIA_CREATED_AT_PLUS_ONE_HOUR',
+            deliveryVerifiedAt: expect.any(String),
+          }),
+        }),
+      }));
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('keeps a legacy Cloudinary upload blocked while the stored upload signature remains active', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const sourceKey = `cloudinary/video/authenticated/courses/22345678-1234-1234-1234-123456789012/lessons/32345678-1234-1234-1234-123456789012/${mediaId}.mp4`;
+      const req: any = { body: { mediaId }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+        storageKey: sourceKey, createdAt: new Date(Date.now() - 30 * 60 * 1000),
+        presignedExp: new Date(Date.now() + 30 * 60 * 1000), privateDeliveryProvenance: null,
+      });
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(storageProviderMock.ensurePrivateDelivery).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(409);
+    });
+
+    it('keeps a private upload pending when provider privacy finalization cannot be verified', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const req: any = { body: { mediaId }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+        storageKey: 'cloudinary/video/authenticated/courses/c1/lesson.mp4',
+        presignedExp: new Date(Date.now() - 1),
+      });
+      storageProviderMock.ensurePrivateDelivery.mockRejectedValue(new Error('Old provider URL is still accessible'));
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(storageProviderMock.fileExists).not.toHaveBeenCalled();
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ code: 503, data: null }));
+    });
+
+    it('allows the same pending upload to retry private finalization after an uncertain provider response', async () => {
+      const mediaId = '12345678-1234-1234-1234-123456789012';
+      const sourceKey = 'cloudinary/video/authenticated/courses/c1/lesson.mp4';
+      const finalKey = `cloudinary/video/authenticated/nexedu-private/${mediaId}`;
+      const req: any = { body: { mediaId }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      let savedCheckpoint: any = null;
+      prismaMock.mediaAsset.findUnique
+        .mockResolvedValueOnce({
+          id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+          storageKey: sourceKey, presignedExp: new Date(Date.now() - 1), size: 20, mimeType: 'video/mp4',
+        })
+        .mockImplementationOnce(async () => ({
+          id: mediaId, uploaderId: 'user-owner', status: 'PENDING', accessClass: 'COURSE_CONTENT',
+          storageKey: sourceKey, presignedExp: new Date(Date.now() - 1), size: 20, mimeType: 'video/mp4',
+          privateDeliveryProvenance: savedCheckpoint,
+        }));
+      prismaMock.mediaAsset.updateMany.mockImplementation(async (args: any) => {
+        if (args.data?.privateDeliveryProvenance) savedCheckpoint = args.data.privateDeliveryProvenance;
+        return { count: 1 };
+      });
+      storageProviderMock.ensurePrivateDelivery
+        .mockImplementationOnce(async (
+          _source: string, _id: string, provenance: any, checkpoint: any,
+        ) => {
+          const partial = {
+            ...provenance, targetStorageKey: finalKey, sourceVersion: 41,
+            urls: ['https://res.cloudinary.com/test-cloud/video/authenticated/v41/courses/c1/lesson.mp4'],
+          };
+          await checkpoint(partial);
+          throw new Error('Provider denial is not verified yet');
+        })
+        .mockImplementationOnce(async (_source: string, _id: string, provenance: any) => {
+          expect(provenance).toEqual(expect.objectContaining({ targetStorageKey: finalKey, sourceVersion: 41 }));
+          return finalKey;
+        });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+      await uploadController.confirmUpload(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(503);
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          privateDeliveryProvenance: expect.objectContaining({ targetStorageKey: finalKey, sourceVersion: 41 }),
+        }),
+      }));
+
+      await uploadController.confirmUpload(req, res);
+      expect(res.status).toHaveBeenLastCalledWith(200);
+      expect(storageProviderMock.ensurePrivateDelivery).toHaveBeenCalledTimes(2);
+      expect(storageProviderMock.ensurePrivateDelivery).toHaveBeenNthCalledWith(1, sourceKey, mediaId, expect.objectContaining({
+        sourceStorageKey: sourceKey, uploadSignatureExpiryBasis: 'PRESIGNED_EXP',
+      }), expect.any(Function));
+      expect(storageProviderMock.ensurePrivateDelivery).toHaveBeenNthCalledWith(2, sourceKey, mediaId, expect.objectContaining({
+        targetStorageKey: finalKey, sourceVersion: 41,
+      }), expect.any(Function));
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: mediaId, status: 'PENDING' }),
+        data: expect.objectContaining({
+          status: 'UPLOADED', storageKey: finalKey, url: null,
+          privateDeliveryProvenance: expect.objectContaining({ deliveryVerifiedAt: expect.any(String) }),
+        }),
+      });
+    });
+
+    it('returns a stable public URL only for a verified public catalog asset', async () => {
+      const req: any = { body: { mediaId: '11111111-1111-4111-8111-111111111111' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: '11111111-1111-4111-8111-111111111111', uploaderId: 'user-owner', status: 'PENDING', accessClass: 'PUBLIC_CATALOG',
+        storageKey: 'cloudinary/image/upload/avatars/avatar.png', presignedExp: new Date(Date.now() + 60_000),
+      });
+      storageProviderMock.fileExists.mockResolvedValue(true);
+      storageProviderMock.getFileUrl.mockResolvedValue('https://res.cloudinary.com/example/image/upload/avatars/avatar.png');
+      await uploadController.confirmUpload(req, res);
+
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'UPLOADED', url: 'https://res.cloudinary.com/example/image/upload/avatars/avatar.png' }),
+      }));
+      expect(storageProviderMock.fileExists).toHaveBeenCalledWith('cloudinary/image/upload/avatars/avatar.png');
+      expect(storageProviderMock.getFileUrl).toHaveBeenCalledWith('cloudinary/image/upload/avatars/avatar.png');
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('returns 503 and keeps the upload pending when provider existence verification fails', async () => {
+      const req: any = { body: { mediaId: '22222222-2222-4222-8222-222222222222' }, headers: {} };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'user-owner' } };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: '22222222-2222-4222-8222-222222222222', uploaderId: 'user-owner', status: 'PENDING', accessClass: 'PRIVATE_DRAFT',
+        storageKey: 'cloudinary/video/authenticated/uploads/user-owner/video.mp4', presignedExp: new Date(Date.now() - 1),
+      });
+      storageProviderMock.fileExists.mockRejectedValue(new Error('Provider unavailable'));
+
+      await uploadController.confirmUpload(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(prismaMock.mediaAsset.update).not.toHaveBeenCalled();
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ code: 503, data: null }));
+    });
+  });
+
+  describe('uploadPrivateFile', () => {
+    const mediaId = '12345678-1234-1234-1234-123456789012';
+    const storageKey = `s3/courses/course-1/nexedu-private/${mediaId}.mp4`;
+
+    const pendingPrivateAsset = () => ({
+      id: mediaId,
+      uploaderId: 'user-owner',
+      status: 'PENDING',
+      accessClass: 'COURSE_CONTENT',
+      storageKey,
+      mimeType: 'video/mp4',
+      size: 3,
+      courseId: '12345678-1234-1234-1234-123456789013',
+      lessonId: null,
+      presignedUrl: `/api/media/${mediaId}/upload`,
+      presignedExp: new Date(Date.now() + 60_000),
+      privateDeliveryProvenance: { sourceStorageKey: storageKey, urls: [] },
+    });
+
+    it('pauses and closes a chunked request on its first declared-size overflow', async () => {
+      let chunksProduced = 0;
+      const body = Readable.from((async function* () {
+        chunksProduced += 1;
+        yield Buffer.from('four');
+        while (true) {
+          chunksProduced += 1;
+          yield Buffer.from('x');
+        }
+      })());
+      const req: any = body;
+      req.params = { mediaId };
+      req.headers = { 'content-type': 'video/mp4' };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
+
+      await uploadController.uploadPrivateFile(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(chunksProduced).toBeLessThan(4);
+      expect(storageProviderMock.uploadPrivateFile).not.toHaveBeenCalled();
+      expect(prismaMock.mediaAsset.updateMany).not.toHaveBeenCalled();
+      req.destroy();
+    });
+
+    it('stores a server-computed checksum with the private upload marker', async () => {
+      const req: any = Readable.from([Buffer.from('abc')]);
+      req.params = { mediaId };
+      req.headers = { 'content-type': 'video/mp4', 'content-length': '3' };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        locals: { userId: 'user-owner', userRole: 'INSTRUCTOR' },
+      };
+      prismaMock.mediaAsset.findUnique.mockResolvedValue(pendingPrivateAsset());
+
+      await uploadController.uploadPrivateFile(req, res);
+
+      expect(storageProviderMock.uploadPrivateFile).toHaveBeenCalledWith(storageKey, expect.objectContaining({
+        mimeType: 'video/mp4', size: 3,
+        sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      }));
+      expect(prismaMock.mediaAsset.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: mediaId, storageKey, status: 'PENDING' }),
+        data: { privateDeliveryProvenance: expect.objectContaining({
+          sourceStorageKey: storageKey, urls: [], contentSize: 3,
+          contentMimeType: 'video/mp4',
+          contentSha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        }) },
+      }));
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ data: { mediaId, size: 3 } }));
     });
   });
 

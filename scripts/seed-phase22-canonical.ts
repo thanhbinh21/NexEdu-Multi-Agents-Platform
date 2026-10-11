@@ -1,14 +1,18 @@
+/** @deprecated Historical canonical seed retained for evidence only. Use `pnpm dev:seed`. */
 import { PrismaClient as AuthPrisma } from '../services/auth-service/src/generated/prisma/index.js';
 import { PrismaClient as CoursePrisma } from '../services/course-service/src/generated/prisma/index.js';
 import { PrismaClient as LearningPrisma } from '../services/learning-service/src/generated/prisma/index.js';
 import { PHASE22_CANONICAL_PACKS, type Phase22CanonicalPack, type Phase22CanonicalUnit } from './phase22-canonical-content.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveAndVerifyDevelopmentTargets } from './lib/development-targets.mjs';
 
 const ROOT = process.cwd();
 const OWNER_FALLBACK = 'phase7-pilot-instructor';
 const ACCESS_COURSE_SLUG = process.env.PHASE22_ACCESS_COURSE_SLUG || 'phase7-pilot-free-course';
 const sourceReviewDate = new Date('2026-09-20T00:00:00.000Z');
+const developmentTargets = await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning']);
+const targetByService = new Map(developmentTargets.map((target) => [target.service, target]));
 
 function readEnv(service: string, key: string): string | undefined {
   const file = path.join(ROOT, 'services', `${service}-service`, '.env');
@@ -18,9 +22,7 @@ function readEnv(service: string, key: string): string | undefined {
 }
 
 function databaseUrl(service: string): string {
-  const url = process.env[`DATABASE_URL_${service.toUpperCase()}`]
-    || readEnv(service, 'DIRECT_URL')
-    || readEnv(service, 'DATABASE_URL');
+  const url = targetByService.get(service)?.connectionString;
   if (!url) throw new Error(`Missing development database URL for ${service}-service`);
   return url;
 }
@@ -34,7 +36,9 @@ function sourceReferences(pack: Phase22CanonicalPack, unit: Phase22CanonicalUnit
 }
 
 function producerIds(pack: Phase22CanonicalPack, unit: Phase22CanonicalUnit) {
-  const prefix = `phase22-${pack.key.toLowerCase()}-${unit.key.toLowerCase()}`;
+  const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
+  const unitSlug = unit.key.toLowerCase().replaceAll('_', '-');
+  const prefix = `phase22-${packSlug}-${unitSlug}`;
   return {
     assessment: `${prefix}-assessment-v1`,
     assessmentRoot: `${prefix}-assessment`,
@@ -45,8 +49,10 @@ function producerIds(pack: Phase22CanonicalPack, unit: Phase22CanonicalUnit) {
 }
 
 function requirements(pack: Phase22CanonicalPack, retrievalIds?: Map<string, string>) {
+  const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
   return pack.units.map((unit) => {
     const ids = producerIds(pack, unit);
+    const retrievalId = retrievalIds?.get(unit.key) || ids.retrieval;
     return {
       claimKey: unit.claimKey,
       description: unit.summary,
@@ -56,10 +62,10 @@ function requirements(pack: Phase22CanonicalPack, retrievalIds?: Map<string, str
       criteria: [
         { key: `${unit.key.toLowerCase()}.objective`, source: 'OBJECTIVE', producerVersionId: ids.assessment, itemKeys: [unit.objective.itemKey], minScore: 70 },
         { key: `${unit.key.toLowerCase()}.practical`, source: 'PRACTICAL', producerVersionId: ids.practical, rubricKeys: [unit.practical.rubricKey], minScore: 70 },
-        { key: `${unit.key.toLowerCase()}.retrieval`, source: 'RETRIEVAL', producerVersionId: retrievalIds?.get(unit.key) || ids.retrieval, retrievalItemIds: [retrievalIds?.get(unit.key) || ids.retrieval], minScore: 70 },
+        { key: `${unit.key.toLowerCase()}.retrieval`, source: 'RETRIEVAL', producerVersionId: retrievalId, retrievalItemIds: [retrievalId], minScore: 70 },
       ],
       verification: { requiresDelayedRecall: true },
-      definitionVersion: `phase22-${pack.key.toLowerCase()}-v1`,
+      definitionVersion: `phase22-${packSlug}-v1`,
     };
   });
 }
@@ -122,95 +128,185 @@ async function ensureCreatorEligibility(ownerId: string) {
 async function ensureProducers(pack: Phase22CanonicalPack, unit: Phase22CanonicalUnit, ownerId: string, courseId: string, packVersionId: string) {
   const ids = producerIds(pack, unit);
   const refs = sourceReferences(pack, unit);
+  const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
+  const definitionVersion = `phase22-${packSlug}-v1`;
+  const retrievalVersion = `phase22-${packSlug}-v1`;
+
   await learning.assessment.upsert({
     where: { id: ids.assessmentRoot },
     update: { courseId, scope: 'LESSON', lessonId: null },
     create: { id: ids.assessmentRoot, courseId, scope: 'LESSON', lessonId: null },
   });
-  await learning.assessmentVersion.upsert({
-    where: { id: ids.assessment },
-    update: {
-      assessmentId: ids.assessmentRoot,
-      versionNumber: 1,
-      status: 'PUBLISHED',
-      purpose: 'KNOWLEDGE_CHECK',
-      contentUnitKey: unit.key,
-      conceptKeys: [unit.conceptKey],
-      skillKeys: [unit.practical.skillKey],
-      definitionVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      sourceReferences: refs,
-      title: unit.title,
-      description: unit.summary,
-      passScore: 70,
-      attemptLimit: 3,
-      retryDelaySec: 0,
-      feedbackPolicy: 'ON_SUBMIT',
-    },
-    create: {
-      id: ids.assessment,
-      assessmentId: ids.assessmentRoot,
-      versionNumber: 1,
-      status: 'PUBLISHED',
-      purpose: 'KNOWLEDGE_CHECK',
-      contentUnitKey: unit.key,
-      conceptKeys: [unit.conceptKey],
-      skillKeys: [unit.practical.skillKey],
-      definitionVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      sourceReferences: refs,
-      title: unit.title,
-      description: unit.summary,
-      passScore: 70,
-      attemptLimit: 3,
-      retryDelaySec: 0,
-      feedbackPolicy: 'ON_SUBMIT',
-    },
+
+  const existingAssessment = await learning.assessmentVersion.findUnique({ where: { id: ids.assessment } });
+  if (!existingAssessment) {
+    await learning.assessmentVersion.create({
+      data: {
+        id: ids.assessment,
+        assessmentId: ids.assessmentRoot,
+        versionNumber: 1,
+        status: 'PUBLISHED',
+        purpose: 'KNOWLEDGE_CHECK',
+        contentUnitKey: unit.key,
+        conceptKeys: [unit.conceptKey],
+        skillKeys: [unit.practical.skillKey],
+        definitionVersion,
+        sourceReferences: refs,
+        title: unit.title,
+        description: unit.summary,
+        passScore: 70,
+        attemptLimit: 3,
+        retryDelaySec: 0,
+        feedbackPolicy: 'ON_SUBMIT',
+      },
+    });
+  } else if (existingAssessment.status !== 'PUBLISHED') {
+    await learning.assessmentVersion.update({
+      where: { id: ids.assessment },
+      data: {
+        assessmentId: ids.assessmentRoot,
+        versionNumber: 1,
+        status: 'PUBLISHED',
+        purpose: 'KNOWLEDGE_CHECK',
+        contentUnitKey: unit.key,
+        conceptKeys: [unit.conceptKey],
+        skillKeys: [unit.practical.skillKey],
+        definitionVersion,
+        sourceReferences: refs,
+        title: unit.title,
+        description: unit.summary,
+        passScore: 70,
+        attemptLimit: 3,
+        retryDelaySec: 0,
+        feedbackPolicy: 'ON_SUBMIT',
+      },
+    });
+  }
+
+  const existingItem = await learning.assessmentItemVersion.findUnique({ where: { id: ids.item } });
+  if (!existingItem) {
+    await learning.assessmentItemVersion.create({
+      data: {
+        id: ids.item,
+        assessmentVersionId: ids.assessment,
+        itemKey: unit.objective.itemKey,
+        order: 0,
+        prompt: unit.objective.prompt,
+        choices: unit.objective.choices,
+        correctKey: unit.objective.correctKey,
+        rationale: unit.objective.rationale,
+        points: 100,
+      },
+    });
+  } else if (existingAssessment?.status !== 'PUBLISHED') {
+    await learning.assessmentItemVersion.update({
+      where: { id: ids.item },
+      data: {
+        assessmentVersionId: ids.assessment,
+        itemKey: unit.objective.itemKey,
+        order: 0,
+        prompt: unit.objective.prompt,
+        choices: unit.objective.choices,
+        correctKey: unit.objective.correctKey,
+        rationale: unit.objective.rationale,
+        points: 100,
+      },
+    });
+  }
+
+  const existingPractical = await learning.practicalTask.findUnique({ where: { id: ids.practical } });
+  if (!existingPractical) {
+    await learning.practicalTask.create({
+      data: {
+        id: ids.practical,
+        courseId,
+        goalId: pack.goalId,
+        title: unit.practical.title,
+        brief: unit.practical.brief,
+        skillKeys: [unit.practical.skillKey],
+        rubric: [{ key: unit.practical.rubricKey, label: unit.practical.rubricLabel, skillKey: unit.practical.skillKey, weight: 100, description: unit.practical.rubricDescription }],
+        evidenceMapping: [`claim:${unit.claimKey}`, 'PRACTICAL_REVIEW'],
+        definitionVersion,
+        rubricVersion: definitionVersion,
+        estimatedMinutes: unit.estimatedMinutes,
+        status: 'PUBLISHED',
+        createdBy: ownerId,
+      },
+    });
+  } else if (existingPractical.status !== 'PUBLISHED') {
+    await learning.practicalTask.update({
+      where: { id: ids.practical },
+      data: {
+        courseId,
+        goalId: pack.goalId,
+        title: unit.practical.title,
+        brief: unit.practical.brief,
+        skillKeys: [unit.practical.skillKey],
+        rubric: [{ key: unit.practical.rubricKey, label: unit.practical.rubricLabel, skillKey: unit.practical.skillKey, weight: 100, description: unit.practical.rubricDescription }],
+        evidenceMapping: [`claim:${unit.claimKey}`, 'PRACTICAL_REVIEW'],
+        definitionVersion,
+        rubricVersion: definitionVersion,
+        estimatedMinutes: unit.estimatedMinutes,
+        status: 'PUBLISHED',
+        createdBy: ownerId,
+      },
+    });
+  }
+
+  const existingRetrieval = await learning.retrievalDefinition.findUnique({
+    where: { key_version: { key: unit.retrieval.definitionKey, version: retrievalVersion } },
   });
-  await learning.assessmentItemVersion.upsert({
-    where: { id: ids.item },
-    update: { assessmentVersionId: ids.assessment, itemKey: unit.objective.itemKey, order: 0, prompt: unit.objective.prompt, choices: unit.objective.choices, correctKey: unit.objective.correctKey, rationale: unit.objective.rationale, points: 100 },
-    create: { id: ids.item, assessmentVersionId: ids.assessment, itemKey: unit.objective.itemKey, order: 0, prompt: unit.objective.prompt, choices: unit.objective.choices, correctKey: unit.objective.correctKey, rationale: unit.objective.rationale, points: 100 },
-  });
-  await learning.practicalTask.upsert({
-    where: { id: ids.practical },
-    update: {
-      courseId,
-      goalId: pack.goalId,
-      title: unit.practical.title,
-      brief: unit.practical.brief,
-      skillKeys: [unit.practical.skillKey],
-      rubric: [{ key: unit.practical.rubricKey, label: unit.practical.rubricLabel, skillKey: unit.practical.skillKey, weight: 100, description: unit.practical.rubricDescription }],
-      evidenceMapping: [`claim:${unit.claimKey}`, 'PRACTICAL_REVIEW'],
-      definitionVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      rubricVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      estimatedMinutes: unit.estimatedMinutes,
-      status: 'PUBLISHED',
-      createdBy: ownerId,
-    },
-    create: {
-      id: ids.practical,
-      courseId,
-      goalId: pack.goalId,
-      title: unit.practical.title,
-      brief: unit.practical.brief,
-      skillKeys: [unit.practical.skillKey],
-      rubric: [{ key: unit.practical.rubricKey, label: unit.practical.rubricLabel, skillKey: unit.practical.skillKey, weight: 100, description: unit.practical.rubricDescription }],
-      evidenceMapping: [`claim:${unit.claimKey}`, 'PRACTICAL_REVIEW'],
-      definitionVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      rubricVersion: `phase22-${pack.key.toLowerCase()}-v1`,
-      estimatedMinutes: unit.estimatedMinutes,
-      status: 'PUBLISHED',
-      createdBy: ownerId,
-    },
-  });
-  const retrieval = await learning.retrievalDefinition.upsert({
-    where: { key_version: { key: unit.retrieval.definitionKey, version: 'v1' } },
-    update: { goalId: pack.goalId, claimKey: unit.claimKey, skillKey: unit.retrieval.skillKey, prompt: unit.retrieval.prompt, expectedAnswer: unit.retrieval.expectedAnswer, sourceType: 'GOAL_PACK', sourceId: packVersionId, itemVersion: 'v1', schedulerVersion: 'fixed-v2', gradingPolicyVersion: 'deterministic-v1', purpose: 'DELAYED_RECALL', status: 'PUBLISHED', createdBy: ownerId },
-    create: { key: unit.retrieval.definitionKey, version: 'v1', goalId: pack.goalId, claimKey: unit.claimKey, skillKey: unit.retrieval.skillKey, prompt: unit.retrieval.prompt, expectedAnswer: unit.retrieval.expectedAnswer, sourceType: 'GOAL_PACK', sourceId: packVersionId, itemVersion: 'v1', schedulerVersion: 'fixed-v2', gradingPolicyVersion: 'deterministic-v1', purpose: 'DELAYED_RECALL', status: 'PUBLISHED', createdBy: ownerId },
-  });
-  return { retrievalId: retrieval.id as string };
+  let retrievalId = ids.retrieval;
+  if (!existingRetrieval) {
+    const created = await learning.retrievalDefinition.create({
+      data: {
+        id: ids.retrieval,
+        key: unit.retrieval.definitionKey,
+        version: retrievalVersion,
+        goalId: pack.goalId,
+        claimKey: unit.claimKey,
+        skillKey: unit.retrieval.skillKey,
+        prompt: unit.retrieval.prompt,
+        expectedAnswer: unit.retrieval.expectedAnswer,
+        sourceType: 'GOAL_PACK',
+        sourceId: packVersionId,
+        itemVersion: retrievalVersion,
+        schedulerVersion: 'fixed-v2',
+        gradingPolicyVersion: 'deterministic-v1',
+        purpose: 'DELAYED_RECALL',
+        status: 'PUBLISHED',
+        createdBy: ownerId,
+      },
+    });
+    retrievalId = created.id;
+  } else if (existingRetrieval.status !== 'PUBLISHED') {
+    const updated = await learning.retrievalDefinition.update({
+      where: { key_version: { key: unit.retrieval.definitionKey, version: retrievalVersion } },
+      data: {
+        goalId: pack.goalId,
+        claimKey: unit.claimKey,
+        skillKey: unit.retrieval.skillKey,
+        prompt: unit.retrieval.prompt,
+        expectedAnswer: unit.retrieval.expectedAnswer,
+        sourceType: 'GOAL_PACK',
+        sourceId: packVersionId,
+        itemVersion: retrievalVersion,
+        schedulerVersion: 'fixed-v2',
+        gradingPolicyVersion: 'deterministic-v1',
+        purpose: 'DELAYED_RECALL',
+        status: 'PUBLISHED',
+        createdBy: ownerId,
+      },
+    });
+    retrievalId = updated.id;
+  } else {
+    retrievalId = existingRetrieval.id;
+  }
+  return { retrievalId };
 }
 
 async function ensurePack(pack: Phase22CanonicalPack, ownerId: string, accessCourse: { id: string; courseId: string }) {
+  const packSlug = pack.key.toLowerCase().replaceAll('_', '-');
   const existing = await course.goalLearningPack.upsert({
     where: { key: pack.key },
     update: { title: pack.title, description: pack.description, ownerId },
@@ -220,9 +316,37 @@ async function ensurePack(pack: Phase22CanonicalPack, ownerId: string, accessCou
   let draft = await course.goalLearningPackVersion.findFirst({ where: { packId: existing.id, status: 'DRAFT' }, orderBy: { version: 'desc' }, select: { id: true, version: true } });
   if (!draft) {
     const version = (published?.version || 0) + 1;
-    draft = await course.goalLearningPackVersion.create({ data: { packId: existing.id, version, goalId: pack.goalId, title: pack.title, description: pack.description, status: 'DRAFT', targetClaims: pack.units.map((unit) => unit.claimKey), requirements: requirements(pack), prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'], sourceReferences: [pack.source], ownerId } });
+    const versionId = `phase22-${packSlug}-v${version}`;
+    draft = await course.goalLearningPackVersion.create({
+      data: {
+        id: versionId,
+        packId: existing.id,
+        version,
+        goalId: pack.goalId,
+        title: pack.title,
+        description: pack.description,
+        status: 'DRAFT',
+        targetClaims: pack.units.map((unit) => unit.claimKey),
+        requirements: requirements(pack),
+        prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'],
+        sourceReferences: [pack.source],
+        ownerId,
+      },
+    });
   } else {
-    await course.goalLearningPackVersion.update({ where: { id: draft.id }, data: { goalId: pack.goalId, title: pack.title, description: pack.description, targetClaims: pack.units.map((unit) => unit.claimKey), requirements: requirements(pack), prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'], sourceReferences: [pack.source], ownerId } });
+    await course.goalLearningPackVersion.update({
+      where: { id: draft.id },
+      data: {
+        goalId: pack.goalId,
+        title: pack.title,
+        description: pack.description,
+        targetClaims: pack.units.map((unit) => unit.claimKey),
+        requirements: requirements(pack),
+        prerequisites: ['HTTP request/response và kiến thức nền tảng về code của domain.'],
+        sourceReferences: [pack.source],
+        ownerId,
+      },
+    });
   }
   await course.learningUnit.deleteMany({ where: { packVersionId: draft.id } });
   for (const [order, unit] of pack.units.entries()) {

@@ -6,14 +6,16 @@ import {
   Param,
   Body,
   Query,
+  Put,
   UseGuards,
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, TraceId, UserId, UserRole } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, InstructorGuard, InternalGuard, InternalScopes, TraceId, UserId, UserRole } from '@lms/nestjs-common';
 import { createErrorResponse, createSuccessResponse } from '@lms/types';
 import { AssessmentService } from './assessment.service.js';
 import { AssessmentAttemptService } from './assessment-attempt.service.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import {
   SubmitQuizDtoSchema,
   QuizHistoryQuerySchema,
@@ -27,10 +29,12 @@ import {
   SaveAssessmentAnswerSchema,
   StartAssessmentAttemptSchema,
   KnowledgeCheckQuerySchema,
+  UpdateAssessmentDraftSchema,
+  PublishAssessmentSchema,
 } from './assessment.dto.js';
 
 @Controller('api/assessment-attempts')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class AssessmentAttemptController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
@@ -90,7 +94,7 @@ export class AssessmentAttemptController {
 }
 
 @Controller('api/assessments')
-@UseGuards(AuthGuard, InstructorGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard, InstructorGuard)
 export class AssessmentAuthoringController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
@@ -112,6 +116,24 @@ export class AssessmentAuthoringController {
     );
   }
 
+  @Get('authoring')
+  async listDrafts(
+    @Query() query: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = AssessmentReferenceQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment authoring query', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.listAssessmentDrafts(userId, userRole, parsed.data.courseId),
+      'Assessment drafts retrieved',
+      traceId,
+    );
+  }
+
   @Post()
   async create(
     @Body() body: unknown,
@@ -126,15 +148,39 @@ export class AssessmentAuthoringController {
     return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId);
   }
 
+  @Put(':assessmentId/draft')
+  async updateDraft(
+    @Param('assessmentId') assessmentId: string,
+    @Body() body: unknown,
+    @UserId() userId: string,
+    @UserRole() userRole: string,
+    @TraceId() traceId: string,
+  ) {
+    const parsed = UpdateAssessmentDraftSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment draft body', 400, traceId), 400);
+    }
+    return createSuccessResponse(
+      await this.attemptService.updateAssessmentDraft(userId, userRole, assessmentId, parsed.data),
+      'Assessment draft saved',
+      traceId,
+    );
+  }
+
   @Post(':assessmentId/publish')
   async publish(
+    @Body() body: unknown,
     @Param('assessmentId') assessmentId: string,
     @UserId() userId: string,
     @UserRole() userRole: string,
     @TraceId() traceId: string,
   ) {
+    const parsed = PublishAssessmentSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid publish body', 400, traceId), 400);
+    }
     return createSuccessResponse(
-      await this.attemptService.publishAssessment(userId, userRole, assessmentId),
+      await this.attemptService.publishAssessment(userId, userRole, assessmentId, parsed.data.expectedUpdatedAt),
       'Assessment version published',
       traceId,
     );
@@ -142,7 +188,7 @@ export class AssessmentAuthoringController {
 }
 
 @Controller(['api/quiz', 'ai/api/quiz'])
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ActiveAccountGuard)
 export class AssessmentQuizController {
   constructor(private readonly assessmentService: AssessmentService) {}
 
@@ -204,6 +250,7 @@ export class InternalAssessmentVersionController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
   @Get(':id')
+  @InternalScopes('learning:assessment:read')
   async getAssessmentVersion(
     @Param('id') id: string,
     @TraceId() traceId: string,
@@ -219,6 +266,7 @@ export class InternalGoalPackProducerController {
   constructor(private readonly attemptService: AssessmentAttemptService) {}
 
   @Post('preflight')
+  @InternalScopes('learning:producer:preflight')
   async preflight(@Body() body: unknown, @TraceId() traceId: string) {
     const parsed = GoalPackProducerPreflightSchema.safeParse(body);
     if (!parsed.success) {
@@ -234,6 +282,7 @@ export class InternalAssessmentQuizController {
   constructor(private readonly assessmentService: AssessmentService) {}
 
   @Get('check')
+  @InternalScopes('learning:quiz:check')
   async checkQuizPassed(
     @Query() query: unknown,
     @TraceId() traceId: string,
@@ -252,6 +301,7 @@ export class InternalAssessmentQuizController {
    * Support Case 3: Regrade Attempt Dispute (P3-11)
    */
   @Post('regrade')
+  @InternalScopes('learning:quiz:regrade')
   @HttpCode(200)
   async regradeAttempt(
     @Body() body: any,
@@ -273,7 +323,7 @@ export class InternalAssessmentQuizController {
 }
 
 @Controller('api/admin/support/assessment')
-@UseGuards(AdminGuard)
+@UseGuards(AdminGuard, ActiveAccountGuard)
 export class AdminAssessmentSupportController {
   constructor(private readonly assessmentService: AssessmentService) {}
 

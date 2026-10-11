@@ -19,7 +19,8 @@ import type {
   InstructorCourseSummaryDto,
   InstructorPublicProfileDto,
   CertificateTemplateDto,
-  PublishGuardDto,
+  CoursePublishInput,
+  CoursePublishPreflightDto,
   InstructorEarningDto,
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,
@@ -28,15 +29,17 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function getPublicCoursesAction(page = 1, limit = 20) {
+export async function getPublicCoursesAction(page = 1, limit = 20, query = '') {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (query.trim()) params.set('q', query.trim().slice(0, 160));
   return callApi<{ courses: CourseDto[]; total: number; page: number; limit: number }>(
-    `/course/api/courses?page=${page}&limit=${limit}`,
+    `/course/api/courses?${params.toString()}`,
     { method: 'GET' },
   );
 }
 
 export async function getPublicCourseDetailAction(slug: string) {
-  return callApi<CourseCurriculumDto>(`/course/api/courses/${slug}`, { method: 'GET' });
+  return callApi<CourseCurriculumDto>(`/course/api/courses/${encodeURIComponent(slug)}`, { method: 'GET' });
 }
 
 export async function getInstructorCoursesAction() {
@@ -51,12 +54,12 @@ export async function getCourseCurriculumAction(courseId: string) {
   return callApi<CourseCurriculumDto>(`/course/api/courses/${courseId}/curriculum`, { method: 'GET' }, true);
 }
 
-export async function createCourseAction(title: string) {
+export async function createCourseAction(title: string, description: string) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, description }),
     },
     true,
   );
@@ -85,24 +88,13 @@ export async function updateCourseAction(courseId: string, data: Partial<CourseD
   return { success: result.success, code: result.code, message: result.message, data: result.data, traceId: result.trace_id };
 }
 
-export async function publishCourseAction(courseId: string, input: {
-  thumbnail?: string;
-  requiredAssessmentKeys?: string[];
-  promise: {
-    outcomes: string[];
-    targetLearners: string[];
-    prerequisites: string[];
-    workload: string;
-    language: string;
-    completionSummary: string;
-    accessibilitySummary?: string;
-  };
-}) {
+export async function publishCourseAction(courseId: string, input: CoursePublishInput) {
   const result = await callApi<CourseDto>(
     `/course/api/courses/${courseId}/publish`,
     {
       method: 'POST',
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(45_000),
     },
     true,
   );
@@ -113,6 +105,14 @@ export async function publishCourseAction(courseId: string, input: {
   revalidateTag('courses', 'max');
   revalidateTag('categories', 'max');
   return { success: result.success, message: result.message, data: result.data };
+}
+
+export async function getCoursePublishPreflightAction(courseId: string, input: CoursePublishInput) {
+  return callApi<CoursePublishPreflightDto>(
+    `/course/api/instructor/courses/${courseId}/publish-preflight`,
+    { method: 'POST', body: JSON.stringify(input) },
+    true,
+  );
 }
 
 export async function getCourseCategoriesAction() {
@@ -198,10 +198,6 @@ export async function updateCourseCertificateTemplatesAction(courseId: string, t
     },
     true,
   );
-}
-
-export async function getCoursePublishGuardAction(courseId: string) {
-  return callApi<PublishGuardDto>(`/course/api/instructor/courses/${courseId}/publish-guard`, { method: 'GET' }, true);
 }
 
 export async function getInstructorCourseLearnersAction(

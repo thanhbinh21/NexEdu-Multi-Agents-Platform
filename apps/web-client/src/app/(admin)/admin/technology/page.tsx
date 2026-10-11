@@ -1,7 +1,22 @@
 import { TechnologyOpportunityForm } from '@/components/technology/technology-opportunity-form';
 import { listMyTechnologyOpportunitiesAction } from '@/app/actions/technology';
+import { TechnologySourceControls } from '@/components/technology/technology-source-controls';
+import { listTechnologySourcesAction } from '@/app/actions/technology';
+import { PageHeader } from '@/components/ui/page-header';
 
 export default async function AdminTechnologyPage() {
-  const result = await listMyTechnologyOpportunitiesAction();
-  return <div className="space-y-6"><div><p className="workspace-eyebrow">Admin operations</p><h1 className="workspace-page-title">Biên tập cập nhật công nghệ</h1><p className="workspace-page-description">Chọn nguồn chính thức và mapping rõ ràng cho các learning opportunity. Đây là biên tập discovery, không phải duyệt từng course.</p></div><TechnologyOpportunityForm audience="admin" drafts={result.success && result.data ? result.data : []} /></div>;
+  const [result, sources] = await Promise.all([listMyTechnologyOpportunitiesAction(), listTechnologySourcesAction()]);
+
+  return (
+    <div className="space-y-8">
+      <TechnologySourceControls initialSources={sources.success && sources.data ? sources.data : []} />
+      <PageHeader
+        eyebrow="Nội dung"
+        title="Quản lý Tech News"
+        description="Quản lý nguồn chính thức và nội dung discovery. Ingestion chỉ lưu metadata và summary ngắn."
+        variant="workspace"
+      />
+      <TechnologyOpportunityForm audience="admin" drafts={result.success && result.data ? result.data : []} />
+    </div>
+  );
 }

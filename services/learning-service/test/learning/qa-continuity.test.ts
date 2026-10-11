@@ -40,6 +40,7 @@ describe('LearningController - student Q&A continuity', () => {
             answers: [],
           },
         ]),
+        findFirst: vi.fn(),
         findUnique: vi.fn(),
       },
     };
@@ -92,7 +93,7 @@ describe('LearningController - student Q&A continuity', () => {
   });
 
   it('returns an owned question as a deep-linkable thread with course and lesson context', async () => {
-    mockPrisma.question.findUnique.mockResolvedValue({
+    mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1',
       courseId: 'course-1',
       courseVersionId: 'version-1',
@@ -137,7 +138,7 @@ describe('LearningController - student Q&A continuity', () => {
   });
 
   it('does not expose a question thread to an unrelated learner', async () => {
-    mockPrisma.question.findUnique.mockResolvedValue({
+    mockPrisma.question.findFirst.mockResolvedValue({
       id: 'question-1',
       courseId: 'course-1',
       userId: 'student-owner',
@@ -155,5 +156,48 @@ describe('LearningController - student Q&A continuity', () => {
     });
 
     expect(response).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-qa-forbidden' });
+  });
+
+  it.each([undefined, 'lesson-1'])('denies explicit NONE support before creating a question or notification (lesson=%s)', async (lessonId) => {
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' }) };
+    mockPrisma.$transaction = vi.fn();
+    const version = await courseClient.getCourseVersionById('version-1');
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({ ...version!, creatorContent: {
+      schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1',
+      tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+    } });
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {},
+      body: { title: 'Question', content: 'Content', lessonId },
+      method: 'POST', url: '/api/courses/course-1/qa',
+      user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+    expect(response).toMatchObject({ success: false, code: 403 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the pinned support policy owner is unavailable', async () => {
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' }) };
+    mockPrisma.$transaction = vi.fn();
+    vi.mocked(courseClient.getCourseVersionById).mockRejectedValue(new Error('Owner unavailable'));
+    const response: any = await controller.createQuestion({
+      headers: {}, params: { courseId: 'course-1' }, query: {}, body: { title: 'Question', content: 'Content' },
+      method: 'POST', url: '/api/courses/course-1/qa', user: { userId: 'student-1', userRole: 'STUDENT' },
+    });
+    expect(response).toMatchObject({ success: false, code: 503 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('denies a reply to an explicit NONE version without changing the thread', async () => {
+    mockPrisma.question.findFirst.mockResolvedValue({ id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', isHidden: false });
+    mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1' }) };
+    mockPrisma.$transaction = vi.fn();
+    vi.mocked(courseClient.getCourseVersionById).mockResolvedValue({ id: 'version-1', courseId: 'course-1', versionNumber: 1, sections: [], creatorContent: {
+      schemaVersion: 1, format: 'SINGLE_VIDEO', primaryLessonKey: 'lesson:lesson-1', tips: [], resources: [], sources: [], support: { mode: 'NONE' },
+    } });
+    const response: any = await controller.createAnswer({ headers: {}, params: { courseId: 'course-1', questionId: 'question-1' }, query: {}, body: { content: 'Answer' },
+      method: 'POST', url: '/api/courses/course-1/qa/question-1/answers', user: { userId: 'student-1', userRole: 'STUDENT' } });
+    expect(response).toMatchObject({ success: false, code: 403 });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 });

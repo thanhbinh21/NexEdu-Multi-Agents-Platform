@@ -13,11 +13,11 @@ Kafka was being referenced and configured across multiple services without clear
 3. Critical cross-boundary events (e.g. `payment.order.completed` -> `learning.enrollment.created`) required strict delivery guarantees and idempotency.
 
 ## Decision
-1. Kafka is strictly reserved for true asynchronous cross-service integration events:
+1. Kafka is reserved for asynchronous cross-service integration events. Initial core flows below are examples, not an exhaustive current topic allowlist:
    - `payment.order.completed` (Payment -> Learning, Payment Earnings, Notification)
    - `learning.enrollment.created` (Learning -> Course, Notification)
-2. Retain Transactional Outbox pattern in `payment-service` and `learning-service`.
-3. Standardize DLQ ownership: `learning-service` acts as the primary Dead Letter Queue persistence engine for system failure handling.
+2. Retain transactional outbox for critical Payment/Learning facts; Auth/Payment notification-intent outboxes remain owned by their producers.
+3. Standardize DLQ ownership: Learning persists failed integration events; Payment owns failed payment outbox/requeue operations. Replay must use the owner command, scoped authorization and audit; a legacy Course DLQ path is not system-wide failure authority.
 
 ## Consequences
 - Clean, auditable message flows with verified consumers for every topic.

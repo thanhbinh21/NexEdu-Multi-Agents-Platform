@@ -1,0 +1,14 @@
+{
+  "observedAt": "2026-10-04T18:21:27.982Z",
+  "gemini": "ROTATED/PRESENT",
+  "groq": "PRESENT",
+  "flags": {
+    "DRAFT_ASSISTANCE_ENABLED": "false",
+    "DRAFT_ASSISTANCE_FALLBACK_ENABLED": "false",
+    "UNIT_EXPLANATION_ENABLED": "false",
+    "UNIT_EXPLANATION_DEV_FIXTURE_ENABLED": "false"
+  },
+  "liveConfigStatus": 200,
+  "liveCreatorEnabled": false,
+  "billingAuthorized": false
+}

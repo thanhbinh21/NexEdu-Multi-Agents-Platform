@@ -1,5 +1,5 @@
 import { Kafka, Producer, Consumer, Partitioners, EachMessagePayload } from 'kafkajs';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 
 // ─── Kafka client (shared) ────────────────────────────────────────────────────
@@ -194,11 +194,35 @@ export const CertificateIssuedSchema = z.object({
   issued_at: z.string().datetime(),
 });
 
+export const QaQuestionCreatedSchema = z.object({
+  question_id: z.string().min(1),
+  actor_user_id: z.string().min(1),
+  recipient_user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().uuid().optional(),
+  lesson_id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  created_at: z.string().datetime(),
+});
+
+export const QaAnswerCreatedSchema = z.object({
+  answer_id: z.string().min(1),
+  question_id: z.string().min(1),
+  actor_user_id: z.string().min(1),
+  recipient_user_id: z.string().min(1),
+  course_id: z.string().uuid(),
+  course_version_id: z.string().uuid().optional(),
+  lesson_id: z.string().min(1).optional(),
+  created_at: z.string().datetime(),
+});
+
 export type ValidatedPaymentOrderCompleted = z.infer<typeof PaymentOrderCompletedSchema>;
 export type ValidatedPaymentOrderRefunded = z.infer<typeof PaymentOrderRefundedSchema>;
 export type ValidatedEnrollmentCreated = z.infer<typeof EnrollmentCreatedSchema>;
 export type ValidatedCompletionDecided = z.infer<typeof CompletionDecidedSchema>;
 export type ValidatedCertificateIssued = z.infer<typeof CertificateIssuedSchema>;
+export type ValidatedQaQuestionCreated = z.infer<typeof QaQuestionCreatedSchema>;
+export type ValidatedQaAnswerCreated = z.infer<typeof QaAnswerCreatedSchema>;
 
 
 /**
@@ -419,6 +443,10 @@ export interface ConsumeOptions<T> {
 export interface TopicConsumerRoute<T = unknown> {
   /** Topic to subscribe to. Multiple routes share one Kafka consumer. */
   topic: KafkaTopic;
+  /** Stable business handler identity carried through retry and DLQ. */
+  consumerId: string;
+  /** Payload schema checked before invoking the registered handler. */
+  schema?: z.ZodTypeAny;
   /** Handler for the decoded event envelope. Throw to activate retry/DLQ. */
   handler: (event: KafkaEventEnvelope<T>, raw: EachMessagePayload) => Promise<void>;
   /** Optional retry policy for this topic. */
@@ -433,6 +461,17 @@ export interface ConsumeTopicRoutesOptions {
   partitionsConsumedConcurrently?: number;
 }
 
+export const KafkaEventEnvelopeSchema = z.object({
+  event_id: z.string().min(1),
+  event_type: z.string().min(1),
+  schema_version: z.number().int().positive().optional(),
+  timestamp: z.string().datetime(),
+  trace_id: z.string().min(1),
+  correlation_id: z.string().optional(),
+  causation_id: z.string().optional(),
+  data: z.unknown(),
+}).passthrough();
+
 function getNumberHeader(payload: EachMessagePayload, key: string): number {
   const raw = payload.message.headers?.[key];
   if (!raw) return 0;
@@ -443,6 +482,15 @@ function getNumberHeader(payload: EachMessagePayload, key: string): number {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForRetry(ms: number, heartbeat: EachMessagePayload['heartbeat']): Promise<void> {
+  // KafkaJS cannot heartbeat automatically while eachMessage awaits a long delay.
+  for (let remaining = ms; remaining > 0; remaining -= 3_000) {
+    await heartbeat();
+    await sleep(Math.min(remaining, 3_000));
+  }
+  await heartbeat();
 }
 
 function getRetryStage(topic: KafkaTopic): string {
@@ -471,19 +519,28 @@ async function processRoutedMessage(
   payload: EachMessagePayload,
 ): Promise<void> {
   const { topic, handler, retry, onError } = route;
+  const rawRecipient = payload.message.headers?.['x-consumer-id'];
+  const recipient = Array.isArray(rawRecipient) ? rawRecipient[0]?.toString() : rawRecipient?.toString();
+  if (retry && topic !== retry.mainTopic && recipient && recipient !== route.consumerId) {
+    await commitMessage(consumer, payload);
+    return;
+  }
   const value = payload.message.value?.toString('utf-8') || '{}';
   let envelope: KafkaEventEnvelope<any>;
   try {
     envelope = JSON.parse(value) as KafkaEventEnvelope<any>;
   } catch {
     if (retry) {
+      const eventId = createHash('sha256').update(value).digest('hex');
       await producer.send({
         topic: retry.deadLetterTopic,
         messages: [{
           key: payload.message.key,
           value,
           headers: {
-            'x-original-topic': topic,
+            'x-original-topic': retry.mainTopic,
+            'x-consumer-id': route.consumerId,
+            'x-event-id': eventId,
             'x-failure-reason': 'invalid-json',
           },
         }],
@@ -502,6 +559,18 @@ async function processRoutedMessage(
   }
 
   try {
+    const envelopeResult = KafkaEventEnvelopeSchema.safeParse(envelope);
+    if (!envelopeResult.success) {
+      throw new Error(`Invalid Kafka event envelope on ${topic}`);
+    }
+    envelope = envelopeResult.data as KafkaEventEnvelope<unknown>;
+    if (route.schema) {
+      const payloadResult = route.schema.safeParse(envelope.data);
+      if (!payloadResult.success) {
+        throw new Error(`Invalid ${envelope.event_type} payload`);
+      }
+      envelope = { ...envelope, data: payloadResult.data };
+    }
     await handler(envelope, payload);
     await commitMessage(consumer, payload);
   } catch (err) {
@@ -510,18 +579,25 @@ async function processRoutedMessage(
 
     const retryCount = getNumberHeader(payload, 'x-retry-count');
     const nextStep = retry.retryChain[retryCount];
+    const eventId = typeof envelope?.event_id === 'string' && envelope.event_id
+      ? envelope.event_id
+      : createHash('sha256').update(value).digest('hex');
+    const traceId = typeof envelope?.trace_id === 'string' ? envelope.trace_id : '';
+    const failureHeaders = {
+      'x-original-topic': retry.mainTopic,
+      'x-consumer-id': route.consumerId,
+      'x-event-id': eventId,
+      'x-retry-count': String(retryCount),
+      'x-trace-id': traceId,
+      'x-failure-reason': err instanceof Error ? err.message : String(err),
+    };
     if (!nextStep) {
       await producer.send({
         topic: retry.deadLetterTopic,
         messages: [{
           key: payload.message.key,
           value,
-          headers: {
-            'x-original-topic': retry.mainTopic,
-            'x-retry-count': String(retryCount),
-            'x-trace-id': envelope.trace_id,
-            'x-failure-reason': err instanceof Error ? err.message : String(err),
-          },
+          headers: failureHeaders,
         }],
       });
       console.warn(JSON.stringify({
@@ -536,7 +612,7 @@ async function processRoutedMessage(
       return;
     }
 
-    await sleep(nextStep.delayMs);
+    await waitForRetry(nextStep.delayMs, payload.heartbeat);
     await producer.send({
       topic: nextStep.topic,
       messages: [{
@@ -545,7 +621,9 @@ async function processRoutedMessage(
         headers: {
           'x-retry-count': String(retryCount + 1),
           'x-original-topic': retry.mainTopic,
-          'x-trace-id': envelope.trace_id,
+          'x-consumer-id': route.consumerId,
+          'x-event-id': eventId,
+          'x-trace-id': traceId,
           'x-failure-reason': err instanceof Error ? err.message : String(err),
         },
       }],
@@ -573,7 +651,8 @@ export async function consumeTopicRoutes(
   for (const route of options.routes) {
     if (routes.has(route.topic)) throw new Error(`Duplicate Kafka consumer route: ${route.topic}`);
     routes.set(route.topic, route);
-    await consumer.subscribe({ topic: route.topic, fromBeginning: false });
+    // A crash before the first commit must not discard queued retries on restart.
+    await consumer.subscribe({ topic: route.topic, fromBeginning: Boolean(route.retry && route.topic !== route.retry.mainTopic) });
   }
 
   await consumer.run({
@@ -593,7 +672,9 @@ export async function consumeWithRetry<T = unknown>(
   producer: Producer,
   options: ConsumeOptions<T>,
 ): Promise<void> {
-  await consumeTopicRoutes(consumer, producer, { routes: [options] });
+  await consumeTopicRoutes(consumer, producer, {
+    routes: [{ ...options, consumerId: options.groupId }],
+  });
 }
 
 // ─── Default retry policy cho payment.order.completed ─────────────────────────

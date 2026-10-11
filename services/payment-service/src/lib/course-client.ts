@@ -1,4 +1,4 @@
-import { logger } from '@lms/logger';
+import { internalHeaders } from '@lms/nestjs-common';
 import { fetchCourseWithCircuitBreaker } from './http.js';
 
 /**
@@ -7,7 +7,6 @@ import { fetchCourseWithCircuitBreaker } from './http.js';
  */
 
 const COURSE_SERVICE_URL = process.env.COURSE_SERVICE_URL || 'http://localhost:3002';
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET || '';
 
 export interface CourseLite {
   id: string;
@@ -15,51 +14,77 @@ export interface CourseLite {
   slug: string;
   price: number;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  saleStatus: 'OPEN' | 'STOPPED';
+  servingStatus: 'AVAILABLE' | 'UNAVAILABLE';
   instructorId: string;
   activeVersionId: string | null;
   activeVersionNumber: number | null;
+}
+
+export type CourseLookupResult =
+  | { kind: 'FOUND'; course: CourseLite }
+  | { kind: 'NOT_FOUND' }
+  | { kind: 'UNAVAILABLE' };
+
+export async function fetchCourseByIdWithStatus(courseId: string, traceId?: string): Promise<CourseLookupResult> {
+  try {
+    const response = await fetchCourseWithCircuitBreaker(`${COURSE_SERVICE_URL.replace(/\/$/, '')}/internal/courses/${encodeURIComponent(courseId)}`, {
+      method: 'GET',
+      headers: {
+        ...internalHeaders('payment-service', traceId),
+        'Content-Type': 'application/json',
+      },
+    });
+    if (response.status === 404) return { kind: 'NOT_FOUND' };
+    if (!response.ok) return { kind: 'UNAVAILABLE' };
+
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { kind: 'UNAVAILABLE' };
+    const envelope = body as { success?: unknown; code?: unknown; data?: unknown };
+    if (envelope.success !== true || envelope.code !== response.status
+      || !envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) {
+      return { kind: 'UNAVAILABLE' };
+    }
+    const course = envelope.data as Record<string, unknown>;
+    const status = course.status;
+    const saleStatus = course.saleStatus;
+    const servingStatus = course.servingStatus;
+    const rawPrice = course.price;
+    const hasPrice = typeof rawPrice === 'number' || (typeof rawPrice === 'string' && rawPrice.trim().length > 0);
+    const price = hasPrice ? Number(rawPrice) : Number.NaN;
+    if (course.id !== courseId
+      || typeof course.instructorId !== 'string' || !course.instructorId
+      || typeof course.title !== 'string' || typeof course.slug !== 'string'
+      || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(String(status))
+      || !['OPEN', 'STOPPED'].includes(String(saleStatus))
+      || !['AVAILABLE', 'UNAVAILABLE'].includes(String(servingStatus))
+      || !hasPrice || !Number.isFinite(price) || price < 0) {
+      return { kind: 'UNAVAILABLE' };
+    }
+    return {
+      kind: 'FOUND',
+      course: {
+        id: course.id,
+        instructorId: course.instructorId,
+        title: course.title,
+        slug: course.slug,
+        price,
+        status: status as CourseLite['status'],
+        saleStatus: saleStatus as CourseLite['saleStatus'],
+        servingStatus: servingStatus as CourseLite['servingStatus'],
+        activeVersionId: typeof course.activeVersionId === 'string' ? course.activeVersionId : null,
+        activeVersionNumber: typeof course.activeVersionNumber === 'number' ? course.activeVersionNumber : null,
+      },
+    };
+  } catch {
+    return { kind: 'UNAVAILABLE' };
+  }
 }
 
 export async function fetchCourseById(
   courseId: string,
   traceId?: string,
 ): Promise<CourseLite | null> {
-  try {
-    // course-service khong co endpoint GET by id public; tuy nhien co /api/courses?search...
-    // De don gian + giu contract chat, ta goi internal endpoint moi: /internal/courses/:id
-    // Neu chua co, fallback dung /api/courses/:slug sau.
-    const url = `${COURSE_SERVICE_URL}/internal/courses/${encodeURIComponent(courseId)}`;
-    const res = await fetchCourseWithCircuitBreaker(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-trace-id': traceId || '',
-        'x-internal-call': 'payment-service',
-        'x-internal-secret': INTERNAL_SERVICE_SECRET,
-      },
-    });
-
-    if (res.status === 404) return null;
-    if (!res.ok) {
-      logger.warn({ status: res.status, courseId }, 'course-service internal fetch non-OK');
-      return null;
-    }
-
-    const json = (await res.json()) as { success: boolean; data: CourseLite | null };
-    if (!json.success || !json.data) return null;
-
-    return {
-      id: json.data.id,
-      title: json.data.title,
-      slug: json.data.slug,
-      price: Number(json.data.price || 0),
-      status: json.data.status,
-      instructorId: json.data.instructorId,
-      activeVersionId: json.data.activeVersionId ?? null,
-      activeVersionNumber: json.data.activeVersionNumber ?? null,
-    };
-  } catch (err) {
-    logger.error({ err, courseId }, 'Loi goi course-service noi bo');
-    return null;
-  }
+  const result = await fetchCourseByIdWithStatus(courseId, traceId);
+  return result.kind === 'FOUND' ? result.course : null;
 }

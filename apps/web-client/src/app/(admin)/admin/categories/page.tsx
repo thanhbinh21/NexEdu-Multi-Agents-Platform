@@ -2,8 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Edit3, Plus, Search, Trash2 } from 'lucide-react';
+import { Edit3, FolderTree, Plus, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
@@ -37,7 +47,7 @@ export default function AdminCategoriesPage() {
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | boolean | Promise<void | boolean>;
     variant: 'danger' | 'default';
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, variant: 'default' });
 
@@ -113,69 +123,66 @@ export default function AdminCategoriesPage() {
           toast('success', 'Đã xóa danh mục');
           await fetchCategories();
           if (editingId === category.id) resetForm();
-          return;
+          return true;
         }
         toast('error', 'Không thể xóa danh mục', res.message || 'Danh mục có thể đang được khóa học sử dụng.');
+        return false;
       },
     });
   };
 
   return (
-    <div className="workspace-page">
-      <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div>
-          <h1 className="workspace-page-title">Quản lý danh mục</h1>
-          <p className="workspace-page-description">
-            Tạo, cập nhật và xóa danh mục khóa học để giữ hệ thống discovery đồng bộ.
-          </p>
-        </div>
-        <div className="relative w-full md:w-80">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Tìm danh mục..."
-            className="pl-9"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Nội dung"
+        title="Quản lý danh mục"
+        description="Tạo, cập nhật và sắp xếp danh mục khóa học để giữ hệ thống discovery nhất quán."
+        variant="workspace"
+      />
 
-      {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">{error}</div>}
+      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
 
       <div className="grid gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className="text-lg">{editingId ? 'Cập nhật danh mục' : 'Tạo danh mục'}</CardTitle>
+        <Card className="glass-panel rounded-2xl border-white/70 h-fit">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <CardTitle className="text-base font-bold text-foreground">{editingId ? 'Cập nhật danh mục' : 'Tạo danh mục mới'}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tên</label>
-              <Input value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} />
-            </div>
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Slug</label>
+          <CardContent className="space-y-4 pt-5">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tên danh mục</label>
               <Input
-                value={form.slug}
-                onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
-                placeholder="De trong de tu sinh"
+                placeholder="VD: Lập trình Web"
+                className="h-10 rounded-xl"
+                value={form.name}
+                onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
               />
             </div>
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Thứ tự</label>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Slug</label>
+              <Input
+                className="h-10 rounded-xl"
+                value={form.slug}
+                onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
+                placeholder="Để trống để tự sinh từ tên"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Thứ tự ưu tiên</label>
               <Input
                 type="number"
                 min={0}
+                className="h-10 rounded-xl"
                 value={form.order}
                 onChange={(e) => setForm((prev) => ({ ...prev, order: e.target.value }))}
               />
             </div>
             <div className="flex gap-3 pt-2">
-              <Button className="flex-1 gap-2 font-bold" disabled={saving || !form.name.trim()} onClick={handleSubmit}>
+              <Button className="flex-1 gap-2 rounded-xl font-bold shadow-xs" disabled={saving || !form.name.trim()} onClick={handleSubmit}>
                 <Plus className="size-4" />
                 {saving ? 'Đang lưu...' : editingId ? 'Cập nhật' : 'Tạo mới'}
               </Button>
               {editingId && (
-                <Button variant="outline" className="font-bold" onClick={resetForm}>
+                <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={resetForm}>
                   Hủy
                 </Button>
               )}
@@ -183,54 +190,65 @@ export default function AdminCategoriesPage() {
           </CardContent>
         </Card>
 
-        <Card className="rounded-2xl border-white/60 bg-white/50 backdrop-blur-md">
-          <CardHeader>
-            <CardTitle className="text-lg">Danh sách danh mục</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {loading ? (
-              <div className="space-y-3">
-                {Array.from({ length: 5 }).map((_, index) => (
-                  <div key={index} className="h-12 animate-pulse rounded-lg bg-zinc-100" />
-                ))}
+        <Card className="glass-panel rounded-2xl border-white/70">
+          <CardHeader className="border-b border-white/50 pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <CardTitle className="text-base font-bold text-foreground">Danh sách danh mục</CardTitle>
+              <div className="relative w-full sm:w-72">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Tìm danh mục..."
+                  className="h-10 rounded-xl pl-9"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
               </div>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-5">
+            {loading ? (
+              <LoadingState title="Đang tải danh mục..." />
             ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">Không tìm thấy danh mục nào.</p>
+              <EmptyState
+                icon={FolderTree}
+                title="Không tìm thấy danh mục nào"
+                description={search ? 'Thử tìm kiếm với từ khóa khác.' : 'Chưa có danh mục nào được tạo.'}
+              />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      <th className="pb-3 pr-4">Tên</th>
-                      <th className="pb-3 pr-4">Slug</th>
-                      <th className="pb-3 pr-4">Thứ tự</th>
-                      <th className="pb-3 pr-4">Khóa học</th>
-                      <th className="pb-3">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div className="overflow-x-auto rounded-xl border border-white/70">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-b border-white/50 hover:bg-transparent">
+                      <TableHead className="font-bold text-muted-foreground">Tên</TableHead>
+                      <TableHead className="font-bold text-muted-foreground">Slug</TableHead>
+                      <TableHead className="font-bold text-muted-foreground text-center">Thứ tự</TableHead>
+                      <TableHead className="font-bold text-muted-foreground text-center">Khóa học</TableHead>
+                      <TableHead className="font-bold text-muted-foreground text-right">Thao tác</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {filtered.map((category) => (
-                      <tr key={category.id} className="border-b border-zinc-100 transition-colors hover:bg-zinc-50/50">
-                        <td className="py-3 pr-4 font-medium">{category.name}</td>
-                        <td className="py-3 pr-4 font-mono text-xs text-muted-foreground">{category.slug}</td>
-                        <td className="py-3 pr-4 text-muted-foreground">{category.order}</td>
-                        <td className="py-3 pr-4 text-muted-foreground">{category.courseCount ?? 0}</td>
-                        <td className="py-3">
-                          <div className="flex items-center gap-2">
-                            <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={() => handleEdit(category)}>
+                      <TableRow key={category.id} className="border-b border-white/40 hover:bg-white/50">
+                        <TableCell className="font-bold text-foreground">{category.name}</TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">{category.slug}</TableCell>
+                        <TableCell className="text-center text-xs font-semibold text-foreground">{category.order}</TableCell>
+                        <TableCell className="text-center text-xs font-bold text-foreground">{category.courseCount ?? 0}</TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <Button variant="outline" size="sm" className="rounded-xl gap-1 text-xs font-semibold bg-white/70 shadow-xs" onClick={() => handleEdit(category)}>
                               <Edit3 className="size-3" />
                               Sửa
                             </Button>
-                            <Button variant="destructive" size="sm" className="gap-2 text-xs" onClick={() => handleDelete(category)}>
+                            <Button variant="destructive" size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" onClick={() => handleDelete(category)}>
                               <Trash2 className="size-3" />
                               Xóa
                             </Button>
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             )}
           </CardContent>

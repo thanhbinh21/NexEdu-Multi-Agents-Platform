@@ -19,7 +19,6 @@ import type {
   InstructorCourseSummaryDto,
   InstructorPublicProfileDto,
   CertificateTemplateDto,
-  PublishGuardDto,
   InstructorEarningDto,
   InstructorEarningsSummary,
   InstructorPayoutProfileDto,

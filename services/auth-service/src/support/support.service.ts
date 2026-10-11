@@ -4,15 +4,20 @@ import { logger } from '@lms/logger';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
+import { canonicalRole, hashEvidence, internalHeaders } from '@lms/nestjs-common';
+import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
+import { contributionSupportContextSchema, verifyContributionSupportContext } from './contribution-context';
 
 const TICKET_SELECT = {
   id: true, userId: true, courseId: true, orderId: true, sourceRoute: true, traceId: true,
   subject: true, description: true, category: true,
   status: true, priority: true, createdAt: true, updatedAt: true, closedAt: true,
+  contextVerifiedAt: true, contextEvidenceHash: true, caseVersion: true,
   replies: {
     orderBy: { createdAt: 'asc' as const },
-    select: { id: true, ticketId: true, authorId: true, authorRole: true, message: true, createdAt: true },
+      select: { id: true, ticketId: true, authorId: true, authorRole: true, message: true, createdAt: true },
   },
+  caseEvents: { orderBy: { createdAt: 'asc' as const } },
 } as const;
 
 const createTicketSchema = z.object({
@@ -24,9 +29,11 @@ const createTicketSchema = z.object({
   orderId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9_-]+$/).optional(),
   sourceRoute: z.string().trim().max(200).regex(/^\/(dashboard|learn|courses|qa|support|profile|settings)(\/|\?|$)/).optional(),
   traceId: z.string().trim().max(128).optional(),
+  contributionContext: contributionSupportContextSchema.optional(),
 });
 
 const replySchema = z.object({
+  commandId: z.string().uuid().optional(),
   message: z.string().trim().min(2, 'Noi dung phan hoi can it nhat 2 ky tu').max(5000),
 });
 
@@ -47,6 +54,64 @@ function enrichTicket(ticket: any, userMap: Map<string, { id: string; name: stri
 export class SupportService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async assertActiveAccount(userId: string, traceId: string, claimedRole?: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, status: true } });
+    if (!user) {
+      throw new HttpException({ success: false, code: 401, message: 'Account is unavailable', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.UNAUTHORIZED);
+    }
+    if (user.status !== 'ACTIVE') {
+      throw new HttpException({ success: false, code: 403, message: 'Account restricted; private Support data is unavailable', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    }
+    if (claimedRole && canonicalRole(claimedRole) !== canonicalRole(user.role)) {
+      throw new HttpException({ success: false, code: 403, message: 'Account role changed; refresh your session before continuing', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    }
+    return { role: String(user.role || '') };
+  }
+
+  private async verifyContext(input: { userId: string; courseId?: string; orderId?: string; traceId: string }) {
+    if (!input.courseId && !input.orderId) return { evidenceHash: null, courseVersionId: null };
+
+    if (input.orderId) {
+      const baseUrl = (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
+      const params = new URLSearchParams({ userId: input.userId });
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/internal/orders/${encodeURIComponent(input.orderId)}/support-evidence?${params.toString()}`, {
+          headers: internalHeaders('auth-service', input.traceId),
+          signal: AbortSignal.timeout(8000),
+        });
+      } catch {
+        throw new HttpException({ success: false, code: 503, message: 'Payment evidence is unavailable', data: null, trace_id: input.traceId } as ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+      }
+      const body = await response.json().catch(() => null) as { data?: { courseId?: string; courseVersionId?: string | null }; message?: string } | null;
+      if (!response.ok || !body?.data) {
+        const status = response.status === 403 ? 403 : response.status === 404 ? 404 : 409;
+        throw new HttpException({ success: false, code: status, message: body?.message || 'Payment context is not owned by the requester', data: null, trace_id: input.traceId } as ApiResponse<null>, status);
+      }
+      if (input.courseId && body.data.courseId !== input.courseId) {
+        throw new HttpException({ success: false, code: 409, message: 'Order and course context do not match', data: null, trace_id: input.traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      }
+      return { evidenceHash: hashEvidence(body.data), courseVersionId: body.data.courseVersionId || null };
+    }
+
+    const baseUrl = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
+    const params = new URLSearchParams({ userId: input.userId, courseId: input.courseId! });
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/internal/enrollment/check?${params.toString()}`, {
+        headers: internalHeaders('auth-service', input.traceId),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      throw new HttpException({ success: false, code: 503, message: 'Learning ownership evidence is unavailable', data: null, trace_id: input.traceId } as ApiResponse<null>, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    const body = await response.json().catch(() => null) as { data?: { enrolled?: boolean; courseVersionId?: string | null }; message?: string } | null;
+    if (!response.ok || !body?.data?.enrolled) {
+      throw new HttpException({ success: false, code: response.ok ? 403 : 503, message: response.ok ? 'Course context is not owned by the requester' : 'Learning ownership evidence is unavailable', data: null, trace_id: input.traceId } as ApiResponse<null>, response.ok ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    return { evidenceHash: hashEvidence(body.data), courseVersionId: body.data.courseVersionId || null };
+  }
+
   private async fetchUsers(userIds: string[]) {
     const uniqueIds = [...new Set(userIds.filter(Boolean))];
     if (uniqueIds.length === 0) return new Map<string, { id: string; name: string | null; email: string; role: string }>();
@@ -58,20 +123,38 @@ export class SupportService {
   }
 
   async create(body: any, userId: string, traceId: string) {
+    await this.assertActiveAccount(userId, traceId);
     const parsed = createTicketSchema.safeParse(body);
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const { subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId } = parsed.data;
-    const ticket = await this.prisma.supportTicket.create({
-      data: { userId, courseId, orderId, sourceRoute, traceId: contextTraceId || traceId, subject, description, category, priority },
+    const { subject, description, category, priority, courseId, orderId, sourceRoute, traceId: contextTraceId, contributionContext } = parsed.data;
+    if (contributionContext && (courseId || orderId)) throw new HttpException({success:false,code:400,message:'Contribution context cannot be combined with Course or Order context',data:null,trace_id:traceId},400);
+    const verified = await this.verifyContext({ userId, courseId, orderId, traceId });
+    const contribution = contributionContext ? await verifyContributionSupportContext(contributionContext, userId, traceId) : null;
+    const evidenceHash = contribution?.evidenceHash ?? verified.evidenceHash;
+    const ticket = await this.prisma.$transaction(async (tx) => tx.supportTicket.create({
+      data: {
+        userId, courseId, orderId, sourceRoute, traceId: contextTraceId || traceId, subject, description, category, priority,
+        contextVerifiedAt: courseId || orderId || contribution ? new Date() : null,
+        contextEvidenceHash: evidenceHash,
+        caseEvents: {
+          create: {
+            eventType: 'CASE_CREATED', actorId: userId, actorRole: 'LEARNER',
+            evidenceHash,
+            metadata: JSON.parse(JSON.stringify({ courseId: courseId || null, orderId: orderId || null, courseVersionId: verified.courseVersionId,
+              ...(contribution ? { contributionContext: contribution.context, contributionEvidence: contribution.evidence } : {}) })),
+          },
+        },
+      },
       select: TICKET_SELECT,
-    });
+    }));
     const userMap = await this.fetchUsers([ticket.userId]);
     return { success: true, code: 201, message: 'Da gui yeu cau ho tro', data: enrichTicket(ticket, userMap), trace_id: traceId } as ApiResponse<any>;
   }
 
   async listMy(userId: string, traceId: string) {
+    await this.assertActiveAccount(userId, traceId);
     const tickets = await this.prisma.supportTicket.findMany({
       where: { userId }, orderBy: { createdAt: 'desc' }, select: TICKET_SELECT,
     });
@@ -80,7 +163,8 @@ export class SupportService {
   }
 
   async get(id: string, userId: string, userRole: string, traceId: string) {
-    const role = String(userRole || '').toUpperCase();
+    const actor = await this.assertActiveAccount(userId, traceId, userRole);
+    const role = actor.role.toUpperCase();
     const ticket = await this.prisma.supportTicket.findUnique({ where: { id }, select: TICKET_SELECT });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (ticket.userId !== userId && role !== 'ADMIN') {
@@ -95,25 +179,75 @@ export class SupportService {
     if (!parsed.success) {
       throw new HttpException({ success: false, code: 400, message: parsed.error.issues[0]?.message || 'Du lieu khong hop le', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.BAD_REQUEST);
     }
-    const role = String(userRole || '').toUpperCase() || 'STUDENT';
+    const actor = await this.assertActiveAccount(userId, traceId, userRole);
+    const role = actor.role.toUpperCase() || 'STUDENT';
     const ticket = await this.prisma.supportTicket.findUnique({ where: { id } });
     if (!ticket) throw new HttpException({ success: false, code: 404, message: 'Khong tim thay yeu cau ho tro', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.NOT_FOUND);
     if (ticket.userId !== userId && role !== 'ADMIN') {
       throw new HttpException({ success: false, code: 403, message: 'Ban khong co quyen phan hoi yeu cau nay', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     }
-    if (ticket.status === 'CLOSED') throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
 
-    const [reply, updated] = await this.prisma.$transaction([
-      this.prisma.supportTicketReply.create({
-        data: { ticketId: ticket.id, authorId: userId, authorRole: role, message: parsed.data.message },
-      }),
-      this.prisma.supportTicket.update({
+    const [reply, updated, replayed] = await this.prisma.$transaction(async (tx) => {
+      if (parsed.data.commandId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${parsed.data.commandId}, 0))`;
+      }
+      await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${ticket.id} FOR UPDATE`;
+      if (parsed.data.commandId) {
+        const existingReply = await tx.supportTicketReply.findUnique({ where: { id: parsed.data.commandId } });
+        if (existingReply) {
+          if (existingReply.ticketId !== ticket.id || existingReply.authorId !== userId || existingReply.message !== parsed.data.message) {
+            throw new HttpException({ success: false, code: 409, message: 'Reply command ID was already used for a different support reply', data: null, trace_id: traceId }, HttpStatus.CONFLICT);
+          }
+          const currentTicket = await tx.supportTicket.findUniqueOrThrow({ where: { id: ticket.id }, select: TICKET_SELECT });
+          return [existingReply, currentTicket, true] as const;
+        }
+      }
+      if (ticket.status === 'CLOSED') throw new HttpException({ success: false, code: 409, message: 'Yeu cau da dong, khong the phan hoi them', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
+      const changed = await tx.supportTicket.updateMany({
+        where: { id: ticket.id, caseVersion: ticket.caseVersion, status: ticket.status },
+        data: { ...(role === 'ADMIN' && ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {}), caseVersion: { increment: 1 } },
+      });
+      if (changed.count !== 1) throw new HttpException({ success: false, code: 409, message: 'Support case changed; reload before replying', data: null, trace_id: traceId }, 409);
+      const createdReply = await tx.supportTicketReply.create({
+        data: { ...(parsed.data.commandId ? { id: parsed.data.commandId } : {}), ticketId: ticket.id, authorId: userId, authorRole: role, message: parsed.data.message },
+      });
+      const updatedTicket = await tx.supportTicket.findUniqueOrThrow({
         where: { id: ticket.id },
-        data: role === 'ADMIN' && ticket.status === 'OPEN' ? { status: 'IN_PROGRESS' } : {},
         select: TICKET_SELECT,
-      }),
-    ]);
-    if (role === 'ADMIN') {
+      });
+      await tx.supportCaseEvent.create({
+        data: { ticketId: ticket.id, eventType: 'REPLY_ADDED', actorId: userId, actorRole: role, metadata: { replyId: createdReply.id } },
+      });
+      if (role === 'ADMIN') {
+        await enqueueAuthNotificationIntent(tx, {
+          recipientUserId: ticket.userId,
+          type: 'SUPPORT_CASE_UPDATED',
+          title: 'Yêu cầu hỗ trợ có phản hồi mới',
+          body: parsed.data.message,
+          eventId: `support-reply:${ticket.id}:${createdReply.id}`,
+          metadata: { ticketId: ticket.id, route: `/support/${ticket.id}` },
+          sourceResourceType: 'SUPPORT_TICKET',
+          sourceResourceId: ticket.id,
+          traceId,
+        });
+      } else if (typeof tx.user?.findMany === 'function') {
+        const admins = await tx.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE' }, select: { id: true }, take: 100 });
+        await Promise.all(admins.map((admin: { id: string }) => enqueueAuthNotificationIntent(tx, {
+          recipientUserId: admin.id,
+          recipientRole: 'ADMIN',
+          type: 'SUPPORT_CASE_UPDATED',
+          title: 'Yêu cầu hỗ trợ có cập nhật mới',
+          body: `Người dùng đã cập nhật yêu cầu: ${ticket.subject}`,
+          eventId: `support-reply:${ticket.id}:${createdReply.id}:${admin.id}`,
+          metadata: { ticketId: ticket.id, route: `/admin/support/${ticket.id}` },
+          sourceResourceType: 'SUPPORT_TICKET',
+          sourceResourceId: ticket.id,
+          traceId,
+        })));
+      }
+      return [createdReply, updatedTicket, false] as const;
+    });
+    if (role === 'ADMIN' && !replayed) {
       await writeAuditLog({
         actorId: userId,
         actorRole: 'ADMIN',
@@ -126,6 +260,6 @@ export class SupportService {
       }, this.prisma);
     }
     const userMap = await this.fetchUsers([updated.userId, ...updated.replies.map((r) => r.authorId)]);
-    return { success: true, code: 201, message: 'Da gui phan hoi', data: enrichTicket(updated, userMap), trace_id: traceId } as ApiResponse<any>;
+    return { success: true, code: replayed ? 200 : 201, message: replayed ? 'Support reply already recorded' : 'Da gui phan hoi', data: enrichTicket(updated, userMap), trace_id: traceId } as ApiResponse<any>;
   }
 }

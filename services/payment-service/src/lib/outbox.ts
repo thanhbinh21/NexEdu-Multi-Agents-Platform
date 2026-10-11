@@ -1,6 +1,8 @@
 import {
   createProducer,
   publishEvent,
+  PaymentOrderCompletedSchema,
+  PaymentOrderRefundedSchema,
   TOPICS,
   type PaymentOrderCompletedEvent,
   type PaymentOrderRefundedEvent,
@@ -12,8 +14,33 @@ import type { Prisma } from '../generated/prisma/index.js';
 const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 10);
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
+const CLAIM_LEASE_MS = 60_000;
+const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 
 type PaymentOutboxTx = Pick<typeof prisma, 'outboxEvent'>;
+
+function validatePaymentOutboxPayload(topic: string, payload: unknown) {
+  const schema = topic === TOPICS.PAYMENT_ORDER_COMPLETED
+    ? PaymentOrderCompletedSchema
+    : topic === TOPICS.PAYMENT_ORDER_REFUNDED
+      ? PaymentOrderRefundedSchema
+      : null;
+  if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    const reason = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
+    return { success: false as const, reason };
+  }
+  return { success: true as const, data: parsed.data };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function terminalPayloadError(reason: string): string {
+  return `INVALID_EVENT_PAYLOAD: ${reason}`;
+}
 
 let outboxTimer: NodeJS.Timeout | null = null;
 let isPublishing = false;
@@ -55,6 +82,8 @@ export async function enqueuePaymentCompletedOutbox(
   data: PaymentOrderCompletedEvent,
   traceId?: string,
 ): Promise<{ id: string; created: boolean }> {
+  const validation = validatePaymentOutboxPayload(TOPICS.PAYMENT_ORDER_COMPLETED, data);
+  if (!validation.success) throw new Error(`Invalid payment.order.completed payload: ${validation.reason}`);
   const dedupeKey = `payment.order.completed:${data.order_id}`;
   const existing = await tx.outboxEvent.findUnique({
     where: { dedupeKey },
@@ -84,6 +113,8 @@ export async function enqueuePaymentRefundedOutbox(
   data: PaymentOrderRefundedEvent,
   traceId?: string,
 ): Promise<{ id: string; created: boolean }> {
+  const validation = validatePaymentOutboxPayload(TOPICS.PAYMENT_ORDER_REFUNDED, data);
+  if (!validation.success) throw new Error(`Invalid payment.order.refunded payload: ${validation.reason}`);
   const dedupeKey = `payment.order.refunded:${data.order_id}`;
   const existing = await tx.outboxEvent.findUnique({
     where: { dedupeKey },
@@ -116,10 +147,17 @@ async function publishOutboxBatch(): Promise<void> {
   isPublishing = true;
 
   try {
+    const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+    await prisma.outboxEvent.updateMany({
+      where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
+      data: { status: 'PENDING' },
+    });
     const events = await prisma.outboxEvent.findMany({
       where: {
-        // FAILED van duoc thu lai voi backoff de broker outage dai khong can restart service.
-        status: { in: ['PENDING', 'FAILED'] },
+        OR: [
+          { status: 'PENDING' },
+          { status: 'FAILED', retryCount: { lt: MAX_ATTEMPTS } },
+        ],
         nextAttemptAt: { lte: new Date() },
       },
       orderBy: { createdAt: 'asc' },
@@ -128,28 +166,47 @@ async function publishOutboxBatch(): Promise<void> {
 
     if (events.length === 0) return;
 
-    const producer = await getProducer();
     for (const event of events) {
       const claimed = await prisma.outboxEvent.updateMany({
-        where: { id: event.id, status: event.status },
+        where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
         data: { status: 'PROCESSING' },
       });
 
       if (claimed.count !== 1) continue;
 
+      const validation = validatePaymentOutboxPayload(event.topic, event.payload);
+      const invalidIdentity = validation.success
+        && (event.eventKey !== validation.data.order_id || event.dedupeKey !== `${event.topic}:${validation.data.order_id}`);
+      if (!validation.success || !isUuid(event.id) || invalidIdentity) {
+        const reason = !isUuid(event.id)
+          ? 'outbox event id is not a UUID'
+          : invalidIdentity
+            ? 'outbox event key or dedupe key does not match payload order_id'
+            : validation.success
+              ? 'outbox payload identity is invalid'
+              : validation.reason;
+        await prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'FAILED',
+            retryCount: MAX_ATTEMPTS,
+            nextAttemptAt: TERMINAL_RETRY_AT,
+            lastError: terminalPayloadError(reason),
+          },
+        });
+        logger.error({ event: 'outbox.invalid_payload', outboxId: event.id, topic: event.topic, reason }, 'Payment outbox event rejected before publish');
+        continue;
+      }
+
       let publishAttempted = false;
       try {
-        const isSupportedTopic = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED || event.topic === TOPICS.PAYMENT_ORDER_REFUNDED;
-        if (!isSupportedTopic) {
-          throw new Error(`Unsupported payment outbox topic: ${event.topic}`);
-        }
-
+        const producer = await getProducer();
         publishAttempted = true;
         if (event.topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
           await publishEvent(
             producer,
             TOPICS.PAYMENT_ORDER_COMPLETED,
-            event.payload as unknown as PaymentOrderCompletedEvent,
+            validation.data as PaymentOrderCompletedEvent,
             {
               traceId: event.traceId || undefined,
               key: event.eventKey || undefined,
@@ -160,7 +217,7 @@ async function publishOutboxBatch(): Promise<void> {
           await publishEvent(
             producer,
             TOPICS.PAYMENT_ORDER_REFUNDED,
-            event.payload as unknown as PaymentOrderRefundedEvent,
+            validation.data as PaymentOrderRefundedEvent,
             {
               traceId: event.traceId || undefined,
               key: event.eventKey || undefined,
@@ -202,13 +259,15 @@ async function publishOutboxBatch(): Promise<void> {
   }
 }
 
-export function startPaymentOutboxWorker(): void {
+export async function startPaymentOutboxWorker(): Promise<void> {
   if (outboxTimer) return;
 
-  void prisma.outboxEvent.updateMany({
-    where: { status: 'PROCESSING' },
+  const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
+  await prisma.outboxEvent.updateMany({
+    where: { status: 'PROCESSING', updatedAt: { lte: leaseExpiredAt } },
     data: { status: 'PENDING' },
   });
+  await publishOutboxBatch();
 
   outboxTimer = setInterval(() => {
     publishOutboxBatch().catch((err) =>
@@ -216,10 +275,31 @@ export function startPaymentOutboxWorker(): void {
     );
   }, POLL_INTERVAL_MS);
 
-  publishOutboxBatch().catch((err) =>
-    logger.error({ err, event: 'outbox.worker_tick_failed' }, 'Payment outbox initial publish failed'),
-  );
   logger.info({ intervalMs: POLL_INTERVAL_MS }, 'Payment outbox worker started');
+}
+
+export async function requeuePaymentOutbox(
+  outboxId: string,
+  actorId: string,
+  reason: string,
+): Promise<{ id: string; status: string; topic: string }> {
+  const event = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
+  if (!event) throw new Error('OUTBOX_NOT_FOUND');
+  if (event.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
+  if (!reason.trim()) throw new Error('OUTBOX_REASON_REQUIRED');
+
+  const parsed = validatePaymentOutboxPayload(event.topic, event.payload);
+  if (!parsed.success) throw new Error('OUTBOX_PAYLOAD_INVALID');
+  const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { status: true } });
+  const expectedStatus = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED ? 'COMPLETED' : 'REFUNDED';
+  if (order?.status !== expectedStatus) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+
+  const changed = await prisma.outboxEvent.updateMany({
+    where: { id: outboxId, status: 'FAILED' },
+    data: { status: 'PENDING', nextAttemptAt: new Date(), lastError: `Manual requeue by ${actorId}: ${reason.trim()}` },
+  });
+  if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
+  return { id: outboxId, status: 'PENDING', topic: event.topic };
 }
 
 export async function stopPaymentOutboxWorker(): Promise<void> {

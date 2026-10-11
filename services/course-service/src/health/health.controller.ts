@@ -1,10 +1,14 @@
-import { Controller, Get, Req } from '@nestjs/common';
+import { Controller, Get, Req, Res, HttpStatus } from '@nestjs/common';
 import type { Request } from '../common/http.js';
+import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 @Controller()
 export class HealthController {
-  @Get(['health', 'livez', 'readyz'])
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get(['health', 'livez'])
   health(@Req() req: Request): ApiResponse<{ service: string }> {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     return {
@@ -14,5 +18,30 @@ export class HealthController {
       data: { service: 'course-service' },
       trace_id: traceId,
     };
+  }
+
+  @Get('readyz')
+  async ready(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<ApiResponse<{ service: string; ready: boolean }>> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      res.status(HttpStatus.OK);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Ready',
+        data: { service: 'course-service', ready: true },
+        trace_id: traceId,
+      };
+    } catch {
+      res.status(HttpStatus.SERVICE_UNAVAILABLE);
+      return {
+        success: false,
+        code: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Course database is not ready',
+        data: { service: 'course-service', ready: false },
+        trace_id: traceId,
+      };
+    }
   }
 }

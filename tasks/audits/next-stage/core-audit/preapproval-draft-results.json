@@ -1,0 +1,21 @@
+{
+  "capturedAt": "2026-10-07T17:52:06.299Z",
+  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
+  "scenario": "Direct unapproved Creator signs up then attempts a unique GoalPack draft",
+  "results": {
+    "registration": {
+      "status": 201,
+      "role": "CREATOR"
+    },
+    "goalPackCreate": {
+      "status": 201,
+      "success": true,
+      "message": "Goal pack draft created",
+      "createdVersion": true
+    }
+  },
+  "cleanup": {
+    "goalPacks": 1,
+    "users": 1
+  }
+}

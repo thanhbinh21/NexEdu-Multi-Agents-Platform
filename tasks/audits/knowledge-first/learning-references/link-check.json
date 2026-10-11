@@ -1,0 +1,1348 @@
+{
+  "generatedAt": "2026-10-09T16:26:48.305Z",
+  "datasetHash": "f04e1b9f6b412b896fe048dd021079ed97e8e98c754ae3204d5b1df5a0e7dc0f",
+  "scope": "Unique source URLs referenced by Unit sourceIds, core idea sourceIds, or learningReferences. Parent-only framework/catalog sources excluded.",
+  "method": {
+    "concurrency": 3,
+    "timeoutMs": 15000,
+    "maxBodyBytes": 512000,
+    "redirects": "follow",
+    "contentRead": "bounded HTML/text metadata scan; no full body stored"
+  },
+  "limits": [
+    "Reachability and HTTP metadata do not verify factual accuracy, instructional quality, licensing, learner usefulness, or canonical content correctness.",
+    "YouTube status/title/author metadata checks do not mean a video or transcript was watched or reviewed.",
+    "A reachable page can still be a false 404, consent/login/bot gate, or contain stale/changed content; inspect indicators and final URL."
+  ],
+  "totals": {
+    "uniqueUrls": 101,
+    "results": {
+      "REACHABLE": 101
+    }
+  },
+  "results": [
+    {
+      "url": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+      "sourceIds": [
+        "src.java"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.oracle.com/javase/specs/jls/se21/html/",
+      "contentType": "text/html",
+      "bodyBytesRead": 127325,
+      "title": "The Java&reg; Language Specification",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.oracle.com/en/java/javase/21/docs/api/index.html",
+      "sourceIds": [
+        "src.java-api"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.oracle.com/en/java/javase/21/docs/api/index.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 27450,
+      "title": "Overview (Java SE 21 & JDK 21)",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://java-programming.mooc.fi/part-1",
+      "sourceIds": [
+        "src.learn.java-basics"
+      ],
+      "status": 200,
+      "finalUrl": "https://java-programming.mooc.fi/part-1/",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 123202,
+      "title": "Part 1 - Java Programming",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://java-programming.mooc.fi/part-4",
+      "sourceIds": [
+        "src.learn.java-objects"
+      ],
+      "status": 200,
+      "finalUrl": "https://java-programming.mooc.fi/part-4/",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 122482,
+      "title": "Part 4 - Java Programming",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://go.dev/ref/spec",
+      "sourceIds": [
+        "src.go"
+      ],
+      "status": 200,
+      "finalUrl": "https://go.dev/ref/spec",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 341470,
+      "title": "The Go Programming Language Specification - The Go Programming Language",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://go.dev/doc/modules",
+      "sourceIds": [
+        "src.go-modules"
+      ],
+      "status": 200,
+      "finalUrl": "https://go.dev/doc/modules/",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 28259,
+      "title": "- The Go Programming Language",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://pkg.go.dev/fmt",
+      "sourceIds": [
+        "src.go-fmt"
+      ],
+      "status": 200,
+      "finalUrl": "https://pkg.go.dev/fmt",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 143876,
+      "title": "fmt package - fmt - Go Packages",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://gobyexample.com/structs",
+      "sourceIds": [
+        "src.learn.go-values"
+      ],
+      "status": 200,
+      "finalUrl": "https://gobyexample.com/structs",
+      "contentType": "text/html",
+      "bodyBytesRead": 14478,
+      "title": "Go by Example: Structs",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://gobyexample.com/errors",
+      "sourceIds": [
+        "src.learn.go-errors"
+      ],
+      "status": 200,
+      "finalUrl": "https://gobyexample.com/errors",
+      "contentType": "text/html",
+      "bodyBytesRead": 17108,
+      "title": "Go by Example: Errors",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://gobyexample.com/goroutines",
+      "sourceIds": [
+        "src.learn.go-concurrency"
+      ],
+      "status": 200,
+      "finalUrl": "https://gobyexample.com/goroutines",
+      "contentType": "text/html",
+      "bodyBytesRead": 9087,
+      "title": "Go by Example: Goroutines",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.python.org/3.14/tutorial/datastructures.html",
+      "sourceIds": [
+        "src.python"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.python.org/3.14/tutorial/datastructures.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 101544,
+      "title": "5. Data Structures &#8212; Python 3.14.8 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.python.org/3.14/tutorial/controlflow.html",
+      "sourceIds": [
+        "src.python-controlflow"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.python.org/3.14/tutorial/controlflow.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 140166,
+      "title": "4. More Control Flow Tools &#8212; Python 3.14.8 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.python.org/3.14/library/typing.html",
+      "sourceIds": [
+        "src.python-typing"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.python.org/3.14/library/typing.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 512000,
+      "title": "typing — Support for type hints &#8212; Python 3.14.8 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.python.org/3.14/tutorial/errors.html",
+      "sourceIds": [
+        "src.python-errors"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.python.org/3.14/tutorial/errors.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 85619,
+      "title": "8. Errors and Exceptions &#8212; Python 3.14.8 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.python.org/3.14/tutorial/modules.html",
+      "sourceIds": [
+        "src.python-modules"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.python.org/3.14/tutorial/modules.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 71013,
+      "title": "6. Modules &#8212; Python 3.14.8 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=JP7ITIXGpHk",
+      "sourceIds": [
+        "src.learn.python-cs50"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.youtube.com/watch?v=JP7ITIXGpHk",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "CS50P - Lecture 0 - Functions, Variables",
+      "result": "REACHABLE",
+      "indicators": [
+        "HTML_TITLE_MISSING"
+      ],
+      "youtube": {
+        "playabilityStatus": null,
+        "oembedStatus": 200,
+        "publicMetadata": true,
+        "title": "CS50P - Lecture 0 - Functions, Variables",
+        "author": "CS50",
+        "note": "YouTube oEmbed title/author confirms public embed metadata only; it does not verify actual playback or instructional content."
+      }
+    },
+    {
+      "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+      "sourceIds": [
+        "src.typescript"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 332677,
+      "title": "TypeScript: Documentation - Narrowing",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html",
+      "sourceIds": [
+        "src.typescript-generics"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.typescriptlang.org/docs/handbook/2/generics.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 298140,
+      "title": "TypeScript: Documentation - Generics",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html",
+      "sourceIds": [
+        "src.learn.ts-everyday"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 321570,
+      "title": "TypeScript: Documentation - Everyday Types",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/dotnet/csharp/tour-of-csharp/",
+      "sourceIds": [
+        "src.dotnet"
+      ],
+      "status": 200,
+      "finalUrl": "https://learn.microsoft.com/en-us/dotnet/csharp/tour-of-csharp/",
+      "contentType": "text/html",
+      "bodyBytesRead": 42827,
+      "title": "C# docs - get started, tutorials, reference. - A tour of C# | Microsoft Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/",
+      "sourceIds": [
+        "src.learn.csharp-types"
+      ],
+      "status": 200,
+      "finalUrl": "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/",
+      "contentType": "text/html",
+      "bodyBytesRead": 60482,
+      "title": "The C# type system - C# | Microsoft Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/",
+      "sourceIds": [
+        "src.learn.csharp-async"
+      ],
+      "status": 200,
+      "finalUrl": "https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/",
+      "contentType": "text/html",
+      "bodyBytesRead": 87626,
+      "title": "Asynchronous programming - C# | Microsoft Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Structuring_content/Structuring_documents",
+      "sourceIds": [
+        "src.learn.web-semantic"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Structuring_content/Structuring_documents",
+      "contentType": "text/html",
+      "bodyBytesRead": 209801,
+      "title": "Structuring documents - Learn web development | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Introduction",
+      "sourceIds": [
+        "src.learn.web-layout"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Introduction",
+      "contentType": "text/html",
+      "bodyBytesRead": 191373,
+      "title": "Introduction to CSS layout - Learn web development | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling",
+      "sourceIds": [
+        "src.mdn"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling",
+      "contentType": "text/html",
+      "bodyBytesRead": 204036,
+      "title": "Event bubbling - Learn web development | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility/HTML",
+      "sourceIds": [
+        "src.learn.web-accessibility"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Accessibility/HTML",
+      "contentType": "text/html",
+      "bodyBytesRead": 229882,
+      "title": "HTML: A good basis for accessibility - Learn web development | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch",
+      "sourceIds": [
+        "src.learn.web-fetch"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch",
+      "contentType": "text/html",
+      "bodyBytesRead": 184066,
+      "title": "Using the Fetch API - Web APIs | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://react.dev/learn",
+      "sourceIds": [
+        "src.react"
+      ],
+      "status": 200,
+      "finalUrl": "https://react.dev/learn",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 265160,
+      "title": "Quick Start – React",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://react.dev/learn/state-a-components-memory",
+      "sourceIds": [
+        "src.learn.react-state"
+      ],
+      "status": 200,
+      "finalUrl": "https://react.dev/learn/state-a-components-memory",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 346951,
+      "title": "State: A Component&#x27;s Memory – React",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://react.dev/learn/you-might-not-need-an-effect",
+      "sourceIds": [
+        "src.learn.react-effects"
+      ],
+      "status": 200,
+      "finalUrl": "https://react.dev/learn/you-might-not-need-an-effect",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 434498,
+      "title": "You Might Not Need an Effect – React",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://react.dev/learn/your-first-component",
+      "sourceIds": [
+        "src.learn.react-component"
+      ],
+      "status": 200,
+      "finalUrl": "https://react.dev/learn/your-first-component",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 203018,
+      "title": "Your First Component – React",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://react.dev/learn/rendering-lists",
+      "sourceIds": [
+        "src.learn.react-lists"
+      ],
+      "status": 200,
+      "finalUrl": "https://react.dev/learn/rendering-lists",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 272255,
+      "title": "Rendering Lists – React",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick",
+      "sourceIds": [
+        "src.learn.node-loop"
+      ],
+      "status": 200,
+      "finalUrl": "https://nodejs.org/learn/asynchronous-work/event-loop-timers-and-nexttick",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 158920,
+      "title": "The Node.js Event Loop | Node.js Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://javascript.info/async-await",
+      "sourceIds": [
+        "src.learn.js-async"
+      ],
+      "status": 200,
+      "finalUrl": "https://javascript.info/async-await",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 67712,
+      "title": "Async/await",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://nodejs.org/en/learn/http/anatomy-of-an-http-transaction",
+      "sourceIds": [
+        "src.node"
+      ],
+      "status": 200,
+      "finalUrl": "https://nodejs.org/learn/http/anatomy-of-an-http-transaction",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 213342,
+      "title": "Anatomy of an HTTP Transaction | Node.js Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9110",
+      "sourceIds": [
+        "src.http"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.rfc-editor.org/info/rfc9110/",
+      "contentType": "text/html;charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "RFC 9110: HTTP Semantics | RFC Editor",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://nodejs.org/en/learn/command-line/how-to-read-environment-variables-from-nodejs",
+      "sourceIds": [
+        "src.learn.node-env"
+      ],
+      "status": 200,
+      "finalUrl": "https://nodejs.org/learn/command-line/how-to-read-environment-variables-from-nodejs",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 87455,
+      "title": "How to read environment variables from Node.js | Node.js Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://nodejs.org/api/modules.html",
+      "sourceIds": [
+        "src.learn.node-modules"
+      ],
+      "status": 200,
+      "finalUrl": "https://nodejs.org/api/modules.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 161249,
+      "title": "Modules: CommonJS modules | Node.js v26.11.1 Documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview",
+      "sourceIds": [
+        "src.learn.http-overview"
+      ],
+      "status": 200,
+      "finalUrl": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview",
+      "contentType": "text/html",
+      "bodyBytesRead": 228645,
+      "title": "Overview of HTTP - HTTP | MDN",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2",
+      "sourceIds": [
+        "src.learn.http-idempotency"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.rfc-editor.org/rfc/rfc9110.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 512000,
+      "title": "RFC 9110: HTTP Semantics",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.postgresql.org/docs/18/tutorial.html",
+      "sourceIds": [
+        "src.postgres"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.postgresql.org/docs/18/tutorial.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 17858,
+      "title": "PostgreSQL: Documentation: 18: Part I. Tutorial",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.postgresql.org/docs/18/ddl-constraints.html",
+      "sourceIds": [
+        "src.sqlmodel"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.postgresql.org/docs/18/ddl-constraints.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 46645,
+      "title": "PostgreSQL: Documentation: 18: 5.5. Constraints",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://sqlbolt.com/lesson/select_queries_introduction",
+      "sourceIds": [
+        "src.learn.sqlbolt-select"
+      ],
+      "status": 200,
+      "finalUrl": "https://sqlbolt.com/lesson/select_queries_introduction",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 18677,
+      "title": "SQLBolt - Learn SQL - SQL Lesson 1: SELECT queries 101",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://sqlbolt.com/lesson/select_queries_with_joins",
+      "sourceIds": [
+        "src.learn.sqlbolt-joins"
+      ],
+      "status": 200,
+      "finalUrl": "https://sqlbolt.com/lesson/select_queries_with_joins",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 20773,
+      "title": "SQLBolt - Learn SQL - SQL Lesson 6: Multi-table queries with JOINs",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.postgresql.org/docs/18/tutorial-agg.html",
+      "sourceIds": [
+        "src.learn.sql-aggregate"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.postgresql.org/docs/18/tutorial-agg.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 20698,
+      "title": "PostgreSQL: Documentation: 18: 2.7. Aggregate Functions",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.postgresql.org/docs/18/tutorial-transactions.html",
+      "sourceIds": [
+        "src.learn.sql-transaction"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.postgresql.org/docs/18/tutorial-transactions.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 21345,
+      "title": "PostgreSQL: Documentation: 18: 3.4. Transactions",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.postgresql.org/docs/18/functions-comparison.html",
+      "sourceIds": [
+        "src.learn.sql-null"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.postgresql.org/docs/18/functions-comparison.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 39545,
+      "title": "PostgreSQL: Documentation: 18: 9.2. Comparison Functions and Operators",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.giraffeacademy.com/databases/sql/designing-an-er-diagram/",
+      "sourceIds": [
+        "src.learn.er-design"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.giraffeacademy.com/databases/sql/designing-an-er-diagram/",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 27231,
+      "title": "Designing An Er Diagram | SQL | 🦒",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.studytonight.com/dbms/database-normalization.php",
+      "sourceIds": [
+        "src.learn.normalization"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.guvi.in/hub/dbms-and-sql-tutorial/introduction-to-normalization/",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Database Normalization in DBMS",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://martinfowler.com/articles/practical-test-pyramid.html",
+      "sourceIds": [
+        "src.learn.test-pyramid"
+      ],
+      "status": 200,
+      "finalUrl": "https://martinfowler.com/articles/practical-test-pyramid.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 114220,
+      "title": "The Practical Test Pyramid",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
+      "sourceIds": [
+        "src.learn.test-e2e-cost"
+      ],
+      "status": 200,
+      "finalUrl": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 376819,
+      "title": "Google Testing Blog: Just Say No to More End-to-End Tests",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-threat"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 88587,
+      "title": "Threat Modeling - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-sqli"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 107282,
+      "title": "SQL Injection Prevention - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-xss"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 117207,
+      "title": "Cross Site Scripting Prevention - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-authz"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 101655,
+      "title": "Authorization - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-secrets"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 180956,
+      "title": "Secrets Management - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Vulnerable_Dependency_Management_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.security-dependencies"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/Vulnerable_Dependency_Management_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 105060,
+      "title": "Vulnerable Dependency Management - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/get-started/tutorials/run-an-app/",
+      "sourceIds": [
+        "src.docker"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/get-started/tutorials/run-an-app/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 5999,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/build/building/best-practices/",
+      "sourceIds": [
+        "src.learn.docker-build"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/build/building/best-practices/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 32283,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/build/building/secrets/",
+      "sourceIds": [
+        "src.learn.docker-secrets"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/build/building/secrets/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 9163,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/engine/containers/run/",
+      "sourceIds": [
+        "src.learn.docker-runtime"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/engine/containers/run/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 56444,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/engine/storage/volumes/",
+      "sourceIds": [
+        "src.learn.docker-volumes"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/engine/storage/volumes/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 28420,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.docker.com/engine/security/rootless/",
+      "sourceIds": [
+        "src.learn.docker-rootless"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.docker.com/engine/security/rootless/",
+      "contentType": "text/markdown",
+      "bodyBytesRead": 4885,
+      "title": null,
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html",
+      "sourceIds": [
+        "src.aws_well"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 15551,
+      "title": "AWS Well-Architected Framework - AWS Well-Architected Framework",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://sre.google/sre-book/monitoring-distributed-systems/",
+      "sourceIds": [
+        "src.perf"
+      ],
+      "status": 200,
+      "finalUrl": "https://sre.google/sre-book/monitoring-distributed-systems/",
+      "contentType": "text/html",
+      "bodyBytesRead": 73467,
+      "title": "Google SRE: SRE Responsibilities and Management Frameworks",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://learn.microsoft.com/vi-vn/training/modules/describe-cloud-compute/3-what-cloud-compute",
+      "sourceIds": [
+        "src.learn.cloud-vi"
+      ],
+      "status": 200,
+      "finalUrl": "https://learn.microsoft.com/vi-vn/training/modules/describe-cloud-compute/3-what-cloud-compute",
+      "contentType": "text/html",
+      "bodyBytesRead": 36406,
+      "title": "Điện toán đám mây là gì - Training | Microsoft Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/training/modules/describe-cloud-compute/4-describe-shared-responsibility-model",
+      "sourceIds": [
+        "src.learn.cloud-responsibility"
+      ],
+      "status": 200,
+      "finalUrl": "https://learn.microsoft.com/en-us/training/modules/describe-cloud-compute/4-describe-shared-responsibility-model",
+      "contentType": "text/html",
+      "bodyBytesRead": 37609,
+      "title": "Describe the shared responsibility model - Training | Microsoft Learn",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://git-scm.com/book/en/v2",
+      "sourceIds": [
+        "src.git"
+      ],
+      "status": 200,
+      "finalUrl": "https://git-scm.com/book/en/v2",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 121705,
+      "title": "Git",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.cicd-security"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 95780,
+      "title": "CI CD Security - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://martinfowler.com/bliki/CanaryRelease.html",
+      "sourceIds": [
+        "src.learn.cicd-canary"
+      ],
+      "status": 200,
+      "finalUrl": "https://martinfowler.com/bliki/CanaryRelease.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 21078,
+      "title": "Canary Release",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://sre.google/sre-book/service-level-objectives/",
+      "sourceIds": [
+        "src.learn.obs-slo"
+      ],
+      "status": 200,
+      "finalUrl": "https://sre.google/sre-book/service-level-objectives/",
+      "contentType": "text/html",
+      "bodyBytesRead": 67930,
+      "title": "Google SRE - Defining slo: service level objective meaning",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://martinfowler.com/articles/continuousIntegration.html",
+      "sourceIds": [
+        "src.learn.ci-fowler"
+      ],
+      "status": 200,
+      "finalUrl": "https://martinfowler.com/articles/continuousIntegration.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 138101,
+      "title": "Continuous Integration",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.atlassian.com/continuous-delivery/principles/continuous-integration-vs-delivery-vs-deployment",
+      "sourceIds": [
+        "src.learn.cicd-definitions"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.atlassian.com/continuous-delivery/principles/continuous-integration-vs-delivery-vs-deployment",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Continuous integration vs. delivery vs. deployment | Atlassian",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-nodejs",
+      "sourceIds": [
+        "src.learn.cicd-node"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.github.com/en/actions/tutorials/build-and-test-code/nodejs",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 455395,
+      "title": "Building and testing Node.js - GitHub Docs",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+      "sourceIds": [
+        "src.k8s"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 512000,
+      "title": "Deployments | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/concepts/services-networking/service/",
+      "sourceIds": [
+        "src.learn.k8s-services"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/concepts/services-networking/service/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 512000,
+      "title": "Service | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/concepts/workloads/pods/probes/",
+      "sourceIds": [
+        "src.learn.k8s-probes"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/concepts/workloads/pods/probes/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 512000,
+      "title": "Liveness, Readiness, and Startup Probes | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
+      "sourceIds": [
+        "src.learn.k8s-resources"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 512000,
+      "title": "Resource Management for Pods and Containers | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/",
+      "sourceIds": [
+        "src.learn.k8s-deploy"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/deploy-app/deploy-intro/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 511313,
+      "title": "Using kubectl to Create a Deployment | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/",
+      "sourceIds": [
+        "src.learn.k8s-service"
+      ],
+      "status": 200,
+      "finalUrl": "https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 512000,
+      "title": "Using a Service to Expose Your App | Kubernetes",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/01-docker-terraform/05-data-ingestion.md",
+      "sourceIds": [
+        "src.learn.de-ingestion"
+      ],
+      "status": 200,
+      "finalUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/01-docker-terraform/05-data-ingestion.md",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 334538,
+      "title": "data-engineering-zoomcamp/01-docker-terraform/05-data-ingestion.md at 7f853724310d53efdf37a8d60f2abd0076d977d4 · DataTalksClub/data-engineering-zoomcamp · GitHub",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://beam.apache.org/documentation/programming-guide/#pcollection-characteristics",
+      "sourceIds": [
+        "src.learn.de-batchstream"
+      ],
+      "status": 200,
+      "finalUrl": "https://beam.apache.org/documentation/programming-guide/",
+      "contentType": "text/html",
+      "bodyBytesRead": 512000,
+      "title": "Beam Programming Guide",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.getdbt.com/docs/build/data-tests",
+      "sourceIds": [
+        "src.learn.de-quality"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.getdbt.com/docs/build/data-tests",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 177925,
+      "title": "Add data tests to your DAG | dbt Developer Hub",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html#creating-a-task",
+      "sourceIds": [
+        "src.learn.de-airflow"
+      ],
+      "status": 200,
+      "finalUrl": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 233140,
+      "title": "Best Practices &mdash; Airflow 3.3.2 Documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/02-workflow-orchestration/08-scheduling-and-backfills.md",
+      "sourceIds": [
+        "src.learn.de-backfill"
+      ],
+      "status": 200,
+      "finalUrl": "https://github.com/DataTalksClub/data-engineering-zoomcamp/blob/7f853724310d53efdf37a8d60f2abd0076d977d4/02-workflow-orchestration/08-scheduling-and-backfills.md",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 228785,
+      "title": "data-engineering-zoomcamp/02-workflow-orchestration/08-scheduling-and-backfills.md at 7f853724310d53efdf37a8d60f2abd0076d977d4 · DataTalksClub/data-engineering-zoomcamp · GitHub",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://scikit-learn.org/stable/common_pitfalls.html",
+      "sourceIds": [
+        "src.ml"
+      ],
+      "status": 200,
+      "finalUrl": "https://scikit-learn.org/stable/common_pitfalls.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 109748,
+      "title": "12. Common pitfalls and recommended practices &#8212; scikit-learn 1.9.1 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+      "sourceIds": [
+        "src.learn.ml-metrics"
+      ],
+      "status": 200,
+      "finalUrl": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 438145,
+      "title": "3.4. Metrics and scoring: quantifying the quality of predictions &#8212; scikit-learn 1.9.1 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall?hl=vi",
+      "sourceIds": [
+        "src.learn.ml-metrics-vi"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall?hl=vi",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 164988,
+      "title": "Phân loại: Độ chính xác, mức độ ghi nhớ, độ chính xác và các chỉ số liên quan &nbsp;|&nbsp; Machine Learning &nbsp;|&nbsp; Google for Developers",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.google.com/machine-learning/crash-course/production-ml-systems/monitoring?hl=en",
+      "sourceIds": [
+        "src.learn.ml-production"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.google.com/machine-learning/crash-course/production-ml-systems/monitoring?hl=en",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 160507,
+      "title": "Production ML systems: Monitoring pipelines &nbsp;|&nbsp; Machine Learning &nbsp;|&nbsp; Google for Developers",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.google.com/machine-learning/crash-course/overfitting?hl=vi",
+      "sourceIds": [
+        "src.learn.ml-generalization-vi"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.google.com/machine-learning/crash-course/overfitting?hl=vi",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 150934,
+      "title": "Tập dữ liệu, khái quát hoá và điều chỉnh quá mức &nbsp;|&nbsp; Machine Learning &nbsp;|&nbsp; Google for Developers",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://d2l.ai/chapter_multilayer-perceptrons/mlp.html",
+      "sourceIds": [
+        "src.learn.dl-mlp"
+      ],
+      "status": 200,
+      "finalUrl": "https://d2l.ai/chapter_multilayer-perceptrons/mlp.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 145293,
+      "title": "5.1. Multilayer Perceptrons &#8212; Dive into Deep Learning 1.0.3 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html",
+      "sourceIds": [
+        "src.pytorch"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 190672,
+      "title": "Optimizing Model Parameters — PyTorch Tutorials 2.14.0+cu130 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://d2l.ai/chapter_multilayer-perceptrons/generalization-deep.html",
+      "sourceIds": [
+        "src.learn.dl-generalization"
+      ],
+      "status": 200,
+      "finalUrl": "https://d2l.ai/chapter_multilayer-perceptrons/generalization-deep.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 94783,
+      "title": "5.5. Generalization in Deep Learning &#8212; Dive into Deep Learning 1.0.3 documentation",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.openai.com/api/docs/guides/text",
+      "sourceIds": [
+        "src.openai"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.openai.com/api/docs/guides/text",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 489394,
+      "title": "Text generation | OpenAI API",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.openai.com/api/docs/guides/evals",
+      "sourceIds": [
+        "src.learn.llm-evals"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.openai.com/api/docs/guides/evals",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Working with evals | OpenAI API",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial",
+      "sourceIds": [
+        "src.learn.llm-rag-eval"
+      ],
+      "status": 200,
+      "finalUrl": "https://docs.langchain.com/langsmith/evaluate-rag-tutorial",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Evaluate a RAG application - Docs by LangChain",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.openai.com/api/docs/guides/structured-outputs",
+      "sourceIds": [
+        "src.learn.llm-output"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.openai.com/api/docs/guides/structured-outputs",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Structured model outputs | OpenAI API",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://developers.openai.com/api/docs/guides/function-calling",
+      "sourceIds": [
+        "src.learn.llm-tools"
+      ],
+      "status": 200,
+      "finalUrl": "https://developers.openai.com/api/docs/guides/function-calling",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 512000,
+      "title": "Function calling | OpenAI API",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html",
+      "sourceIds": [
+        "src.learn.llm-security"
+      ],
+      "status": 200,
+      "finalUrl": "https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html",
+      "contentType": "text/html; charset=utf-8",
+      "bodyBytesRead": 127674,
+      "title": "LLM Prompt Injection Prevention - OWASP Cheat Sheet Series",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://opentelemetry.io/docs/concepts/signals/",
+      "sourceIds": [
+        "src.learn.obs-signals"
+      ],
+      "status": 200,
+      "finalUrl": "https://opentelemetry.io/docs/concepts/signals/",
+      "contentType": "text/html; charset=UTF-8",
+      "bodyBytesRead": 404930,
+      "title": "Signals | OpenTelemetry",
+      "result": "REACHABLE",
+      "indicators": []
+    },
+    {
+      "url": "https://www.brendangregg.com/usemethod.html",
+      "sourceIds": [
+        "src.learn.obs-use"
+      ],
+      "status": 200,
+      "finalUrl": "https://www.brendangregg.com/usemethod.html",
+      "contentType": "text/html",
+      "bodyBytesRead": 34405,
+      "title": "The USE Method",
+      "result": "REACHABLE",
+      "indicators": []
+    }
+  ]
+}

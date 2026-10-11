@@ -19,6 +19,10 @@ export interface SupportTicketReplyDto {
 }
 
 export interface SupportTicketDto {
+  caseVersion?: number;
+  contextEvidenceHash?: string | null;
+  contextVerifiedAt?: string | null;
+  caseEvents?: Array<{ eventType: string; metadata?: Record<string, unknown> | null }>;
   id: string;
   userId: string;
   userName?: string | null;
@@ -47,37 +51,45 @@ export async function createSupportTicketAction(payload: {
   orderId?: string;
   sourceRoute?: string;
   traceId?: string;
-}): Promise<ApiResponse<SupportTicketDto>> {
+}, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets`,
     { method: 'POST', body: JSON.stringify(payload) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) revalidatePath('/dashboard/support');
   return result;
 }
 
-export async function getMySupportTicketsAction(): Promise<ApiResponse<SupportTicketDto[]>> {
+export async function getMySupportTicketsAction(expectedUserId?: string): Promise<ApiResponse<SupportTicketDto[]>> {
   return callApi<SupportTicketDto[]>(
     `/auth/support/tickets/my`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getSupportTicketAction(ticketId: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function getSupportTicketAction(ticketId: string, expectedUserId?: string): Promise<ApiResponse<SupportTicketDto>> {
   return callApi<SupportTicketDto>(
     `/auth/support/tickets/${ticketId}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function replySupportTicketAction(ticketId: string, message: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function replySupportTicketAction(ticketId: string, message: string, expectedUserId?: string, commandId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/support/tickets/${ticketId}/replies`,
-    { method: 'POST', body: JSON.stringify({ message }) },
+    { method: 'POST', body: JSON.stringify({ message, ...(commandId ? { commandId } : {}) }) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) {
     revalidatePath('/dashboard/support');
@@ -110,12 +122,15 @@ export async function getAdminSupportTicketsAction(params?: {
 
 export async function updateAdminSupportTicketAction(
   ticketId: string,
-  payload: { status?: SupportTicketStatus; priority?: SupportTicketPriority },
+  payload: { status?: SupportTicketStatus; priority?: SupportTicketPriority; expectedCaseVersion?: number; reason?: string; refreshContributionContext?: true },
+  expectedUserId?: string,
 ): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/admin/support/tickets/${ticketId}`,
     { method: 'PATCH', body: JSON.stringify(payload) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) {
     revalidatePath('/admin/support');
@@ -124,11 +139,13 @@ export async function updateAdminSupportTicketAction(
   return result;
 }
 
-export async function replyAdminSupportTicketAction(ticketId: string, message: string): Promise<ApiResponse<SupportTicketDto>> {
+export async function replyAdminSupportTicketAction(ticketId: string, message: string, expectedUserId?: string, commandId?: string): Promise<ApiResponse<SupportTicketDto>> {
   const result = await callApi<SupportTicketDto>(
     `/auth/admin/support/tickets/${ticketId}/replies`,
-    { method: 'POST', body: JSON.stringify({ message }) },
+    { method: 'POST', body: JSON.stringify({ message, ...(commandId ? { commandId } : {}) }) },
     true,
+    undefined,
+    expectedUserId,
   );
   if (result.success) revalidatePath('/admin/support');
   return result;
