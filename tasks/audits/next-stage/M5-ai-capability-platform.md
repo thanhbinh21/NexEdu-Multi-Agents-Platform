@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # M5 — AI Capability Platform Audit & Implementation Plan
 
 Ngày audit: **2026-10-04**. Trạng thái hiện hành: **S0 NOT READY / CREATOR BENCHMARK STOPPED / PROVIDER, GROUNDING AND COMPARATOR GATES UNMET**. **M4 CLOSED; M6–M9 NOT OPENED**. PO xác nhận hai key và cả hai Free Tier/Free Plan, billing OFF. Model-list và synthetic smoke thành công; benchmark có lỗi provider và lỗi factual/source grounding, chưa chọn primary/fallback. [§14](#14-phase-b-benchmark-and-stop-disposition--2026-10-04) là checkpoint hiện hành; S1–S7 chưa bắt đầu. §§12–14 supersede current authorization/dependency status của checkpoint audit bên dưới.

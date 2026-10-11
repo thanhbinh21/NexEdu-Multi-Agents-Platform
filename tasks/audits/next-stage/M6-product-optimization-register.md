@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # NexEdu M6 — Product Optimization & Implementation Register
 
 > **STATUS: SUPERSEDED FOR PRODUCT DIRECTION (2026-10-10)**  

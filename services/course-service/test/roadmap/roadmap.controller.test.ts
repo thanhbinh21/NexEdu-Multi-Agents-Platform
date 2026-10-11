@@ -1,0 +1,25 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PATH_METADATA } from '@nestjs/common/constants';
+import { RoadmapController } from '../../src/roadmap/roadmap.controller.js';
+import { RoadmapError } from '../../src/roadmap/roadmap.service.js';
+const request = (body?: unknown): any => ({headers:{'x-trace-id':'trace-roadmap','x-user-id':'editor'},body});
+function response(): any {return {statusCode:0,body:null,status(code:number){this.statusCode=code;return this;},json(body:unknown){this.body=body;return this;}};}
+describe('canonical Roadmap API',()=>{
+ it('serves one internal snapshot contract',async()=>{
+  const snapshot={dataset:{id:'catalog'}};const service={getInternalSnapshot:vi.fn().mockResolvedValue(snapshot)};
+  const controller=new RoadmapController(service as any);const res=response();await controller.internalSnapshot(request(),res);
+  expect(service.getInternalSnapshot).toHaveBeenCalledWith();expect(res.body).toMatchObject({success:true,code:200,trace_id:'trace-roadmap',data:snapshot});
+  expect(Reflect.getMetadata(PATH_METADATA,RoadmapController.prototype.internalSnapshot)).toBe('internal/roadmaps/snapshot');
+ });
+ it('validates writes and forwards identity and CAS',async()=>{
+  const service={replaceDraft:vi.fn().mockResolvedValue({revision:3})};const controller=new RoadmapController(service as any);
+  const invalid=response();await controller.replaceDraft(request({dataset:{}}),invalid);expect(invalid.statusCode).toBe(400);expect(service.replaceDraft).not.toHaveBeenCalled();
+  const res=response();await controller.replaceDraft(request({dataset:{id:'catalog'},expectedRevision:2}),res);
+  expect(service.replaceDraft).toHaveBeenCalledWith('editor',{id:'catalog'},2);expect(res.body.data.revision).toBe(3);
+ });
+ it('returns conflicts and availability failures in ApiResponse',async()=>{
+  const service={publish:vi.fn().mockRejectedValue(new RoadmapError('REVIEW_REQUIRED',409,'Review required')),getAdminState:vi.fn().mockRejectedValue(new Error('database details'))};
+  const controller=new RoadmapController(service as any);const res=response();await controller.publish(request({expectedRevision:2}),res);expect(res.body).toMatchObject({success:false,code:409,data:null});
+  const unavailable=response();await controller.getState(request(),unavailable);expect(unavailable.statusCode).toBe(503);expect(JSON.stringify(unavailable.body)).not.toContain('database details');
+ });
+});

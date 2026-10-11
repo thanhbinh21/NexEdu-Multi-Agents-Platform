@@ -1,6 +1,6 @@
 ---
 name: shadcn
-description: Manages shadcn components and projects — adding, searching, fixing, debugging, styling, and composing UI, including chat interfaces. Provides project context, component docs, and usage examples. Applies when working with shadcn/ui, component registries, presets, --preset codes, or any project with a components.json file. Also triggers for "shadcn init", "create an app with --preset", or "switch to --preset".
+description: "Use when adding, configuring, styling, or debugging UI components using shadcn/ui in projects with components.json. Triggers when running shadcn CLI commands (add, init), composing UI primitives (Dialog, Sheet, Form, FieldGroup, Card, Table, Tabs, Avatar, Chat primitives), applying semantic Tailwind styling tokens, or integrating components from shadcn registries."
 user-invocable: false
 allowed-tools: Bash(npx shadcn@latest *), Bash(pnpm dlx shadcn@latest *), Bash(bunx --bun shadcn@latest *)
 ---

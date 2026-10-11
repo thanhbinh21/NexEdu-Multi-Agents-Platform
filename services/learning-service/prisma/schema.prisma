@@ -1019,37 +1019,34 @@ model KnowledgeLearningPath {
 // outside assessment, GoalPlan, KnowledgeStateProjection and mastery evidence.
 model RoadmapProgressState {
   userId          String   @map("user_id")
-  catalogRevision Int      @map("catalog_revision")
   revision        Int      @default(0)
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  @@id([userId, catalogRevision])
+  @@id([userId])
   @@index([userId, updatedAt(sort: Desc)])
   @@map("roadmap_progress_states")
 }
 
 model RoadmapItemProgress {
   userId          String   @map("user_id")
-  catalogRevision Int      @map("catalog_revision")
   itemId          String   @map("item_id")
   status          String
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  @@id([userId, catalogRevision, itemId])
-  @@index([userId, catalogRevision, updatedAt(sort: Desc)])
+  @@id([userId, itemId])
+  @@index([userId, updatedAt(sort: Desc)])
   @@map("roadmap_item_progress")
 }
 
 model RoadmapCursor {
   userId          String   @map("user_id")
-  catalogRevision Int      @map("catalog_revision")
   roadmapId       String   @map("roadmap_id")
   cursorItemId    String?  @map("cursor_item_id")
   choices         Json     @default("{}")
   revision        Int      @default(0)
   updatedAt       DateTime @updatedAt @map("updated_at")
 
-  @@id([userId, catalogRevision, roadmapId])
+  @@id([userId, roadmapId])
   @@index([userId, updatedAt(sort: Desc)])
   @@map("roadmap_cursors")
 }

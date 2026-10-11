@@ -20,13 +20,6 @@ function reply<T>(res: Response, trace: string, status: number, data: T | null, 
 function object(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
-function revision(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new RoadmapError('INVALID_REVISION', 400, 'catalogRevision phải là số nguyên không âm');
-  return parsed;
-}
-
 @Controller()
 export class RoadmapController {
   constructor(private readonly roadmaps: RoadmapService) {}
@@ -37,18 +30,18 @@ export class RoadmapController {
   }
 
   @Get('api/public/roadmaps/:slug')
-  async getPublic(@Param('slug') slug: string, @Query('catalogRevision') catalogRevision: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+  async getPublic(@Param('slug') slug: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, async () => {
-      const result = await this.roadmaps.getPublic(slug, revision(catalogRevision));
+      const result = await this.roadmaps.getPublic(slug);
       if (!result) throw new RoadmapError('ROADMAP_NOT_FOUND', 404, 'Không tìm thấy lộ trình');
       return result;
     }, 'Đã tải lộ trình');
   }
 
   @Get('api/public/roadmap-items/:id')
-  async getItemPublic(@Param('id') id: string, @Query('catalogRevision') catalogRevision: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
+  async getItemPublic(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, async () => {
-      const result = await this.roadmaps.getPublicItem(id, revision(catalogRevision));
+      const result = await this.roadmaps.getPublicItem(id);
       if (!result) throw new RoadmapError('ITEM_NOT_FOUND', 404, 'Không tìm thấy nội dung trong lộ trình');
       return result;
     }, 'Đã tải nội dung trong lộ trình');
@@ -91,7 +84,7 @@ export class RoadmapController {
   @Get('internal/roadmaps/snapshot')
   @UseGuards(InternalGuard)
   async internalSnapshot(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.roadmaps.getInternalSnapshot(revision(typeof req.query.catalogRevision === 'string' ? req.query.catalogRevision : undefined)), 'Đã tải dữ liệu lộ trình');
+    return this.run(req, res, () => this.roadmaps.getInternalSnapshot(), 'Đã tải dữ liệu lộ trình');
   }
 
   private async run<T>(req: Request, res: Response, operation: () => Promise<T>, message: string): Promise<Response> {

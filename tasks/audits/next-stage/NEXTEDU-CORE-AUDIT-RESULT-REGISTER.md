@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # NexEdu Core Technical and Functional Audit — Result/Register
 
 > **Current planning handoff — 2026-10-08:** Cover Note M6 mới authorize plans/reconciliation, thay ràng buộc exactly-five-lanes; [M6 register](M6-product-optimization-register.md) và M6-1–M6-6 là implementation plans hiện hành. F01–F25/raw evidence/original audit gate PENDING giữ nguyên. Các đoạn “chỉ đạo mới nhất/đúng5lanes” bên dưới là checkpoint trước handoff này. Không implementation, không deep audit mới.

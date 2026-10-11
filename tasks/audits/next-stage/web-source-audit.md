@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # Web source audit continuation
 
 This is a source-only coverage ledger for the 313 paths under `apps/web-client`. The per-file ledger records 67 FULL, 0 SECTION, and 246 UNKNOWN. FULL records source-body review only; it does not mean runtime acceptance. The 40 server-action files are marked FULL from the previous handoff's 39/40 count plus the complete read of `goal-packs.ts` in this continuation. The 10 colocated tests are marked FULL from the previous source review; no tests were run here. The remaining FULL paths are the explicitly named routes/layouts from the handoff or files read completely in this continuation.

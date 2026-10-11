@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # M2 — Knowledge Foundation đủ dùng và duy trì được
 
 > **Current reference reconciliation — 2026-10-04:** M2 CLOSED, O1–O4 v6 supported-live, exact promotion/versions/history và limitations giữ nguyên. [Master Roadmap §4](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9: M4 closure reconciliation/NOT CLOSED; M5–M9 chưa mở. M5 AI/Agent và M7 evaluation references cũ remap thành M5 bounded AI, M6 hardening, M7 Agent decision, M8 selected Agents, M9 conditional coordination/evaluation. Các câu stage chưa authorize dưới đây giữ trạng thái đúng ngày, không override authorization mới hơn ở roadmap; không thay gate/closure M2 hoặc mở scope/study mới.

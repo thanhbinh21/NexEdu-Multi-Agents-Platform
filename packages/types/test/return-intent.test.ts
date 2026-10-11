@@ -136,8 +136,7 @@ describe('role-aware login destination', () => {
     expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
   });
 });
-it('preserves roadmap and pinned item continuation', () => {
-  expect(normalizeReturnIntent('/roadmaps/java?catalogRevision=2')).toBe('/roadmaps/java?catalogRevision=2');
-  expect(normalizeReturnIntent('/roadmaps/java/items/item.sql?catalogRevision=2')).toBe('/roadmaps/java/items/item.sql?catalogRevision=2');
-  expect(normalizeReturnIntent('/roadmaps/java?catalogRevision=-1')).toBeNull();
+it('preserves stable roadmap and item continuation', () => {
+  expect(normalizeReturnIntent('/roadmaps/java')).toBe('/roadmaps/java');
+  expect(normalizeReturnIntent('/roadmaps/java/items/item.sql')).toBe('/roadmaps/java/items/item.sql');
 });

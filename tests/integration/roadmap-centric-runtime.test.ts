@@ -1,104 +1,56 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../scripts/lib/development-identities.cjs';
 import { resolveAndVerifyDevelopmentTargets } from '../../scripts/lib/development-targets.mjs';
-import type { RoadmapDataset, RoadmapProgressView, RoadmapAdminState } from '@lms/types';
-const tokens: Record<string, string> = {};
-const actorIds: Record<string, string> = {};
-async function request(path: string, method = 'GET', body?: unknown, actor?: string, extra: Record<string,string> = {}) {
-  const response = await fetch(`http://localhost:8000${path}`, { method, headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: `Bearer ${tokens[actor]}` } : {}), ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(90_000) });
-  return { status: response.status, body: await response.json() };
+import { validateRoadmapDataset, publicRoadmapDataset, type RoadmapDataset, type RoadmapAdminState } from '../../packages/types/src/roadmap.js';
+import {ROADMAP_DATASET} from '../../scripts/roadmap-centric/dataset.js';
+const tokens: Record<string,string>={};
+async function request(path:string,method='GET',body?:unknown,actor?:string,extra:Record<string,string>={}) {
+ const response=await fetch(`http://localhost:8000${path}`,{method,headers:{'Content-Type':'application/json',...(actor?{Authorization:`Bearer ${tokens[actor]}`} : {}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(30000)});
+ return {status:response.status,body:await response.json()};
 }
-const state = async (): Promise<RoadmapAdminState> => { const r = await request('/course/api/admin/roadmaps/state', 'GET', undefined, 'editor'); expect(r.status).toBe(200); return r.body.data; };
-const progress = async (id: string, revision: number): Promise<RoadmapProgressView> => { const r = await request(`/learning/api/roadmap-progress/${id}?catalogRevision=${revision}`, 'GET', undefined, 'learner'); expect(r.status).toBe(200); return r.body.data; };
-describe.runIf(process.env.ROADMAP_RUNTIME_TEST === 'true')('Roadmap-centric through normal development Gateway', () => {
-  beforeAll(async () => {
-    process.env.NODE_ENV = 'development'; loadDevelopmentIdentityEnv(); await resolveAndVerifyDevelopmentTargets(['auth', 'course', 'learning']);
-    const actors = resolveDevelopmentIdentities();
-    for (const [name, actor] of [['learner', actors.find(a => a.role === 'STUDENT')!], ['creator', actors.find(a => a.role === 'INSTRUCTOR')!], ['editor', { email: 'knowledge-importer@nexedu.test', password: actors[0].password }], ['reviewer', { email: 'knowledge-reviewer@nexedu.test', password: actors[0].password }]] as const) {
-      const login = await request('/auth/login', 'POST', { email: actor.email, password: actor.password }); expect(login.status).toBe(200); tokens[name] = login.body.data.accessToken; actorIds[name] = login.body.data.user.id;
-    }
-  }, 90_000);
-  it('serves role and standalone skill structures with one reusable body and open direct resources', async () => {
-    const catalog = await request('/course/api/public/roadmaps'); expect(catalog.status).toBe(200);
-    const { dataset, catalogRevision } = catalog.body.data;
-    expect(new Set(dataset.roadmaps.map((r: {kind:string}) => r.kind))).toEqual(new Set(['ROLE_BASED', 'SKILL_BASED']));
-    const backend = await request(`/course/api/public/roadmaps/backend?catalogRevision=${catalogRevision}`);
-    const java = await request(`/course/api/public/roadmaps/java?catalogRevision=${catalogRevision}`);
-    expect(backend.status).toBe(200); expect(java.status).toBe(200);
-    expect(backend.body.data.items.find((i: {id:string}) => i.id === 'sql')).toEqual(java.body.data.items.find((i: {id:string}) => i.id === 'sql'));
-    expect(backend.body.data.roadmap.alternatives.length).toBeGreaterThan(0);
-    expect(backend.body.data.roadmap.relations.map((r: {type:string}) => r.type)).toContain('PREREQUISITE');
-    const item = await request(`/course/api/public/roadmap-items/sql?catalogRevision=${catalogRevision}`); expect(item.status).toBe(200);
-    expect(item.body.data.item.content.coreIdeas.length).toBeGreaterThan(0);
-    expect(item.body.data.resources.some((r: {tier:string}) => r.tier === 'FREE')).toBe(true);
-    expect(item.body.data.sources.every((s: {url:string}) => s.url.startsWith('https://'))).toBe(true);
-    expect((await request('/course/internal/roadmaps/snapshot')).status).not.toBe(200);
-  });
-  it('rejects unauthorized editor access and forged identity', async () => {
-    expect((await request('/course/api/admin/roadmaps/state')).status).toBe(401);
-    expect((await request('/course/api/admin/roadmaps/state', 'GET', undefined, 'learner', { 'x-user-role': 'ADMIN', 'x-user-id': 'forged-admin' })).status).toBe(403);
-    expect((await request('/course/api/admin/roadmaps/state', 'GET', undefined, 'creator')).status).toBe(403);
-  });
-  it('shares progress with global CAS, selected branches and no mastery writes', async () => {
-    const catalog = await request('/course/api/public/roadmaps'); const revision = catalog.body.data.catalogRevision;
-    const before = await progress('roadmap.backend', revision);
-    const staleJava = await progress('roadmap.java', revision);
-    try {
-      const r = await request('/learning/api/roadmap-progress/roadmap.backend', 'PUT', { catalogRevision: revision, expectedRevision: before.revision, itemId: 'sql', status: 'REVIEWED', cursorItemId: 'sql', choices: { ...before.choices, 'backend.implementation-track': 'backend.java' } }, 'learner');
-      expect(r.status).toBe(200); expect(r.body.data).toMatchObject({ evidenceType: 'SELF_REPORTED', affectsMastery: false });
-      expect((await progress('roadmap.java', revision)).statuses.sql).toBe('REVIEWED');
-      expect((await request('/learning/api/roadmap-progress/roadmap.java', 'PUT', { catalogRevision: revision, expectedRevision: staleJava.revision, itemId: 'sql', status: 'COMPLETED' }, 'learner')).status).toBe(409);
-      const current = await progress('roadmap.backend', revision);
-      expect((await request('/learning/api/roadmap-progress/roadmap.backend', 'PUT', { catalogRevision: revision, expectedRevision: current.revision, cursorItemId: 'not-a-member' }, 'learner')).status).toBe(400);
-    } finally {
-      const current = await progress('roadmap.backend', revision);
-      expect((await request('/learning/api/roadmap-progress/roadmap.backend', 'PUT', { catalogRevision: revision, expectedRevision: current.revision, itemId: 'sql', status: before.statuses.sql ?? 'NOT_STARTED', cursorItemId: before.cursorItemId, choices: before.choices }, 'learner')).status).toBe(200);
-    }
-  }, 90_000);
-  it('edits structure/content/resources with separate review, immutable pins and safe exact-version Creator metadata', async () => {
-    const baseline = await state(); const original = structuredClone(baseline.dataset);
-    const pinned = await request(`/course/api/public/roadmaps/backend?catalogRevision=${baseline.publishedRevision}`); expect(pinned.status).toBe(200);
-    let changed = false;
-    try {
-      const draft: RoadmapDataset = structuredClone(original);
-      draft.roadmaps.find(r => r.slug === 'backend')!.description += ' Dữ liệu development để kiểm chứng khả năng biên tập.';
-      draft.items.find(i => i.id === 'http-api-fundamentals')!.content.scope += ' Kiểm chứng sửa nội dung trong development.';
-      // Reuse owned published development content; resource fixture tests lifecycle, not pedagogical endorsement.
-      const courses = await request('/course/api/instructor/courses', 'GET', undefined, 'creator'); expect(courses.status).toBe(200);
-      const course = courses.body.data.find((c: {status:string;activeVersionId:string}) => c.status === 'PUBLISHED' && c.activeVersionId);
-      expect(course).toBeTruthy();
-      const options = await request(`/course/api/creator/knowledge/resources?courseId=${course.id}&courseVersionId=${course.activeVersionId}`, 'GET', undefined, 'creator'); expect(options.status).toBe(200);
-      const source = options.body.data.find((o: {source:{kind:string}}) => o.source.kind === 'COURSE').source;
-      // Creator identity comes from an owned resource; no private body/URL is requested.
-      const premium = { id: 'resource.development-premium', tier: 'PREMIUM' as const, title: 'Fixture Creator kỹ thuật', creatorId: actorIds.creator, source, supports: 'Kiểm chứng liên kết phiên bản chính xác trong development; không phải khuyến nghị học tập.' };
-      draft.resources.push(premium); draft.items.find(i => i.id === 'http-api-fundamentals')!.resourceIds.push(premium.id);
-      draft.items.find(i => i.id === 'sql')!.resourceIds.push(premium.id);
-      const saved = await request('/course/api/admin/roadmaps/draft', 'PUT', { dataset: draft, expectedRevision: baseline.revision }, 'editor'); expect(saved.status).toBe(200); changed = true;
-      const rev = saved.body.data.revision;
-      expect((await request('/course/api/admin/roadmaps/draft', 'PUT', { dataset: draft, expectedRevision: baseline.revision }, 'editor')).status).toBe(409);
-      expect((await request('/course/api/admin/roadmaps/publish', 'POST', { expectedRevision: rev }, 'editor')).status).toBe(409);
-      expect((await request('/course/api/admin/roadmaps/review', 'POST', { expectedRevision: rev, note: 'Self review must be rejected' }, 'editor')).status).toBe(403);
-      expect((await request('/course/api/admin/roadmaps/review', 'POST', { expectedRevision: rev, note: 'Independent technical fixture review, not human validation' }, 'reviewer')).status).toBe(200);
-      expect((await request('/course/api/admin/roadmaps/publish', 'POST', { expectedRevision: rev }, 'editor')).status).toBe(200);
-      const publicCatalog = await request('/course/api/public/roadmaps');
-      expect(publicCatalog.body.data.dataset.resources.every((r: {tier:string}) => r.tier === 'FREE')).toBe(true);
-      expect(JSON.stringify(publicCatalog.body.data)).not.toContain(source.courseVersionId);
-      expect((await request(`/course/api/public/roadmaps/backend?catalogRevision=${baseline.publishedRevision}`)).body.data).toEqual(pinned.body.data);
-      const item = await request(`/course/api/public/roadmap-items/http-api-fundamentals?catalogRevision=${rev}`); expect(item.status).toBe(200);
-      expect(item.body.data.creatorResources.some((r: {source:{courseVersionId:string}}) => r.source.courseVersionId === source.courseVersionId)).toBe(true);
-      const reusedResource = await request(`/course/api/public/roadmap-items/sql?catalogRevision=${rev}`);
-      expect(reusedResource.status).toBe(200);
-      expect(reusedResource.body.data.creatorResources.find((r: {id:string}) => r.id === premium.id)).toEqual(item.body.data.creatorResources.find((r: {id:string}) => r.id === premium.id));
-      expect(JSON.stringify(item.body.data.creatorResources)).not.toMatch(/"(?:uri|body|content|mediaAssetId|videoUrl|entitlement|mastery)"/);
-      expect(item.body.data.item.content.coreIdeas.length).toBeGreaterThan(0);
-    } finally {
-      if (changed) {
-        const current = await state();
-        const restored = await request('/course/api/admin/roadmaps/draft', 'PUT', { dataset: original, expectedRevision: current.revision }, 'editor'); expect(restored.status).toBe(200);
-        const rev = restored.body.data.revision;
-        expect((await request('/course/api/admin/roadmaps/review', 'POST', { expectedRevision: rev, note: 'Restore reviewed canonical corpus after bounded development fixture' }, 'reviewer')).status).toBe(200);
-        expect((await request('/course/api/admin/roadmaps/publish', 'POST', { expectedRevision: rev }, 'editor')).status).toBe(200);
-      }
-    }
-  }, 180_000);
+const state=async():Promise<RoadmapAdminState>=>{const r=await request('/course/api/admin/roadmaps/state','GET',undefined,'editor');expect(r.status).toBe(200);return r.body.data;};
+const progress=async(id:string)=>{const r=await request(`/learning/api/roadmap-progress/${id}`,'GET',undefined,'learner');expect(r.status).toBe(200);return r.body.data;};
+describe.runIf(process.env.ROADMAP_RUNTIME_TEST==='true')('canonical Roadmap through development Kong/Neon',()=>{
+ beforeAll(async()=>{
+  process.env.NODE_ENV='development';loadDevelopmentIdentityEnv();await resolveAndVerifyDevelopmentTargets(['auth','course','learning']);const identities=resolveDevelopmentIdentities();
+  for(const [name,actor] of [['learner',identities.find(i=>i.role==='STUDENT')!],['editor',{email:'knowledge-importer@nexedu.test',password:identities[0].password}],['reviewer',{email:'knowledge-reviewer@nexedu.test',password:identities[0].password}]] as const){const login=await request('/auth/login','POST',{email:actor.email,password:actor.password});expect(login.status).toBe(200);tokens[name]=login.body.data.accessToken;}
+ },90000);
+ it('serves shared core and reviewed free resources on six minimum routes',async()=>{
+  const catalog=await request('/course/api/public/roadmaps');expect(catalog.status).toBe(200);expect(validateRoadmapDataset(catalog.body.data.dataset)).toEqual([]);expect(catalog.body.data.dataset).toEqual(publicRoadmapDataset(ROADMAP_DATASET));expect(catalog.body.data.dataset.roadmaps).toHaveLength(20);expect((await state()).dataset).toEqual(ROADMAP_DATASET);
+  for(const slug of ['security-engineer','golang','rag-systems']){expect((await request(`/course/api/public/roadmaps/${slug}`)).status).toBe(404);expect((await request(`/learning/api/roadmap-progress/roadmap.${slug}`,'GET',undefined,'learner')).status).toBe(404);}
+  for(const slug of ['backend','java','spring-boot','sql','git-github','networking']){const r=await request(`/course/api/public/roadmaps/${slug}`);expect(r.status).toBe(200);expect(r.body.data.roadmap.coverageManifest.requirements.every((q:any)=>q.status==='ACCEPTED')).toBe(true);for(const item of r.body.data.items){const v=await request(`/course/api/public/roadmap-items/${item.id}`);expect(v.status).toBe(200);expect(v.body.data.resources.some((r:any)=>r.access==='FREE')).toBe(true);}}
+ },90000);
+ it('rejects unauthenticated, forged and non-admin editorial writes',async()=>{
+  expect((await request('/course/api/admin/roadmaps/state')).status).toBe(401);
+  expect((await request('/course/api/admin/roadmaps/state','GET',undefined,'learner',{'x-user-role':'ADMIN','x-user-id':'forged-admin'})).status).toBe(403);
+  expect((await request('/course/internal/roadmaps/snapshot')).status).not.toBe(200);
+ });
+ it('uses stable shared progress IDs and rejects stale CAS/invalid choices',async()=>{
+  const before=await progress('roadmap.backend');const stale=await progress('roadmap.java');
+  try{
+   const update=await request('/learning/api/roadmap-progress/roadmap.backend','PUT',{expectedRevision:before.revision,itemId:'java-fundamentals',status:'REVIEWED',cursorItemId:'java-fundamentals',choices:{'backend.implementation-track':'backend.java'}},'learner');expect(update.status).toBe(200);expect(update.body.data).toMatchObject({evidenceType:'SELF_REPORTED',affectsMastery:false});
+   expect((await progress('roadmap.java')).statuses['java-fundamentals']).toBe('REVIEWED');
+   expect((await request('/learning/api/roadmap-progress/roadmap.java','PUT',{expectedRevision:stale.revision,itemId:'java-fundamentals',status:'COMPLETED'},'learner')).status).toBe(409);
+   const current=await progress('roadmap.backend');expect((await request('/learning/api/roadmap-progress/roadmap.backend','PUT',{expectedRevision:current.revision,choices:{'backend.implementation-track':'absent'}},'learner')).status).toBe(400);
+  }finally{const current=await progress('roadmap.backend');expect((await request('/learning/api/roadmap-progress/roadmap.backend','PUT',{expectedRevision:current.revision,itemId:'java-fundamentals',status:before.statuses['java-fundamentals'],cursorItemId:before.cursorItemId,choices:before.choices},'learner')).status).toBe(200);}
+ },90000);
+ it('CRUDs canonical data, keeps draft private, binds independent review and restores the seed',async()=>{
+  const baseline=await state();const original:RoadmapDataset=structuredClone(baseline.dataset);
+  const publicBefore=(await request('/course/api/public/roadmaps')).body.data;
+  const draft=structuredClone(original);draft.roadmaps[0].description+=' Technical development fixture.';
+  const save=async(data:RoadmapDataset)=>{const current=await state();const result=await request('/course/api/admin/roadmaps/draft','PUT',{dataset:data,expectedRevision:current.revision},'editor');expect(result.status).toBe(200);return result.body.data as RoadmapAdminState;};
+  const publish=async()=>{const current=await state();expect((await request('/course/api/admin/roadmaps/review','POST',{expectedRevision:current.revision,note:'Independent actor technical/development review of exact canonical draft.'},'reviewer')).status).toBe(200);expect((await request('/course/api/admin/roadmaps/publish','POST',{expectedRevision:current.revision},'editor')).status).toBe(200);};
+  try{
+   let saved=await save(draft);expect((await request('/course/api/public/roadmaps')).body.data).toEqual(publicBefore);
+   expect((await request('/course/api/admin/roadmaps/draft','PUT',{dataset:original,expectedRevision:baseline.revision},'editor')).status).toBe(409);
+   expect((await request('/course/api/admin/roadmaps/draft','PUT',{dataset:{id:'invalid'},expectedRevision:saved.revision},'editor')).status).toBe(400);
+   expect((await request('/course/api/admin/roadmaps/review','POST',{expectedRevision:saved.revision,note:'Forbidden self review'},'editor')).status).toBe(403);
+   expect((await request('/course/api/admin/roadmaps/review','POST',{expectedRevision:saved.revision,note:'Technical review before edit invalidation'},'reviewer')).status).toBe(200);
+   saved=await save(draft);expect(saved.status).toBe('DRAFT');expect((await request('/course/api/admin/roadmaps/publish','POST',{expectedRevision:saved.revision},'editor')).status).toBe(409);
+   const source=draft.sources[0];draft.items.push({id:'test.r1.canonical-item',title:'Development CRUD Item',summary:'Technical fixture only',content:{scope:'Bounded technical edit scenario',inScope:['One teaching outcome'],outOfScope:['Human validation'],outcomes:[{id:'test.r1.outcome',description:'Explain a bounded behavior'}],coreIdeas:[{id:'test.r1.idea',title:'Teaching idea',explanation:'This content is a development fixture for CRUD, not a learning effectiveness claim.',sourceIds:[source.id],outcomeIds:['test.r1.outcome']}],sourceIds:[source.id]},provenance:{derivation:'NEXEDU_AUTHORED',topic:'Development CRUD',sourceIds:[source.id],accessedAt:source.accessedAt,sourceRevision:'Technical scenario',editorId:'development-editor'}});
+   const route=draft.roadmaps.find(r=>r.slug==='java')!;route.placements.push({id:'test.r1.placement',itemId:'test.r1.canonical-item',groupId:route.groups[0].id,order:100,importance:'OPTIONAL',context:'Development public Item fixture'});
+   await save(draft);await publish();expect((await request('/course/api/public/roadmap-items/test.r1.canonical-item')).status).toBe(200);
+   draft.items=draft.items.filter(i=>i.id!=='test.r1.canonical-item');route.placements=route.placements.filter(p=>p.id!=='test.r1.placement');await save(draft);await publish();expect((await request('/course/api/public/roadmap-items/test.r1.canonical-item')).status).toBe(404);
+  }finally{await save(original);await publish();expect((await request('/course/api/public/roadmaps')).body.data).toEqual(publicBefore);}
+ },90000);
 });

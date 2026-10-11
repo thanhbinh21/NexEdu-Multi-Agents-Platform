@@ -2,7 +2,7 @@
 
 ## Dự án
 
-NexEdu là nền tảng LMS microservices. Trước khi sửa, đọc source liên quan; source code là nguồn chuẩn. Giữ thay đổi đúng phạm vi và bảo toàn API contract trừ khi task yêu cầu đổi.
+NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế thừa nền kỹ thuật LMS microservices. Trước khi sửa, đọc source liên quan; source code là nguồn chuẩn cho behavior hiện tại. Giữ thay đổi đúng phạm vi và bảo toàn API contract trừ khi task yêu cầu đổi.
 
 ## Quy trình
 
@@ -20,13 +20,13 @@ Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ
 - Thiếu người thật không phải technical failure hoặc blocker cho implementation, trừ khi capability kỹ thuật thật sự phụ thuộc input bên ngoài không thể mô phỏng hợp lệ. Kiểm tra config/input hiện có theo development rules trước khi kết luận bị chặn.
 - Chỉ hỏi PO về người thật khi PO đã explicitly authorize human validation, real operational rehearsal hoặc real provider-money operation, hoặc khi quyết định đó không thể suy ra từ product spec. Spec nhắc tới human evidence tự nó không authorize tuyển người hoặc yêu cầu PO tham gia.
 - Code review độc lập bằng subagent vẫn được khuyến khích. Quy tắc này giới hạn yêu cầu người thật tham gia như learner/reviewer/operator/participant, không giới hạn technical review.
-- Với M4 hiện tại, actual human review/workload/SLA/usefulness/WTP là `HUMAN VALIDATION PENDING`; tiếp tục technical implementation/acceptance mà không hỏi lại PO phải đóng vai reviewer/learner. Giữ nguyên product direction, historical evidence và stage authorization; technical PASS không tự authorize closure, real operations hoặc stage mới.
+- Actual human review/workload/SLA/usefulness/WTP là `HUMAN VALIDATION PENDING`; tiếp tục technical implementation/acceptance đã authorize mà không hỏi lại PO phải đóng vai reviewer/learner. M4 và các M-stage là lịch sử; phase hiện tại theo Master Plan. Technical PASS không tự authorize closure, real operations hoặc stage mới.
 
 ## Authority theo task
 
-Đọc tài liệu theo phạm vi, không nạp toàn bộ ADR vào default context. `docs/roadmap/MASTER-PRODUCT-ROADMAP.md` là product direction/status duy nhất; dùng authority map và M-register được link tại đó. Baseline lịch sử không thay closure/register mới hơn; roadmap không tự authorize stage mới. Source/config và runtime mới quyết định behavior hiện tại; nếu lệch ADR, nêu conflict trước khi đổi contract.
+Đọc đầu tiên `docs/roadmap/MASTER-PRODUCT-PLAN.md`: đây là authority duy nhất cho product direction, canonical model, coverage, implementation phases và trạng thái tương lai. Phase tiếp theo và work package lấy từ chính Master Plan; không tiếp tục M-stage hoặc Phase 1–8 cũ theo suy luận. `MASTER-PRODUCT-ROADMAP.md`, product direction/master plan/target model cũ và M-register chỉ là lịch sử; các banner superseded ưu tiên hơn phát biểu authority trong body lịch sử. Không nạp toàn bộ ADR vào default context; dùng authority map trong Master Plan theo phạm vi. Plan không tự authorize implementation/stage/production operation. Source/config và runtime mới quyết định behavior hiện tại; nếu lệch target/ADR, nêu conflict trước khi đổi contract.
 
-- Idea/problem, scope hoặc dependency: `nexedu-baseline-audit`; roadmap và `tasks/audits/next-stage/M1-product-commitment-and-platform-responsibility.md`, `M2-knowledge-foundation.md`, `M3-continuous-learning-journey-and-grounded-personalization.md` khi liên quan.
+- Idea/problem, scope hoặc dependency: `nexedu-baseline-audit`; bắt đầu từ Master Plan duy nhất. M1/M2/M3 và các audit cũ chỉ đọc khi cần historical evidence cụ thể, không dùng làm hướng sản phẩm song song. Nếu skill còn trỏ roadmap cũ, theo redirect tới Master Plan.
 - UI: `nexedu-ui-system`, `apps/web-client/components.json`, `apps/web-client/src/app/globals.css`, component và route/layout liên quan. Nạp `design-taste-frontend` cho mọi task có bố cục hoặc style UI và phối hợp với `nexedu-ui-system` cùng skill UI/design/accessibility phù hợp. Taste Skill hiện tập trung vào landing page, portfolio và redesign; dùng nguyên tắc phù hợp theo ngữ cảnh ở dashboard, bảng dữ liệu và UI nhiều bước, không ép các cấu trúc marketing như AIDA/hero/bento vào đó. Khi có xung đột, source API/token, identity và component contract của NexEdu được ưu tiên. Dùng global Impeccable/design/accessibility skills theo nhu cầu; dùng `shadcn` từ thư mục `apps/web-client` và `vercel-react-best-practices` cho React/Next.js. Ưu tiên component NexEdu hiện hữu rồi shadcn, compose/customize, cuối cùng mới custom mới. Source API/token NexEdu ưu tiên hơn ví dụ upstream; shadcn không thay visual identity.
 - Publish/version, enrollment/evidence, assessment: ADR-006, ADR-007, ADR-008 trong `docs/decisions/` và source Course/Learning owner tương ứng.
 - Completion/certificate, media/transcript/caption: ADR-009, ADR-010 và source Learning/Course/Media tương ứng.

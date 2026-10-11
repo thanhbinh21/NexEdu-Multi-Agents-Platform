@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # M4 — Creator ecosystem có giá trị bổ sung: audit + implementation register
 
 > **Current direction — 2026-10-04: M4 CLOSED trong selected DEVELOPMENT public-contribution scope.** PO explicitly approve integrated result và toàn bộ giới hạn/disposition §§18–19; closure authorization được ghi tại **§19.5**. [Master Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md#4-progression-và-dependency) giữ progression M1–M9; §18 giữ scope/disposition authority, §19 giữ technical acceptance và closure. Historical evidence/approvals/hashes giữ nguyên; human validation PENDING, paid service/capacity DEFER, real operation NOT AUTHORIZED/NOT_EVALUATED và development safe-off không đổi. Next stage duy nhất là M5 implementation preflight theo register hiện có, cần authorization riêng; không mở M6/M7 hoặc commit.

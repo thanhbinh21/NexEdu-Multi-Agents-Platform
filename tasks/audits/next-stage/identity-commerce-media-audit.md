@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 ﻿# Identity, commerce, and media audit shard
 
 Status: **SHARD REVIEW COMPLETE - core audit section 12 gate PENDING.** This report supplies shard evidence only; it does not create problem lanes, reopen or change roadmap stage status, authorize implementation, or qualify production/provider operation. The current [Master Product Roadmap](../../../docs/roadmap/MASTER-PRODUCT-ROADMAP.md) records M4 and M5 CLOSED in their accepted scopes and M6-M9 NOT OPENED. Human validation remains pending where the roadmap/register requires it.

@@ -1,3 +1,6 @@
+> **HISTORICAL AUDIT / REGISTER ONLY - final reconciliation 2026-10-10.**
+> Current product direction, phase dependencies and next work package are defined only in [NexEdu Master Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md). Old authority/status/model/backlog statements below describe their dated scope; do not resume them. Historical technical findings, acceptance limitations and closure evidence are preserved.
+
 # Learning + Creator reconciliation audit
 
 **Hiệu lực thiết kế:** đây là current-state evidence của audit trước; granularity hiện hành theo [Blueprint](KNOWLEDGE-FOUNDATION-BLUEPRINT.md) là Unit học phần đủ lớn. Các ví dụ/phần mở rộng ngoài bốn tầng và chất lượng Unit không là deliverable B1/B2 của lượt này.

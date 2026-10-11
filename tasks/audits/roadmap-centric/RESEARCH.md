@@ -1,3 +1,6 @@
+> **HISTORICAL RESEARCH EVIDENCE — product recommendations superseded 2026-10-10.**
+> [Master Plan duy nhất](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md) giữ observations này làm evidence theo ngày nhưng thay gate 28–32/40 bằng coverage từng roadmap/branch. Không coi recommendation trong body là active product authority hoặc chứng minh toàn bộ Role/Skill được hỗ trợ.
+
 # Roadmap-centric model and bounded corpus research
 
 Research date: **2026-10-10** (live roadmap.sh pages inspected in Playwright). This is product/model research only. It does not authorize implementation, roadmap publishing, human validation, or reuse of roadmap.sh prose/assets.

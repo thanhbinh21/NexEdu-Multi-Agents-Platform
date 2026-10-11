@@ -1,6 +1,6 @@
 ---
 name: nexedu-review-baseline
-description: Use when reviewing NexEdu implementation against an agreed baseline, acceptance criteria, runtime, tests, browser evidence, API contracts and architecture; also for audits of completion or evidence claims.
+description: "Use when reviewing NexEdu code changes, pull requests, or completed milestones against agreed acceptance criteria, architecture invariants, and API contracts. Verifies service database isolation, Kong gateway identity forwarding, ApiResponse<T> envelope format, role permissions (Student/Instructor/Admin), Prisma migrations, and runtime browser/API test evidence before accepting or closing work."
 ---
 
 # NexEdu review against baseline
