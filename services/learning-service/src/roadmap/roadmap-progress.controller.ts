@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
@@ -21,6 +21,12 @@ function reply<T>(res: Response, trace: string, status: number, data: T | null, 
 @Controller()
 export class RoadmapProgressController {
   constructor(private readonly progress: RoadmapProgressService) {}
+
+  @Get('api/roadmap-progress')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async getHistory(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.progress.getHistory(actorId(req)), 'Đã tải lịch sử học lộ trình');
+  }
 
   @Get('api/roadmap-progress/:roadmapId')
   @UseGuards(AuthGuard, ActiveAccountGuard)

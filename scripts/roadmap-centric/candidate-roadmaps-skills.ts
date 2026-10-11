@@ -1,5 +1,6 @@
 import type { Roadmap } from '../../packages/types/src/roadmap.js';
-export const SKILL_ROADMAPS:Roadmap[]=[
+
+const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
   {
     "id": "roadmap.angular",
     "slug": "angular",
@@ -939,7 +940,7 @@ export const SKILL_ROADMAPS:Roadmap[]=[
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.data-engineering",
+        "targetRoadmapId": "roadmap.data-engineer",
         "reason": "Kết hợp Spark vào các đường ống dữ liệu quy mô lớn."
       }
     ],
@@ -4527,7 +4528,7 @@ export const SKILL_ROADMAPS:Roadmap[]=[
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.prompt-engineering-llm",
+        "targetRoadmapId": "roadmap.rag-systems",
         "reason": "Tìm hiểu ứng dụng của các mô hình ngôn ngữ lớn đã huấn luyện."
       }
     ],
@@ -9447,7 +9448,7 @@ export const SKILL_ROADMAPS:Roadmap[]=[
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.event-driven-architecture",
+        "targetRoadmapId": "roadmap.apache-kafka",
         "reason": "Kết hợp giao tiếp bất đồng bộ qua kiến trúc hướng sự kiện."
       }
     ],
@@ -13395,7 +13396,7 @@ export const SKILL_ROADMAPS:Roadmap[]=[
       {
         "id": "link.1",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.data-engineering",
+        "targetRoadmapId": "roadmap.data-engineer",
         "reason": "Ứng dụng Python vào xử lý đường ống dữ liệu."
       }
     ],
@@ -18079,3 +18080,26 @@ export const SKILL_ROADMAPS:Roadmap[]=[
     "branches": []
   }
 ];
+
+export const SELECTED_SKILL_SLUGS = [
+  'docker', 'git-github', 'java', 'javascript', 'kubernetes', 'linux',
+  'networking', 'nodejs', 'python', 'react', 'spring-boot', 'sql', 'typescript',
+  'angular', 'ansible', 'apache-kafka', 'apache-spark', 'aspnet-core', 'aws',
+  'bash', 'cicd', 'cpp', 'csharp', 'css', 'data-warehousing', 'deep-learning-pytorch',
+  'django', 'fastapi', 'golang', 'graphql', 'html', 'machine-learning',
+  'microservices', 'mongodb', 'mysql', 'nestjs', 'nextjs', 'postgresql',
+  'rag-systems', 'redis', 'rust', 'system-design', 'tailwind', 'terraform', 'vue'
+];
+
+export const SKILL_ROADMAPS: Roadmap[] = ALL_RAW_SKILL_ROADMAPS
+  .filter(s => SELECTED_SKILL_SLUGS.includes(s.slug))
+  .map(s => {
+    const roadmap = structuredClone(s);
+    for (const l of roadmap.links ?? []) {
+      if (l.targetRoadmapId === 'roadmap.data-engineering') l.targetRoadmapId = 'roadmap.data-engineer';
+      if (l.targetRoadmapId === 'roadmap.prompt-engineering-llm') l.targetRoadmapId = 'roadmap.rag-systems';
+      if (l.targetRoadmapId === 'roadmap.event-driven-architecture') l.targetRoadmapId = 'roadmap.apache-kafka';
+    }
+    return roadmap;
+  });
+

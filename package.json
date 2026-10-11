@@ -15,7 +15,7 @@
     "dev:services:bootstrap": "node scripts/dev-services.mjs --bootstrap",
     "dev:services:daily": "node scripts/dev-services.mjs",
     "dev:all": "node scripts/dev-services.mjs --bootstrap --with-web",
-    "dev:web": "node scripts/prepare-dev.mjs --scope web && pnpm --filter web-client dev",
+    "dev:web": "node scripts/prepare-dev.mjs --scope web && node scripts/with-web-environment.mjs -- pnpm --filter web-client dev",
     "build:shared": "pnpm --filter @lms/types build && pnpm --filter @lms/logger build && pnpm --filter @lms/env-validator build && pnpm --filter @lms/db-prisma build && pnpm --filter @lms/cache build && pnpm --filter @lms/kafka-client build && pnpm --filter @lms/nestjs-common build",
     "build": "turbo run build",
     "test": "pnpm test:unit && pnpm test:architecture && pnpm test:smoke && pnpm test:e2e",

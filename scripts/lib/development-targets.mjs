@@ -2,13 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { ownerCommandEnvironment } from './runtime-environment.mjs';
 
 const { Client } = pg;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+// Retained only as a recovery identity; active Course commands use the authorized V2 endpoint.
+export const COURSE_V1_RECOVERY_TARGET = Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' });
+
 export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
-  course: Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' }),
+  course: Object.freeze({"projectId":null,"branchId":null,"endpointId":"ep-quiet-smoke-b3mectpw","database":"neondb","schema":"public"}),
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
   media: Object.freeze({ projectId: 'falling-king-59735451', branchId: 'br-bitter-cell-a1os48o3', endpointId: 'ep-crimson-cake-a1f3018y', database: 'neondb', schema: 'public' }),
@@ -55,7 +59,7 @@ export function assertDevelopmentTargetUrl(service, connectionString) {
   const actualSchema = parsed.searchParams.get('schema') || 'public';
   if (
     !['postgres:', 'postgresql:'].includes(parsed.protocol)
-    || !parsed.hostname.endsWith('.neon.tech')
+    || !/^[^.]+\.(?:c-\d+\.)?[a-z]{2}(?:-[a-z]+)+-\d+\.(?:aws|azure)\.neon\.tech$/.test(parsed.hostname)
     || !expectedHostLabels.has(endpointLabel)
     || actualDatabase !== expected.database
     || actualSchema !== expected.schema
@@ -87,7 +91,7 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     project: env.NEON_PROJECT_ID ?? serviceEnv.NEON_PROJECT_ID,
     branch: env.NEON_BRANCH_ID ?? serviceEnv.NEON_BRANCH_ID,
   };
-  if ((metadata.project && metadata.project !== target.projectId) || (metadata.branch && metadata.branch !== target.branchId)) {
+  if ((metadata.project && target.projectId && metadata.project !== target.projectId) || (metadata.branch && target.branchId && metadata.branch !== target.branchId)) {
     throw new Error(`Refusing ${service}-service database target: configured Neon project or branch metadata does not match the verified baseline.`);
   }
   return target;
@@ -113,11 +117,12 @@ export async function resolveAndVerifyDevelopmentTargets(services, options = {})
 
 export function targetEnvironment(target, env = process.env) {
   return {
-    ...env,
+    ...ownerCommandEnvironment(target.service, env),
     NODE_ENV: 'development',
     DATABASE_URL: target.connectionString,
     DIRECT_URL: target.connectionString,
     [`DATABASE_URL_${target.service.toUpperCase()}`]: target.connectionString,
+    [`DIRECT_URL_${target.service.toUpperCase()}`]: target.connectionString,
   };
 }
 

@@ -1,13 +1,233 @@
-﻿import Link from 'next/link';
-import {notFound} from 'next/navigation';
-import {getRoadmap,getRoadmapItem} from '@/app/actions/roadmap';
-import {PublicPageShell,PublicPageHeader,PublicState} from '@/components/shared/public-page';
-import {ItemProgress} from '@/components/roadmap/item-progress';
-export default async function RoadmapItemPage({params}:{params:Promise<{slug:string;itemId:string}>}){
-  const {slug,itemId}=await params;const roadmap=await getRoadmap(slug);
-  if(!roadmap.success||!roadmap.data)return <PublicPageShell><PublicState variant="error" title="Chưa tải được roadmap" description={roadmap.message}/></PublicPageShell>;
-  if(!roadmap.data.roadmap.placements.some(p=>p.itemId===itemId))notFound();
-  const result=await getRoadmapItem(itemId);if(!result.success||!result.data)return <PublicPageShell><PublicState variant="error" title="Chưa tải được Item" description={result.message}/></PublicPageShell>;
-  const {item,sources,resources,resourceMappings}=result.data;
-  return <PublicPageShell><Link href={`/roadmaps/${slug}`} className="text-primary underline">Quay lại roadmap</Link><PublicPageHeader title={item.title} description={item.summary}/><section className="space-y-5"><h2 className="text-h2">Nội dung cốt lõi</h2><p>{item.content.scope}</p><ul className="list-disc pl-6">{item.content.outcomes.map(o=><li key={o.id}>{o.description}</li>)}</ul>{item.content.coreIdeas.map(idea=><article key={idea.id} className="space-y-3 border-t pt-5"><h3 className="text-h3">{idea.title}</h3><p className="whitespace-pre-line leading-relaxed">{idea.explanation}</p><p className="text-sm text-muted-foreground">Nguồn: {idea.sourceIds.map(id=>sources.find(s=>s.id===id)?.title??id).join('; ')}</p></article>)}{item.content.examples?.map((e,index)=><article key={index}><h3>{e.title}</h3><p>{e.explanation}</p>{e.code&&<pre className="overflow-x-auto rounded-lg bg-muted p-4"><code>{e.code}</code></pre>}</article>)}{item.content.reviewQuestions?.map(q=><details key={q.id}><summary>{q.prompt}</summary><p>{q.answer}</p><p>{q.explanation}</p></details>)}</section><section className="space-y-3"><h2 className="text-h2">Tài nguyên miễn phí</h2><ul className="space-y-3">{resources.filter(r=>r.access==='FREE').map(r=>{const source=sources.find(s=>s.id===r.sourceId);return source&&<li key={r.id}><a className="text-primary underline" href={source.url} target="_blank" rel="noopener noreferrer">{r.title}</a><p className="text-sm">{source.language} · {source.publisher}</p><p>{resourceMappings.find(m=>m.resourceId===r.id)?.supports}</p></li>;})}</ul></section><section className="space-y-3"><h2 className="text-h2">Nội dung bổ sung từ Creator</h2>{resources.filter(r=>r.access==='PREMIUM').map(r=>r.access==='PREMIUM'&&r.courseSlug&&<p key={r.id}><Link href={`/courses/${encodeURIComponent(r.courseSlug!)}`}>{r.title}</Link></p>)}</section><ItemProgress roadmapId={roadmap.data.roadmap.id} itemId={itemId} returnTo={`/roadmaps/${slug}/items/${itemId}`}/></PublicPageShell>;
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { ArrowLeft, ArrowRight, CornerDownRight } from 'lucide-react';
+import { getRoadmap, getRoadmapItem } from '@/app/actions/roadmap';
+import { PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { ItemProgress } from '@/components/roadmap/item-progress';
+import { RoadmapItemContent } from '@/components/roadmap/roadmap-item-content';
+import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
+import { getTechTheme } from '@/components/roadmap/roadmap-tech-theme';
+import { Badge } from '@/components/ui/badge';
+
+export default async function RoadmapItemPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string; itemId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { slug, itemId } = await params;
+  const [roadmap, result] = await Promise.all([getRoadmap(slug), getRoadmapItem(itemId)]);
+
+  if (!roadmap.success || !roadmap.data) {
+    return (
+      <PublicPageShell>
+        <PublicState
+          variant="error"
+          title="Chưa tải được roadmap"
+          description={roadmap.message}
+          action={<RoadmapRetry />}
+        />
+      </PublicPageShell>
+    );
+  }
+
+  const placement = roadmap.data.roadmap.placements.find(p => p.itemId === itemId);
+  if (!placement) notFound();
+
+  if (!result.success || !result.data) {
+    return (
+      <PublicPageShell>
+        <PublicState
+          variant="error"
+          title="Chưa tải được Item"
+          description={result.message}
+          action={<RoadmapRetry />}
+        />
+      </PublicPageShell>
+    );
+  }
+
+  const group = roadmap.data.roadmap.groups.find(g => g.id === placement.groupId);
+  const theme = getTechTheme(itemId, result.data.item.title, result.data.item.summary);
+  const DomainIcon = theme.icon;
+
+  const importanceLabel =
+    placement.importance === 'REQUIRED'
+      ? 'Kiến thức cốt lõi'
+      : placement.importance === 'RECOMMENDED'
+      ? 'Khuyến nghị'
+      : 'Tùy chọn';
+
+  // Prerequisites
+  const detail = roadmap.data;
+  const placementById = new Map(detail.roadmap.placements.map(p => [p.id, p]));
+  const inboundRelations = detail.roadmap.relations.filter(r => placementById.get(r.toPlacementId)?.itemId === itemId);
+  const prerequisites = inboundRelations
+    .map(rel => {
+      const item = detail.items.find(i => i.id === placementById.get(rel.fromPlacementId)?.itemId);
+      return item ? { rel, item } : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  // Unlocked items
+  const outboundRelations = detail.roadmap.relations.filter(r => placementById.get(r.fromPlacementId)?.itemId === itemId);
+  const unlocks = outboundRelations
+    .map(rel => {
+      const item = detail.items.find(i => i.id === placementById.get(rel.toPlacementId)?.itemId);
+      return item ? { rel, item } : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const query = await searchParams;
+  const returnParams = new URLSearchParams();
+  if (query.view === 'sections' || query.view === 'graph') returnParams.set('view', query.view);
+  for (const choice of roadmap.data.roadmap.choiceSets) {
+    const value = query['choice.' + choice.id];
+    if (typeof value === 'string' && choice.candidates.some(candidate => candidate.id === value)) {
+      returnParams.set('choice.' + choice.id, value);
+    }
+  }
+  const returnHref = '/roadmaps/' + slug + (returnParams.size ? '?' + returnParams.toString() : '') + '#roadmap-item-' + itemId;
+
+  return (
+    <PublicPageShell mainClassName="mx-auto flex max-w-4xl flex-col gap-8 py-4 md:py-8">
+      {/* Breadcrumb Trail */}
+      <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Link href="/" className="hover:text-primary transition-colors">
+          Trang chủ
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link href="/roadmaps" className="hover:text-primary transition-colors">
+          Lộ trình
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link href={`/roadmaps/${slug}`} className="hover:text-primary transition-colors font-medium text-foreground/80">
+          {roadmap.data.roadmap.title}
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="font-semibold text-foreground truncate max-w-[200px] sm:max-w-md">
+          {result.data.item.title}
+        </span>
+      </nav>
+
+      {/* Top Bar with Return Action and Stage Indicator */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <Link
+          href={returnHref}
+          className="inline-flex items-center gap-2 rounded-xl border border-border/80 bg-white/70 px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-2xs backdrop-blur-sm transition-all hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          Quay lại roadmap
+        </Link>
+
+        {group && (
+          <span className="text-xs font-semibold text-muted-foreground">
+            Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
+          </span>
+        )}
+      </div>
+
+      {/* Tech-Themed Hero Header Banner */}
+      <header className={`flex flex-col gap-5 rounded-2xl border ${theme.cardStyles} p-6 shadow-xs backdrop-blur-md md:p-8 relative overflow-hidden`}>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
+            <DomainIcon className="size-3.5" aria-hidden="true" />
+            <span>{theme.domainLabel}</span>
+          </div>
+          <span className="inline-flex items-center rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground">
+            #{String(placement.order).padStart(2, '0')}
+          </span>
+          <Badge
+            variant="outline"
+            className={
+              placement.importance === 'REQUIRED'
+                ? 'border-primary/30 bg-primary/10 text-primary font-semibold text-xs'
+                : 'border-border/80 bg-muted/40 text-muted-foreground text-xs'
+            }
+          >
+            {importanceLabel}
+          </Badge>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-foreground">
+            {result.data.item.title}
+          </h1>
+          <p className="text-base leading-relaxed text-foreground/80 max-w-3xl font-medium">
+            {result.data.item.summary}
+          </p>
+        </div>
+      </header>
+
+      {/* Prerequisites & Next Steps Context Card */}
+      {(prerequisites.length > 0 || unlocks.length > 0) && (
+        <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 rounded-2xl border border-white/80 bg-white/60 p-5 shadow-xs backdrop-blur-sm sm:grid-cols-2">
+          {/* Prerequisites */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <CornerDownRight className="size-3.5 text-primary" aria-hidden="true" />
+              Nền tảng học trước
+            </span>
+            {prerequisites.length > 0 ? (
+              <ul className="flex flex-wrap gap-2">
+                {prerequisites.map(({ rel, item: prereqItem }) => (
+                  <li key={rel.id}>
+                    <Link
+                      href={`/roadmaps/${slug}/items/${prereqItem.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors shadow-2xs"
+                    >
+                      <span>{prereqItem.title}</span>
+                      <span className="text-[10px] text-muted-foreground font-normal">
+                        ({rel.type === 'PREREQUISITE' ? 'tiên quyết' : 'khuyến nghị'})
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">Chủ đề khởi đầu, không yêu cầu chủ đề tiên quyết.</p>
+            )}
+          </div>
+
+          {/* Unlocks */}
+          <div className="flex flex-col gap-2.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <ArrowRight className="size-3.5 text-emerald-600" aria-hidden="true" />
+              Mở khóa chủ đề tiếp theo
+            </span>
+            {unlocks.length > 0 ? (
+              <ul className="flex flex-wrap gap-2">
+                {unlocks.map(({ rel, item: unlockItem }) => (
+                  <li key={rel.id}>
+                    <Link
+                      href={`/roadmaps/${slug}/items/${unlockItem.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/90 px-2.5 py-1 text-xs font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors shadow-2xs"
+                    >
+                      <span>{unlockItem.title}</span>
+                      <span className="text-[10px] text-muted-foreground font-normal">
+                        ({rel.type === 'PREREQUISITE' ? 'tiên quyết' : 'khuyến nghị'})
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">Chủ đề kết thúc chặng hoặc chuyên sâu.</p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Main Content Card */}
+      <div className="rounded-2xl border border-white/80 bg-white/70 p-6 shadow-xs backdrop-blur-md md:p-10">
+        <RoadmapItemContent view={result.data} />
+      </div>
+
+      {/* Learner Progress Section */}
+      <div className="rounded-2xl border border-white/80 bg-white/70 p-6 shadow-xs backdrop-blur-md">
+        <ItemProgress roadmap={roadmap.data.roadmap} itemId={itemId} returnTo={`/roadmaps/${slug}/items/${itemId}${returnParams.size ? '?' + returnParams.toString() : ''}`} />
+      </div>
+    </PublicPageShell>
+  );
 }

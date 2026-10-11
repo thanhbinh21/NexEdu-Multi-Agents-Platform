@@ -78,12 +78,16 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
 
   const counts = new Map<string, number>();
   for (const [key, queryValue] of parsed.searchParams) {
-    if (!rule.query.has(key) || queryValue.length > MAX_RETURN_INTENT_LENGTH || /[\u0000-\u001f\u007f]/.test(queryValue)) return null;
+    const isRoadmapContext = /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i.test(parsed.pathname);
+    const isRoadmapChoice = isRoadmapContext && /^choice\.[a-z0-9][a-z0-9._-]{0,119}$/i.test(key);
+    if (!(rule.query.has(key) || isRoadmapContext && ['view', 'item'].includes(key) || isRoadmapChoice) || queryValue.length > MAX_RETURN_INTENT_LENGTH || /[\u0000-\u001f\u007f]/.test(queryValue)) return null;
     const isCreatorResourceKey = key === 'resourceKey' || key === 'creatorResourceKey';
     if (key !== 'focus' && !isCreatorResourceKey && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
     if (key !== 'ticketId' && count > 1) return null;
+    if (isRoadmapContext && key === 'view' && !['graph', 'sections'].includes(queryValue)) return null;
+    if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
     if (key === 'returnTo' && !normalizeContinuation(queryValue, depth + 1)) return null;
     if (key === 'tab' && parsed.pathname === '/profile' && !['personal', 'security', 'notifications', 'payments', 'display'].includes(queryValue)) return null;
     if (key === 'reply' && (!/^\/community\/threads\/[a-z0-9_-]+$/i.test(parsed.pathname) || queryValue !== '1')) return null;

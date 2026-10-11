@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEVELOPMENT_SERVICES } from './lib/development-targets.mjs';
+import { serviceOrchestrationEnvironment } from './lib/runtime-environment.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -56,12 +56,7 @@ const filters = [
 ].flatMap((filter) => ['--filter', filter]);
 if (withWeb) filters.push('--filter', 'web-client');
 
-const serviceEnv = { ...process.env };
-delete serviceEnv.DATABASE_URL;
-delete serviceEnv.DIRECT_URL;
-for (const service of DEVELOPMENT_SERVICES) {
-  delete serviceEnv[`DATABASE_URL_${service.toUpperCase()}`];
-}
+const serviceEnv = serviceOrchestrationEnvironment();
 const child = spawn(pnpm, ['exec', 'turbo', 'run', 'dev', `--concurrency=${concurrency()}`, ...filters], {
   cwd: root,
   stdio: 'inherit',

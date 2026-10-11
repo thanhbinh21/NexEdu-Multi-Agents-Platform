@@ -177,16 +177,16 @@ export default function AdminReviewsPage() {
                     return (
                     <TableRow key={r.id} className="border-b border-white/40 hover:bg-white/50">
                       <TableCell className="max-w-44 truncate font-bold text-foreground">
-                        {r.course?.title || r.courseTitle || '—'}
+                        {r.course?.title || r.courseTitle || 'Khóa học'}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {r.user?.name || r.userName || '—'}
+                        {r.user?.name || r.userName || 'Học viên'}
                       </TableCell>
                       <TableCell>
                         <StarRating rating={r.rating} />
                       </TableCell>
                       <TableCell className="max-w-64 truncate text-xs text-foreground font-medium">
-                        {r.comment || '—'}
+                        {r.comment || 'Không có bình luận'}
                       </TableCell>
                       <TableCell>
                         <StatusBadge

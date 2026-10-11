@@ -107,7 +107,7 @@ export default function AdminDashboardPage() {
       <PageHeader
         eyebrow="NEXEDU Admin"
         title="Tổng quan hệ thống"
-        description="Bảng điều khiển quản trị — theo dõi người dùng, khóa học, đánh giá và hệ thống."
+        description="Bảng điều khiển quản trị · theo dõi người dùng, khóa học, đánh giá và hệ thống."
         variant="workspace"
       />
 

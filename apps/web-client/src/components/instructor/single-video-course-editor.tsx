@@ -398,23 +398,23 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
 
       {message && <StatusMessage type={messageType} message={message} />}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Chủ đề và bối cảnh</CardTitle>
-          <CardDescription>Mô tả vấn đề nội dung giải quyết. Studio giữ một video chính trong suốt vòng đời bản nháp.</CardDescription>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Chủ đề và bối cảnh</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">Mô tả vấn đề nội dung giải quyết. Studio giữ một video chính trong suốt vòng đời bản nháp.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
+        <CardContent className="grid gap-4 pt-5 md:grid-cols-2">
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-title" className="text-sm font-semibold">Chủ đề *</label>
-            <Input id="single-video-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} />
+            <Input id="single-video-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} className="rounded-xl" />
           </div>
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-description" className="text-sm font-semibold">Tóm tắt nội dung *</label>
-            <textarea id="single-video-description" value={description} onChange={(event) => setDescription(event.target.value)} className="min-h-28 w-full rounded-xl border border-input bg-background p-3 text-sm" maxLength={4_000} />
+            <textarea id="single-video-description" value={description} onChange={(event) => setDescription(event.target.value)} className="min-h-28 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" maxLength={4_000} />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-thumbnail" className="text-sm font-semibold">URL ảnh bìa *</label>
-            <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => setThumbnail(event.target.value)} placeholder="https://…" />
+            <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => setThumbnail(event.target.value)} placeholder="https://…" className="rounded-xl" />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-price" className="text-sm font-semibold">Quyền truy cập</label>
@@ -422,36 +422,36 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
               const nextMode = event.target.value as 'FREE' | 'PAID';
               setAccessMode(nextMode);
               setPrice(nextMode === 'FREE' ? '0' : price === '0' ? '' : price);
-            }} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+            }} className="h-10 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <option value="FREE">Miễn phí</option>
               <option value="PAID">Trả phí</option>
             </select>
-            {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Giá (VND)" />}
+            {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Giá (VND)" className="rounded-xl" />}
             <p className="text-xs text-muted-foreground">Nội dung mới không bao gồm hỏi đáp hay hỗ trợ riêng từ Creator.</p>
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-audience" className="text-sm font-semibold">Người xem phù hợp *</label>
-            <textarea id="single-video-audience" value={targetLearners} onChange={(event) => setTargetLearners(event.target.value)} className="min-h-24 w-full rounded-lg border border-input bg-background p-3 text-sm" placeholder="Mỗi dòng một nhóm người xem" />
+            <textarea id="single-video-audience" value={targetLearners} onChange={(event) => setTargetLearners(event.target.value)} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Mỗi dòng một nhóm người xem" />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-prerequisites" className="text-sm font-semibold">Điều kiện trước khi xem</label>
-            <textarea id="single-video-prerequisites" value={prerequisites} onChange={(event) => setPrerequisites(event.target.value)} className="min-h-24 w-full rounded-lg border border-input bg-background p-3 text-sm" placeholder="Để trống nếu không có điều kiện" />
+            <textarea id="single-video-prerequisites" value={prerequisites} onChange={(event) => setPrerequisites(event.target.value)} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Để trống nếu không có điều kiện" />
           </div>
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-usage" className="text-sm font-semibold">Thời lượng hoặc cách sử dụng *</label>
-            <Input id="single-video-usage" value={usageSummary} onChange={(event) => setUsageSummary(event.target.value)} maxLength={2_000} placeholder="Ví dụ: video 18 phút, kèm 10 phút thực hành theo tài liệu" />
+            <Input id="single-video-usage" value={usageSummary} onChange={(event) => setUsageSummary(event.target.value)} maxLength={2_000} placeholder="Ví dụ: video 18 phút, kèm 10 phút thực hành theo tài liệu" className="rounded-xl" />
             <p className="text-xs text-muted-foreground">Dùng số liệu và hướng dẫn đúng với nội dung bạn cung cấp.</p>
           </div>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Video chính</CardTitle>
-          <CardDescription>Một video bắt buộc. Nội dung trả phí cần video tải lên riêng tư.</CardDescription>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4">
+          <CardTitle className="text-base font-bold text-foreground">Video chính</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">Một video bắt buộc. Nội dung trả phí cần video tải lên riêng tư.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5">
+        <CardContent className="space-y-4 pt-5">
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 p-5">
             {lesson.mediaAssetId ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-foreground">Video riêng tư đã gắn vào bản nháp.</p>
@@ -490,20 +490,23 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div><CardTitle>Tài liệu và liên kết</CardTitle><CardDescription>Liên kết và tệp đi theo đúng version nội dung đã xuất bản.</CardDescription></div>
-          <Button type="button" variant="outline" size="sm" onClick={() => setResources((current) => [...current, { key: resourceKey(), title: '', kind: 'LINK', uri: '' }])}><Plus className="mr-1 size-4" /> Thêm tài liệu</Button>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="flex flex-row items-start justify-between gap-4 border-b border-white/50 pb-4">
+          <div>
+            <CardTitle className="text-base font-bold text-foreground">Tài liệu và liên kết</CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">Liên kết và tệp đi theo đúng version nội dung đã xuất bản.</CardDescription>
+          </div>
+          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => setResources((current) => [...current, { key: resourceKey(), title: '', kind: 'LINK', uri: '' }])}><Plus className="mr-1 size-4" /> Thêm tài liệu</Button>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 pt-5">
           {resources.length === 0 && <p className="text-sm text-muted-foreground">Chưa có tài liệu bổ sung.</p>}
           {resources.map((resource, index) => (
-            <div key={resource.key} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 md:grid-cols-[1fr_150px_auto]">
+            <div key={resource.key} className="grid gap-3 rounded-xl border border-slate-200/80 bg-white/60 p-4 md:grid-cols-[1fr_150px_auto]">
               <div className="space-y-3">
-                <Input aria-label={`Tên tài liệu ${index + 1}`} value={resource.title} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, title: event.target.value } : item))} placeholder="Tên tài liệu" />
-                <Input aria-label={`Mô tả tài liệu ${index + 1}`} value={resource.description || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, description: event.target.value } : item))} placeholder="Mô tả ngắn (tùy chọn)" />
+                <Input aria-label={`Tên tài liệu ${index + 1}`} value={resource.title} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, title: event.target.value } : item))} placeholder="Tên tài liệu" className="rounded-xl" />
+                <Input aria-label={`Mô tả tài liệu ${index + 1}`} value={resource.description || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, description: event.target.value } : item))} placeholder="Mô tả ngắn (tùy chọn)" className="rounded-xl" />
                 {resource.kind === 'LINK' || (resource.kind === 'CODE' && !resource.mediaAssetId) ? (
-                  <Input aria-label={`URL tài liệu ${index + 1}`} type="url" value={resource.uri || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, uri: event.target.value, mediaAssetId: undefined } : item))} placeholder="https://…" />
+                  <Input aria-label={`URL tài liệu ${index + 1}`} type="url" value={resource.uri || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, uri: event.target.value, mediaAssetId: undefined } : item))} placeholder="https://…" className="rounded-xl" />
                 ) : (
                   <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-primary hover:underline">
@@ -516,7 +519,7 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
               </div>
               <select aria-label={`Loại tài liệu ${index + 1}`} value={resource.kind} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key
                 ? { ...item, kind: event.target.value as CreatorResource['kind'], uri: event.target.value === 'LINK' ? item.uri : undefined }
-                : item))} className="h-10 rounded-lg border border-input bg-background px-3 text-sm">
+                : item))} className="h-10 rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="LINK">Liên kết</option><option value="FILE">Tệp</option><option value="CODE">Mã nguồn</option>
               </select>
               <Button type="button" size="icon" variant="ghost" aria-label={`Xóa tài liệu ${index + 1}`} onClick={() => setResources((current) => current.filter((item) => item.key !== resource.key))}><Trash2 className="size-4 text-destructive" /></Button>
@@ -525,39 +528,39 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div><CardTitle>Nguồn tham khảo</CardTitle><CardDescription>Ghi tên tác giả/đơn vị và phiên bản hoặc vị trí cụ thể khi có.</CardDescription></div>
-          <Button type="button" variant="outline" size="sm" onClick={() => setSources((current) => [...current, sourceKey()])}><Plus className="mr-1 size-4" /> Thêm nguồn</Button>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="flex flex-row items-start justify-between gap-4 border-b border-white/50 pb-4">
+          <div><CardTitle className="text-base font-bold text-foreground">Nguồn tham khảo</CardTitle><CardDescription className="text-xs text-muted-foreground">Ghi tên tác giả/đơn vị và phiên bản hoặc vị trí cụ thể khi có.</CardDescription></div>
+          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => setSources((current) => [...current, sourceKey()])}><Plus className="mr-1 size-4" /> Thêm nguồn</Button>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 pt-5">
           {sources.length === 0 && <p className="text-sm text-muted-foreground">Chưa khai báo nguồn tham khảo.</p>}
           {sources.map((source, index) => (
-            <div key={`${index}-${source.uri}`} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 md:grid-cols-2">
-              <Input aria-label={`Tên nguồn ${index + 1}`} value={source.title} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} placeholder="Tên bài viết hoặc tài liệu" />
-              <Input aria-label={`URL nguồn ${index + 1}`} type="url" value={source.uri} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, uri: event.target.value } : item))} placeholder="https://…" />
-              <Input aria-label={`Chủ sở hữu nguồn ${index + 1}`} value={source.owner || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, owner: event.target.value } : item))} placeholder="Tác giả hoặc đơn vị sở hữu" />
-              <Input aria-label={`Phiên bản nguồn ${index + 1}`} value={source.version || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, version: event.target.value } : item))} placeholder="Phiên bản / ngày phát hành" />
-              <Input aria-label={`Vị trí nguồn ${index + 1}`} value={source.locator || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, locator: event.target.value } : item))} placeholder="Chương, mục hoặc vị trí" />
+            <div key={`${index}-${source.uri}`} className="grid gap-3 rounded-xl border border-slate-200/80 bg-white/60 p-4 md:grid-cols-2">
+              <Input aria-label={`Tên nguồn ${index + 1}`} value={source.title} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} placeholder="Tên bài viết hoặc tài liệu" className="rounded-xl" />
+              <Input aria-label={`URL nguồn ${index + 1}`} type="url" value={source.uri} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, uri: event.target.value } : item))} placeholder="https://…" className="rounded-xl" />
+              <Input aria-label={`Chủ sở hữu nguồn ${index + 1}`} value={source.owner || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, owner: event.target.value } : item))} placeholder="Tác giả hoặc đơn vị sở hữu" className="rounded-xl" />
+              <Input aria-label={`Phiên bản nguồn ${index + 1}`} value={source.version || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, version: event.target.value } : item))} placeholder="Phiên bản / ngày phát hành" className="rounded-xl" />
+              <Input aria-label={`Vị trí nguồn ${index + 1}`} value={source.locator || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, locator: event.target.value } : item))} placeholder="Chương, mục hoặc vị trí" className="rounded-xl" />
               <div className="flex justify-end"><Button type="button" size="icon" variant="ghost" aria-label={`Xóa nguồn ${index + 1}`} onClick={() => setSources((current) => current.filter((_item, itemIndex) => itemIndex !== index))}><Trash2 className="size-4 text-destructive" /></Button></div>
             </div>
           ))}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>Quyền truy cập và hỗ trợ</CardTitle><CardDescription>Thông tin này xuất hiện công khai với nội dung.</CardDescription></CardHeader>
-        <CardContent className="space-y-2 text-sm">
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Quyền truy cập và hỗ trợ</CardTitle><CardDescription className="text-xs text-muted-foreground">Thông tin này xuất hiện công khai với nội dung.</CardDescription></CardHeader>
+        <CardContent className="space-y-2 pt-5 text-sm">
           <p className="font-semibold">{accessMode === 'FREE' ? 'Miễn phí' : price.trim() ? `Trả phí · ${Number(price).toLocaleString('vi-VN')} ₫` : 'Trả phí · cần nhập giá'}</p>
           <p className="text-muted-foreground">Video và tài liệu theo quyền truy cập của nội dung. Không bao gồm hỏi đáp hay hỗ trợ riêng từ Creator.</p>
           <p className="text-xs text-muted-foreground">Việc xuất bản không tự bật thanh toán hoặc checkout.</p>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>Xem trước</CardTitle><CardDescription>Kiểm tra nội dung, nguồn và quyền truy cập trước khi gửi preflight.</CardDescription></CardHeader>
-        <CardContent className="space-y-3">
-          <h2 className="text-lg font-bold">{title || 'Chủ đề nội dung'}</h2>
+      <Card className="glass-panel rounded-2xl border-white/70">
+        <CardHeader className="border-b border-white/50 pb-4"><CardTitle className="text-base font-bold text-foreground">Xem trước</CardTitle><CardDescription className="text-xs text-muted-foreground">Kiểm tra nội dung, nguồn và quyền truy cập trước khi gửi preflight.</CardDescription></CardHeader>
+        <CardContent className="space-y-3 pt-5">
+          <h2 className="text-lg font-bold text-foreground">{title || 'Chủ đề nội dung'}</h2>
           <p className="whitespace-pre-wrap text-sm text-muted-foreground">{description || 'Tóm tắt nội dung chưa được điền.'}</p>
           {parseLines(tipsText).length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm">{parseLines(tipsText).map((tip, index) => <li key={`${index}-${tip}`}>{tip}</li>)}</ul>}
           {resources.filter((resource) => resource.title.trim()).map((resource) => <p key={resource.key} className="text-sm">{resource.title} <span className="text-muted-foreground">· {resource.kind === 'FILE' ? 'Tài liệu' : resource.kind === 'CODE' ? 'Mã nguồn' : 'Liên kết'}</span></p>)}
@@ -565,9 +568,9 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
         {preflightFingerprint && <p role="status" className="px-6 pb-5 text-xs font-semibold text-emerald-700">Preflight sẵn sàng. Bản nháp vẫn được kiểm tra lại tại lệnh xuất bản.</p>}
       </Card>
 
-      <div className="flex flex-wrap justify-end gap-3">
-        <Button type="button" variant="outline" onClick={() => void saveDraft()} disabled={saving || publishing}><Save className="mr-2 size-4" />{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</Button>
-        <Button type="button" onClick={() => void preflightAndPublish()} disabled={saving || publishing || uploadingVideo || Boolean(uploadingResourceKey)}>
+      <div className="flex flex-wrap justify-end gap-3 pt-2">
+        <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => void saveDraft()} disabled={saving || publishing}><Save className="mr-2 size-4" />{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</Button>
+        <Button type="button" className="rounded-xl font-bold shadow-xs" onClick={() => void preflightAndPublish()} disabled={saving || publishing || uploadingVideo || Boolean(uploadingResourceKey)}>
           {(publishing || saving) && <Loader2 className="mr-2 size-4 animate-spin" />}
           Kiểm tra và xuất bản
         </Button>

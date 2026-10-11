@@ -4,12 +4,12 @@ Ngày chốt hướng sản phẩm: **2026-10-10 — final reconciliation trư�
 
 ## 0. Đọc đầu tiên: authority và việc tiếp theo
 
-Đây là **Master Plan duy nhất** cho product direction, target model, implementation phases và trạng thái phát triển tương lai của NexEdu. Task R0 ban đầu chỉ authorize đánh giá lại và chốt kế hoạch. Yêu cầu tiếp tục hiện tại đã authorize implementation và technical verification toàn bộ R1 trên development runtime; không authorize R2, commit, deploy, production rollout, human study hoặc provider-money operation.
+Đây là **Master Plan duy nhất** cho product direction, target model, implementation phases và trạng thái phát triển tương lai của NexEdu. Task R0 ban đầu chỉ authorize đánh giá lại và chốt kế hoạch. R1–R3 đã CLOSED trong technical scope. Yêu cầu hiện tại authorize hoàn tất R3, integration/E2E/browser verification, independent review và cleanup development/test ENV; dừng trước R4, không commit, merge, deploy, production rollout, human study hoặc provider-money operation.
 
 - **Quyết định:** NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, với tri thức cốt lõi miễn phí, tài nguyên được tuyển chọn, tiến độ tự quản lý và lộ trình cá nhân linh hoạt.
 - **Đã có:** foundation và pipeline canonical R1 đã kiểm chứng trên development runtime; source modules và canonical corpus dùng cùng một model. Counts không chứng minh coverage.
-- **Work package đã hoàn tất:** R1 trên một canonical model sạch, không compatibility/versioning Roadmap; dataset → validation → coverage → relations/branches → importer → editorial → runtime.
-- **Trạng thái:** R0 direction finalized; R1 CLOSED — **EDITORIAL WORKFLOW TECHNICAL PASS** và **DATA & COVERAGE FOUNDATION READY** (2026-10-11). R2 và các phase sau planned/deferred, chưa authorize.
+- **Work package đã hoàn tất:** R1 trên một canonical model sạch, không compatibility/versioning Roadmap; dataset → validation → coverage → relations/branches → importer → editorial → runtime. R2 bổ sung Home/Explore/search, graph/sections và Item drawer/full page trên chính published catalog đó.
+- **Trạng thái:** R0 direction finalized; R1 CLOSED — **EDITORIAL WORKFLOW TECHNICAL PASS** và **DATA & COVERAGE FOUNDATION READY**; R2 CLOSED — **CORE ROADMAP EXPERIENCE TECHNICAL PASS**; R3 CLOSED — **LEARNER JOURNEY TECHNICAL PASS** (2026-10-11, development technical scope). R4 và các phase sau planned/deferred, chưa authorize. Public catalog vẫn PREVIEW; technical closure không tự publish/promote support hoặc deploy.
 - **Không cần reconcile lại ý tưởng cũ:** Goal, Pack, Knowledge catalog, Path và framework không còn là các hướng sản phẩm song song. Các disposition và cách bảo toàn lịch sử được chốt ở §8–9.
 - **HUMAN VALIDATION PENDING:** usefulness, learning effectiveness, reviewer capacity/SLA thực tế và willingness-to-pay chưa được chứng minh. Điều đó không chặn development/technical acceptance bằng fixtures được ghi nhãn rõ.
 
@@ -69,7 +69,7 @@ Giới hạn audit: query live chỉ đọc aggregate, không đọc dữ liệu
 
 ### Learner / guest
 
-1. Mở Home hoặc `/roadmaps`: thấy ngay hai nhóm Role và Skill, tìm kiếm theo tên/alias, xem trạng thái hỗ trợ và phạm vi. Không số người học/thịnh hành giả.
+1. Mở Home: landing page giới thiệu định hướng học tập chuẩn hóa của NexEdu, triết lý đào tạo, hành trình 4 bước, Role/Skill roadmaps tiêu biểu và tài nguyên Creator. Mở `/roadmaps`: catalog tìm kiếm theo tên/alias, lọc Role và Skill, xem trạng thái hỗ trợ và phạm vi. Không số người học/thịnh hành giả.
 2. Chọn roadmap: thấy mục tiêu, kiến thức đầu vào, scope, phần cốt lõi, khuyến nghị, lựa chọn thay thế, nhánh và chuyên đề tùy chọn. Graph và section view dùng cùng dữ liệu; đường nối có ý nghĩa được ghi rõ.
 3. Click Item: mở drawer trên màn hình phù hợp, full page trên màn hình nhỏ/deep link; đọc key content, ví dụ/tự kiểm tra nếu có giá trị, Free Resources, tài nguyên Creator có thể dùng. Back/forward và URL giữ context và vị trí xem.
 4. Đọc core/resources không cần login. Login chỉ khi lưu tiến độ, nhánh, notes hoặc My Roadmap; sau login quay lại đúng Item. Chưa chọn nhánh vẫn được mở nội dung; hệ thống chỉ giải thích vì sao chưa chọn được bước tiếp theo.
@@ -79,9 +79,9 @@ Giới hạn audit: query live chỉ đọc aggregate, không đọc dữ liệu
 
 ### Navigation đích
 
-Một entry discovery: **Lộ trình** (`/roadmaps`); một entry học cá nhân: **Lộ trình của tôi** (`/my-roadmaps`, sau R4); **Tài nguyên đã mua/Lịch sử học** giữ trong tài khoản; **Creator Studio** theo capability; **Admin** theo quyền. Search là công cụ trong discovery, không một catalog sản phẩm khác. Không đồng thời quảng bá Goals, Packs, Knowledge Paths và Roadmaps trên menu chính.
+Một entry landing: **Trang chủ** (`/`); một entry discovery: **Lộ trình** (`/roadmaps`); một entry học cá nhân: **Lộ trình của tôi** (`/my-roadmaps`, sau R4); **Tài nguyên đã mua/Lịch sử học** giữ trong tài khoản; **Creator Studio** theo capability; **Admin** theo quyền. Search là công cụ trong discovery, không một catalog sản phẩm khác. Không đồng thời quảng bá Goals, Packs, Knowledge Paths và Roadmaps trên menu chính.
 
-Home cho guest ưu tiên chọn Role/Skill; Home cho người quay lại ưu tiên Continue cùng khả năng khám phá. Các deep link course/enrollment/certificate/order cũ vẫn mở đúng tài sản/lịch sử; không redirect hàng loạt sang homepage hoặc roadmap không tương đương.
+Home cho guest là landing page giới thiệu giá trị nền tảng, sơ đồ mẫu chuẩn hóa, 4 bước học tập, Role/Skill roadmaps nổi bật, nội dung Creator và cam kết minh bạch. Home cho người quay lại ưu tiên Continue cùng khả năng khám phá. Khám phá và tìm kiếm toàn diện nằm tại `/roadmaps`. Các deep link course/enrollment/certificate/order cũ vẫn mở đúng tài sản/lịch sử; không redirect hàng loạt sang homepage hoặc roadmap không tương đương.
 
 ### Creator / Admin
 
@@ -107,9 +107,9 @@ Course: canonical/editorial/catalog/mapping; Learning: self-reported progress/cu
 
 Learning status dùng stable (userId,itemId), chia sẻ giữa roadmaps: NOT_STARTED, LEARNING, REVIEWED, COMPLETED. REVIEWED là tự khai báo, không là mastery. Cursor/choices dùng (userId,roadmapId); CAS progress revision chống lost update. Public luôn đọc catalog đã publish hiện tại. Không pin/adoption/migration progress giữa phiên bản Roadmap; development data cũ được reset.
 
-R3 sẽ hoàn thiện local skip, notes, Continue và progress denominator. Skip cục bộ không đổi shared learning status. Core denominator là unique REQUIRED Items của route đã chọn; unresolved required choice không báo 100%, skipped không giả COMPLETED. Không có required Items thì báo chưa đặt mục tiêu, không báo hoàn tất. Recommended/optional counts tách rõ. Cursor user chọn vẫn được resume khi branch chưa chọn hoặc prerequisite chưa hoàn thành; gợi ý không là gate.
+R3 đã hoàn thiện local skip, notes, Continue và progress denominator. Skip cục bộ không đổi shared learning status. Core denominator là unique REQUIRED Items của route đã chọn; unresolved required choice không báo 100%, skipped không giả COMPLETED. Không có required Items thì báo chưa đặt mục tiêu, không báo hoàn tất. Recommended/optional counts tách rõ. Cursor user chọn vẫn được resume khi branch chưa chọn hoặc prerequisite chưa hoàn thành; gợi ý không là gate.
 
-R4 sẽ triển khai PersonalRoadmap PRIVATE do Learning sở hữu: clone cấu trúc/stable Item references hoặc tạo blank, groups/placements/relations/choices/notes, reorder/add/remove/undo/archive/restore và CAS recovery. Không copy core thành canonical Item khác. Private custom item/link không sửa platform curriculum. Switching branch/remove/re-add không xóa shared progress. Đây là planned scope, chưa authorize R3/R4.
+R4 sẽ triển khai PersonalRoadmap PRIVATE do Learning sở hữu: clone cấu trúc/stable Item references hoặc tạo blank, groups/placements/relations/choices/notes, reorder/add/remove/undo/archive/restore và CAS recovery. Không copy core thành canonical Item khác. Private custom item/link không sửa platform curriculum. Switching branch/remove/re-add không xóa shared progress. Đây là planned scope, chưa authorize R4.
 
 ## 6. Coverage: điều kiện được tuyên bố hỗ trợ
 
@@ -174,6 +174,27 @@ Mỗi cụm sau là một họ outcomes phải được phân rã thành require
 - **Đợt D (sau C, cùng content/journey gates):** Python; Data Engineer và AI/ML với track rõ. Reuse SQL/Linux, bổ sung math/statistics/data/ML/AI outcomes. Backend Node/Python chỉ xuất hiện dưới dạng offered branch khi các branch manifests tương ứng pass.
 
 Chỉ đợt đã đạt gate mới được quảng bá SUPPORTED. Những roadmap còn lại ở PREVIEW hoặc DRAFT, không lấp bằng resources trả phí, link roadmap.sh hoặc disclaimer “sẽ bổ sung”. Mục tiêu 20 roadmap không ép launch cùng lúc; muốn thêm Go/C#/mobile/cybersecurity hoặc giảm scope cam kết phải cập nhật chính Master Plan này với rationale và coverage trước.
+
+### 6.5 Danh mục mở rộng Roadmap và đối chiếu chuẩn hóa roadmap.sh (25 Role / 45 Skill)
+
+Tham chiếu benchmark từ danh mục 31 Role-based và 59 Skill-based của roadmap.sh, NexEdu đã rà soát và cấu trúc hóa danh mục gồm **25 Role và 45 Skill** (tổng cộng 70 Roadmaps), ưu tiên công nghệ hiện đại và nền tảng Software Engineering:
+
+- **20 Master Plan Roadmaps (PREVIEW — Pipeline nghiệm thu):**
+  - **7 Role-based:** Backend, Frontend, Full Stack, DevOps, QA, Data Engineer, AI/ML Engineer.
+  - **13 Skill-based:** Docker, Git & GitHub, Java, JavaScript, Kubernetes, Linux, Networking, Node.js, Python, React, Spring Boot, SQL, TypeScript.
+  - **Wave A Content Ready (6 roadmaps):** `backend`, `java`, `spring-boot`, `sql`, `git-github`, `networking` đạt 100% key content và free resources đã xác minh.
+- **50 Expanded Testing Roadmaps (DRAFT — Cấu trúc kiến thức và kiểm thử mở rộng):**
+  - **18 Role-based mở rộng:** DevSecOps, Data Analyst, MLOps Engineer, Network Engineer, SRE, Database Administrator, API Designer, Android Developer, iOS Developer, Blockchain Developer, Embedded Systems, Game Developer, BI Analyst, AI Red Teaming, Software Architect, Security Engineer, Mobile Developer, Technical Writer.
+  - **32 Skill-based mở rộng:** Angular, Ansible, Apache Kafka, Apache Spark, ASP.NET Core, AWS, Bash, CI/CD, C++, C#, CSS, Data Warehousing, Deep Learning (PyTorch), Django, FastAPI, Golang, GraphQL, HTML, Machine Learning, Microservices, MongoDB, MySQL, NestJS, Next.js, PostgreSQL, RAG Systems, Redis, Rust, System Design, Tailwind CSS, Terraform, Vue.js.
+
+**Nguyên tắc cấu trúc và phân định trạng thái nội dung:**
+1. **Reuse Canonical Items:** Tái sử dụng tối đa 139 canonical Items độc lập xuyên suốt 70 Roadmaps (`programming-foundations`, `git-github-workflow`, `linux-fundamentals`, `http-api-fundamentals`, `sql`, `backend-api-security`, `software-testing`,...), bảo đảm tính nhất quán dữ liệu và tối ưu hóa nỗ lực biên soạn.
+2. **Bảo toàn DAG Ordering Invariant:** Mọi quan hệ ràng buộc (`PREREQUISITE`, `RECOMMENDED_BEFORE`) tuân thủ nghiêm ngặt tính thứ tự không chu trình (`fromPlacement.order < toPlacement.order`), loại bỏ hoàn toàn dead end hoặc xung đột thứ tự học.
+3. **Phân biệt rõ Content Ready vs Pending Content:**
+   - Topics Content Ready (Wave A): 6 roadmaps có bài học và tài nguyên đối chiếu đầy đủ.
+   - Topics Pending Content: Tất cả 50 roadmaps mở rộng và các roadmaps còn lại được gắn nhãn `PARTIAL` / `DRAFT`. Tuyệt đối không tạo fake content/filler text để lấp chỗ trống.
+4. **Bản quyền và Free Resources:** Free Resources chỉ được gắn khi đã kiểm chứng nguồn gốc hợp lệ; tôn trọng bản quyền roadmap.sh và tài liệu gốc; giữ nguyên biên giới bảo vệ quyền sở hữu trí tuệ.
+
 
 ## 7. Research và quyết định rút ra
 
@@ -254,6 +275,12 @@ R-prefix thay sequence R1–R7 của bản Master trước lượt final reconci
 
 **UI timing:** design critical flows và Admin forms từ R1, usable mobile/keyboard theo mỗi phase có UI từ R2. R7 hoàn thiện identity/visual hierarchy/navigation/motion, kiểm integrated UX và hiệu năng; không đợi R7 mới có giao diện dùng được. Dùng NexEdu tokens/components, UI/taste/shadcn/React skills khi implementation; roadmap.sh không quy định UI NexEdu.
 
+**Lộ trình UI/UX Refactoring chuẩn hóa theo nhóm người dùng:**
+- **Nhóm 1 — Public/Guest & Authentication (Đã hoàn tất):** Home landing page (`/`) giới thiệu toàn diện nền tảng, Catalog khám phá riêng biệt (`/roadmaps`), sơ đồ cây tri thức Roadmap trực quan (Zoom, Pan, lọc Importance, highlight kết nối có ý nghĩa), Item Reader Drawer/Full-page tập trung vào đọc học, cùng bộ form xác thực và khôi phục mật khẩu thống nhất chuẩn light-blue glass (`/login`, `/register`, `/forgot-password`, `/reset-password`).
+- **Nhóm 2 — Learner Experience (Tiếp theo):** Bảng tổng quan học tập (`/dashboard`), đồng bộ tiến độ học tập trên các roadmap, thẻ Tiếp tục học (Continue) chính xác, danh sách khóa học/tài nguyên đã sở hữu và My Roadmap cá nhân hóa (`/my-roadmaps` ở R4).
+- **Nhóm 3 — Creator Experience:** Chuẩn hóa giao diện Creator Studio (`/studio`), quản lý bài giảng và đề xuất ánh xạ tài nguyên vào lộ trình chuẩn, minh bạch chính sách hỗ trợ mà không tạo ra ontology rườm rà.
+- **Nhóm 4 — Admin Experience:** Hoàn thiện biểu mẫu biên tập Roadmaps (`/admin/roadmaps`), đối chiếu bản nháp (diff/validation/preview), quản lý tài nguyên và quy trình kiểm duyệt vận hành tập trung.
+
 ### R1 — Canonical data, editorial và coverage
 
 **Status: CLOSED — EDITORIAL WORKFLOW TECHNICAL PASS; DATA & COVERAGE FOUNDATION READY (2026-10-11).** [R1 checkpoint](../../tasks/audits/roadmap-centric/R1-TECHNICAL-CHECKPOINT.md) ghi evidence cuối. Canonical model là authority duy nhất; contract versioned cũ đã được thay thế theo chỉ dẫn PO.
@@ -266,11 +293,11 @@ R1.2: Admin forms CRUD Roadmap/Item/core/sources/resources/mappings/relations/br
 
 R1.3: current corpus và Data Agent additions map exact outcomes, không redesign vì thiếu data. Six minimum manifests §6 gồm Backend Java/Spring/PostgreSQL, Java, Spring Boot, SQL, Git & GitHub, Networking. Mỗi required/recommended outcome có useful Vietnamese core và direct free source inspected. Branch order/closure hợp lệ; crosswalk 20 roadmaps/40 historical families giữ accepted/partial/missing/exclusions trung thực. Candidate corpus ngoài sáu scopes không tự accepted. Import idempotent qua owner, review bind đúng draft, development publish và guest/Admin/progress runtime/browser verification. **Exit: DATA & COVERAGE FOUNDATION READY.** Đợt A CONTENT READY trong phạm vi kỹ thuật; public support vẫn PREVIEW đến R2/R3 gates.
 
-Review và fixtures là technical/development evidence; không claim usefulness/human effectiveness. R2 chưa authorize, không commit/deploy.
+Review và fixtures là technical/development evidence; không claim usefulness/human effectiveness. Tại checkpoint R1, R2 chưa authorize; yêu cầu R2 sau đó và acceptance hiện tại nằm ngay bên dưới. Không commit/deploy.
 
 ### R2 — Core roadmap experience
 
-**Status: PLANNED. Dependency R1; owner Web + Course.**
+**Status: CLOSED — CORE ROADMAP EXPERIENCE TECHNICAL PASS (2026-10-11). Dependency R1; owner Web + Course.**
 
 **Scope:** guest Home/Explore Role–Skill, deterministic search/aliases, template scope/status, graph + equivalent section view, legend/order/branches/alternatives, Item drawer/full page/deep links, key content/free resources/optional Creator references. Không hiển thị empty questions/examples panels hoặc prompts phải luyện trước khi mở nội dung. UI có loading/empty/error/retry, optional locked Premium không chặn core.
 
@@ -278,13 +305,25 @@ Review và fixtures là technical/development evidence; không claim usefulness/
 
 **Exit: CORE ROADMAP EXPERIENCE TECHNICAL PASS. Next: R3.** Với đợt B–D thêm sau, chạy route smoke cho tất cả routes/branch offered, không suy PASS từ Backend.
 
+**Development technical acceptance — 2026-10-11:** Home và `/roadmaps` dùng public snapshot; search xác định theo tên/stable ID/alias/tag, chuẩn hóa tiếng Việt, giữ query/filter. Graph và sections dùng cùng placements/groups/relations, phân biệt phần chung/nhánh, chú giải thứ tự/quan hệ; không lọc khóa Item theo lựa chọn. Drawer và full page dùng chung core/resources reader, metadata/context và nguồn công khai, chỉ hiện enrichments/Creator references khi có; URL giữ Item/view/choices, full-page return có anchor, phản hồi Item cũ bị bỏ qua. Drawer riêng có nền đọc rõ, content scroll, focus trap/Escape/restore và close 48px; xử lý CSS cascade và resize/scroll mà không đổi shared Dialog hoặc canonical model.
+
+- **Checks actually run:** `pnpm --filter web-client test -- src/components/roadmap/roadmap-discovery.test.ts` 2/2; `pnpm exec vitest run packages/types/test/roadmap.test.ts tests/seed/roadmap-catalog.test.ts` 3/3; scoped ESLint, `pnpm exec tsc --noEmit -p apps/web-client/tsconfig.json` và `pnpm --filter web-client build` exit 0. Build vẫn ghi diagnostic dynamic cookies của Admin route hiện hữu, route được render dynamic và build hoàn tất; không phải bằng chứng triển khai production.
+- **Real development Web/Kong/Neon + browser:** `E2E_SKIP_SEED=true` cùng normal `tests/e2e/playwright.config.ts`; `roadmap-experience.spec.ts` 7/7 gồm all 20 offered public routes, 145 placement links và 78 stable Item GETs (bao gồm sáu routes đợt A), discovery/query/filter/empty state, drawer/history, failed-load retry, held stale Item response, Axe và account-loading-choice race. Sau CSS resize fix cuối, chạy lại toàn bộ R2 regression: 7/7, exit 0. Existing `roadmap-centric.spec.ts` guest và shared learner progress đều PASS; development progress/choices được khôi phục. Playwright MCP kiểm Home, Backend HTTP/SQL, Frontend Vue/React alternatives, direct Skill/full page, refresh/deep links, keyboard, 390px/1440px và viewport 720×500; không overflow. Axe zero serious/critical trên changed discovery/graph/sections/drawer. Browser wheel scroll và nút đóng sau resize có regression riêng.
+- **Invariants/review:** published public snapshot deep-equal `publicRoadmapDataset(ROADMAP_DATASET)`, vẫn 20 PREVIEW/78 Items; Draft route/Item 404 và guest Admin/internal 401. Không sửa Course/Learning schemas, owner APIs, canonical corpus hoặc quyền truy cập. Independent reviewer kiểm source và browser riêng; finding về branch chọn trước khi progress tải đã sửa và có deterministic regression. Không còn critical/high hoặc material finding trong scope review cuối. Guest progress 401 là expected authentication boundary; optional progress lỗi không chặn core/nhánh.
+- **Interactive Roadmap Graph & Reader UI/UX Upgrade (2026-10-11):** Nâng cấp sơ đồ Roadmap Graph thành sơ đồ cây tri thức trực quan phân tầng theo Stage Milestone rõ rệt, kết nối Bézier SVG động có tính năng định tuyến và highlight luồng quan hệ (tiên quyết nét liền, khuyến nghị nét đứt). Hệ thống Theme công nghệ (`roadmap-tech-theme.tsx`) phân loại 10 domain kiến thức (AI/ML, DevOps, Database, Security, Networking, Frontend, Language, Architecture, Testing, Foundations) với icon, màu sắc và gradient nhận diện riêng biệt. Trang đọc chi tiết Item (`/roadmaps/[slug]/items/[itemId]`) bổ sung breadcrumb, thẻ ngữ cảnh tiên quyết/mở khóa tiếp theo và thanh tiến độ tương tác.
+- **Disposition:** CORE ROADMAP EXPERIENCE TECHNICAL PASS trong bounded development scope. Actual usefulness, learning effectiveness, workload/SLA và WTP vẫn **HUMAN VALIDATION PENDING**. Không nâng PREVIEW thành SUPPORTED, không claim learner gate R3 đã đạt từ guest PASS. **Next: R3 chỉ sau authorization riêng; dừng tại R2, không commit/deploy.**
+
 ### R3 — Learner experience: free learning, progress và return
 
-**Status: PLANNED. Dependency R2 + R1 frozen contract; owner Learning/Web.**
+**Status: CLOSED — LEARNER JOURNEY TECHNICAL PASS (2026-10-11). Dependency R2 + R1 canonical contract; owner Learning/Web.** [R3 checkpoint](../../tasks/audits/roadmap-centric/R3-TECHNICAL-CHECKPOINT.md) và [ENV/database audit](../development/ENV-DATABASE-AUDIT.md) ghi evidence và giới hạn.
 
 **Scope:** same identity/login-return, shared Item status, local skip/context CAS, choices, notes, Continue/history; free exploration. Không đổi mastery/certificates/entitlement từ progress.
 
 **Acceptance:** login-return đúng Item; mark LEARNING/COMPLETED, refresh/session thấy state; stable Item reuse giữa roadmaps. Local skip không lan context, không giả COMPLETE; unresolved choice không báo 100%. Missing prerequisite không từ chối GET/progress. Branch swap giữ state; Learning unavailable vẫn đọc core. Two-tab 409/network retry giữ local edits, actor khác không đọc progress/notes.
+
+**Acceptance hiện tại:** logic tích hợp trên checkout chính/Web 3000, giữ visual changes của Agent UI. Sáu R3 maintained browser scenarios PASS; regression lựa chọn trong lúc loading/lưu/bỏ lựa chọn PASS. Final Kong/Neon integration + gateway/six-service smoke 16/16; focused contracts/state/owner + seed tests 146/146; Web typecheck/focused lint và independent review PASS. Dashboard history bind actor, giữ choice context, có saved-cursor action riêng và không báo 0% khi chưa chọn hướng. ENV cleanup đã kiểm consumer, giữ recovery/safe-off obligations và Course V2; không broad seed/reset.
+
+**Giới hạn:** đây là technical/development evidence, không human PASS hoặc R7 visual acceptance. Course historical recovery, SMTP delivery, full Google callback và real provider settlement không được claim PASS. Public support giữ PREVIEW. R4 sẵn sàng về dependency R3 nhưng chưa mở, cần authorization riêng; không commit/merge/deploy.
 
 **Exit: LEARNER JOURNEY TECHNICAL PASS; đợt A có thể SUPPORTED khi content/read/learner gates đều đạt. Next: R4.** Corpus B–D tiếp tục dùng cùng gates, không tạo journey model khác.
 

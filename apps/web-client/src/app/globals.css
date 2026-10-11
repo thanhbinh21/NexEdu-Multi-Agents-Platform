@@ -106,8 +106,8 @@ body {
   background:
     radial-gradient(50% 50% at 90% -5%, rgba(184, 212, 248, 0.55), transparent 68%),
     radial-gradient(58% 58% at -10% 42%, rgba(214, 232, 255, 0.48), transparent 70%),
-    linear-gradient(rgba(50, 100, 220, 0.1) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(50, 100, 220, 0.1) 1px, transparent 1px),
+    linear-gradient(rgba(50, 100, 220, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(50, 100, 220, 0.04) 1px, transparent 1px),
     linear-gradient(145deg, #b8d4f8 0%, #d6e8ff 36%, #e8f2ff 68%, #c8dcf8 100%);
   background-size: auto, auto, 40px 40px, 40px 40px, auto;
 }
@@ -148,10 +148,10 @@ body {
 }
 
 .glass-navbar {
-  background: rgba(180, 210, 255, 0.35);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(20px) saturate(200%);
-  -webkit-backdrop-filter: blur(20px) saturate(200%);
+  background: rgba(224, 238, 255, 0.85);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 
 .gradient-hero {
