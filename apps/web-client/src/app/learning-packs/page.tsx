@@ -10,7 +10,7 @@ import type { LearningPathCatalogDto } from '@lms/types';
 import { GoalOnboarding } from '@/components/learning/goal-onboarding';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
-import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 import { catalogPathHref, learningPathCoverageLabel } from '@/lib/learning-path-catalog-ui';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -96,38 +96,18 @@ export default function LearningPacksPage() {
     if (role && metadata?.roleKey !== role) return false;
     return path.version.status === 'PUBLISHED';
   });
-  const selectionContext = hydratedUserId ? <GoalOnboarding
-    key={hydratedUserId}
-    userId={hydratedUserId}
-    catalogPaths={paths ?? undefined}
-    returnTo={routeReturnTo}
-    initialCatalogSelection={(() => {
-      const versionNumber = catalogVersion;
-      const matches = versionNumber && /^[1-9]\d{0,8}$/.test(versionNumber)
-        ? visiblePaths.filter((candidate) => candidate.version.version === Number(versionNumber))
-        : [];
-      const path = matches.length === 1 ? matches[0] : undefined;
-      const metadata = path?.version.selection;
-      return path && metadata?.mode ? {
-        catalogVersionId: path.version.id,
-        mode: metadata.mode,
-        ...(metadata.topicKey ? { topicKey: metadata.topicKey } : {}),
-        ...(metadata.roleKey ? { roleKey: metadata.roleKey } : {}),
-        ...(focus ? { focus } : {}),
-        ...(focusModuleKey ? { focusModuleKey } : {}),
-      } : undefined;
-    })()}
-  /> : null;
+  const selectionContext = hydratedUserId ? <GoalOnboarding key={hydratedUserId} userId={hydratedUserId} returnTo={routeReturnTo} /> : null;
 
   return (
     <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
       <div className="space-y-8">
         <Link href={rawOrigin || '/'} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-primary"><ArrowLeft className="size-4" /> {rawOrigin ? 'Quay lại nhu cầu trước' : 'Trang chủ'}</Link>
         <header className="max-w-4xl">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">NEXEDU Learning</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Lộ trình học</h1>
-          <p className="mt-2 text-sm leading-6 text-slate-600">Chọn học và ôn kiến thức hoặc luyện phỏng vấn theo chủ đề hay vai trò. Nội dung nền miễn phí; khóa học của Creator là lựa chọn học sâu riêng.</p>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Danh mục lịch sử</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Tra cứu lộ trình cũ</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Danh mục này giữ các lộ trình và phiên bản Goal đã phát hành để tra cứu. Khám phá roadmap và tạo lộ trình cá nhân trong các trang hiện hành.</p>
         </header>
+        <div className="flex flex-wrap gap-2"><Button asChild><Link href="/roadmaps">Khám phá roadmap</Link></Button><Button asChild variant="outline"><Link href="/my-roadmaps">Lộ trình của tôi</Link></Button></div>
 
         <form action="/learning-packs" method="get" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
           {rawOrigin && <input type="hidden" name="returnTo" value={rawOrigin} />}
@@ -138,10 +118,7 @@ export default function LearningPacksPage() {
           {(mode || topic || role || focus) && <Button asChild variant="ghost"><Link href={rawOrigin ? `/learning-packs?returnTo=${encodeURIComponent(rawOrigin)}` : '/learning-packs'}>Xóa bộ lọc</Link></Button>}
         </form>
 
-        {hydratedUserId ? selectionContext : <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/[0.04] p-5">
-          <div><p className="font-semibold text-slate-900">Lưu và tiếp tục lộ trình của bạn</p><p className="mt-1 text-sm text-slate-600">Đăng nhập để lưu lựa chọn, theo dõi tự luyện và tiếp tục phiên bản đã chọn.</p></div>
-          <Button asChild><Link href={withReturnIntent('/login', currentHref)}>Đăng nhập để lưu lộ trình</Link></Button>
-        </div>}
+        {hydratedUserId ? selectionContext : <p className="text-sm text-muted-foreground">Đăng nhập để xem lịch sử Goal đã lưu. Việc chọn lộ trình mới bắt đầu từ Roadmap.</p>}
 
         <section aria-labelledby="learning-paths-title" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -151,7 +128,7 @@ export default function LearningPacksPage() {
             </div>
             {rawOrigin && <Button asChild variant="outline"><Link href={rawOrigin}>Quay lại kết quả trước</Link></Button>}
           </div>
-          {paths === null && !pathsError ? <ListState loading label="lộ trình học" /> : pathsError ? <ListState message={pathsError} onRetry={() => setRetryKey((value) => value + 1)} /> : visiblePaths.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-sm text-slate-600">{supportedPaths.length === 0 ? 'Chưa có lộ trình được phát hành.' : 'Chưa có lộ trình phù hợp với bộ lọc hiện tại.'}<div className="mt-3 flex flex-wrap gap-2">{(mode || topic || role || focus) && <Button asChild variant="outline"><Link href="/learning-packs">Xóa bộ lọc</Link></Button>}{!hydratedUserId && <Button asChild><Link href={withReturnIntent('/login', currentHref)}>Đăng nhập để lưu lộ trình</Link></Button>}</div></div> : (
+          {paths === null && !pathsError ? <ListState loading label="lộ trình cũ" /> : pathsError ? <ListState message={pathsError} onRetry={() => setRetryKey((value) => value + 1)} /> : visiblePaths.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-sm text-slate-600">{supportedPaths.length === 0 ? 'Chưa có lộ trình được phát hành.' : 'Chưa có lộ trình phù hợp với bộ lọc hiện tại.'}<div className="mt-3 flex flex-wrap gap-2">{(mode || topic || role || focus) && <Button asChild variant="outline"><Link href="/learning-packs">Xóa bộ lọc</Link></Button>}</div></div> : (
             <div className="grid gap-4 md:grid-cols-2">
               {visiblePaths.map((path) => {
                 const version = path.version;

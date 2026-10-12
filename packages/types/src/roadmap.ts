@@ -95,6 +95,11 @@ export interface RoadmapSource {
   accessedAt: string;
   useBasis: string;
   language: string;
+  courseReference?: {
+    courseId: string;
+    courseVersionId: string;
+    creatorId: string;
+  };
 }
 
 export type RoadmapPremiumResourceSelector =
@@ -114,8 +119,9 @@ interface RoadmapResourceBase {
 }
 
 export type RoadmapResource = RoadmapResourceBase & (
-  | { access: 'FREE'; premiumSelector?: never; creatorId?: never }
-  | { access: 'PREMIUM'; premiumSelector: RoadmapPremiumResourceSelector; creatorId: string }
+  | { access: 'FREE'; origin: 'EXTERNAL' | 'PLATFORM'; premiumSelector?: never; courseSelector?: never; creatorId?: never }
+  | { access: 'FREE'; origin: 'CREATOR'; courseSelector: RoadmapPremiumResourceSelector; creatorId: string; premiumSelector?: never }
+  | { access: 'PREMIUM'; premiumSelector: RoadmapPremiumResourceSelector; courseSelector?: never; creatorId: string }
 );
 
 export interface RoadmapItemResourceMapping {
@@ -124,6 +130,7 @@ export interface RoadmapItemResourceMapping {
   supports: string;
   outcomeIds: string[];
   status: 'PENDING' | 'REVIEWED' | 'REJECTED';
+  additionalValue?: string;
 }
 
 export interface RoadmapScope {
@@ -268,10 +275,16 @@ export function validateRoadmapDataset(value: unknown): string[] {
     function rejectObsolete(node:unknown) {if(Array.isArray(node))node.forEach(rejectObsolete);else if(record(node))for(const [key,child] of Object.entries(node)){if(obsoleteFields.has(key))fail(`Obsolete Roadmap field: ${key}`);rejectObsolete(child);}}
     rejectObsolete(value);
     const items=identities(value.items,'items'),sources=identities(value.sources,'sources'),resources=identities(value.resources,'resources'),roadmaps=identities(value.roadmaps,'roadmaps');
-    for(const s of sources.values()) if(!['title','publisher','version','accessedAt','useBasis','language'].every(k=>text(s[k]))||!https(s.url)||!/^\d{4}-\d{2}-\d{2}$/.test(s.accessedAt)) fail(`Invalid source: ${s.id}`);
+    for(const s of sources.values()) {
+      const validRef = s.courseReference ? (record(s.courseReference) && text(s.courseReference.courseId) && text(s.courseReference.courseVersionId) && text(s.courseReference.creatorId)) : true;
+      const validUrl = s.courseReference ? (typeof s.url === 'string' && /^\/courses\/[a-z0-9-]+$/.test(s.url)) : https(s.url);
+      if(!['title','publisher','version','accessedAt','useBasis','language'].every(k=>text(s[k]))||!validRef||!validUrl||!/^\d{4}-\d{2}-\d{2}$/.test(s.accessedAt)) fail(`Invalid source: ${s.id}`);
+    }
     for(const r of resources.values()) {
       if(!sources.has(r.sourceId)||!['title','language','level'].every(k=>text(r[k]))||!['EXTERNAL','PLATFORM','CREATOR'].includes(r.origin)||!['ARTICLE','VIDEO','TUTORIAL','DOCUMENTATION','COURSE'].includes(r.kind)||!['PENDING','REVIEWED','REJECTED'].includes(r.reviewStatus)||!['FREE','PREMIUM'].includes(r.access)) fail(`Invalid resource: ${r.id}`);
-      if(r.access==='PREMIUM'&&(!text(r.creatorId)||!record(r.premiumSelector)||!text(r.premiumSelector.courseVersionId)||!['SECTION','LESSON','RESOURCE'].includes(r.premiumSelector.kind)||r.premiumSelector.kind==='SECTION'&&!text(r.premiumSelector.sectionVersionId)||r.premiumSelector.kind==='LESSON'&&!text(r.premiumSelector.lessonVersionId)||r.premiumSelector.kind==='RESOURCE'&&!text(r.premiumSelector.resourceKey))) fail(`Invalid premium selector: ${r.id}`);
+      if(r.access==='PREMIUM'&&(!text(r.creatorId)||!record(r.premiumSelector)||r.courseSelector!==undefined||!text(r.premiumSelector.courseVersionId)||!['SECTION','LESSON','RESOURCE'].includes(r.premiumSelector.kind)||r.premiumSelector.kind==='SECTION'&&!text(r.premiumSelector.sectionVersionId)||r.premiumSelector.kind==='LESSON'&&!text(r.premiumSelector.lessonVersionId)||r.premiumSelector.kind==='RESOURCE'&&!text(r.premiumSelector.resourceKey))) fail(`Invalid premium selector: ${r.id}`);
+      if(r.access==='FREE'&&r.origin==='CREATOR'&&(!text(r.creatorId)||!record(r.courseSelector)||r.premiumSelector!==undefined||!text(r.courseSelector.courseVersionId)||!['SECTION','LESSON','RESOURCE'].includes(r.courseSelector.kind)||r.courseSelector.kind==='SECTION'&&!text(r.courseSelector.sectionVersionId)||r.courseSelector.kind==='LESSON'&&!text(r.courseSelector.lessonVersionId)||r.courseSelector.kind==='RESOURCE'&&!text(r.courseSelector.resourceKey))) fail(`Invalid free creator selector: ${r.id}`);
+      if(r.access==='FREE'&&r.origin!=='CREATOR'&&(r.creatorId!==undefined||r.courseSelector!==undefined||r.premiumSelector!==undefined)) fail(`Invalid external free selector: ${r.id}`);
     }
     for(const item of items.values()) {
       if(Object.keys(item).some(k=>!['id','aliases','tags','title','summary','content','provenance'].includes(k))||!text(item.title)||!text(item.summary)) fail(`Invalid item: ${item.id}`);
@@ -301,6 +314,7 @@ export function validateRoadmapDataset(value: unknown): string[] {
       const item=items.get(m?.itemId),key=`${m?.itemId}/${m?.resourceId}`;
       if(mappingKeys.has(key)) fail(`Duplicate resource mapping: ${key}`);mappingKeys.add(key);
       if(!record(m)||!item||!resources.has(m.resourceId)||!text(m.supports)||!list(m.outcomeIds)||!m.outcomeIds.length||m.outcomeIds.some((id:string)=>!item.content.outcomes.some((o:any)=>o.id===id))||!['PENDING','REVIEWED','REJECTED'].includes(m.status)) fail(`Invalid resource mapping: ${key}`);
+      if(m.additionalValue!==undefined&&(typeof m.additionalValue!=='string'||m.additionalValue.length>2000)) fail(`Invalid additionalValue: ${key}`);
     }
     function scope(s:any,path:string) { if(!record(s)||!text(s.audience)||!list(s.inScope)||!list(s.outOfScope)||!list(s.entryAssumptions)||!Array.isArray(s.outcomes)) fail(`Invalid scope: ${path}`); else {identities(s.outcomes,`${path}/scope`);if(s.outcomes.some((o:any)=>!text(o.description))) fail(`Invalid scope outcome: ${path}`);} }
     function coverage(manifest:any,s:any,placements:any[],path:string,supported:boolean,routeManifests:any[]=[manifest]) {

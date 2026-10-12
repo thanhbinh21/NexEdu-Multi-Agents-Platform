@@ -39,7 +39,7 @@ export class KnowledgeLearningController {
   @Post('api/knowledge-learning-paths')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async createPath(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    return this.run(req, res, () => this.knowledgeLearning.createPath(actorId(req), req.body), 'Knowledge path created', 201);
+    return respond(res, 410, traceId(req), null, 'LEGACY_AUTHORING_RETIRED');
   }
 
   @Get('api/knowledge-learning-paths/:id')

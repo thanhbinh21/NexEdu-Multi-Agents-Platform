@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callApi } from './api-client';
 
+it('normalizes a timeout while reading the response body into a recoverable API error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200, text: async () => { throw new DOMException('Body timeout', 'TimeoutError'); } }));
+  await expect(callApi('/course/api/public/roadmaps')).resolves.toMatchObject({ success: false, code: 503, data: null });
+});
+
 const unavailableMessage = 'Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại.';
 
 afterEach(() => {

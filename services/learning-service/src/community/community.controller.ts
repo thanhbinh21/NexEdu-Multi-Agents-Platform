@@ -89,13 +89,7 @@ export class CommunityController {
   @Post('api/community/threads')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async create(@Req() req: Request, @Res() res: Response) {
-    const trace = traceId(req);
-    try {
-      const result = await this.community.create(body(req), actor(req));
-      return result.error ? errorResponse(res, trace, result.error) : ok(res, trace, result.item, 201, 'Community thread created');
-    } catch (error) {
-      return errorResponse(res, trace, error instanceof Error ? error.message : undefined);
-    }
+    return fail(res, traceId(req), 410, 'LEGACY_AUTHORING_RETIRED');
   }
 
   @Patch('api/community/threads/:threadId')
@@ -125,13 +119,7 @@ export class CommunityController {
   @Post('api/community/threads/:threadId/replies')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async reply(@Req() req: Request, @Res() res: Response) {
-    const trace = traceId(req);
-    try {
-      const result = await this.community.reply(req.params.threadId, body(req), actor(req));
-      return result.error ? errorResponse(res, trace, result.error) : ok(res, trace, result.item, 201, 'Community reply created');
-    } catch (error) {
-      return errorResponse(res, trace, error instanceof Error ? error.message : undefined);
-    }
+    return fail(res, traceId(req), 410, 'LEGACY_AUTHORING_RETIRED');
   }
 
   @Patch('api/community/threads/:threadId/replies/:replyId')

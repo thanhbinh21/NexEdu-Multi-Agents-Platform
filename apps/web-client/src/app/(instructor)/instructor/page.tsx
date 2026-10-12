@@ -154,15 +154,15 @@ export default function InstructorStudioHomePage() {
         actions={
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button asChild className="rounded-xl font-bold shadow-xs">
-              <Link href="/instructor/learning-packs">
+              <Link href="/instructor/courses/create">
                 <BookOpen className="mr-2 size-4" />
-                Chia sẻ kiến thức
+                Tạo nội dung Course
               </Link>
             </Button>
             <Button asChild variant="outline" className="rounded-xl bg-white/70 font-bold shadow-xs">
               <Link href="/instructor/courses/create">
                 <PlusCircle className="mr-2 size-4" />
-                Tạo Course
+                Tạo tài nguyên
               </Link>
             </Button>
           </div>
@@ -270,9 +270,9 @@ export default function InstructorStudioHomePage() {
               <EmptyState
                 icon={BookOpen}
                 title="Chưa có Course"
-                description="Bạn có thể chia sẻ kiến thức public miễn phí; tạo Course khi cần một lộ trình học có cấu trúc."
-                actionLabel="Chia sẻ kiến thức"
-                actionHref="/instructor/learning-packs"
+                description="Tạo Course để cung cấp nội dung học có cấu trúc hoặc bắt đầu bằng một video đơn."
+                actionLabel="Tạo nội dung Course"
+                actionHref="/instructor/courses/create"
               />
             ) : (
               recentCourses.map((course) => (
@@ -294,13 +294,13 @@ export default function InstructorStudioHomePage() {
         <Card className="glass-panel rounded-2xl border-white/70">
           <CardHeader className="flex flex-col gap-3 border-b border-white/50 pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <CardTitle className="text-base font-bold text-foreground">Kiến thức bạn đã chia sẻ</CardTitle>
+              <CardTitle className="text-base font-bold text-foreground">Pack lịch sử</CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Nội dung public miễn phí, có thể đóng góp độc lập với Course.
+                Nội dung Pack hiện có được giữ để phục vụ lịch sử và bảo trì; nội dung mới tạo trong Course.
               </CardDescription>
             </div>
             <Button asChild variant="outline" size="sm" className="rounded-xl bg-white/70 font-semibold shadow-xs">
-              <Link href="/instructor/learning-packs">Quản lý nội dung</Link>
+              <Link href="/instructor/learning-packs">Quản lý Pack lịch sử</Link>
             </Button>
           </CardHeader>
           <CardContent className="space-y-3 pt-4">
@@ -317,11 +317,11 @@ export default function InstructorStudioHomePage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-muted-foreground">
                   {creatorPackOverview.publishedPackCount === 0
-                    ? 'Chưa có pack public hoặc bản nháp. Bạn có thể bắt đầu bằng một Unit hoặc guide miễn phí.'
-                    : 'Không có pack public hoặc bản nháp đang hoạt động.'}
+                    ? 'Chưa có Pack lịch sử hoặc bản nháp cần bảo trì.'
+                    : 'Không có Pack lịch sử hoặc bản nháp đang hoạt động.'}
                 </p>
                 <Button asChild size="sm" className="rounded-xl font-semibold">
-                  <Link href="/instructor/learning-packs">Chia sẻ kiến thức</Link>
+                  <Link href="/instructor/courses/create">Tạo nội dung Course</Link>
                 </Button>
               </div>
             ) : (

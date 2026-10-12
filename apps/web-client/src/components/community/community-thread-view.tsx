@@ -1,72 +1,11 @@
-'use client';
-
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
-import { Loader2, Lock, MessageSquare, Send } from 'lucide-react';
-import { createCommunityReplyAction, type CommunityThread } from '@/app/actions/community';
-import { Button } from '@/components/ui/button';
+import { Lock, MessageSquare } from 'lucide-react';
+import type { CommunityThread } from '@/app/actions/community';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { StatusMessage } from '@/components/ui/status-message';
-import { useHydrated } from '@/hooks/use-hydrated';
-import { useAppSelector } from '@/lib/redux/hooks';
-import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { communityTopicLabel, isDemoThread } from '@/lib/community-labels';
 
-const REPLY_DRAFT_KEY = 'nexedu.community.reply-draft.v1';
-
-export function CommunityThreadView({ thread, topicLabel, learningBridge, returnTo }: { thread: CommunityThread; topicLabel?: string | null; learningBridge?: ReactNode; returnTo?: string | null }) {
-  const router = useRouter();
-  const mounted = useHydrated();
-  const { isAuthenticated } = useAppSelector((state) => state.auth);
-  const canReply = mounted && isAuthenticated;
-  const [reply, setReply] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!mounted) return;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(REPLY_DRAFT_KEY) || 'null') as { threadId?: string; content?: string } | null;
-      if (saved?.threadId === thread.id && saved.content) {
-        const timer = window.setTimeout(() => setReply(saved.content || ''), 0);
-        return () => window.clearTimeout(timer);
-      }
-    } catch {
-      try { sessionStorage.removeItem(REPLY_DRAFT_KEY); } catch { /* Keep the in-memory reply when storage is blocked. */ }
-    }
-  }, [mounted, thread.id]);
-
-  const submitReply = async () => {
-    const content = reply.trim();
-    if (content.length < 3) {
-      setError('Phản hồi cần ít nhất 3 ký tự.');
-      return;
-    }
-    if (!isAuthenticated) {
-      try {
-        sessionStorage.setItem(REPLY_DRAFT_KEY, JSON.stringify({ threadId: thread.id, content }));
-      } catch {
-        setError('Không thể lưu bản nháp để tiếp tục đăng nhập. Hãy cho phép session storage rồi thử lại.');
-        return;
-      }
-      router.push(withReturnIntent('/login', withNestedReturnIntent(`/community/threads/${encodeURIComponent(thread.id)}?reply=1`, returnTo)));
-      return;
-    }
-    setBusy(true);
-    setError('');
-    const result = await createCommunityReplyAction(thread.id, content);
-    setBusy(false);
-    if (!result.success) {
-      setError(result.message || 'Không thể gửi phản hồi.');
-      return;
-    }
-    try { sessionStorage.removeItem(REPLY_DRAFT_KEY); } catch { /* The reply already succeeded. */ }
-    router.refresh();
-    setReply('');
-  };
-
+export function CommunityThreadView({ thread, topicLabel, learningBridge }: { thread: CommunityThread; topicLabel?: string | null; learningBridge?: ReactNode; returnTo?: string | null }) {
   return (
     <div className="space-y-5">
       <Card className="glass-panel rounded-3xl border-white/70">
@@ -90,19 +29,14 @@ export function CommunityThreadView({ thread, topicLabel, learningBridge, return
 
       <section aria-label="Phản hồi" className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-bold"><MessageSquare className="size-5 text-primary" />{thread.replies.length} phản hồi</h2>
-        {thread.replies.length === 0 ? <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-muted-foreground">Chưa có phản hồi. Hãy mở lời đầu tiên.</p> : thread.replies.map((item) => <article key={item.id} className="rounded-2xl border border-border/70 bg-white/65 p-5"><p className="whitespace-pre-wrap text-sm leading-6">{item.content}</p><p className="mt-4 text-xs font-semibold text-muted-foreground"><Link href={item.author.profilePath} className="text-primary hover:underline">{item.author.name}</Link> · <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('vi-VN')}</time></p></article>)}
+        {thread.replies.length === 0 ? <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-muted-foreground">Chưa có phản hồi. NexEdu đã dừng nhận phản hồi mới trên Community.</p> : thread.replies.map((item) => <article key={item.id} className="rounded-2xl border border-border/70 bg-white/65 p-5"><p className="whitespace-pre-wrap text-sm leading-6">{item.content}</p><p className="mt-4 text-xs font-semibold text-muted-foreground"><Link href={item.author.profilePath} className="text-primary hover:underline">{item.author.name}</Link> · <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('vi-VN')}</time></p></article>)}
       </section>
 
-      {thread.isLocked ? <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800">Thread đã khóa nên không nhận phản hồi mới.</p> : (
-        <Card className="rounded-2xl border-primary/20 bg-primary/[0.03]">
-          <CardContent className="space-y-3 p-5">
-            <label htmlFor="community-reply" className="text-sm font-bold">Viết phản hồi</label>
-            <textarea id="community-reply" value={reply} onChange={(event) => { const content = event.target.value; setReply(content); try { sessionStorage.setItem(REPLY_DRAFT_KEY, JSON.stringify({ threadId: thread.id, content })); } catch { setError('Không thể giữ bản nháp trong trình duyệt này.'); } }} maxLength={5000} placeholder="Chia sẻ câu trả lời hoặc góc nhìn của bạn" className="min-h-28 w-full rounded-xl border border-border/70 bg-white px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-primary/30" />
-            {error ? <StatusMessage type="error" message={error} /> : null}
-            <div className="flex justify-end"><Button type="button" onClick={() => void submitReply()} disabled={busy || !mounted} className="rounded-xl font-semibold">{busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}{canReply ? 'Gửi phản hồi' : 'Đăng nhập để phản hồi'}</Button></div>
-          </CardContent>
-        </Card>
-      )}
+      <p className={thread.isLocked
+        ? 'rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-800'
+        : 'rounded-2xl border border-dashed border-border p-5 text-sm text-muted-foreground'}>
+        {thread.isLocked ? 'Thread đã khóa nên không nhận phản hồi mới.' : 'Phản hồi Community mới đã ngừng. Các phản hồi hiện có vẫn được giữ để tham khảo.'}
+      </p>
     </div>
   );
 }

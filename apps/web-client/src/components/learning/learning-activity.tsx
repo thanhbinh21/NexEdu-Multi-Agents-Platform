@@ -75,12 +75,12 @@ export function LearningActivity({ userId }: { userId: string }) {
           const warning = lifecycle?.status === 'WITHDRAWN' ? lifecycle.notice || 'Phiên bản đã được rút; lịch sử và tự luyện cũ được giữ.' : lifecycle?.status === 'RETIRED' ? lifecycle.notice || 'Phiên bản đã ngừng nhận lựa chọn mới; lịch sử vẫn được giữ.' : lifecycle?.status === 'MISSING' ? 'Không tìm thấy đúng phiên bản; không tự thay bằng bản mới.' : null;
           const isCurrentPlan = goal.id === currentPlanId;
           const href = goal.personalPath
-            ? isCurrentPlan ? selection ? catalogPathHref(selection.catalogKey, selection.catalogVersion, '/dashboard/activity', selection) : '/learning-packs' : '/learning-packs'
+            ? isCurrentPlan ? selection ? catalogPathHref(selection.catalogKey, selection.catalogVersion, '/dashboard/activity', selection) : '/roadmaps' : '/roadmaps'
             : selection ? catalogPathHref(selection.catalogKey, selection.catalogVersion, '/dashboard/activity', selection) : null;
           const linkLabel = goal.personalPath ? isCurrentPlan ? 'Chỉnh sửa lộ trình riêng' : 'Xem lịch sử để tiếp tục' : 'Xem phiên bản';
           return <li key={goal.id} className="space-y-1 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{rowTitle}</p><p className="text-sm text-muted-foreground">{[status, mode, version, lifecycle?.status && lifecycle.status !== 'PUBLISHED' ? learningLifecycleLabel(lifecycle.status) : null].filter(Boolean).join(' · ')}</p></div>{href && <Link href={href} className="text-sm font-semibold text-primary underline">{linkLabel}</Link>}</div>{warning && <p role="status" className="text-xs text-amber-800">{warning}</p>}</li>;
         })}</ul>}
-        <Link href="/learning-packs?mode=KNOWLEDGE" className="text-primary underline">Xem và chọn lộ trình học</Link>
+        <Link href="/roadmaps" className="text-primary underline">Khám phá roadmap</Link>
       </div>
       {catalogSelection && !isPersonalPath && <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Tiến trình tự luyện trong lộ trình hiện tại</h2>{detailHref && <Link href={detailHref} className="text-sm text-primary underline">Mở lộ trình</Link>}</div>

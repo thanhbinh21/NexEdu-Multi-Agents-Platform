@@ -134,6 +134,171 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/internal/creators/'))).toHaveLength(2);
   });
 
+  it('requires exact CourseVersion-bound free proof before authorizing a lesson preview', async () => {
+    const proof = {
+      courseVersionId: 'version-v2',
+      courseId: 'course-1',
+      selectorType: 'LESSON',
+      selectorId: 'lesson-v2',
+      access: 'FREE',
+      publicationStatus: 'PUBLISHED',
+      servingStatus: 'AVAILABLE',
+      mediaAssetId: 'asset-v2',
+      mediaType: 'VIDEO',
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: proof,
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeLessonPreview('version-v2', 'lesson-v2', 'trace-free-preview'))
+      .resolves.toEqual({ allowed: true, mediaAssetId: 'asset-v2', type: 'VIDEO' });
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'http://course.test/internal/course-versions/version-v2/free-preview-proof?selectorType=LESSON&selectorId=lesson-v2',
+    );
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'x-internal-call': 'media-service',
+      'x-trace-id': 'trace-free-preview',
+      'x-internal-secret': 'test-internal-secret',
+    });
+  });
+
+  it.each([
+    ['wrong version', { courseVersionId: 'version-v1' }],
+    ['wrong selector', { selectorId: 'other-lesson' }],
+    ['premium selector', { access: 'PREMIUM' }],
+    ['withdrawn version', { publicationStatus: 'WITHDRAWN' }],
+    ['unavailable serving', { servingStatus: 'UNAVAILABLE' }],
+  ])('fails closed when Course free preview proof has %s', async (_case, changed) => {
+    const proof = {
+      courseVersionId: 'version-v2',
+      courseId: 'course-1',
+      selectorType: 'LESSON',
+      selectorId: 'lesson-v2',
+      access: 'FREE',
+      publicationStatus: 'PUBLISHED',
+      servingStatus: 'AVAILABLE',
+      mediaAssetId: 'asset-v2',
+      mediaType: 'VIDEO',
+      ...changed,
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: proof,
+    }), { status: 200 })));
+
+    await expect(service.authorizeLessonPreview('version-v2', 'lesson-v2', 'trace-free-preview'))
+      .resolves.toMatchObject({ allowed: false, status: 503 });
+  });
+
+  it('preserves an explicit Course 403 denial for an exact lesson selector', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Internal Course detail must not escape', data: null,
+    }), { status: 403 })));
+
+    await expect(service.authorizeLessonPreview('premium-version', 'premium-lesson', 'trace-premium-lesson'))
+      .resolves.toEqual({ allowed: false, status: 403, message: 'Course authorization denied' });
+  });
+
+  it.each([
+    [404, 404, 'Course or lesson not found'],
+    [500, 503, 'Course authorization is unavailable'],
+  ])('keeps bounded Course status handling for lesson proof HTTP %i', async (httpStatus, expectedStatus, expectedMessage) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: httpStatus, message: 'Untrusted upstream detail', data: null,
+    }), { status: httpStatus })));
+
+    await expect(service.authorizeLessonPreview('version-v2', 'lesson-v2', 'trace-bounded-course-denial'))
+      .resolves.toEqual({ allowed: false, status: expectedStatus, message: expectedMessage });
+  });
+
+  it('binds resource preview proof to the requested CourseVersion and resource key', async () => {
+    const proof = {
+      courseVersionId: 'version-v3',
+      courseId: 'course-1',
+      selectorType: 'RESOURCE',
+      selectorId: 'handout/a.pdf',
+      access: 'FREE',
+      publicationStatus: 'PUBLISHED',
+      servingStatus: 'AVAILABLE',
+      mediaAssetId: 'asset-resource-v3',
+      mediaType: 'DOCUMENT',
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: proof,
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeResourcePreview('version-v3', 'handout/a.pdf', 'trace-resource-preview'))
+      .resolves.toEqual({ allowed: true, mediaAssetId: 'asset-resource-v3', kind: 'DOCUMENT' });
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/internal/course-versions/version-v3/free-preview-proof?selectorType=RESOURCE&selectorId=handout%2Fa.pdf',
+    );
+  });
+
+  it('accepts an exact free selector with no Media asset so the public route can return not found', async () => {
+    const proof = {
+      courseVersionId: 'version-v4',
+      courseId: 'course-1',
+      selectorType: 'RESOURCE',
+      selectorId: 'external-link',
+      access: 'FREE',
+      publicationStatus: 'PUBLISHED',
+      servingStatus: 'AVAILABLE',
+      mediaAssetId: null,
+      mediaType: null,
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: proof,
+    }), { status: 200 })));
+
+    await expect(service.authorizeResourcePreview('version-v4', 'external-link', 'trace-no-media'))
+      .resolves.toEqual({ allowed: true, mediaAssetId: null, kind: null });
+  });
+
+  it('preserves an explicit Course 403 denial for an exact resource selector', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Internal Course detail must not escape', data: null,
+    }), { status: 403 })));
+
+    await expect(service.authorizeResourcePreview('premium-version', 'premium-resource', 'trace-premium-resource'))
+      .resolves.toEqual({ allowed: false, status: 403, message: 'Course authorization denied' });
+  });
+
+  it('requires CourseVersion and LessonVersion to match the approved caption response', async () => {
+    const transcript = {
+      courseVersionId: 'version-v2',
+      lessonVersionId: 'lesson-v2',
+      language: 'en',
+      fullText: 'Approved transcript',
+      segments: [{ start: 0, end: 1, text: 'Approved transcript' }],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: transcript,
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.getLessonPreviewCaptions('version-v2', 'lesson-v2', 'en', 'trace-captions'))
+      .resolves.toEqual({ ok: true, transcript: { fullText: 'Approved transcript', segments: transcript.segments } });
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'http://course.test/internal/course-versions/version-v2/lessons/lesson-v2/free-preview-captions/en',
+    );
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, data: { ...transcript, courseVersionId: 'version-v1' },
+    }), { status: 200 })));
+    await expect(service.getLessonPreviewCaptions('version-v2', 'lesson-v2', 'en', 'trace-wrong-caption-version'))
+      .resolves.toMatchObject({ ok: false, status: 503 });
+  });
+
+  it('preserves an explicit Course 403 denial for exact-version captions', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Internal Course detail must not escape', data: null,
+    }), { status: 403 })));
+
+    await expect(service.getLessonPreviewCaptions('premium-version', 'premium-lesson', 'vi', 'trace-premium-caption'))
+      .resolves.toEqual({ ok: false, status: 403, message: 'Course authorization denied' });
+  });
+
   it('requires current Creator eligibility for private upload and confirm while permitting the Admin path', async () => {
     let eligible = true;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: { eligible } }), { status: 200 }));
@@ -249,5 +414,28 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
       actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'v2-only-document',
       mediaType: 'DOCUMENT', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-resource-pin',
     })).resolves.toMatchObject({ allowed: false, status: condition === 'mismatched' ? 403 : 503 });
+  });
+
+  it('allows access to free lesson media in published course version without paid enrollment check (WP08)', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'course-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
+          : value.includes('/course-versions')
+            ? { versions: [{ courseId: 'course-1', courseVersionId: 'version-free-1', isFree: true }] }
+            : null;
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'asset-free-1',
+      mediaType: 'VIDEO', courseId: 'course-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-free-media',
+    })).resolves.toEqual({ allowed: true });
+
+    // Verify learning-service enrollment check was bypassed
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/enrollment/check'))).toBe(false);
   });
 });

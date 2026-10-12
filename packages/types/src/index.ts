@@ -64,6 +64,13 @@ export interface OrderDto {
 
 export interface CreateOrderInput {
   courseId: string;
+  expectedCourseVersionId?: string;
+  expectedPriceVnd?: number;
+}
+
+export interface ContinuePaymentInput {
+  expectedCourseVersionId?: string;
+  expectedPriceVnd?: number;
 }
 
 export interface CreateOrderResult {
@@ -157,3 +164,4 @@ export * from './knowledge-resource-mapping.js';
 export * from './knowledge-foundation.js';
 export * from './roadmap.js';
 export * from './personal-roadmap.js';
+export * from './creator-resource.js';

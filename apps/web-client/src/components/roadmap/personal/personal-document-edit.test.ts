@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { movePersonalGroup, removePersonalGroup, setPersonalGroupParent } from './personal-document-edit';
+import { movePersonalGroup, removePersonalGroup, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
 
 const document: PersonalRoadmapDocument = {
   planNote: '', groups: [
@@ -11,6 +11,16 @@ const document: PersonalRoadmapDocument = {
 };
 
 describe('personal group editing', () => {
+  it('saves and removes a resource at one canonical placement without touching other selections or structure', () => {
+    const selection = { id: 'selection-new', placementId: 'canonical.item', resourceId: 'resource', courseId: 'course', selector: { kind: 'RESOURCE' as const, courseVersionId: 'version', resourceKey: 'article' } };
+    const other = { ...selection, id: 'selection-other', placementId: 'canonical.other' };
+    const base: PersonalRoadmapDocument = { ...document, placements: [{ id: 'canonical.item', ref: { kind: 'CANONICAL', itemId: 'item' }, groupId: 'a', order: 0, importance: 'OPTIONAL', context: '' }], resourceSelections: [other] };
+    const saved = togglePersonalResourceSelection(base, selection);
+    expect(saved.resourceSelections).toEqual([other, selection]);
+    expect(saved.placements).toBe(base.placements);
+    expect(togglePersonalResourceSelection(saved, { ...selection, id: 'retry' }).resourceSelections).toEqual([other]);
+    expect(togglePersonalResourceSelection(base, { ...selection, placementId: 'missing' })).toBe(base);
+  });
   it('changes parent and reindexes both sibling groups', () => {
     const changed = setPersonalGroupParent(document, 'child', 'b');
     expect(changed.groups.find((group) => group.id === 'child')).toMatchObject({ parentId: 'b', order: 0 });

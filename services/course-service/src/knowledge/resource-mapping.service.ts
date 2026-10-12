@@ -95,7 +95,7 @@ export class KnowledgeResourceMappingService {
       if (version.course.instructorId !== creatorId) throw new KnowledgeResourceMappingError('FORBIDDEN', 403, 'Course owner required');
     }
     const rows = await this.prisma.knowledgeResourceMapping.findMany({
-      where: { creatorId, ...(courseVersionId ? { courseVersionId } : {}) }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      where: { creatorId, targetKind: { in: ['MODULE', 'UNIT'] }, ...(courseVersionId ? { courseVersionId } : {}) }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
     return rows.map(dto);
   }
@@ -206,7 +206,7 @@ export class KnowledgeResourceMappingService {
 
   async listAdmin(status?: string): Promise<KnowledgeResourceMappingDto[]> {
     const rows = await this.prisma.knowledgeResourceMapping.findMany({
-      where: status ? { status } : {}, orderBy: [{ status: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      where: { targetKind: { in: ['MODULE', 'UNIT'] }, ...(status ? { status } : {}) }, orderBy: [{ status: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     });
     return rows.map(dto);
   }
@@ -344,7 +344,7 @@ export class KnowledgeResourceMappingService {
 
   private async getMapping(id: string): Promise<Row> {
     const row = await this.prisma.knowledgeResourceMapping.findUnique({ where: { id } });
-    if (!row) throw new KnowledgeResourceMappingError('MAPPING_NOT_FOUND', 404, 'Knowledge resource mapping not found');
+    if (!row || !['MODULE', 'UNIT'].includes(row.targetKind)) throw new KnowledgeResourceMappingError('MAPPING_NOT_FOUND', 404, 'Knowledge resource mapping not found');
     return row;
   }
 

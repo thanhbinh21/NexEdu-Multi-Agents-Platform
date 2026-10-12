@@ -383,6 +383,10 @@ export class FoundationController {
 
   @Post('api/goal-plans')
   @UseGuards(AuthGuard, ActiveAccountGuard)
+  async createGoalPlan(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return fail(res, traceId(req), 410, 'LEGACY_AUTHORING_RETIRED');
+  }
+
   async saveGoal(@Req() req: Request, @Res() res: Response): Promise<Response> {
     const trace = traceId(req);
     const parsed = goalSchema.safeParse(req.body);

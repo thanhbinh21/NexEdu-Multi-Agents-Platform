@@ -1,6 +1,6 @@
 'use server';
 
-import { callApi, type ApiResponse } from '@/lib/api-client';
+import { callApi } from '@/lib/api-client';
 
 export type CommunityAuthor = {
   id: string;
@@ -48,6 +48,16 @@ export type CommunityQuery = {
   limit?: number;
 };
 
+export type CommunityThreadInput = {
+  title: string;
+  content: string;
+  kind: 'QUESTION' | 'DISCUSSION';
+  topicKey?: string;
+  tags?: string[];
+  contextType?: 'COURSE' | 'NEWS';
+  contextId?: string;
+};
+
 export async function listCommunityThreadsAction(query: CommunityQuery = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -71,20 +81,12 @@ export async function getPublicCommunityUserAction(userId: string) {
   return callApi<{ profile: CommunityAuthor; threads: CommunityThread[] }>(`/learning/api/community/users/${encodeURIComponent(userId)}`, { method: 'GET' });
 }
 
-export async function createCommunityThreadAction(input: { title: string; content: string; kind: 'QUESTION' | 'DISCUSSION'; topicKey?: string; tags?: string[]; contextType?: 'COURSE' | 'NEWS'; contextId?: string }): Promise<ApiResponse<CommunityThread>> {
-  return callApi<CommunityThread>('/learning/api/community/threads', { method: 'POST', body: JSON.stringify(input) }, true);
-}
-
-export async function updateCommunityThreadAction(threadId: string, input: Partial<Parameters<typeof createCommunityThreadAction>[0]>) {
+export async function updateCommunityThreadAction(threadId: string, input: Partial<CommunityThreadInput>) {
   return callApi<CommunityThread>(`/learning/api/community/threads/${encodeURIComponent(threadId)}`, { method: 'PATCH', body: JSON.stringify(input) }, true);
 }
 
 export async function removeCommunityThreadAction(threadId: string) {
   return callApi<{ removed: boolean }>(`/learning/api/community/threads/${encodeURIComponent(threadId)}`, { method: 'DELETE' }, true);
-}
-
-export async function createCommunityReplyAction(threadId: string, content: string) {
-  return callApi<CommunityReply>(`/learning/api/community/threads/${encodeURIComponent(threadId)}/replies`, { method: 'POST', body: JSON.stringify({ content }) }, true);
 }
 
 export async function updateCommunityReplyAction(threadId: string, replyId: string, content: string) {

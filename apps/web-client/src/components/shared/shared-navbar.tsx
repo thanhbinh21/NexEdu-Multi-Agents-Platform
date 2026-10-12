@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
+  Award,
   ChevronDown,
   Clapperboard,
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Route,
   X,
+  Wallet,
 } from 'lucide-react';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
@@ -30,12 +32,9 @@ import { withReturnIntent } from '@/lib/return-intent';
 const primaryNavItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
-  { label: 'Công nghệ', href: '/technology' },
-  { label: 'Nội dung Creator', href: '/courses' },
 ];
 
 const secondaryNavItems = [
-  { label: 'Cộng đồng học tập', href: '/community' },
   { label: 'Trung tâm hỗ trợ', href: '/support' },
   { label: 'Giới thiệu NexEdu', href: '/about' },
 ];
@@ -91,6 +90,10 @@ export function SharedNavbar() {
     ];
     if (isLearner) {
       links.splice(1, 0, { label: 'Khóa học của tôi', href: '/dashboard/courses', icon: BookOpen });
+      links.splice(3, 0,
+        { label: 'Chứng chỉ', href: '/dashboard/certificates', icon: Award },
+        { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },
+      );
       links.push({ label: 'Đăng ký trở thành Creator', href: '/creator/apply', icon: Clapperboard });
     }
     if (normalizedRole === 'ADMIN') {

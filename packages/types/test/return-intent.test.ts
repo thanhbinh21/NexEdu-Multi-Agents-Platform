@@ -27,6 +27,9 @@ describe('return intent policy', () => {
     '/courses/free-api?resourceVersionId=course-v3',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource-file-1',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=resource%2Ffile%20%E2%9C%93',
+    '/courses/free-api/resources/course-version-v3?lessonId=lesson-v1',
+    '/courses/free-api/resources/course-version-v3?sectionId=section-v1&returnTo=%2Fknowledge%2Funit.sql',
+    '/courses/free-api/resources/course-version-v3?resourceKey=resource%2Ffile%20%E2%9C%93',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
     '/dashboard/courses?tab=active',
@@ -44,6 +47,12 @@ describe('return intent policy', () => {
     '/admin/instructor-requests',
     '/admin/roadmaps',
     '/admin/instructor-requests/request_123',
+    '/admin/courses',
+    '/admin/courses/submissions/123e4567-e89b-12d3-a456-426614174000',
+    '/instructor/courses',
+    '/instructor/courses/create',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=1',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=5',
   ])('preserves an allowed internal destination exactly: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBe(value);
   });
@@ -76,6 +85,11 @@ describe('return intent policy', () => {
     '/search?returnTo=%2Fsearch%3FreturnTo%3D%252Fsearch%253FreturnTo%253D%25252Fsearch',
     '/admin',
     '/admin/users',
+    '/admin/courses/submissions/not-a-uuid',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=0',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=6',
+    '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=2&step=3',
     '/profile?tab=admin',
     '/community/threads/thread-123?reply=2',
     '/search?kind=NEWS',
@@ -88,6 +102,12 @@ describe('return intent policy', () => {
     '/profile?tab=security&oauthStatus=provider-secret',
     '/creator/apply?returnTo=https%3A%2F%2Fevil.example',
     '/courses/free-api?resourceVersionId=course-v3&resourceKey=%20',
+    '/courses/free-api/resources/course-version-v3',
+    '/courses/free-api/resources/course-version-v3?lessonId=lesson-v1&sectionId=section-v1',
+    '/courses/free-api/resources/course-version-v3?lessonId=lesson-v1&lessonId=lesson-v2',
+    '/courses/free-api/resources/course-version-v3?resourceKey=%20',
+    '/courses/free-api/resources/course-version-v3?sectionId=bad%2Fselector',
+    '/courses/free-api/resources/%2F%2Fevil?lessonId=lesson-v1',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=bad%2Fversion',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorVersionId=course-v3&extra=unexpected',
   ])('rejects unsafe or unsupported destinations: %s', (value) => {
@@ -130,10 +150,27 @@ describe('return intent policy', () => {
 describe('role-aware login destination', () => {
   it('preserves supported Admin review context for Admin accounts', () => {
     expect(loginDestination('ADMIN', '/admin/instructor-requests/request_123')).toBe('/admin/instructor-requests/request_123');
+    expect(loginDestination('ADMIN', '/admin/roadmaps')).toBe('/admin/roadmaps');
+    expect(loginDestination('ADMIN', '/admin/courses')).toBe('/admin/courses');
+    expect(loginDestination('ADMIN', '/admin/courses/submissions/123e4567-e89b-12d3-a456-426614174000')).toBe('/admin/courses/submissions/123e4567-e89b-12d3-a456-426614174000');
+    expect(loginDestination('ADMIN', '/admin/users')).toBe('/admin');
   });
 
   it.each(['LEARNER', 'CREATOR', undefined])('does not send a non-Admin account to an Admin destination (%s)', (role) => {
     expect(loginDestination(role, '/admin/instructor-requests/request_123')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
+    expect(loginDestination(role, '/admin/roadmaps')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
+    expect(loginDestination(role, '/admin/courses')).toBe(role === 'CREATOR' ? '/studio' : '/dashboard');
+  });
+
+  it.each(['LEARNER', undefined])('does not send a Student account to an Instructor continuation (%s)', (role) => {
+    expect(loginDestination(role, '/instructor/courses/create')).toBe('/dashboard');
+    expect(loginDestination(role, '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3')).toBe('/dashboard');
+  });
+
+  it.each(['INSTRUCTOR', 'CREATOR'])('preserves supported Instructor continuation for %s accounts', (role) => {
+    expect(loginDestination(role, '/instructor/courses/create')).toBe('/instructor/courses/create');
+    expect(loginDestination(role, '/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3'))
+      .toBe('/instructor/courses/123e4567-e89b-12d3-a456-426614174000?step=3');
   });
 });
 it('preserves stable roadmap and item continuation', () => {

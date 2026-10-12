@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { MessageCircle, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { MessageCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { getCommunityTopicsAction, listCommunityThreadsAction, type CommunityQuery } from '@/app/actions/community';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
@@ -17,11 +17,6 @@ function buildHref(params: { search?: string; topic?: string; type?: string; sor
     } else if (value) query.set(key, String(value));
   }
   return query.toString() ? `/community?${query.toString()}` : '/community';
-}
-
-function composerHref(params: { search?: string; topic?: string; type?: string; sort?: string; contextType?: string; contextId?: string; page?: number; returnTo?: string | null }) {
-  const href = buildHref(params);
-  return href === '/community' ? '/community/new' : href.replace('/community?', '/community/new?');
 }
 
 export default async function CommunityPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -60,8 +55,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
       <PublicPageHeader
         eyebrow="Cộng đồng NEXEDU"
         title="Trao đổi tự nguyện về việc học."
-        description="Đọc và chia sẻ thảo luận công khai giữa người học và Creator. Hỏi đáp hỗ trợ theo khóa học vẫn theo điều kiện đã công bố."
-        actions={<Button asChild className="rounded-xl font-semibold shadow-xs"><Link href={composerHref(query)}><Plus className="mr-2 size-4" />Tạo bài viết</Link></Button>}
+        description="Xem lại thảo luận công khai giữa người học và Creator. Bài viết mới đã ngừng; Hỏi đáp theo quyền lợi khóa học vẫn theo điều kiện đã công bố."
       />
 
       <form key={communityHref} action="/community" className="glass-panel grid gap-3 rounded-2xl border-white/70 p-4 md:grid-cols-[1fr_auto_auto_auto]">
@@ -147,8 +141,7 @@ export default async function CommunityPage({ searchParams }: { searchParams: Pr
         <PublicState
           icon={MessageCircle}
           title="Chưa có bài viết phù hợp"
-          description="Hãy thử một bộ lọc khác hoặc bắt đầu cuộc thảo luận đầu tiên."
-          action={<Button asChild className="rounded-xl shadow-xs"><Link href={composerHref(query)}>Tạo bài viết</Link></Button>}
+          description="Nội dung Community cũ vẫn được giữ để tham khảo. NexEdu không nhận bài viết mới."
         />
       ) : (
         <section aria-label="Danh sách thảo luận" className="space-y-4">

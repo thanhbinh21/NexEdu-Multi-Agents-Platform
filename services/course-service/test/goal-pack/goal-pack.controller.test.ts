@@ -19,37 +19,29 @@ function response() {
 }
 
 describe('Creator draft mutation eligibility', () => {
-  it('blocks legacy Goal Pack draft creation when Creator credentials are revoked before database access', async () => {
-    vi.mocked(checkCreatorMutationEligibility).mockResolvedValueOnce({
-      allowed: false,
-      statusCode: 403,
-      message: 'Creator account or credential is not eligible for mutation',
-    });
+  it('retires new Goal Pack and Foundation creation before any eligibility or database call', async () => {
     const prisma: any = { $transaction: vi.fn() };
-    const res = response();
-    const reference = { title: 'HTTP Semantics', uri: 'https://example.com/http', version: '2026', reviewedAt: '2026-09-27T00:00:00.000Z' };
+    const controller = new GoalPackController(prisma);
+    const response = () => ({ statusCode: 0, body: null as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return body; } });
+    const request = (body: unknown = {}) => ({ body, headers: { 'x-user-id': 'editor-1', 'x-user-role': 'ADMIN', 'x-trace-id': 'trace-retired-pack' } }) as any;
 
-    await new GoalPackController(prisma).createPack({
-      body: {
-        key: 'DRAFT_PACK', title: 'A Creator draft pack', goalId: 'FOUNDATION', targetClaims: ['claim-a'], requirements: [],
-        prerequisites: [], sourceReferences: [reference], units: [{
-          key: 'UNIT_A', title: 'A useful unit', order: 0, conceptKey: 'concept-a',
-          summary: 'A sufficiently detailed summary of the unit content.',
-          mentalModel: 'A sufficiently detailed mental model of the concept.',
-          examples: ['A concrete example.'], counterexamples: ['A concrete counterexample.'],
-          misconceptions: ['A common misconception.'], tradeoffs: ['A meaningful tradeoff.'],
-          verificationCues: ['A way to verify understanding.'], prerequisiteKeys: [],
-          assessmentBlueprint: { claims: [], rubric: [] }, sourceReferences: [reference],
-          freshnessAt: '2026-09-27T00:00:00.000Z', estimatedMinutes: 10,
-        }],
-      },
-      headers: { 'x-user-id': 'owner-1', 'x-user-role': 'CREATOR', 'x-trace-id': 'trace-revoked-create-pack' },
-    } as any, res as any);
+    const createPackResponse = response();
+    await controller.createPack(request(), createPackResponse as any);
+    expect(createPackResponse.statusCode).toBe(410);
+    expect(createPackResponse.body).toMatchObject({ success: false, code: 410, trace_id: 'trace-retired-pack' });
+    expect(createPackResponse.body.message).toContain('/instructor/courses');
 
-    expect(res.statusCode).toBe(403);
+    const creatorDraftResponse = response();
+    await controller.createCreatorDraft(request(), creatorDraftResponse as any);
+    expect(creatorDraftResponse.statusCode).toBe(410);
+
+    const foundationResponse = response();
+    await controller.createAdminFoundationDraft(request(), foundationResponse as any);
+    expect(foundationResponse.statusCode).toBe(410);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(checkCreatorMutationEligibility).toHaveBeenCalledWith('owner-1', 'CREATOR', 'trace-revoked-create-pack');
+    expect(checkCreatorMutationEligibility).not.toHaveBeenCalled();
   });
+
 });
 
 function publishableVersion(overrides: Record<string, unknown> = {}) {
@@ -407,54 +399,6 @@ describe('Goal pack readiness contract', () => {
   });
 });
 
-describe('Course-free public knowledge contribution', () => {
-  const publicUnit = {
-    key: 'PUBLIC_GUIDE', title: 'A public knowledge guide', order: 0,
-    conceptKey: 'request-retry', summary: 'Explain when a request can safely be retried after a network failure.',
-    mentalModel: 'A timeout leaves the outcome unknown until the operation is checked or safely repeated.',
-    examples: ['Retry an idempotent read after the connection returns.'],
-    counterexamples: ['Do not retry a payment write without checking its outcome.'],
-    misconceptions: ['Every timeout means the server did not process the request.'],
-    tradeoffs: ['A retry improves recovery but can duplicate non-idempotent work.'],
-    verificationCues: ['Check the operation status before repeating a write.'],
-    prerequisiteKeys: [], assessmentBlueprint: { claims: [], rubric: [] },
-    sourceReferences: [{ title: 'HTTP Semantics', uri: 'https://example.com/http', version: 'reviewed-2026', reviewedAt: '2026-09-27T00:00:00.000Z' }],
-    freshnessAt: '2026-09-27T00:00:00.000Z', estimatedMinutes: 10,
-    courseId: null, courseVersionId: null, lessonVersionId: null,
-  };
-
-  it('saves a Course-free draft without requiring an assessment blueprint', async () => {
-    const version = { id: 'knowledge-v1', packId: 'knowledge-pack', version: 1, goalId: 'FOUNDATION', title: 'A public knowledge guide', description: null, status: 'DRAFT', ownerId: 'owner-1', publishedAt: null, updatedAt: new Date(), _count: { units: 1 } };
-    const tx: any = {
-      goalLearningPack: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        create: vi.fn().mockResolvedValue({ id: 'knowledge-pack', ownerId: 'owner-1' }),
-        update: vi.fn().mockResolvedValue({ id: 'knowledge-pack' }),
-      },
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      courseVersion: { findMany: vi.fn().mockResolvedValue([]) },
-      goalLearningPackVersion: { create: vi.fn().mockResolvedValue(version) },
-    };
-    const prisma: any = { $transaction: vi.fn(async (fn: (tx: any) => unknown) => fn(tx)) };
-    const res = response();
-
-    await new GoalPackController(prisma).createCreatorDraft({
-      body: {
-        key: 'PUBLIC_HTTP_GUIDE', title: 'A public knowledge guide', goalId: 'FOUNDATION',
-        targetClaims: [], requirements: [], prerequisites: [], sourceReferences: [], units: [publicUnit],
-      },
-      headers: { 'x-user-id': 'owner-1', 'x-user-role': 'CREATOR', 'x-trace-id': 'trace-public-guide-draft' },
-    } as any, res);
-
-    expect(res.statusCode, res.body?.message).toBe(201);
-    expect(tx.courseVersion.findMany).not.toHaveBeenCalled();
-    expect(tx.goalLearningPackVersion.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ targetClaims: [], requirements: [], units: { create: [expect.objectContaining({ courseId: null, courseVersionId: null })] } }),
-    }));
-  });
-
-});
-
 describe('Public standalone knowledge units', () => {
   const standaloneRequirement = {
     claimKey: 'web.request-recovery',
@@ -482,36 +426,6 @@ describe('Public standalone knowledge units', () => {
 
   it('accepts standalone claims without pretending they map to a Course outcome', () => {
     expect(validateGoalPackOutcomeContract([standaloneRequirement], [{ key: 'HTTP_RECOVERY', courseId: null, courseVersionId: null }])).toEqual([]);
-  });
-
-  it('creates standalone Goal Pack drafts while preserving the paired Course reference invariant', async () => {
-    const version = { id: 'standalone-v1', packId: 'standalone-pack', version: 1, goalId: 'FOUNDATION', title: 'Web/API recovery', description: null, status: 'DRAFT', ownerId: 'owner-1', publishedAt: null, updatedAt: new Date(), _count: { units: 1 } };
-    const tx: any = {
-      goalLearningPack: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        create: vi.fn().mockResolvedValue({ id: 'standalone-pack', ownerId: 'owner-1' }),
-        update: vi.fn().mockResolvedValue({ id: 'standalone-pack' }),
-      },
-      $queryRaw: vi.fn().mockResolvedValue([]),
-      courseVersion: { findMany: vi.fn().mockResolvedValue([]) },
-      goalLearningPackVersion: { create: vi.fn().mockResolvedValue(version) },
-    };
-    const prisma: any = { $transaction: vi.fn(async (fn: (tx: any) => unknown) => fn(tx)) };
-    const res = response();
-
-    await new GoalPackController(prisma).createCreatorDraft({
-      body: {
-        key: 'PUBLIC_WEB_API_RECOVERY', title: 'Web/API recovery', goalId: 'FOUNDATION', targetClaims: ['web.request-recovery'],
-        requirements: [standaloneRequirement], prerequisites: ['JavaScript cơ bản'], sourceReferences: standaloneUnit.sourceReferences, units: [standaloneUnit],
-      },
-      headers: { 'x-user-id': 'owner-1', 'x-user-role': 'CREATOR', 'x-trace-id': 'trace-standalone-draft' },
-    } as any, res);
-
-    expect(res.statusCode).toBe(201);
-    expect(tx.courseVersion.findMany).not.toHaveBeenCalled();
-    expect(tx.goalLearningPackVersion.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ units: { create: [expect.objectContaining({ courseId: null, courseVersionId: null, lessonVersionId: null })] } }),
-    }));
   });
 
   it('serves published standalone units publicly and keeps Course-bound content gated', async () => {

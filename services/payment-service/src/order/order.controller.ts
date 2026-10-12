@@ -21,9 +21,14 @@ import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const createOrderSchema = z.object({
   courseId: z.string().min(1),
+  expectedCourseVersionId: z.string().uuid().optional(),
+  expectedPriceVnd: z.number().finite().nonnegative().optional(),
 });
 
-const continuePaymentSchema = z.object({});
+const continuePaymentSchema = z.object({
+  expectedCourseVersionId: z.string().uuid().optional(),
+  expectedPriceVnd: z.number().finite().nonnegative().optional(),
+});
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
 const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Priced checkout is disabled in development';
 const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Refund confirmation is disabled in development';
@@ -291,6 +296,7 @@ function toCreateOrderResult(order: PaymentOrderRecord): CreateOrderResult {
     paymentInfo: paymentInfoForOrder(order),
     amount: toNumberAmount(order.amount),
     currency: order.currency,
+    courseVersionId: order.courseVersionId,
   };
 }
 
@@ -335,7 +341,7 @@ export class OrderController {
       return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
     }
 
-    const { courseId } = parsed.data;
+    const { courseId, expectedCourseVersionId, expectedPriceVnd } = parsed.data;
 
     try {
       // 1) Verify course (price, status) tu course-service.
@@ -352,6 +358,12 @@ export class OrderController {
       }
       if (!course.activeVersionId) {
         return apiError(res, 409, 'Course has no active published version', traceId);
+      }
+      if (expectedCourseVersionId && course.activeVersionId !== expectedCourseVersionId) {
+        return apiError(res, 409, 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn', traceId);
+      }
+      if (expectedPriceVnd !== undefined && Math.round(course.price) !== Math.round(expectedPriceVnd)) {
+        return apiError(res, 409, 'Giá khóa học đã thay đổi so với ưu đãi hiển thị', traceId);
       }
       if (course.price <= 0) {
         return apiError(
@@ -397,7 +409,10 @@ export class OrderController {
           orderBy: { createdAt: 'desc' },
         });
         if (existingPending && isPaymentInfoStillUsable(existingPending, now)) {
-          return { kind: 'PAY' as const, order: existingPending, created: false };
+          if (Math.round(toNumberAmount(existingPending.amount)) === Math.round(course.price)) {
+            return { kind: 'PAY' as const, order: existingPending, created: false };
+          }
+          await expirePendingOrder(tx, existingPending, traceId, now);
         }
 
         return {
@@ -463,6 +478,8 @@ export class OrderController {
       return apiError(res, 400, parsed.error.errors.map((e) => e.message).join(', '), traceId);
     }
 
+    const { expectedCourseVersionId, expectedPriceVnd } = parsed.data;
+
     try {
       const targetOrder = await this.prisma.order.findUnique({ where: { id } });
       if (!targetOrder) return apiError(res, 404, 'Order not found', traceId);
@@ -494,10 +511,21 @@ export class OrderController {
         if (course.servingStatus !== 'AVAILABLE') return { kind: 'COURSE_SERVING_UNAVAILABLE' as const };
         if (course.saleStatus !== 'OPEN') return { kind: 'COURSE_SALES_STOPPED' as const };
         if (course.status !== 'PUBLISHED') return { kind: 'COURSE_NOT_PUBLISHED' as const };
+        if (!course.activeVersionId) return { kind: 'NO_ACTIVE_VERSION' as const };
+        if (expectedCourseVersionId && course.activeVersionId !== expectedCourseVersionId) {
+          return { kind: 'VERSION_MISMATCH' as const };
+        }
+        if (expectedPriceVnd !== undefined && Math.round(course.price) !== Math.round(expectedPriceVnd)) {
+          return { kind: 'PRICE_MISMATCH' as const };
+        }
         if (course.price <= 0) return { kind: 'COURSE_FREE' as const };
         if (!isPricedCheckoutEnabled()) return { kind: 'CHECKOUT_DISABLED' as const };
 
-        if (isPaymentInfoStillUsable(currentTarget, now)) {
+        const isUsable = isPaymentInfoStillUsable(currentTarget, now);
+        const matchesVersion = currentTarget.courseVersionId === course.activeVersionId;
+        const matchesPrice = Math.round(toNumberAmount(currentTarget.amount)) === Math.round(course.price);
+
+        if (isUsable && matchesVersion && matchesPrice) {
           return { kind: 'PAY' as const, order: currentTarget };
         }
 
@@ -511,12 +539,17 @@ export class OrderController {
           where: {
             userId,
             courseId: targetOrder.courseId,
+            courseVersionId: course.activeVersionId,
             status: 'PENDING',
             expiresAt: { gt: now },
           },
           orderBy: { createdAt: 'desc' },
         });
-        if (existingPending && isPaymentInfoStillUsable(existingPending, now)) {
+        if (
+          existingPending &&
+          isPaymentInfoStillUsable(existingPending, now) &&
+          Math.round(toNumberAmount(existingPending.amount)) === Math.round(course.price)
+        ) {
           return { kind: 'PAY' as const, order: existingPending };
         }
 
@@ -529,6 +562,16 @@ export class OrderController {
           }),
         };
       });
+
+      if (outcome.kind === 'VERSION_MISMATCH') {
+        return apiError(res, 409, 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn', traceId);
+      }
+      if (outcome.kind === 'PRICE_MISMATCH') {
+        return apiError(res, 409, 'Giá khóa học đã thay đổi so với ưu đãi hiển thị', traceId);
+      }
+      if (outcome.kind === 'NO_ACTIVE_VERSION') {
+        return apiError(res, 409, 'Course has no active published version', traceId);
+      }
 
       if (outcome.kind === 'NOT_FOUND') {
         return apiError(res, 404, 'Order not found', traceId);

@@ -17,6 +17,15 @@ function response() {
   return res;
 }
 
+function lockRow(course: any) {
+  return [{
+    id: course.id, title: 'Retry', description: null, price: String(course.price),
+    draft_price: course.draftPrice ?? null, thumbnail: null, level: 'BEGINNER',
+    status: course.status, slug: course.slug, category_id: null, instructor_id: course.instructorId,
+    draft_revision: course.draftRevision, draft_editor_ids: [], authoring_draft: null,
+  }];
+}
+
 describe('published Course offer price draft', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -29,9 +38,13 @@ describe('published Course offer price draft', () => {
     const prisma = {
       course: {
         findUnique: vi.fn().mockResolvedValue(currentCourse),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        findUniqueOrThrow: vi.fn().mockResolvedValue(savedCourse),
+        update: vi.fn().mockResolvedValue(savedCourse),
+        findMany: vi.fn().mockResolvedValue([]),
       },
+      courseReviewSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
+      courseVersion: { count: vi.fn().mockResolvedValue(1) },
+      $queryRaw: vi.fn().mockResolvedValue(lockRow(currentCourse)),
+      $transaction: vi.fn(async (cb: any) => cb(prisma)),
     };
     const controller = new CourseController(prisma as any, {} as any);
     const res = response();
@@ -44,11 +57,11 @@ describe('published Course offer price draft', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toMatchObject({ price: 300, draftPrice: 450 });
-    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'course-1', draftRevision: 4 },
-      data: expect.objectContaining({ draftPrice: 450, draftRevision: { increment: 1 } }),
+    expect(prisma.course.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1' },
+      data: expect.objectContaining({ draftPrice: 450, draftRevision: 5 }),
     }));
-    expect(prisma.course.updateMany.mock.calls[0][0].data).not.toHaveProperty('price');
+    expect(prisma.course.update.mock.calls[0][0].data).not.toHaveProperty('price');
     expect(mocks.cacheInvalidate).not.toHaveBeenCalledWith('cache:courses:price-range');
   });
 
@@ -60,9 +73,13 @@ describe('published Course offer price draft', () => {
     const prisma = {
       course: {
         findUnique: vi.fn().mockResolvedValue(currentCourse),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        findUniqueOrThrow: vi.fn().mockResolvedValue({ ...currentCourse, price: 450, draftRevision: 5 }),
+        update: vi.fn().mockResolvedValue({ ...currentCourse, price: 450, draftRevision: 5 }),
+        findMany: vi.fn().mockResolvedValue([]),
       },
+      courseReviewSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
+      courseVersion: { count: vi.fn().mockResolvedValue(0) },
+      $queryRaw: vi.fn().mockResolvedValue(lockRow(currentCourse)),
+      $transaction: vi.fn(async (cb: any) => cb(prisma)),
     };
     const controller = new CourseController(prisma as any, {} as any);
     const res = response();
@@ -73,8 +90,8 @@ describe('published Course offer price draft', () => {
     } as any, res);
 
     expect(res.statusCode).toBe(200);
-    expect(prisma.course.updateMany.mock.calls[0][0].data).toMatchObject({ price: 450 });
-    expect(prisma.course.updateMany.mock.calls[0][0].data).not.toHaveProperty('draftPrice');
+    expect(prisma.course.update.mock.calls[0][0].data).toMatchObject({ price: 450 });
+    expect(prisma.course.update.mock.calls[0][0].data).not.toHaveProperty('draftPrice');
   });
 
   it('checks the pending offer price in the legacy publish-guard response', async () => {
@@ -114,13 +131,17 @@ describe('published Course offer price draft', () => {
       $transaction: vi.fn((queries) => Promise.all(queries)),
     };
     const publisher = { publish: vi.fn().mockRejectedValue(new ConflictException('Draft changed since preflight')) };
-    const controller = new CourseController(prisma as any, publisher as any);
+    const reviewService = {
+      publishApprovedSubmission: vi.fn().mockRejectedValue(new ConflictException('Draft changed since preflight')),
+    };
+    const controller = new CourseController(prisma as any, publisher as any, reviewService as any);
     const res = response();
 
     await controller.publishCourse({
       headers: { 'x-trace-id': 'stale-publish' }, params: { id: 'course-1' },
       user: { userId: 'creator-1', userRole: 'ADMIN' },
       body: {
+        submissionId: 'sub-1',
         promise: {
           outcomes: ['Explain retry safety'], targetLearners: ['Backend developers'], prerequisites: [],
           workload: '20 minutes', language: 'en', completionSummary: 'Complete required activities',
@@ -132,8 +153,9 @@ describe('published Course offer price draft', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.body).toMatchObject({ success: false, code: 409, message: 'Draft changed since preflight' });
-    expect(publisher.publish).toHaveBeenCalledWith('course-1', expect.objectContaining({
+    expect(reviewService.publishApprovedSubmission).toHaveBeenCalledWith('course-1', 'creator-1', 'ADMIN', expect.objectContaining({
       expectedSourceFingerprint: fingerprint,
-    }));
+      submissionId: 'sub-1',
+    }), 'stale-publish');
   });
 });

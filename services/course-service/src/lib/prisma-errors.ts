@@ -1,4 +1,5 @@
 import type { Response } from '../common/http.js';
+import { HttpException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/index.js';
 import { logger } from '@lms/logger';
 import type { ApiResponse } from '@lms/types';
@@ -17,6 +18,24 @@ export function handlePrismaError(
   traceId: string,
   context: string,
 ): Response {
+  if (err instanceof HttpException) {
+    const status = err.getStatus();
+    const resp = err.getResponse();
+    const message =
+      typeof resp === 'object' && resp !== null && 'message' in resp
+        ? Array.isArray((resp as { message: unknown }).message)
+          ? ((resp as { message: unknown[] }).message[0] as string)
+          : String((resp as { message: unknown }).message)
+        : err.message;
+    return res.status(status).json({
+      success: false,
+      code: status,
+      message,
+      data: null,
+      trace_id: traceId,
+    });
+  }
+
   if (err instanceof Prisma.PrismaClientInitializationError) {
     logger.error({ err }, `${context} error`);
     const unavailable: ApiResponse<null> = {

@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import type {
-  CreateKnowledgeLearningPathInput,
   CreateKnowledgeReviewInput,
   CreatePathKnowledgeReviewInput,
   KnowledgeLearningPathDto,
@@ -28,12 +27,6 @@ export async function expandKnowledgeLearningPath(input: {
   selectedChoices?: Record<string, string>;
 }) {
   return callApi<KnowledgeLearningPathExpansion>(`${API}/knowledge-learning-paths/expand`, { method: 'POST', body: JSON.stringify(input) }, true);
-}
-
-export async function createKnowledgeLearningPath(input: CreateKnowledgeLearningPathInput) {
-  const result = await callApi<KnowledgeLearningPathDto>(`${API}/knowledge-learning-paths`, { method: 'POST', body: JSON.stringify(input) }, true);
-  if (result.success) revalidatePath(pathsRoute);
-  return result;
 }
 
 export async function getKnowledgeLearningPath(id: string) {

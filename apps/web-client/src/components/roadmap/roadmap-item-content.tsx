@@ -1,7 +1,7 @@
-import Link from 'next/link';
-import { ExternalLink, BookOpen, Code2, HelpCircle, CheckCircle2, FileText, Sparkles, Layers } from 'lucide-react';
+import { ExternalLink, BookOpen, Code2, HelpCircle, CheckCircle2, FileText, Sparkles } from 'lucide-react';
 import type { RoadmapItemView } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
+import { CreatorResourceList, type ReturnContext } from './creator-resource-list';
 
 const resourceKinds = {
   ARTICLE: 'Bài viết',
@@ -11,10 +11,41 @@ const resourceKinds = {
   COURSE: 'Khóa học',
 };
 
-export function RoadmapItemContent({ view }: { view: RoadmapItemView }) {
+export function getCoreSources<T extends { id: string }>(sources: T[], sourceIds: string[]) {
+  const coreSourceIds = new Set(sourceIds);
+  return sources.filter(source => coreSourceIds.has(source.id));
+}
+
+export function safeRoadmapSourceUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface RoadmapItemContentProps {
+  view: RoadmapItemView;
+  returnContext?: ReturnContext;
+  isPersonalReader?: boolean;
+  savedSelectionIds?: string[];
+  onToggleSaveSelection?: (resourceId: string) => Promise<void> | void;
+  savingSelectionId?: string | null;
+}
+
+export function RoadmapItemContent({
+  view,
+  returnContext,
+  isPersonalReader,
+  savedSelectionIds,
+  onToggleSaveSelection,
+  savingSelectionId,
+}: RoadmapItemContentProps) {
   const { item, resources, sources, resourceMappings } = view;
-  const free = resources.filter(r => r.access === 'FREE');
-  const premium = resources.filter(r => r.access === 'PREMIUM' && r.courseSlug);
+  const free = resources.filter(r => r.access === 'FREE' && r.origin !== 'CREATOR');
+  const creatorResources = resources.filter(r => r.origin === 'CREATOR' || Boolean(r.courseSlug));
+  const coreSources = getCoreSources(sources, item.content.sourceIds);
 
   return (
     <div className="flex min-w-0 flex-col gap-10 break-words text-foreground">
@@ -142,12 +173,12 @@ export function RoadmapItemContent({ view }: { view: RoadmapItemView }) {
         </section>
       )}
 
-      {/* 5. Free Resources */}
-      <section className="flex flex-col gap-4 border-t border-border/70 pt-8" aria-label="Tài nguyên miễn phí">
+      {/* 5. Free Selected Direct Resources */}
+      <section className="flex flex-col gap-4 border-t border-border/70 pt-8" aria-label="Tài nguyên miễn phí tuyển chọn">
         <div>
           <div className="flex items-center gap-2 text-foreground font-bold">
             <FileText className="size-5 text-primary shrink-0" aria-hidden="true" />
-            <h2 className="text-h2 font-bold tracking-tight">Tài nguyên miễn phí</h2>
+            <h2 className="text-h2 font-bold tracking-tight">Tài nguyên miễn phí tuyển chọn</h2>
           </div>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             Đọc thêm từ nguồn tuyển chọn. Nội dung cốt lõi phía trên luôn miễn phí.
@@ -189,11 +220,6 @@ export function RoadmapItemContent({ view }: { view: RoadmapItemView }) {
                       <Badge variant="outline" className="text-xs">
                         {resource.level}
                       </Badge>
-                      {resource.origin === 'CREATOR' && (
-                        <Badge variant="outline" className="border-primary/40 text-primary text-xs">
-                          Creator
-                        </Badge>
-                      )}
                     </div>
 
                     <p className="text-xs text-muted-foreground">
@@ -224,37 +250,19 @@ export function RoadmapItemContent({ view }: { view: RoadmapItemView }) {
         )}
       </section>
 
-      {/* 6. Creator Premium Resources */}
-      {premium.length > 0 && (
-        <section className="flex flex-col gap-4 border-t border-border/70 pt-8">
-          <div>
-            <div className="flex items-center gap-2 text-foreground font-bold">
-              <Layers className="size-5 text-primary shrink-0" aria-hidden="true" />
-              <h2 className="text-h2 font-bold tracking-tight">Nội dung bổ sung từ Creator</h2>
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Tùy chọn Premium. Xem giá và quyền truy cập trên trang khóa học; không cần mua để đọc kiến thức cốt lõi.
-            </p>
-          </div>
-          <ul className="flex flex-col gap-3">
-            {premium.map(resource => (
-              <li key={resource.id} className="rounded-xl border border-border/80 bg-card p-4 hover:border-primary/40">
-                <Link
-                  className="font-bold text-base text-primary underline-offset-4 hover:underline"
-                  href={`/courses/${encodeURIComponent(resource.courseSlug!)}`}
-                >
-                  {resource.title}
-                </Link>
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  {resource.language} · {resource.level} · Premium
-                </p>
-                <p className="mt-2 text-xs leading-relaxed text-foreground/90">
-                  {resourceMappings.find(m => m.resourceId === resource.id)?.supports}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {/* 6. Reusable Creator Resources (Free & Premium) */}
+      {creatorResources.length > 0 && (
+        <CreatorResourceList
+          resources={creatorResources}
+          mappings={resourceMappings}
+          sources={sources}
+          outcomes={item.content.outcomes}
+          returnContext={returnContext}
+          isPersonalReader={isPersonalReader}
+          savedSelectionIds={savedSelectionIds}
+          onToggleSaveSelection={onToggleSaveSelection}
+          savingSelectionId={savingSelectionId}
+        />
       )}
 
       {/* 7. Provenance & Scope */}
@@ -277,24 +285,16 @@ export function RoadmapItemContent({ view }: { view: RoadmapItemView }) {
               : 'Nội dung do NexEdu biên soạn.'}
           </p>
           <ul className="mt-2 flex flex-col gap-2 border-t border-border/40 pt-2">
-            {sources
-              .filter(source => item.content.sourceIds.includes(source.id))
-              .map(source => (
-                <li key={source.id} className="flex flex-col gap-0.5">
-                  <a
-                    className="text-primary font-medium underline underline-offset-2 hover:text-primary/80"
-                    href={source.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {source.title}
-                    <span className="sr-only"> (mở trong tab mới)</span>
+            {coreSources.map(s => (
+              <li key={s.id} className="text-muted-foreground">
+                {safeRoadmapSourceUrl(s.url) ? (
+                  <a href={safeRoadmapSourceUrl(s.url)!} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline underline-offset-2">
+                    {s.title}<span className="sr-only"> (mở trong tab mới)</span>
                   </a>
-                  <p className="text-muted-foreground">
-                    {source.publisher} · {source.language} · {source.version}
-                  </p>
-                </li>
-              ))}
+                ) : <span className="font-medium text-foreground">{s.title}</span>}
+                {' '}({s.publisher})
+              </li>
+            ))}
           </ul>
         </div>
       </details>

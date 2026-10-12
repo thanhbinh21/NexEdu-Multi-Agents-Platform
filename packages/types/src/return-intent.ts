@@ -5,6 +5,11 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/$/, query: new Set() },
   { path: /^\/roadmaps$/, query: new Set(['kind', 'q']) },
   { path: /^\/admin\/roadmaps$/, query: new Set() },
+  { path: /^\/admin\/courses$/, query: new Set() },
+  { path: /^\/admin\/courses\/submissions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set() },
+  { path: /^\/instructor\/courses$/, query: new Set() },
+  { path: /^\/instructor\/courses\/create$/, query: new Set() },
+  { path: /^\/instructor\/courses\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['step']) },
   { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set() },
   { path: /^\/my-roadmaps$/, query: new Set(['status', 'page']) },
   { path: /^\/my-roadmaps\/new$/, query: new Set(['source', 'returnTo']) },
@@ -13,6 +18,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/search$/, query: new Set(['q', 'kind', 'technology', 'level', 'price', 'availability', 'prerequisite', 'page', 'mode', 'topic', 'role']) },
   { path: /^\/courses$/, query: new Set(['q', 'category', 'sortBy', 'minPrice', 'maxPrice', 'minRating', 'level', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
+  { path: /^\/courses\/[a-z0-9_-]+\/resources\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set(['lessonId', 'sectionId', 'resourceKey', 'returnTo']) },
   { path: /^\/knowledge$/, query: new Set(['q', 'kind', 'technology', 'language']) },
   { path: /^\/knowledge\/[a-z0-9._-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/learning-packs$/, query: new Set(['returnTo', 'page', 'topic', 'catalogVersion', 'mode', 'role', 'focus', 'focusModuleKey']) },
@@ -81,11 +87,15 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
   }
 
   const counts = new Map<string, number>();
+  const isVersionedCourseResourceRoute = /^\/courses\/[a-z0-9_-]+\/resources\//i.test(parsed.pathname);
+  const resourceSelectorKeys = new Set(['lessonId', 'sectionId', 'resourceKey']);
+  let resourceSelectorCount = 0;
   for (const [key, queryValue] of parsed.searchParams) {
     const isRoadmapContext = /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i.test(parsed.pathname);
     const isRoadmapChoice = isRoadmapContext && /^choice\.[a-z0-9][a-z0-9._-]{0,119}$/i.test(key);
     if (!(rule.query.has(key) || isRoadmapContext && ['view', 'item'].includes(key) || isRoadmapChoice) || queryValue.length > MAX_RETURN_INTENT_LENGTH || /[\u0000-\u001f\u007f]/.test(queryValue)) return null;
     const isCreatorResourceKey = key === 'resourceKey' || key === 'creatorResourceKey';
+    if (isVersionedCourseResourceRoute && resourceSelectorKeys.has(key)) resourceSelectorCount += 1;
     if (key !== 'focus' && !isCreatorResourceKey && (queryValue.includes('\\') || queryValue.includes('..') || queryValue.startsWith('//'))) return null;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
@@ -117,12 +127,19 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
     if (key === 'focusModuleKey' && (!parsed.pathname.startsWith('/learning-packs') || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue))) return null;
     if (isCreatorResourceKey && (queryValue.trim() !== queryValue || queryValue.length < 1 || queryValue.length > 120)) return null;
     if (key === 'creatorVersionId' && !/^[A-Za-z0-9._:-]{1,160}$/.test(queryValue)) return null;
+    if (/^\/courses\/[a-z0-9_-]+\/resources\//i.test(parsed.pathname)
+      && ['lessonId', 'sectionId'].includes(key)
+      && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(queryValue)) return null;
     if (key === 'personalPathRevision' && (!/^\/learn\/unit\//i.test(parsed.pathname) || !/^(0|[1-9]\d{0,8})$/.test(queryValue))) return null;
+    if (key === 'step' && (!/^\/instructor\/courses\/[0-9a-f-]{36}$/i.test(parsed.pathname) || !/^[1-5]$/.test(queryValue))) return null;
     if (key === 'topic' && (parsed.pathname === '/search' || parsed.pathname.startsWith('/learning-packs')) && queryValue !== '' && !/^[a-z0-9][a-z0-9-]{0,79}$/.test(queryValue)) return null;
     if (key === 'oauthStatus' && (parsed.pathname !== '/profile' || queryValue !== 'google_linked')) return null;
     if (key === 'oauthError' && parsed.pathname === '/profile' && !['google_link_cancelled', 'google_link_failed', 'google_link_conflict'].includes(queryValue)) return null;
     if (key === 'type' && parsed.pathname === '/technology' && !['ARTICLE', 'MODEL_RELEASE', 'PAPER', 'LIBRARY_RELEASE', 'REPOSITORY'].includes(queryValue)) return null;
   }
+
+  if (isVersionedCourseResourceRoute && resourceSelectorCount !== 1) return null;
+  if (/^\/instructor\/courses\/[0-9a-f-]{36}$/i.test(parsed.pathname) && !counts.has('step')) return null;
 
   return value;
 }
@@ -131,7 +148,13 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
 export function loginDestination(role: string | undefined, returnTo: string | null | undefined): string {
   const normalizedRole = role?.toUpperCase();
   const safeReturnTo = normalizeReturnIntent(returnTo);
-  if (safeReturnTo && (!/^\/admin(?:\/|$)/i.test(safeReturnTo) || normalizedRole === 'ADMIN')) return safeReturnTo;
+  const isAdminDestination = safeReturnTo !== null && /^\/admin(?:\/|$)/i.test(safeReturnTo);
+  const isSupportedAdminContinuation = safeReturnTo !== null
+    && /^\/admin\/(?:roadmaps|instructor-requests(?:\/[a-z0-9_-]{1,128})?|courses|courses\/submissions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(safeReturnTo);
+  const isInstructorContinuation = safeReturnTo !== null && /^\/instructor\/courses(?:\/|$)/i.test(safeReturnTo);
+  const isInstructorRole = normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR';
+  if (safeReturnTo && (!isAdminDestination || normalizedRole === 'ADMIN' && isSupportedAdminContinuation)
+    && (!isInstructorContinuation || isInstructorRole)) return safeReturnTo;
   if (normalizedRole === 'ADMIN') return '/admin';
   if (normalizedRole === 'INSTRUCTOR' || normalizedRole === 'CREATOR') return '/studio';
   return '/dashboard';

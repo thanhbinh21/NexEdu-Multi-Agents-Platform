@@ -265,7 +265,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     return <section className="glass-panel flex flex-col gap-4 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-xs font-bold uppercase tracking-wide text-primary">Lộ trình đang học · bản {journey.personalPathRevision ?? 0}</p><h2 id="next-action-title" className="mt-1 text-lg font-semibold">{journey.personalPath.title}</h2><p className="mt-1 text-sm text-muted-foreground">{modeCopy} · mẫu gốc: {journey.originalTemplate?.title ?? 'đã lưu'}</p></div>
-        <div className="flex flex-wrap gap-2">{nextHref && <Button asChild><Link href={nextHref}>{nextActionLabel}</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs">Chỉnh sửa lộ trình</Link></Button></div>
+        <div className="flex flex-wrap gap-2">{nextHref && <Button asChild><Link href={nextHref}>{nextActionLabel}</Link></Button>}<Button asChild variant="outline"><Link href="/my-roadmaps">Lộ trình của tôi</Link></Button></div>
       </div>
       {progression && <p className="text-sm text-muted-foreground">Đã tự kiểm tra {progression.recorded}/{progression.total} bài học trong lộ trình này. Kết quả không xác nhận năng lực ngoài phạm vi.</p>}
       {journey.originalTemplate?.notice && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{journey.originalTemplate.notice}</p>}
@@ -412,12 +412,12 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
     if (compact) return <section className="glass-panel space-y-3 rounded-2xl border-white/70 p-5 shadow-xs" aria-labelledby="next-action-title">
       <h2 id="next-action-title" className="text-lg font-semibold">Lộ trình đã lưu trước đây</h2>
       <p className="text-sm leading-relaxed">{copy}</p>
-      <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình mới</Link></Button></div>
+      <div className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/my-roadmaps">Lộ trình của tôi</Link></Button></div>
       <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
     </section>;
     return <Card className="glass-panel rounded-2xl border-white/70 shadow-xs">
       <CardHeader><CardTitle className="text-lg">{journey.mode === 'GUIDED_GOAL' ? 'Lộ trình đã lưu trước đây' : 'Bắt đầu với lộ trình'}</CardTitle><CardDescription>{copy}</CardDescription></CardHeader>
-      <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/learning-packs?returnTo=%2Fdashboard">Xem lộ trình mới</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
+      <CardContent className="flex flex-wrap gap-2">{legacyUnitHref && <Button asChild><Link href={legacyUnitHref}>Tiếp tục phần đang học</Link></Button>}<Button asChild variant="outline"><Link href="/my-roadmaps">Lộ trình của tôi</Link></Button><Button asChild variant="ghost"><Link href="/dashboard/activity">Xem lịch sử hoạt động</Link></Button></CardContent>
     </Card>;
   }
 
@@ -427,7 +427,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
       <p className="text-base leading-relaxed">{journeyStateCopy}</p>
       {journey.nextAction.action === 'LEARN_UNIT' && journey.nextAction.targetId
         ? <Button asChild><Link href={buildLearningUnitHref(journey.nextAction.targetId, '/dashboard', journey.goalPlanId)}>Tiếp tục bài học</Link></Button>
-        : <Button asChild><Link href={journey.status === 'READY' ? '/dashboard/activity' : '/learning-packs'}>{journey.status === 'READY' ? 'Xem lộ trình và hoạt động' : 'Tìm lộ trình phù hợp'}</Link></Button>}
+        : <Button asChild><Link href={journey.status === 'READY' ? '/dashboard/activity' : '/roadmaps'}>{journey.status === 'READY' ? 'Xem lộ trình và hoạt động' : 'Tìm roadmap phù hợp'}</Link></Button>}
       <p className="text-sm text-muted-foreground">Tự luyện ghi nhận quá trình học; không tự xác nhận thành thạo.</p>
     </>}
     <div className="border-t border-border pt-3"><h3 className="text-sm font-semibold text-slate-700">Nội dung &amp; lịch sử</h3><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link href="/dashboard/courses" className="font-medium text-primary underline">Khóa học của tôi</Link><Link href="/dashboard/activity" className="font-medium text-primary underline">Lịch sử hoạt động</Link></div></div>
@@ -499,7 +499,7 @@ export function LearningFoundationPanel({ userId, goalId, refreshKey = 0, compac
         </div>}
         {knowledgeState && <div className="rounded-xl border border-primary/15 bg-primary/5 p-4 lg:col-span-3">
           <div className="flex items-center justify-between gap-2"><p className="text-sm font-bold text-slate-800">Bằng chứng cho yêu cầu đã ghim</p></div>
-          {knowledgeState?.status === 'NEEDS_PUBLISHED_PACK' && <div className="mt-2 text-sm text-amber-800"><p>Chưa có gói đã công bố phù hợp với mục tiêu này. Bạn có thể xem các gói public để kiểm tra phạm vi hiện có.</p><Link href="/learning-packs" className="mt-2 inline-flex items-center gap-1 font-semibold text-primary hover:underline">Khám phá gói kiến thức <ArrowRight className="size-3" /></Link></div>}
+          {knowledgeState?.status === 'NEEDS_PUBLISHED_PACK' && <div className="mt-2 text-sm text-amber-800"><p>Goal đã lưu không còn quyết định lộ trình học mới. Bạn có thể bắt đầu từ một roadmap chuẩn.</p><Link href="/roadmaps" className="mt-2 inline-flex items-center gap-1 font-semibold text-primary hover:underline">Khám phá roadmap <ArrowRight className="size-3" /></Link></div>}
           {knowledgeState?.status === 'NO_ACTIVE_GOAL' && <p className="mt-2 text-sm text-muted-foreground">Chọn một mục tiêu để xem phần kiến thức phù hợp.</p>}
           {knowledgeState?.status === 'READY' && <div className="mt-3 grid gap-2 md:grid-cols-2 lg:grid-cols-3">{knowledgeState.projections.map((claim) => <div key={claim.claimKey} className="rounded-lg border border-white/80 bg-white/80 p-3"><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-700">{claim.description}</p><span className="text-[11px] font-bold text-primary">{claim.state === 'VERIFIED' ? 'Đã kiểm chứng' : claim.state === 'DEMONSTRATED' ? 'Đã thể hiện' : claim.state === 'INSUFFICIENT' ? 'Cần kiểm tra thêm' : claim.state === 'CONFLICT' ? 'Cần xem lại' : 'Chưa kiểm tra'}</span></div><p className="mt-2 text-[11px] text-slate-500">{claim.state === 'UNKNOWN' ? 'Chưa có bằng chứng đủ để xác nhận phần này.' : claim.state === 'INSUFFICIENT' ? 'Hãy hoàn thành bước kiểm tra hoặc thực hành được đề xuất.' : claim.state === 'CONFLICT' ? 'Các kết quả hiện chưa thống nhất.' : 'Bạn có thể xem lại phần giải thích và phản hồi liên quan.'}</p></div>)}</div>}
         </div>}
