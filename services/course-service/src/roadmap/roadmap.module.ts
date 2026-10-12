@@ -4,10 +4,23 @@ import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { KnowledgeModule } from '../knowledge/knowledge.module.js';
 import { RoadmapController } from './roadmap.controller.js';
 import { RoadmapService } from './roadmap.service.js';
+import { CreatorItemMappingController } from './creator-item-mapping.controller.js';
+import { CreatorItemMappingService } from './creator-item-mapping.service.js';
+import { CreatorResourceController } from './creator-resource.controller.js';
+import { CreatorResourceResolver } from './creator-resource-resolver.js';
 
 @Module({
   imports: [KnowledgeModule],
-  controllers: [RoadmapController],
-  providers: [RoadmapService, AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard],
+  controllers: [RoadmapController, CreatorItemMappingController, CreatorResourceController],
+  providers: [
+    RoadmapService,
+    CreatorItemMappingService,
+    CreatorResourceResolver,
+    AuthGuard,
+    InternalGuard,
+    RoleGuard,
+    ActiveAccountGuard,
+  ],
+  exports: [RoadmapService, CreatorItemMappingService, CreatorResourceResolver],
 })
 export class RoadmapModule {}

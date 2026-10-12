@@ -367,6 +367,10 @@ services:
                       or path:match("^/course/api/public/learning%-paths/[^/]+$")
                       or path:match("^/course/api/public/goal%-packs/[^/]+$")
                       or path:match("^/course/api/public/learning%-units/[^/]+$")
+                      or path:match("^/course/api/public/creator%-resources/[^/]+$")
+                      or path:match("^/course/api/public/creator%-resources/[^/]+/preview$")
+                      or path:match("^/course/api/public/course%-versions/[^/]+/free%-preview$")
+                      or path:match("^/course/api/public/course%-versions/[^/]+/lessons/[^/]+/free%-preview$")
                     then
                       return
                     end
@@ -449,7 +453,7 @@ services:
         paths:
           - /learning
         strip_path: true
-        methods: [GET, OPTIONS]
+        methods: [GET, POST, OPTIONS]
         plugins:
           - name: request-transformer
             config:
@@ -476,6 +480,7 @@ services:
                     or path == "/learning/api/public/learning-journey"
                     or string.match(path, "^/learning/api/community/threads/[^/]+$")
                     or string.match(path, "^/learning/api/community/users/[^/]+$")
+                    or path == "/learning/api/resource-access/resolve"
                   then
                     return
                   end
@@ -658,7 +663,7 @@ services:
         paths:
           - /media
         strip_path: true
-        methods: [GET, PUT, OPTIONS]
+        methods: [GET, PUT, OPTIONS, HEAD]
         plugins:
           - name: request-transformer
             config:
@@ -687,6 +692,14 @@ services:
                   end
                   if method == "GET" and path:match("^/media/public/media/file/.+$") then
                     return
+                  end
+                  if method == "GET" or method == "HEAD" then
+                    if path:match("^/media/api/public/preview/course%-versions/[0-9a-fA-F%-]+/lessons/[0-9a-fA-F%-]+$")
+                      or path:match("^/media/api/public/preview/course%-versions/[0-9a-fA-F%-]+/lessons/[0-9a-fA-F%-]+/captions/[A-Za-z0-9%-]+$")
+                      or path:match("^/media/api/public/preview/course%-versions/[0-9a-fA-F%-]+/resources/[^/]+$")
+                    then
+                      return
+                    end
                   end
                   return kong.response.exit(401, { success = false, code = 401, message = "Unauthorized", data = ngx.null, trace_id = kong.request.get_header("x-trace-id") or "" })
 

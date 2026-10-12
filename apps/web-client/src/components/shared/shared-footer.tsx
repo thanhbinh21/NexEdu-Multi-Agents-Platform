@@ -8,15 +8,12 @@ const footerGroups = [
       { label: 'Tất cả lộ trình', href: '/roadmaps' },
       { label: 'Lộ trình nghề nghiệp (Role)', href: '/roadmaps?kind=ROLE_BASED' },
       { label: 'Lộ trình kỹ năng (Skill)', href: '/roadmaps?kind=SKILL_BASED' },
-      { label: 'Bản đồ công nghệ', href: '/technology' },
     ],
   },
   {
     title: 'Khám phá & Chuyên sâu',
     links: [
-      { label: 'Nội dung từ Creator', href: '/courses' },
       { label: 'Đội ngũ Creator', href: '/instructors' },
-      { label: 'Cộng đồng học tập', href: '/community' },
       { label: 'Trở thành Creator', href: '/creator/apply' },
     ],
   },

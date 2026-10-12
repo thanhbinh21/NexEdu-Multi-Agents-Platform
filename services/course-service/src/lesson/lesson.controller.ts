@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Controller, Delete, Get, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, NotFoundException, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import { z } from 'zod';
 import type { ApiResponse } from '@lms/types';
@@ -11,6 +11,7 @@ import { queueAutoSttForLesson } from '../lib/transcript-jobs.js';
 import { AuthGuard, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { checkCreatorMutationEligibility, checkCurrentAccountAccess } from '../lib/auth-client.js';
+import { withCourseDraftLock } from '../course/course-authoring-command.js';
 
 // ─── Validation Schemas ───────────────────────────────────────────────────────
 
@@ -111,21 +112,6 @@ async function checkEnrollment(userId: string, courseId: string, courseVersionId
 export class LessonController {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Kiem tra quyen so huu chapter, admin co the bypass
-  private async verifyChapterOwnership(courseId: string, chapterId: string, instructorId: string, userRole?: string) {
-    const course = await this.prisma.course.findUnique({
-      where: { id: courseId },
-      include: { category: { select: { name: true } } },
-    });
-    if (!course) return { error: 'Course not found', status: 404 };
-    if (course.instructorId !== instructorId && userRole?.toLowerCase() !== 'admin') return { error: 'Forbidden — not your course', status: 403 };
-
-    const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId, courseId } });
-    if (!chapter) return { error: 'Chapter not found', status: 404 };
-
-    return { course, chapter };
-  }
-
   /** POST - Them bai hoc vao chuong */
   @Post('api/courses/:courseId/chapters/:chapterId/lessons')
   @Roles('instructor', 'admin')
@@ -136,11 +122,6 @@ export class LessonController {
     const userRole = req.user?.userRole || '';
 
     try {
-      const ownership = await this.verifyChapterOwnership(req.params.courseId, req.params.chapterId, instructorId, userRole);
-      if (ownership.error) {
-        const response: ApiResponse<null> = { success: false, code: ownership.status!, message: ownership.error, data: null, trace_id: traceId };
-        return res.status(ownership.status!).json(response);
-      }
       const blocked = await creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
@@ -151,48 +132,58 @@ export class LessonController {
         return res.status(400).json(response);
       }
 
-      // Tu dong gan thu tu (them vao cuoi)
-      const lastLesson = await this.prisma.lesson.findFirst({
-        where: { chapterId: req.params.chapterId },
-        orderBy: { order: 'desc' },
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
+
+      const lesson = await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
+
+        const chapter = await tx.chapter.findFirst({
+          where: { id: req.params.chapterId, courseId: req.params.courseId, draftRemovedAt: null },
+        });
+        if (!chapter) {
+          throw new NotFoundException('Chapter not found in course');
+        }
+
+        const lastLesson = await tx.lesson.findFirst({
+          where: { chapterId: req.params.chapterId, draftRemovedAt: null },
+          orderBy: { order: 'desc' },
+        });
+        const order = (lastLesson?.order ?? -1) + 1;
+
+        const created = await tx.lesson.create({
+          data: {
+            title: validated.title,
+            isFree: validated.isFree,
+            sourceType: validated.sourceType,
+            videoUrl: validated.videoUrl ?? null,
+            mediaAssetId: validated.mediaAssetId ?? null,
+            content: validated.content?.trim() || null,
+            order,
+            chapterId: req.params.chapterId,
+          },
+        });
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            totalLessons: { increment: 1 },
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
+
+        return created;
       });
-      const order = (lastLesson?.order ?? -1) + 1;
 
-      const lesson = await this.prisma.lesson.create({
-        data: {
-          title: validated.title,
-          isFree: validated.isFree,
-          sourceType: validated.sourceType,
-          videoUrl: validated.videoUrl ?? null,
-          mediaAssetId: validated.mediaAssetId ?? null,
-          content: validated.content?.trim() || null,
-          order,
-          chapterId: req.params.chapterId,
-        },
-      });
-
-      await queueAutoSttForLesson({
-        ...lesson,
-        chapterTitle: ownership.chapter?.title ?? null,
-        courseTitle: ownership.course?.title ?? null,
-        courseDescription: ownership.course?.description ?? null,
-        courseLevel: ownership.course?.level ?? null,
-        courseCategory: ownership.course?.category?.name ?? null,
-      }, traceId);
-
-      const lessonResponse = {
-        ...lesson,
-        sourceType: lesson.sourceType || inferSourceType(lesson.videoUrl),
-      };
-
-      // Cap nhat tong so bai hoc
-      await this.prisma.course.update({
-        where: { id: req.params.courseId },
-        data: { totalLessons: { increment: 1 } },
-      });
-
-      const response: ApiResponse<typeof lessonResponse> = {
-        success: true, code: 201, message: 'Lesson created successfully', data: lessonResponse, trace_id: traceId,
+      const response: ApiResponse<typeof lesson> = {
+        success: true, code: 201, message: 'Lesson created successfully', data: lesson, trace_id: traceId,
       };
       return res.status(201).json(response);
     } catch (err) {
@@ -214,65 +205,96 @@ export class LessonController {
     const userRole = req.user?.userRole || '';
 
     try {
-      const ownership = await this.verifyChapterOwnership(req.params.courseId, req.params.chapterId, instructorId, userRole);
-      if (ownership.error) {
-        const response: ApiResponse<null> = { success: false, code: ownership.status!, message: ownership.error, data: null, trace_id: traceId };
-        return res.status(ownership.status!).json(response);
-      }
       const blocked = await creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
       const validated = updateLessonSchema.parse(req.body);
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
 
-      const currentLesson = await this.prisma.lesson.findUnique({
-        where: { id: req.params.lessonId, chapterId: req.params.chapterId },
-        select: { videoUrl: true, sourceType: true },
-      });
+      const { lesson, courseInfo, chapterTitle, categoryName } = await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
 
-      if (!currentLesson) {
-        const response: ApiResponse<null> = { success: false, code: 404, message: 'Lesson not found', data: null, trace_id: traceId };
-        return res.status(404).json(response);
-      }
+        const currentLesson = await tx.lesson.findFirst({
+          where: { id: req.params.lessonId, chapterId: req.params.chapterId, draftRemovedAt: null },
+          include: {
+            chapter: {
+              select: {
+                id: true,
+                title: true,
+                course: {
+                  select: {
+                    category: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+        });
 
-      const hasVideoField = Object.prototype.hasOwnProperty.call(validated, 'videoUrl');
-      const nextSourceType = validated.sourceType ?? currentLesson.sourceType ?? inferSourceType(currentLesson.videoUrl);
-      const nextVideoUrl = hasVideoField ? validated.videoUrl : currentLesson.videoUrl;
-      const sourceError = validateLessonVideoSource(nextSourceType, nextVideoUrl || undefined);
-      if (sourceError) {
-        const response: ApiResponse<null> = { success: false, code: 400, message: sourceError, data: null, trace_id: traceId };
-        return res.status(400).json(response);
-      }
+        if (!currentLesson) {
+          throw new NotFoundException('Lesson not found');
+        }
 
-      const lesson = await this.prisma.lesson.update({
-        where: { id: req.params.lessonId, chapterId: req.params.chapterId },
-        data: validated,
+        const hasVideoField = Object.prototype.hasOwnProperty.call(validated, 'videoUrl');
+        const nextSourceType = validated.sourceType ?? currentLesson.sourceType ?? inferSourceType(currentLesson.videoUrl);
+        const nextVideoUrl = hasVideoField ? validated.videoUrl : currentLesson.videoUrl;
+        const sourceError = validateLessonVideoSource(nextSourceType, nextVideoUrl || undefined);
+        if (sourceError) {
+          throw new z.ZodError([{ path: ['videoUrl'], message: sourceError, code: 'custom' }]);
+        }
+
+        const updated = await tx.lesson.update({
+          where: { id: req.params.lessonId, chapterId: req.params.chapterId },
+          data: validated,
+        });
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
+
+        if (validated.duration !== undefined) {
+          const result = await tx.lesson.aggregate({
+            where: { chapter: { courseId: req.params.courseId }, draftRemovedAt: null },
+            _sum: { duration: true },
+          });
+          await tx.course.update({
+            where: { id: req.params.courseId },
+            data: { totalDuration: result._sum.duration || 0 },
+          });
+        }
+
+        return {
+          lesson: updated,
+          courseInfo: locked.course,
+          chapterTitle: currentLesson.chapter?.title ?? null,
+          categoryName: currentLesson.chapter?.course?.category?.name ?? null,
+        };
       });
 
       await queueAutoSttForLesson({
         ...lesson,
-        chapterTitle: ownership.chapter?.title ?? null,
-        courseTitle: ownership.course?.title ?? null,
-        courseDescription: ownership.course?.description ?? null,
-        courseLevel: ownership.course?.level ?? null,
-        courseCategory: ownership.course?.category?.name ?? null,
+        chapterTitle,
+        courseTitle: courseInfo.title ?? null,
+        courseDescription: courseInfo.description ?? null,
+        courseLevel: courseInfo.level ?? null,
+        courseCategory: categoryName,
       }, traceId);
 
       const lessonResponse = {
         ...lesson,
         sourceType: lesson.sourceType || inferSourceType(lesson.videoUrl),
       };
-
-      // Cap nhat tong thoi luong neu duration thay doi (dung aggregate thay vi N+1)
-      if (validated.duration !== undefined) {
-        const result = await this.prisma.lesson.aggregate({
-          where: { chapter: { courseId: req.params.courseId } },
-          _sum: { duration: true },
-        });
-        await this.prisma.course.update({
-          where: { id: req.params.courseId },
-          data: { totalDuration: result._sum.duration || 0 },
-        });
-      }
 
       const response: ApiResponse<typeof lessonResponse> = {
         success: true, code: 200, message: 'Lesson updated successfully', data: lessonResponse, trace_id: traceId,
@@ -297,22 +319,42 @@ export class LessonController {
     const userRole = req.user?.userRole || '';
 
     try {
-      const { error, status } = await this.verifyChapterOwnership(req.params.courseId, req.params.chapterId, instructorId, userRole);
-      if (error) {
-        const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
-        return res.status(status!).json(response);
-      }
       const blocked = await creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
-      await this.prisma.lesson.delete({
-        where: { id: req.params.lessonId, chapterId: req.params.chapterId },
-      });
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
 
-      // Giam so bai hoc
-      await this.prisma.course.update({
-        where: { id: req.params.courseId },
-        data: { totalLessons: { decrement: 1 } },
+      await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
+
+        const existingLesson = await tx.lesson.findFirst({
+          where: { id: req.params.lessonId, chapterId: req.params.chapterId, draftRemovedAt: null },
+        });
+        if (!existingLesson) {
+          throw new NotFoundException('Lesson not found');
+        }
+
+        const removedAt = new Date();
+        await tx.lesson.update({
+          where: { id: req.params.lessonId },
+          data: { draftRemovedAt: removedAt },
+        });
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            totalLessons: { decrement: 1 },
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
       });
 
       const response: ApiResponse<null> = {
@@ -334,24 +376,37 @@ export class LessonController {
     const userRole = req.user?.userRole || '';
 
     try {
-      const { error, status } = await this.verifyChapterOwnership(req.params.courseId, req.params.chapterId, instructorId, userRole);
-      if (error) {
-        const response: ApiResponse<null> = { success: false, code: status!, message: error, data: null, trace_id: traceId };
-        return res.status(status!).json(response);
-      }
       const blocked = await creatorMutationBlock(req, res, traceId);
       if (blocked) return blocked;
 
       const { lessons } = reorderLessonsSchema.parse(req.body);
+      const expectedRevision = typeof (req.body as Record<string, unknown>)?.expectedRevision === 'number'
+        ? (req.body as Record<string, unknown>).expectedRevision as number
+        : undefined;
 
-      await this.prisma.$transaction(
-        lessons.map(({ id, order }) =>
-          this.prisma.lesson.update({
-            where: { id, chapterId: req.params.chapterId },
-            data: { order },
-          })
-        )
-      );
+      await this.prisma.$transaction(async (tx) => {
+        const locked = await withCourseDraftLock(
+          tx,
+          req.params.courseId,
+          expectedRevision,
+          { userId: instructorId, userRole },
+        );
+
+        for (const item of lessons) {
+          await tx.lesson.updateMany({
+            where: { id: item.id, chapterId: req.params.chapterId, draftRemovedAt: null },
+            data: { order: item.order },
+          });
+        }
+
+        await tx.course.update({
+          where: { id: req.params.courseId },
+          data: {
+            draftRevision: locked.nextRevision,
+            draftEditorIds: locked.editorIds,
+          },
+        });
+      });
 
       const response: ApiResponse<null> = {
         success: true, code: 200, message: 'Lessons reordered successfully', data: null, trace_id: traceId,

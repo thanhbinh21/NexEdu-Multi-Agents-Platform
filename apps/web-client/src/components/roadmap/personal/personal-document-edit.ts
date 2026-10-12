@@ -1,4 +1,11 @@
-import type { PersonalRoadmapDocument } from '@lms/types';
+import type { PersonalCreatorResourceSelection, PersonalRoadmapDocument } from '@lms/types';
+
+export function togglePersonalResourceSelection(document: PersonalRoadmapDocument, selection: PersonalCreatorResourceSelection): PersonalRoadmapDocument {
+  if (!document.placements.some(placement => placement.id === selection.placementId && placement.ref.kind === 'CANONICAL')) return document;
+  const current = document.resourceSelections ?? [];
+  const exists = current.some(item => item.placementId === selection.placementId && item.resourceId === selection.resourceId);
+  return { ...document, resourceSelections: exists ? current.filter(item => item.placementId !== selection.placementId || item.resourceId !== selection.resourceId) : [...current, selection] };
+}
 
 function normalizeGroupOrders(groups: PersonalRoadmapDocument['groups']) {
   return groups.map((group) => ({

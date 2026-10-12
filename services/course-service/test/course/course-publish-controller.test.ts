@@ -23,6 +23,7 @@ function response() {
 describe('Course publish command', () => {
   let prisma: any;
   let publisher: any;
+  let reviewService: any;
   let controller: InstanceType<typeof CourseController>;
   beforeEach(() => {
     prisma = {
@@ -34,7 +35,8 @@ describe('Course publish command', () => {
       $transaction: vi.fn((queries) => Promise.all(queries)),
     };
     publisher = { publish: vi.fn() };
-    controller = new CourseController(prisma, publisher);
+    reviewService = { publishApprovedSubmission: vi.fn() };
+    controller = new CourseController(prisma, publisher, reviewService);
   });
 
   it('does not classify a canonical uploaded video without a public URL as an empty article', async () => {
@@ -107,6 +109,15 @@ describe('Course publish command', () => {
       draftRevision: 1,
       authoringDraft: { creatorContent },
     });
+    prisma.courseReviewSubmission = { findFirst: vi.fn().mockResolvedValue(null) };
+    prisma.courseVersion = { count: vi.fn().mockResolvedValue(0) };
+    prisma.$queryRaw = vi.fn().mockResolvedValue([{
+      id: 'course-1', title: 'Single Video', description: null, price: '0', draft_price: null,
+      thumbnail: null, level: 'BEGINNER', status: 'DRAFT', slug: 'single-video', category_id: null,
+      instructor_id: 'owner-1', draft_revision: 1, draft_editor_ids: [],
+      authoring_draft: { creatorContent },
+    }]);
+    prisma.$transaction = vi.fn(async (callback: any) => callback(prisma));
     prisma.course.update = vi.fn();
     const res = response();
 
@@ -232,21 +243,28 @@ describe('Course publish command', () => {
     }));
   });
 
-  it.each([null, '', ' \n\t', '\u00a0'])('rejects empty article %j at the command boundary', async (content) => {
+  it.each([null, '', ' \n\t', '\u00a0'])('classifies empty article %j in preflight guard', async (content) => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Empty article', content }]);
+    const guard = await (controller as any).computePublishGuard('course-1', 'cover.jpg', 0);
+    expect(guard.emptyArticleLessonTitles).toEqual(['Empty article']);
+  });
+
+  it('rejects direct course publish without an approved submission with 403', async () => {
     const res = response();
     await controller.publishCourse(request(), res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body).toMatchObject({ success: false, code: 400, data: null, trace_id: 'trace-publish' });
-    expect(res.body.message).toContain('Empty article');
-    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('Direct course publish is disallowed');
+    expect(reviewService.publishApprovedSubmission).not.toHaveBeenCalled();
   });
 
   it('preserves readiness errors from the publisher instead of returning 500', async () => {
     prisma.lesson.findMany.mockResolvedValue([{ title: 'Article', content: 'Useful text' }]);
-    publisher.publish.mockRejectedValue(new UnprocessableEntityException('Approved transcript required'));
+    reviewService.publishApprovedSubmission.mockRejectedValue(new UnprocessableEntityException('Approved transcript required'));
     const res = response();
-    await controller.publishCourse(request(), res);
+    await controller.publishCourse({
+      ...request(),
+      body: { ...request().body, submissionId: 'sub-1' },
+    }, res);
     expect(res.statusCode).toBe(422);
     expect(res.body).toEqual({ success: false, code: 422, message: 'Approved transcript required', data: null, trace_id: 'trace-publish' });
   });
@@ -260,10 +278,16 @@ describe('Course publish command', () => {
     prisma.course.findUnique.mockReset().mockResolvedValueOnce(draft).mockResolvedValueOnce(published);
     prisma.lesson.count.mockReset().mockResolvedValueOnce(2).mockResolvedValueOnce(0);
     prisma.lesson.findMany.mockResolvedValue([]);
-    publisher.publish.mockResolvedValue({ id: 'version-1', versionNumber: 1, price: 0 });
+    reviewService.publishApprovedSubmission.mockResolvedValue({
+      courseId: 'course-1', submissionId: 'sub-1', publishedVersionId: 'version-1',
+      versionNumber: 1, status: 'PUBLISHED', price: 0, replayed: false,
+    });
 
     const res = response();
-    await controller.publishCourse(request(), res);
+    await controller.publishCourse({
+      ...request(),
+      body: { ...request().body, submissionId: 'sub-1' },
+    }, res);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toMatchObject({
@@ -271,6 +295,7 @@ describe('Course publish command', () => {
       totalLessons: 2,
       totalDuration: 900,
       activeVersionId: 'version-1',
+      activeVersionNumber: 1,
     });
     expect(prisma.course.findUnique).toHaveBeenCalledTimes(2);
   });

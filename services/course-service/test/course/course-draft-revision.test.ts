@@ -37,6 +37,16 @@ function courseFixture(revision = 2) {
   };
 }
 
+function lockedCourseRow(course: ReturnType<typeof courseFixture>) {
+  return {
+    id: course.id, title: course.title, description: course.description, price: String(course.price),
+    draft_price: course.draftPrice ?? null, thumbnail: course.thumbnail, level: course.level,
+    status: course.status, slug: course.slug, category_id: course.categoryId,
+    instructor_id: course.instructorId, draft_revision: course.draftRevision,
+    draft_editor_ids: [], authoring_draft: (course as any).authoringDraft ?? null,
+  };
+}
+
 describe('CourseController draft revision', () => {
   let prisma: any;
   let controller: InstanceType<typeof CourseController>;
@@ -51,7 +61,12 @@ describe('CourseController draft revision', () => {
         update: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
       },
+      courseReviewSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
+      courseVersion: { count: vi.fn().mockResolvedValue(0) },
+      $queryRaw: vi.fn().mockResolvedValue([lockedCourseRow(courseFixture())]),
+      $transaction: vi.fn(async (cb: (tx: any) => Promise<any>) => cb(prisma)),
     };
+    prisma.course.update.mockImplementation(async ({ data }: any) => ({ ...courseFixture(3), ...data }));
     controller = new CourseController(prisma, {} as never);
   });
 
@@ -66,14 +81,13 @@ describe('CourseController draft revision', () => {
     }, response);
 
     expect(state.status).toBe(409);
-    expect(state.body).toMatchObject({ success: false, code: 409, data: { draftRevision: 2 } });
+    expect(state.body).toMatchObject({ success: false, code: 409 });
     expect(prisma.course.updateMany).not.toHaveBeenCalled();
   });
 
   it('increments the draft revision with a compare-and-set update', async () => {
     prisma.course.findUnique.mockResolvedValue(courseFixture(2));
-    prisma.course.updateMany.mockResolvedValue({ count: 1 });
-    prisma.course.findUniqueOrThrow.mockResolvedValue({ ...courseFixture(3), description: 'Bản mô tả mới' });
+    prisma.course.update.mockResolvedValue({ ...courseFixture(3), description: 'Bản mô tả mới' });
     const { response, state } = responseRecorder();
 
     await controller.updateCourse({
@@ -82,9 +96,9 @@ describe('CourseController draft revision', () => {
       body: { description: 'Bản mô tả mới', expectedRevision: 2 },
     }, response);
 
-    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'course-1', draftRevision: 2 },
-      data: expect.objectContaining({ draftRevision: { increment: 1 } }),
+    expect(prisma.course.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1' },
+      data: expect.objectContaining({ draftRevision: 3 }),
     }));
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { draftRevision: 3 } });
@@ -103,8 +117,8 @@ describe('CourseController draft revision', () => {
       },
     };
     prisma.course.findUnique.mockResolvedValue(courseFixture(2));
-    prisma.course.updateMany.mockResolvedValue({ count: 1 });
-    prisma.course.findUniqueOrThrow.mockResolvedValue({ ...courseFixture(3), authoringDraft });
+    prisma.$queryRaw.mockResolvedValue([lockedCourseRow({ ...courseFixture(2), authoringDraft })]);
+    prisma.course.update.mockResolvedValue({ ...courseFixture(3), authoringDraft });
     const { response, state } = responseRecorder();
 
     await controller.updateCourse({
@@ -113,9 +127,9 @@ describe('CourseController draft revision', () => {
       body: { authoringDraft, expectedRevision: 2 },
     }, response);
 
-    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'course-1', draftRevision: 2 },
-      data: expect.objectContaining({ authoringDraft, draftRevision: { increment: 1 } }),
+    expect(prisma.course.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1' },
+      data: expect.objectContaining({ authoringDraft, draftRevision: 3 }),
     }));
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { draftRevision: 3, authoringDraft } });
@@ -170,8 +184,9 @@ describe('CourseController draft revision', () => {
   it('keeps the live price while storing a pending offer change on a published course', async () => {
     const published = { ...courseFixture(2), status: 'PUBLISHED', price: 100, draftPrice: null };
     prisma.course.findUnique.mockResolvedValue(published);
-    prisma.course.updateMany.mockResolvedValue({ count: 1 });
-    prisma.course.findUniqueOrThrow.mockResolvedValue({ ...published, draftPrice: 200, draftRevision: 3 });
+    prisma.$queryRaw.mockResolvedValue([lockedCourseRow(published)]);
+    prisma.courseVersion.count.mockResolvedValue(1);
+    prisma.course.update.mockResolvedValue({ ...published, draftPrice: 200, draftRevision: 3 });
     const { response, state } = responseRecorder();
     await controller.updateCourse({
       headers: { 'x-trace-id': 'trace-price' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
@@ -179,10 +194,9 @@ describe('CourseController draft revision', () => {
     }, response);
     expect(state.status).toBe(200);
     expect(state.body).toMatchObject({ success: true, data: { price: 100, draftPrice: 200, draftRevision: 3 } });
-    expect(prisma.course.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'course-1', draftRevision: 2 },
-      data: expect.objectContaining({ draftPrice: 200, draftRevision: { increment: 1 } }),
+    expect(prisma.course.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'course-1' },
+      data: expect.objectContaining({ draftPrice: 200, draftRevision: 3 }),
     }));
-    expect(prisma.course.update).not.toHaveBeenCalled();
   });
 });

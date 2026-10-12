@@ -25,6 +25,34 @@ describe('KnowledgeController route boundaries', () => {
     }
   });
 
+  it('retires only new Knowledge dataset, node, and relationship creation without service mutation', async () => {
+    const knowledge = {
+      importDataset: vi.fn(),
+      createDraft: vi.fn(),
+      putRelationship: vi.fn(),
+    };
+    const controller = new KnowledgeController(knowledge as any);
+    const response = () => ({ statusCode: 0, body: null as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return body; } });
+    const req = (body: unknown) => ({ body, headers: { 'x-trace-id': 'trace-retired-knowledge' } }) as any;
+
+    const importResponse = response();
+    await controller.importDataset(req({ dataset: { nodes: [] }, expectedGraphRevision: 0 }), importResponse as any);
+    expect(importResponse.statusCode).toBe(410);
+    expect(importResponse.body).toMatchObject({ success: false, code: 410, trace_id: 'trace-retired-knowledge' });
+    expect(importResponse.body.message).toContain('/admin/roadmaps');
+
+    const nodeResponse = response();
+    await controller.createNode(req({ expectedGraphRevision: 0 }), nodeResponse as any);
+    expect(nodeResponse.statusCode).toBe(410);
+
+    const relationshipResponse = response();
+    await controller.createRelationship(req({ expectedGraphRevision: 0 }), relationshipResponse as any);
+    expect(relationshipResponse.statusCode).toBe(410);
+    expect(knowledge.importDataset).not.toHaveBeenCalled();
+    expect(knowledge.createDraft).not.toHaveBeenCalled();
+    expect(knowledge.putRelationship).not.toHaveBeenCalled();
+  });
+
   it('requires the internal secret guard for Learning snapshots', () => {
     for (const method of ['internalSnapshot', 'internalNode'] as const) {
       expect(Reflect.getMetadata(GUARDS_METADATA, KnowledgeController.prototype[method])).toEqual([InternalGuard]);

@@ -90,6 +90,7 @@ model Course {
   ratingCount     Int          @default(0) @map("rating_count")
   enrollmentCount Int          @default(0) @map("enrollment_count")
   draftRevision   Int          @default(0) @map("draft_revision")
+  draftEditorIds  Json         @default("[]") @map("draft_editor_ids")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")
 
@@ -105,6 +106,8 @@ model Course {
   versionedSkillMappings CourseSkillVersionMapping[]
   learningPathVersionItems LearningPathVersionItem[]
   learningUnits LearningUnit[]
+  reviewSubmissions CourseReviewSubmission[]
+  workflowCommands CreatorWorkflowCommand[]
 
   knowledgeResourceMappings KnowledgeResourceMapping[]
 
@@ -149,6 +152,7 @@ model Chapter {
   order       Int      @default(0)
   isPublished Boolean  @default(false) @map("is_published")
   courseId    String   @map("course_id")
+  draftRemovedAt DateTime? @map("draft_removed_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -172,6 +176,7 @@ model Lesson {
   isPublished Boolean  @default(false) @map("is_published")
   isFree      Boolean  @default(false) @map("is_free") // preview lesson
   chapterId   String   @map("chapter_id")
+  draftRemovedAt DateTime? @map("draft_removed_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -194,6 +199,7 @@ model CourseVersion {
   versionNumber Int                 @map("version_number")
   status        CourseVersionStatus @default(DRAFT)
   title         String
+  categoryId    String?              @map("category_id")
   description   String?
   thumbnail     String?
   price         Decimal             @default(0) @db.Decimal(10, 2)
@@ -221,6 +227,7 @@ model CourseVersion {
   sections      SectionVersion[]
   learningPathVersionItems LearningPathVersionItem[]
   learningUnits LearningUnit[]
+  reviewSubmissions CourseReviewSubmission[]
 
   knowledgeResourceMappings KnowledgeResourceMapping[]
 
@@ -1090,10 +1097,15 @@ model KnowledgeResourceMapping {
   sectionVersionId String?   @map("section_version_id")
   lessonVersionId  String?   @map("lesson_version_id")
   resourceKey      String?   @map("resource_key")
-  targetNodeId     String    @map("target_node_id")
+  targetNodeId     String?   @map("target_node_id")
+  targetItemId     String?   @map("target_item_id")
   targetKind       String    @map("target_kind")
   coverage         String
   context          String    @db.Text
+  outcomeIds       Json      @default("[]") @map("outcome_ids")
+  additionalValue  String?   @map("additional_value") @db.Text
+  rightsBasis      String?   @map("rights_basis") @db.Text
+  editorIds        Json      @default("[]") @map("editor_ids")
   revision         Int       @default(1)
   status           String    @default("PROPOSED")
   reviewReason     String?   @map("review_reason") @db.Text
@@ -1106,12 +1118,64 @@ model KnowledgeResourceMapping {
   courseVersion  CourseVersion   @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
   sectionVersion SectionVersion? @relation(fields: [sectionVersionId], references: [id], onDelete: Restrict)
   lessonVersion  LessonVersion?  @relation(fields: [lessonVersionId], references: [id], onDelete: Restrict)
-  targetNode     KnowledgeNode   @relation(fields: [targetNodeId], references: [id], onDelete: Restrict)
+  targetNode     KnowledgeNode?  @relation(fields: [targetNodeId], references: [id], onDelete: Restrict)
 
   @@unique([targetNodeId, sourceKey])
+  @@unique([targetItemId, sourceKey])
   @@index([creatorId, courseVersionId, status])
   @@index([targetNodeId, status])
+  @@index([targetItemId, status])
   @@map("knowledge_resource_mappings")
+}
+
+model CourseReviewSubmission {
+  id                 String        @id @default(uuid())
+  courseId           String        @map("course_id")
+  courseVersionId    String        @map("course_version_id")
+  submittedBy        String        @map("submitted_by")
+  editorIds          Json          @default("[]") @map("editor_ids")
+  draftRevision      Int           @map("draft_revision")
+  sourceFingerprint  String        @map("source_fingerprint")
+  publishInput       Json          @map("publish_input")
+  revision           Int           @default(1)
+  status             String        @default("SUBMITTED")
+  reason             String?       @db.Text
+  reviewedBy         String?       @map("reviewed_by")
+  reviewedAt         DateTime?     @map("reviewed_at")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  course             Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseVersion      CourseVersion @relation(fields: [courseVersionId], references: [id], onDelete: Restrict)
+
+  @@index([courseId, createdAt(sort: Desc)])
+  @@index([status, createdAt, id])
+  @@map("course_review_submissions")
+}
+
+model CreatorWorkflowCommand {
+  id                String   @id @default(uuid())
+  actorId           String   @map("actor_id")
+  commandId         String   @map("command_id")
+  operation         String
+  subjectType       String   @map("subject_type")
+  subjectId         String   @map("subject_id")
+  courseId          String   @map("course_id")
+  requestHash       String   @map("request_hash")
+  fromState         Json     @map("from_state")
+  toState           Json     @map("to_state")
+  reason            String?  @db.Text
+  sourceFingerprint String?  @map("source_fingerprint")
+  result            Json
+  traceId           String?  @map("trace_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  course            Course   @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@unique([actorId, commandId])
+  @@index([courseId, createdAt, id])
+  @@index([subjectType, subjectId, createdAt, id])
+  @@map("creator_workflow_commands")
 }
 
 // Roadmap catalog owns curriculum composition independently from the older

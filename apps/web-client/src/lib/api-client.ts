@@ -284,7 +284,9 @@ export async function callApi<T>(
     }
   }
 
-  const text = await response.text();
+  let text: string;
+  try { text = await response.text(); }
+  catch { return serviceUnavailableResponse<T>(503); }
   try {
     const payload: unknown = JSON.parse(text);
     return isApiResponse<T>(payload) ? payload : serviceUnavailableResponse<T>(response.status);

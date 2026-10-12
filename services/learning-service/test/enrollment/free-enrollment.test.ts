@@ -134,4 +134,84 @@ describe('Free enrollment access contract', () => {
       trace_id: 'trace-enrollment-status',
     });
   });
+
+  it('rejects with 409 when expectedCourseVersionId mismatches activeVersionId', async () => {
+    const prisma = {
+      enrollment: { findUnique: vi.fn() },
+      $transaction: vi.fn(),
+    };
+    const controller = new EnrollmentController(prisma as never);
+    const req: any = {
+      headers: { 'x-trace-id': 'trace-version-mismatch' },
+      params: { courseId: 'course-1' },
+      body: { expectedCourseVersionId: '88888888-8888-4888-8888-888888888888' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' },
+    };
+
+    const result = await controller.enrollCourse(req);
+    expect(result).toMatchObject({
+      success: false,
+      code: 409,
+      message: 'Phiên bản khóa học yêu cầu không khớp với phiên bản phát hành hiện tại',
+      trace_id: 'trace-version-mismatch',
+    });
+    expect(req.responseStatusCode).toBe(409);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects with 400 when expectedCourseVersionId is malformed', async () => {
+    const prisma = {
+      enrollment: { findUnique: vi.fn() },
+      $transaction: vi.fn(),
+    };
+    const controller = new EnrollmentController(prisma as never);
+    const req: any = {
+      headers: { 'x-trace-id': 'trace-bad-version-id' },
+      params: { courseId: 'course-1' },
+      body: { expectedCourseVersionId: 'invalid-uuid-format' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' },
+    };
+
+    const result = await controller.enrollCourse(req);
+    expect(result).toMatchObject({
+      success: false,
+      code: 400,
+      message: 'expectedCourseVersionId không hợp lệ',
+      trace_id: 'trace-bad-version-id',
+    });
+    expect(req.responseStatusCode).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects with 409 when course servingStatus is UNAVAILABLE', async () => {
+    vi.mocked(getCourseById).mockResolvedValueOnce({
+      id: 'course-1',
+      status: 'PUBLISHED',
+      price: 0,
+      activeVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831',
+      servingStatus: 'UNAVAILABLE',
+    } as never);
+
+    const prisma = {
+      enrollment: { findUnique: vi.fn() },
+      $transaction: vi.fn(),
+    };
+    const controller = new EnrollmentController(prisma as never);
+    const req: any = {
+      headers: { 'x-trace-id': 'trace-serving-unavailable' },
+      params: { courseId: 'course-1' },
+      body: { expectedCourseVersionId: '7a1bf9e8-d523-4220-9fb0-2f532f550831' },
+      user: { userId: 'learner-1', userRole: 'LEARNER' },
+    };
+
+    const result = await controller.enrollCourse(req);
+    expect(result).toMatchObject({
+      success: false,
+      code: 409,
+      message: 'Khóa học tạm thời không sẵn sàng phục vụ',
+      trace_id: 'trace-serving-unavailable',
+    });
+    expect(req.responseStatusCode).toBe(409);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
 });

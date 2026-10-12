@@ -399,7 +399,7 @@ export default async function CourseDetailPage({ params, searchParams }: CourseD
           {creatorContent && course.completionPolicy?.certificateEligible === false && price === 0 ? (
             <p>Nội dung này không cấp chứng chỉ.</p>
           ) : null}
-          <Link href="/learning-packs" className="inline-flex font-semibold text-primary underline-offset-4 hover:underline">Khám phá gói kiến thức công khai</Link>
+          <Link href="/roadmaps" className="inline-flex font-semibold text-primary underline-offset-4 hover:underline">Khám phá roadmap</Link>
         </CardContent>
       </Card>
 

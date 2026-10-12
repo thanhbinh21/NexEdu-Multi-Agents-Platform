@@ -111,6 +111,15 @@ function inferSourceType(url?: string | null): 'UPLOAD' | 'YOUTUBE' {
   return isAllowlistedYoutubeUrl(url) ? 'YOUTUBE' : 'UPLOAD';
 }
 
+function formatVttTime(totalSeconds: number): string {
+  const sec = Math.max(0, totalSeconds);
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor((sec % 3600) / 60);
+  const seconds = Math.floor(sec % 60);
+  const milliseconds = Math.floor((sec % 1) * 1000);
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
+}
+
 @Controller()
 export class MediaController {
   constructor(
@@ -225,6 +234,10 @@ export class MediaController {
       response.setHeader('Accept-Ranges', 'bytes');
       response.setHeader('Content-Length', expectedLength);
       if (object.contentRange) response.setHeader('Content-Range', object.contentRange);
+      if (request.method === 'HEAD') {
+        object.body.destroy();
+        return response.end();
+      }
       let streamedBytes = 0;
       const byteLimit = new Transform({
         transform(chunk: Buffer | Uint8Array | string, encoding, callback) {
@@ -382,6 +395,176 @@ export class MediaController {
       return res.sendFile(filePath);
     } catch {
       return res.status(404).json({ success: false, code: 404, message: 'File not found', data: null, trace_id: traceId } as ApiResponse<null>);
+    }
+  }
+
+  @Get('api/public/preview/course-versions/:courseVersionId/resources/:key')
+  async getPublicResourcePreview(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    this.setPrivateNoStore(res);
+    try {
+      const decision = await this.courseAuthorization.authorizeResourcePreview(req.params.courseVersionId, req.params.key, traceId);
+      if (!decision.allowed) {
+        return res.status(decision.status).json({
+          success: false,
+          code: decision.status,
+          message: decision.message,
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      if (!decision.mediaAssetId) {
+        return res.status(HttpStatus.NOT_FOUND).json({
+          success: false,
+          code: HttpStatus.NOT_FOUND,
+          message: 'Resource media asset not found',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      const media = await this.prisma.mediaAsset.findUnique({
+        where: { id: decision.mediaAssetId },
+        select: {
+          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
+          accessClass: true, privateDeliveryProvenance: true,
+        },
+      });
+      if (!media || media.status !== 'UPLOADED' || media.type !== decision.kind) {
+        return res.status(HttpStatus.NOT_FOUND).json({
+          success: false,
+          code: HttpStatus.NOT_FOUND,
+          message: 'Media asset is not ready',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      return this.streamPrivateObject({
+        storageKey: media.storageKey,
+        size: media.size,
+        mimeType: media.mimeType,
+        request: req,
+        response: res,
+        traceId,
+      });
+    } catch {
+      return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        success: false,
+        code: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Public resource preview is unavailable',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Get('api/public/preview/course-versions/:courseVersionId/lessons/:lessonId/captions/:language')
+  async getPublicLessonPreviewCaptions(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    this.setPrivateNoStore(res);
+    try {
+      const result = await this.courseAuthorization.getLessonPreviewCaptions(
+        req.params.courseVersionId,
+        req.params.lessonId,
+        req.params.language,
+        traceId,
+      );
+      if (!result.ok) {
+        return res.status(result.status).json({
+          success: false,
+          code: result.status,
+          message: result.message,
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+
+      let vttContent = 'WEBVTT\n\n';
+      const { segments, fullText } = result.transcript;
+      if (Array.isArray(segments) && segments.length > 0) {
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i];
+          const start = formatVttTime(seg.start ?? 0);
+          const end = formatVttTime(seg.end ?? (seg.start ?? 0) + 3);
+          vttContent += `${i + 1}\n${start} --> ${end}\n${seg.text || ''}\n\n`;
+        }
+      } else if (fullText) {
+        vttContent += `1\n00:00:00.000 --> 00:10:00.000\n${fullText}\n\n`;
+      }
+
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      if (req.method === 'HEAD') {
+        res.setHeader('Content-Length', Buffer.byteLength(vttContent, 'utf-8'));
+        return res.end();
+      }
+      return res.status(200).send(vttContent);
+    } catch {
+      return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        success: false,
+        code: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Public caption preview is unavailable',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+  }
+
+  @Get('api/public/preview/course-versions/:courseVersionId/lessons/:lessonId')
+  async getPublicLessonPreview(@Req() req: Request, @Res() res: Response): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    this.setPrivateNoStore(res);
+    try {
+      const decision = await this.courseAuthorization.authorizeLessonPreview(req.params.courseVersionId, req.params.lessonId, traceId);
+      if (!decision.allowed) {
+        return res.status(decision.status).json({
+          success: false,
+          code: decision.status,
+          message: decision.message,
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      const mediaAssetId = decision.mediaAssetId;
+      if (!mediaAssetId) {
+        return res.status(HttpStatus.NOT_FOUND).json({
+          success: false,
+          code: HttpStatus.NOT_FOUND,
+          message: 'Lesson video is not available',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      const media = await this.prisma.mediaAsset.findUnique({
+        where: { id: mediaAssetId },
+        select: {
+          id: true, type: true, status: true, storageKey: true, size: true, mimeType: true,
+          accessClass: true, privateDeliveryProvenance: true,
+        },
+      });
+      if (!media || media.status !== 'UPLOADED' || media.type !== decision.type) {
+        return res.status(HttpStatus.NOT_FOUND).json({
+          success: false,
+          code: HttpStatus.NOT_FOUND,
+          message: 'Media asset is not ready',
+          data: null,
+          trace_id: traceId,
+        } satisfies ApiResponse<null>);
+      }
+      return this.streamPrivateObject({
+        storageKey: media.storageKey,
+        size: media.size,
+        mimeType: media.mimeType,
+        request: req,
+        response: res,
+        traceId,
+      });
+    } catch {
+      return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        success: false,
+        code: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Public lesson preview is unavailable',
+        data: null,
+        trace_id: traceId,
+      } satisfies ApiResponse<null>);
     }
   }
 

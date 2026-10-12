@@ -68,24 +68,14 @@ export class LearningPathCatalogController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async create(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    try {
-      const result = await this.catalog.createDraft(req.body, actorId(req));
-      return created(res, traceId(req), result, 'Đã tạo bản nháp lộ trình học.');
-    } catch (error) {
-      return catalogError(res, traceId(req), error);
-    }
+    return fail(res, traceId(req), 410, 'Learning Path catalog creation is retired. Manage canonical Roadmap content at /admin/roadmaps; existing catalog versions remain available for historical reads and withdrawal.');
   }
 
   @Post('api/admin/learning-path-catalog/:key/versions')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async createNext(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    try {
-      const result = await this.catalog.createNextDraft(req.params.key, actorId(req));
-      return created(res, traceId(req), result, 'Đã tạo phiên bản nháp kế tiếp.');
-    } catch (error) {
-      return catalogError(res, traceId(req), error);
-    }
+    return fail(res, traceId(req), 410, 'Learning Path catalog revisions are retired. Manage canonical Roadmap content at /admin/roadmaps; existing catalog versions remain available for historical reads and withdrawal.');
   }
 
   @Put('api/admin/learning-path-catalog/:key/versions/:versionId')
@@ -183,11 +173,6 @@ function recordBody(value: unknown): Record<string, unknown> | null {
 function ok<T>(res: Response, trace: string, data: T, message = 'OK'): Response {
   const body: ApiResponse<T> = { success: true, code: 200, message, data, trace_id: trace };
   return res.status(200).json(body);
-}
-
-function created<T>(res: Response, trace: string, data: T, message: string): Response {
-  const body: ApiResponse<T> = { success: true, code: 201, message, data, trace_id: trace };
-  return res.status(201).json(body);
 }
 
 function fail(res: Response, trace: string, code: number, message: string): Response {

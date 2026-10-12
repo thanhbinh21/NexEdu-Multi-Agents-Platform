@@ -12,11 +12,14 @@ import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { getInstructorCoursesAction, type CourseDto } from '@/app/actions/instructor';
+import { scheduleTask } from '@/lib/schedule-task';
 
 interface InstructorCourseView {
   id: string;
   title: string;
   status: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+  reviewStatus?: 'SUBMITTED' | 'CHANGES_REQUESTED' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | null;
+  reviewReason?: string | null;
   price: number;
   enrollments: number;
   lessons: number;
@@ -30,49 +33,65 @@ export default function InstructorCoursesPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | InstructorCourseView['status']>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'SUBMITTED' | 'CHANGES_REQUESTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED'>('ALL');
+
+  const fetchCourses = async () => {
+    setLoading(true);
+    const result = await getInstructorCoursesAction();
+    if (!result.success || !result.data) {
+      setErrorMessage(result.message || 'Không thể tải danh sách khóa học.');
+      setLoading(false);
+      return;
+    }
+
+    const mapped = result.data.map((course: CourseDto) => ({
+      id: course.id,
+      title: course.title,
+      status: (course.status || 'DRAFT') as InstructorCourseView['status'],
+      reviewStatus: course.reviewStatus ?? (course.latestSubmission?.status as InstructorCourseView['reviewStatus']) ?? null,
+      reviewReason: course.latestSubmission?.reason ?? null,
+      price: Number(course.price),
+      enrollments: course.enrollmentCount ?? 0,
+      lessons: Number(course.totalLessons || 0),
+      hasThumbnail: Boolean(course.thumbnail),
+      updatedAt: course.updatedAt ? new Date(course.updatedAt).toLocaleDateString('vi-VN') : '-',
+    }));
+
+    setCourses(mapped);
+    setErrorMessage(null);
+    setLoading(false);
+  };
 
   useEffect(() => {
-    const fetchCourses = async () => {
-      setLoading(true);
-      const result = await getInstructorCoursesAction();
-      if (!result.success || !result.data) {
-        setErrorMessage(result.message || 'Không thể tải danh sách khóa học.');
-        setCourses([]);
-        setLoading(false);
-        return;
-      }
-
-      const mapped = result.data.map((course: CourseDto) => ({
-        id: course.id,
-        title: course.title,
-        status: (course.status || 'DRAFT') as InstructorCourseView['status'],
-        price: Number(course.price),
-        enrollments: course.enrollmentCount ?? 0,
-        lessons: Number(course.totalLessons || 0),
-        hasThumbnail: Boolean(course.thumbnail),
-        updatedAt: course.updatedAt ? new Date(course.updatedAt).toLocaleDateString('vi-VN') : '-',
-      }));
-
-      setCourses(mapped);
-      setErrorMessage(null);
-      setLoading(false);
-    };
-
-    void fetchCourses();
+    return scheduleTask(() => void fetchCourses());
   }, []);
 
   const stats = useMemo(() => {
     const published = courses.filter((course) => course.status === 'PUBLISHED').length;
+    const submitted = courses.filter((course) => course.reviewStatus === 'SUBMITTED').length;
+    const changesRequested = courses.filter((course) => course.reviewStatus === 'CHANGES_REQUESTED').length;
     const draft = courses.filter((course) => course.status === 'DRAFT').length;
     const totalEnrollments = courses.reduce((sum, course) => sum + course.enrollments, 0);
-    return { published, draft, totalEnrollments };
+    return { published, submitted, changesRequested, draft, totalEnrollments };
   }, [courses]);
 
   const filteredCourses = useMemo(() => {
     return courses.filter((course) => {
       const matchesSearch = course.title.toLowerCase().includes(search.trim().toLowerCase());
-      const matchesStatus = statusFilter === 'ALL' || course.status === statusFilter;
+      let matchesStatus = true;
+      if (statusFilter === 'ALL') {
+        matchesStatus = true;
+      } else if (statusFilter === 'SUBMITTED') {
+        matchesStatus = course.reviewStatus === 'SUBMITTED';
+      } else if (statusFilter === 'CHANGES_REQUESTED') {
+        matchesStatus = course.reviewStatus === 'CHANGES_REQUESTED';
+      } else if (statusFilter === 'APPROVED') {
+        matchesStatus = course.reviewStatus === 'APPROVED';
+      } else if (statusFilter === 'DRAFT') {
+        matchesStatus = course.status === 'DRAFT' && !course.reviewStatus;
+      } else {
+        matchesStatus = course.status === statusFilter;
+      }
       return matchesSearch && matchesStatus;
     });
   }, [courses, search, statusFilter]);
@@ -80,19 +99,19 @@ export default function InstructorCoursesPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="Nội dung khóa học"
-        title="Khóa học của tôi"
-        description="Tạo khóa học, quản lý chương trình học, xem trước và xuất bản nội dung cho học viên."
+        eyebrow="Creator Studio"
+        title="Tài nguyên của tôi"
+        description="Quản lý khóa học, bài viết, video, xem trước và gửi duyệt nội dung cho học viên."
         variant="workspace"
         actions={
           <Button onClick={() => router.push('/instructor/courses/create')} className="rounded-xl font-bold shadow-xs">
             <PlusCircle className="mr-2 size-4" />
-            Tạo khóa học mới
+            Tạo tài nguyên mới
           </Button>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <MetricCard
           label="Đã xuất bản"
           value={loading ? '...' : stats.published.toLocaleString('vi-VN')}
@@ -100,15 +119,21 @@ export default function InstructorCoursesPage() {
           tone="success"
         />
         <MetricCard
-          label="Bản nháp"
-          value={loading ? '...' : stats.draft.toLocaleString('vi-VN')}
-          hint="Cần hoàn thiện trước khi xuất bản"
+          label="Đang kiểm duyệt"
+          value={loading ? '...' : stats.submitted.toLocaleString('vi-VN')}
+          hint="Chờ Admin xét duyệt"
           tone="primary"
         />
         <MetricCard
-          label="Lượt ghi danh"
-          value={loading ? '...' : stats.totalEnrollments.toLocaleString('vi-VN')}
-          hint="Tổng lượt ghi danh"
+          label="Cần chỉnh sửa"
+          value={loading ? '...' : stats.changesRequested.toLocaleString('vi-VN')}
+          hint="Yêu cầu sửa đổi từ Admin"
+          tone={stats.changesRequested > 0 ? 'danger' : 'default'}
+        />
+        <MetricCard
+          label="Bản nháp"
+          value={loading ? '...' : stats.draft.toLocaleString('vi-VN')}
+          hint="Đang biên tập"
           tone="default"
         />
       </div>
@@ -119,7 +144,7 @@ export default function InstructorCoursesPage() {
             <CardTitle className="text-base font-bold text-foreground">Danh sách khóa học</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">Lọc nhanh theo tên hoặc trạng thái để tiếp tục chỉnh sửa.</CardDescription>
           </div>
-          <div className="grid gap-2 sm:grid-cols-[1fr_180px] md:w-[520px]">
+          <div className="grid gap-2 sm:grid-cols-[1fr_200px] md:w-[560px]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -135,6 +160,9 @@ export default function InstructorCoursesPage() {
               aria-label="Lọc trạng thái khóa học"
               options={[
                 { label: 'Tất cả trạng thái', value: 'ALL' },
+                { label: 'Đang chờ duyệt', value: 'SUBMITTED' },
+                { label: 'Cần chỉnh sửa', value: 'CHANGES_REQUESTED' },
+                { label: 'Đã duyệt', value: 'APPROVED' },
                 { label: 'Bản nháp', value: 'DRAFT' },
                 { label: 'Đã xuất bản', value: 'PUBLISHED' },
                 { label: 'Đã ẩn', value: 'ARCHIVED' },
@@ -144,15 +172,18 @@ export default function InstructorCoursesPage() {
         </CardHeader>
         <CardContent className="space-y-3 pt-5">
           {errorMessage && (
-            <div className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm font-semibold text-amber-800">
-              {errorMessage}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 text-sm font-semibold text-amber-800">
+              <span>{errorMessage}</span>
+              <Button size="sm" variant="outline" className="h-8 rounded-xl font-bold bg-white/80 shadow-xs" onClick={() => void fetchCourses()}>
+                Thử lại
+              </Button>
             </div>
           )}
           {loading && (
             <LoadingState title="Đang tải danh sách khóa học..." />
           )}
 
-          {!loading && courses.length === 0 && (
+          {!loading && !errorMessage && courses.length === 0 && (
             <EmptyState
               icon={BookOpen}
               title="Chưa có khóa học nào"
@@ -181,6 +212,24 @@ export default function InstructorCoursesPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-base font-bold text-foreground">{course.title}</h3>
                     <StatusBadge status={course.status} size="sm" />
+                    {course.reviewStatus === 'SUBMITTED' && (
+                      <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800">
+                        Đang chờ duyệt
+                      </span>
+                    )}
+                    {course.reviewStatus === 'CHANGES_REQUESTED' && (
+                      <span
+                        className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-800"
+                        title={course.reviewReason || undefined}
+                      >
+                        Yêu cầu sửa đổi
+                      </span>
+                    )}
+                    {course.reviewStatus === 'APPROVED' && (
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                        Đã duyệt (chờ xuất bản)
+                      </span>
+                    )}
                     {!course.hasThumbnail && (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Thiếu thumbnail</span>
                     )}
@@ -194,9 +243,19 @@ export default function InstructorCoursesPage() {
                     <span>Bài học: {course.lessons}</span>
                     <span>Cập nhật: {course.updatedAt}</span>
                   </div>
+                  {course.reviewStatus === 'CHANGES_REQUESTED' && course.reviewReason && (
+                    <p className="text-xs text-orange-700 bg-orange-50/80 rounded-lg p-2 border border-orange-200/80">
+                      <strong>Lý do từ Admin:</strong> {course.reviewReason}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
+                  {course.reviewStatus === 'CHANGES_REQUESTED' && (
+                    <Button size="sm" className="h-8 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white shadow-xs" onClick={() => router.push(`/instructor/courses/${course.id}`)}>
+                      <FileEdit className="mr-1.5 size-3.5" /> Chỉnh sửa theo góp ý
+                    </Button>
+                  )}
                   <Button variant="outline" size="sm" className="h-8 rounded-xl text-xs font-bold bg-white/70 shadow-xs" onClick={() => router.push(`/instructor/courses/${course.id}/learners`)}>
                     <BookOpen className="mr-1.5 size-3.5" /> Học viên & Điểm
                   </Button>

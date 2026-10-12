@@ -12,6 +12,7 @@ import { personalApi } from './personal-client';
 import { usePersonalActorId, usePersonalDraft } from './personal-draft-provider';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { personalSnapshotDirty } from './personal-draft-state';
+import { useHydrated } from '@/hooks/use-hydrated';
 
 export function PersonalRoadmapList() {
   const actorId = usePersonalActorId();
@@ -19,6 +20,7 @@ export function PersonalRoadmapList() {
 }
 
 function PersonalRoadmapListPage({ actorId }: { actorId: string | null }) {
+  const hydrated = useHydrated();
   const authLoading = useAppSelector((state) => state.auth.isLoading);
   const draft = usePersonalDraft();
   const pendingCreate = draft.state.pendingCreate !== null;
@@ -56,7 +58,7 @@ function PersonalRoadmapListPage({ actorId }: { actorId: string | null }) {
     await refresh();
   }
 
-  if (authLoading) return <PublicPageShell mainClassName="py-6"><PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /></PublicPageShell>;
+  if (!hydrated || authLoading) return <PublicPageShell mainClassName="py-6"><PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /></PublicPageShell>;
   if (!actorId) return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8"><PublicPageHeader title="Lộ trình của tôi" description="Đăng nhập để xem, lưu và tiếp tục các lộ trình riêng." /><PublicState title="Đăng nhập để tiếp tục" description="Lộ trình cá nhân chỉ hiển thị cho tài khoản của bạn." action={<Button asChild><Link href={`/login?returnTo=${encodeURIComponent('/my-roadmaps')}`}>Đăng nhập</Link></Button>} /></PublicPageShell>;
 
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">

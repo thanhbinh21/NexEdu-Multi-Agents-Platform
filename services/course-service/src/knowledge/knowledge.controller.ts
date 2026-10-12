@@ -19,11 +19,6 @@ function ok<T>(res: Response, trace: string, data: T, message = 'OK'): Response 
   return res.status(200).json(body);
 }
 
-function created<T>(res: Response, trace: string, data: T, message: string): Response {
-  const body: ApiResponse<T> = { success: true, code: 201, message, data, trace_id: trace };
-  return res.status(201).json(body);
-}
-
 function fail(res: Response, trace: string, status: number, code: string, message: string): Response {
   const body: ApiResponse<null> = { success: false, code: status, message: `${code}: ${message}`, data: null, trace_id: trace };
   return res.status(status).json(body);
@@ -109,22 +104,14 @@ export class KnowledgeController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async importDataset(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const body = bodyRecord(req.body);
-    if (!body || (body.expectedGraphRevision !== undefined && !Number.isSafeInteger(body.expectedGraphRevision))) return fail(res, traceId(req), 400, 'INVALID_INPUT', 'Import body or expectedGraphRevision is invalid');
-    try {
-      const result = await this.knowledge.importDataset(body.dataset, actorId(req), body.expectedGraphRevision as number | undefined);
-      return created(res, traceId(req), result, 'Knowledge dataset imported as drafts');
-    } catch (error) { return this.handleError(error, res, req); }
+    return fail(res, traceId(req), 410, 'KNOWLEDGE_AUTHORING_RETIRED', 'Knowledge dataset import is retired. Manage canonical Roadmap content at /admin/roadmaps; existing Knowledge snapshots and mappings remain available for historical obligations.');
   }
 
   @Post('api/admin/knowledge/nodes')
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async createNode(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const body = bodyRecord(req.body);
-    if (!body || !Number.isSafeInteger(body.expectedGraphRevision)) return fail(res, traceId(req), 400, 'INVALID_INPUT', 'expectedGraphRevision is required');
-    try { return created(res, traceId(req), await this.knowledge.createDraft(body, actorId(req), body.expectedGraphRevision as number), 'Knowledge node draft created'); }
-    catch (error) { return this.handleError(error, res, req); }
+    return fail(res, traceId(req), 410, 'KNOWLEDGE_AUTHORING_RETIRED', 'Knowledge node creation is retired. Manage canonical Roadmap content at /admin/roadmaps; existing Knowledge snapshots and mappings remain available for historical obligations.');
   }
 
   @Put('api/admin/knowledge/nodes/:id/draft')
@@ -141,10 +128,7 @@ export class KnowledgeController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async createRelationship(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const body = bodyRecord(req.body);
-    if (!body || !Number.isSafeInteger(body.expectedGraphRevision)) return fail(res, traceId(req), 400, 'INVALID_INPUT', 'expectedGraphRevision is required');
-    try { return created(res, traceId(req), await this.knowledge.putRelationship(body.relationship, actorId(req), body.expectedGraphRevision as number), 'Knowledge relationship created'); }
-    catch (error) { return this.handleError(error, res, req); }
+    return fail(res, traceId(req), 410, 'KNOWLEDGE_AUTHORING_RETIRED', 'Knowledge relationship creation is retired. Manage canonical Roadmap content at /admin/roadmaps; existing Knowledge snapshots and mappings remain available for historical obligations.');
   }
 
   @Put('api/admin/knowledge/relationships/:id')

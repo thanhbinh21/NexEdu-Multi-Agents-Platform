@@ -3,13 +3,16 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
-import type { PersonalProgressView, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
+import type { PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
+import { getCreatorResourceCardsAction } from '@/app/actions/creator-course';
 import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapItemContent } from '@/components/roadmap/roadmap-item-content';
 import { PersonalProgressControls } from './personal-progress-controls';
-import { personalApi } from './personal-client';
+import { personalApi, newPersonalCommandId } from './personal-client';
 import { usePersonalActorId, usePersonalDraft } from './personal-draft-provider';
+import { personalSnapshotDirty, type PersonalPendingCommand } from './personal-draft-state';
+import { togglePersonalResourceSelection } from './personal-document-edit';
 
 export function PersonalRoadmapReader({ planId, placementId }: { planId: string; placementId: string }) {
   const actorId = usePersonalActorId();
@@ -18,7 +21,8 @@ export function PersonalRoadmapReader({ planId, placementId }: { planId: string;
 
 function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; placementId: string }) {
   const actorId = usePersonalActorId();
-  const loadDraft = usePersonalDraft().load;
+  const draft = usePersonalDraft();
+  const loadDraft = draft.load;
   const actorRef = useRef(actorId);
   const activeRef = useRef(true);
   const loadedRef = useRef(false);
@@ -28,6 +32,9 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const [progress, setProgress] = useState<PersonalProgressView | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [savingSelectionId, setSavingSelectionId] = useState<string | null>(null);
+  const [selectionMessage, setSelectionMessage] = useState('');
+  const [selectionCommand, setSelectionCommand] = useState<{ resourceId: string; command: PersonalPendingCommand } | null>(null);
   const refresh = useCallback(async (preserveLoadedContent = false) => {
     if (!actorId) { setError('Đăng nhập để mở mục trong lộ trình riêng.'); setLoading(false); return false; }
     const alreadyLoaded = loadedRef.current;
@@ -51,6 +58,46 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   }, [actorId, loadDraft, planId, placementId]);
   useEffect(() => { const timer = window.setTimeout(() => void refresh(), 0); return () => window.clearTimeout(timer); }, [refresh]);
 
+  async function toggleSelection(resourceId: string) {
+    if (!actorId || !plan || plan.status === 'ARCHIVED' || savingSelectionId) return;
+    if (!selectionCommand && (personalSnapshotDirty(draft.state) || draft.state.pending || draft.state.pendingCreate)) {
+      setSelectionMessage('Lưu hoặc xử lý bản nháp trong lộ trình trước khi lưu tài nguyên.'); return;
+    }
+    if (selectionCommand && selectionCommand.resourceId !== resourceId) {
+      setSelectionMessage('Thử lại đúng tài nguyên đang chờ xác nhận trước khi đổi lựa chọn khác.'); return;
+    }
+    setSavingSelectionId(resourceId); setSelectionMessage('');
+    try {
+      let pending = selectionCommand;
+      if (!pending) {
+        const existing = plan.document.resourceSelections?.find(value => value.placementId === placementId && value.resourceId === resourceId);
+        const card = existing ? null : (await getCreatorResourceCardsAction([resourceId]))[0];
+        if (!activeRef.current || actorRef.current !== actorId) return;
+        if (!existing && !card?.resource) { setSelectionMessage('Chưa xác minh được tài nguyên. Thử lại.'); return; }
+        const selection = existing ?? { id: newPersonalCommandId(), placementId, resourceId, courseId: card!.resource!.courseId, selector: card!.resource!.selector };
+        const document = togglePersonalResourceSelection(plan.document, selection);
+        const commandId = newPersonalCommandId();
+        pending = { resourceId, command: { commandId, method: 'PUT', path: `/api/my-roadmaps/${encodeURIComponent(planId)}`, body: { commandId, expectedRevision: plan.revision, title: plan.title, document } } };
+        setSelectionCommand(pending); draft.start(pending.command);
+      }
+      const result = await personalApi<PersonalRoadmapCommandAck>(pending.command.path, { method: 'PUT', body: JSON.stringify(pending.command.body) }, actorId);
+      if (!activeRef.current || actorRef.current !== actorId) return;
+      if (result.success && result.data) {
+        draft.acknowledge(pending.command.commandId, result.data.revision);
+        setSelectionCommand(null);
+        const next = { ...plan, revision: result.data.revision, document: (pending.command.body as { document: PersonalRoadmapView['document'] }).document };
+        setPlan(next); loadDraft(next);
+        setSelectionMessage('Đã xác nhận lưu lựa chọn tài nguyên.');
+        await refresh(true);
+      } else if (result.code >= 400 && result.code < 500) {
+        draft.reject(pending.command.commandId, result.message); setSelectionCommand(null);
+        setSelectionMessage(result.code === 409 ? 'Lộ trình đã đổi. Tải lại trạng thái rồi chọn lại tài nguyên.' : result.message);
+        if (result.code === 409) await refresh(true);
+      } else setSelectionMessage('Kết quả chưa xác nhận. Chọn lại cùng tài nguyên để thử lại đúng yêu cầu.');
+    } catch { setSelectionMessage('Kết nối bị gián đoạn. Chọn lại cùng tài nguyên để thử lại.'); }
+    finally { if (activeRef.current && actorRef.current === actorId) setSavingSelectionId(null); }
+  }
+
   if (loading) return <PublicPageShell mainClassName="py-6"><PublicState variant="loading" title="Đang mở mục học" /></PublicPageShell>;
   if (!plan || !itemView || !progress) return <PublicPageShell mainClassName="py-6"><PublicState variant="error" title="Không mở được mục học" description={error || 'Mục không khả dụng.'} action={<Button onClick={() => void refresh()}>Thử lại</Button>} /></PublicPageShell>;
   const placement = plan.document.placements.find((item) => item.id === placementId);
@@ -60,8 +107,9 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
     <PublicPageHeader title={title} description={itemView.kind === 'PRIVATE' ? 'Mục riêng tư chỉ hiển thị trong lộ trình này.' : 'Nội dung chuẩn được giữ nguyên. Tiến độ học dùng chung với các roadmap khác.'} actions={<Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}`}><ArrowLeft aria-hidden="true" />Về lộ trình</Link></Button>} />
     {error && <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Chưa tải được trạng thái mới nhất. Bản sửa đang nhập vẫn được giữ. <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>Thử tải lại</Button></p>}
-    {itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn có thể bỏ mục hoặc chọn một chủ đề khác.</div>}
+    {itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn có thể bỏ mục hoặc chọn một chủ đề khác.</div>}
     {personalNote && <aside className="rounded-xl border border-border p-4"><h2 className="font-semibold">Ghi chú riêng</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm">{personalNote}</p></aside>}
+    {selectionMessage && <p role="status" className="text-sm text-muted-foreground">{selectionMessage}</p>}
     {placement && <PersonalProgressControls planId={plan.id} planRevision={plan.revision} progress={progress} placementId={placementId} archived={plan.status === 'ARCHIVED'} onSaved={() => refresh(true)} />}
   </PublicPageShell>;
 }

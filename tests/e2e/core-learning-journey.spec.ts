@@ -8,6 +8,8 @@ const adminEmail = process.env.E2E_ADMIN_EMAIL || 'admin@nexedu.test';
 const gatewayUrl = process.env.E2E_GATEWAY_URL || 'http://localhost:8000';
 const foundationPrefix = 'nexedu-demo';
 
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
 async function login(page: Page, email: string, destination: RegExp) {
   await page.goto('/login');
   await page.locator('input[type="email"]').fill(email);
@@ -38,110 +40,24 @@ async function gatewayRequest(page: Page, method: string, path: string, data?: u
 test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
 test.describe('Core learning browser and Kong evidence', () => {
-  test('runs the goal-to-next-action journey through Kong', async ({ page, context }) => {
+  test('retires GoalPlan creation and redirects legacy learner entry through Kong', async ({ page }) => {
     await login(page, studentEmail, /\/dashboard/);
+    const token = await accessToken(page);
+    expect(token).toBeTruthy();
 
-    const framework = await gatewayRequest(page, 'GET', '/course/api/skill-frameworks/current');
-    expect(framework.data.version).toBe(1);
-    expect(framework.data.skills).toEqual(expect.arrayContaining([
-      expect.objectContaining({ key: `${foundationPrefix}.command-safety` }),
-      expect.objectContaining({ key: `${foundationPrefix}.distributed-workflow` }),
-    ]));
-
-    const paths = await gatewayRequest(page, 'GET', '/course/api/learning-path-versions?goalId=FOUNDATION&topicKey=web-foundations');
-    const path = paths.data[0];
-    expect(path.frameworkVersion).toBe(1);
-    expect(path.items.every((item: { courseVersionId: string | null; courseVersion: { status: string } | null }) => item.courseVersionId && item.courseVersion?.status === 'PUBLISHED')).toBe(true);
-
-    const goal = await gatewayRequest(page, 'POST', '/learning/api/goal-plans', {
-      goalId: 'FOUNDATION',
-      timeframe: 'ONE_MONTH',
-      experience: 'BEGINNER',
-      topicKey: 'web-foundations',
-      targetOutcome: 'Explain a retry-safe command with reviewable evidence.',
-      weeklyBudgetMinutes: 120,
-      implementationIntention: { obstacle: 'Limited evening time', action: 'Study for 25 minutes before work' },
-      packVersionId: `${foundationPrefix}-foundation-pack-v1`,
+    const retired = await page.request.post(`${gatewayUrl}/learning/api/goal-plans`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { goalId: 'FOUNDATION', topicKey: 'web-foundations', idempotencyKey: `retired-${Date.now()}` },
     });
-    expect(goal.data.goalId).toBe('FOUNDATION');
-    expect(goal.data.policyVersion).toBe('evidence-weighted-v1');
+    expect(retired.status()).toBe(410);
+    expect(await retired.json()).toMatchObject({ success: false, code: 410, message: 'LEGACY_AUTHORING_RETIRED', data: null });
 
-    const gaps = await gatewayRequest(page, 'POST', '/learning/api/skill-gaps/project', {
-      goalPlanId: goal.data.id,
-      targets: [
-        { skillKey: `${foundationPrefix}.command-safety`, requiredLevel: 2 },
-        { skillKey: `${foundationPrefix}.distributed-workflow`, requiredLevel: 3 },
-      ],
-      selfReports: [
-        { skillKey: `${foundationPrefix}.command-safety`, observedLevel: 0 },
-        { skillKey: `${foundationPrefix}.distributed-workflow`, observedLevel: 0 },
-      ],
-    });
-    expect(gaps.data.projections).toEqual(expect.arrayContaining([
-      expect.objectContaining({ skillKey: `${foundationPrefix}.command-safety`, confidence: expect.stringMatching(/LOW|MEDIUM|HIGH/), evidenceRefs: expect.any(Array) }),
-      expect.objectContaining({ skillKey: `${foundationPrefix}.distributed-workflow`, gapStatus: 'GAP', confidence: 'LOW' }),
-    ]));
-
-    const learnerPath = await gatewayRequest(page, 'POST', '/learning/api/learner-paths', { pathVersionId: path.id });
-    expect(learnerPath.data.projection.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ eligibility: 'ELIGIBLE' }),
-      expect.objectContaining({ eligibility: 'BLOCKED', blockedReason: 'NOT_ENTITLED' }),
-    ]));
-
-    const tasks = await gatewayRequest(page, 'GET', '/learning/api/practical-tasks?goalId=FOUNDATION');
-    const task = tasks.data.find((item: { id: string }) => item.id === `${foundationPrefix}-practical-task`);
-    expect(task).toBeTruthy();
-    const submission = await gatewayRequest(page, 'POST', `/learning/api/practical-tasks/${encodeURIComponent(task.id)}/submissions`, {
-      textContent: `Browser evidence ${Date.now()}: one stable idempotency key is used at the command boundary and the retry result is recorded.`,
-    });
-    expect(submission.data.status).toBe('SUBMITTED');
-
-    await context.clearCookies();
-    await login(page, instructorEmail, /\/instructor/);
-    const queue = await gatewayRequest(page, 'GET', '/learning/api/instructor/practical-reviews/queue?limit=25');
-    const queued = queue.data.find((item: { userId: string; taskId: string }) => item.userId === 'nexedu-demo-student-free' && item.taskId === task.id);
-    expect(queued).toBeTruthy();
-    const reviewed = await gatewayRequest(page, 'POST', `/learning/api/practical-submissions/${queued.id}/review`, {
-      score: 85,
-      reviewNotes: 'Stable retry key and evidence boundary are explicit.',
-      rubricResult: { idempotency: { score: 85, note: 'Stable retry key is explicit.' } },
-    });
-    expect(reviewed.data.status).toBe('APPROVED');
-
-    await context.clearCookies();
-    await login(page, studentEmail, /\/dashboard/);
-    const mastery = await gatewayRequest(page, 'GET', '/learning/api/mastery');
-    expect(mastery.data.evidence).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sourceType: 'PRACTICAL_TASK', skillKey: `${foundationPrefix}.command-safety`, score: 85, verifiedAt: null }),
-    ]));
-
-    const reviewSourceId = `${foundationPrefix}-e2e-retrieval-${Date.now()}`;
-    const createdReviewItem = await gatewayRequest(page, 'POST', '/learning/api/spaced-review/items', {
-      skillKey: `${foundationPrefix}.command-safety`,
-      prompt: 'What makes a command safe to retry?',
-      expectedAnswer: 'An idempotency key',
-      sourceType: 'PRACTICAL_TASK',
-      sourceId: reviewSourceId,
-    });
-    expect(createdReviewItem.data.expectedAnswer).toBeUndefined();
-    const retrieval = await gatewayRequest(page, 'GET', '/learning/api/spaced-review/queue?limit=5');
-    const reviewItem = retrieval.data.find((item: { sourceId: string }) => item.sourceId === reviewSourceId);
-    expect(reviewItem).toBeTruthy();
-    expect(reviewItem.expectedAnswer).toBeUndefined();
-    const review = await gatewayRequest(page, 'POST', `/learning/api/spaced-review/${reviewItem.id}/review`, { response: 'An idempotency key' });
-    expect(review.data.item.expectedAnswer).toBeUndefined();
-    expect(review.data.grading).toMatchObject({ isCorrect: true, serverGraded: true, attemptType: 'TRAINING' });
-
-    const journey = await gatewayRequest(page, 'GET', '/learning/api/learning-journey/current');
-    const recommendation = await gatewayRequest(page, 'GET', '/learning/api/recommendations/next');
-    expect(recommendation.data.action).toBe(journey.data.nextAction.action);
-    expect(recommendation.data.targetId).toBe(journey.data.nextAction.targetId);
-    expect(recommendation.data.policyVersion).toBe(journey.data.actionPolicyVersion);
-
-    await context.clearCookies();
-    await login(page, adminEmail, /\/admin/);
-    const supportMetrics = await gatewayRequest(page, 'GET', '/auth/admin/support/metrics?enrollmentDenominator=2');
-    expect(supportMetrics.data.ratePer100Enrollments).toEqual(expect.objectContaining({ status: 'AVAILABLE', denominator: 2 }));
+    await page.goto('/dashboard/paths?topic=web-foundations&returnTo=%2Froadmaps%2Fjava');
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/learning-packs');
+    const catalogUrl = new URL(page.url());
+    expect(catalogUrl.searchParams.get('topic')).toBe('web-foundations');
+    expect(catalogUrl.searchParams.get('returnTo')).toBe('/roadmaps/java');
+    await expect(page.getByRole('heading', { name: 'Tra cứu lộ trình cũ', exact: true })).toBeVisible();
   });
 
   test('renders role-complete Student, Instructor and Admin surfaces', async ({ page, context }) => {

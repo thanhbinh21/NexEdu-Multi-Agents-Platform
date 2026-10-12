@@ -7,14 +7,13 @@ import {
   Activity,
   ArrowLeft,
   Award,
-  BookOpen,
   Compass,
   GraduationCap,
   Headphones,
-  Layers,
   LayoutDashboard,
   Menu,
   MessageCircle,
+  Route,
   Wallet,
   X,
 } from 'lucide-react';
@@ -24,8 +23,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 type TabId =
   | 'overview'
   | 'roadmaps'
-  | 'knowledge'
-  | 'custom-knowledge-paths'
+  | 'my-roadmaps'
   | 'activity'
   | 'my-courses'
   | 'certificates'
@@ -57,17 +55,16 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Học tập',
     items: [
       { id: 'roadmaps', label: 'Lộ trình Roadmap', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
-      { id: 'knowledge', label: 'Kiến thức nền', description: 'Học và ôn tập', href: '/knowledge', icon: BookOpen },
-      { id: 'custom-knowledge-paths', label: 'Lộ trình đã lưu', description: 'Lịch sử Unit và ôn tập đã lưu', href: '/dashboard/knowledge-paths', icon: Layers },
-      { id: 'my-courses', label: 'Khóa học của tôi', description: 'Tiếp tục học và xem tiến độ', href: '/dashboard/courses', icon: GraduationCap },
-      { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: Activity },
-      { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
-      { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
+      { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Tiếp tục và sắp xếp lộ trình đã lưu', href: '/my-roadmaps', icon: Route },
     ],
   },
   {
-    title: 'Tài khoản',
+    title: 'Lịch sử & tài khoản',
     items: [
+      { id: 'my-courses', label: 'Khóa học đã sở hữu', description: 'Tiếp tục nội dung Creator đã mua', href: '/dashboard/courses', icon: GraduationCap },
+      { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: Activity },
+      { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
+      { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
       { id: 'orders', label: 'Lịch sử đơn hàng', description: 'SePay và vào học sau thanh toán', href: '/dashboard/orders', icon: Wallet },
       { id: 'support', label: 'Hỗ trợ', description: 'Ticket với admin', href: '/dashboard/support', icon: Headphones },
     ],
