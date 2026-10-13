@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { withReturnIntent } from '@/lib/return-intent';
 
 interface NavLink {
   label: string;
@@ -201,7 +202,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      router.push('/login');
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(withReturnIntent('/login', currentPath));
       return;
     }
     if (user?.role !== 'ADMIN') {

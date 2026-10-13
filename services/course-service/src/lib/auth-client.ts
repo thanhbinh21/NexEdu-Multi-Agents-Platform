@@ -197,7 +197,11 @@ export async function checkCurrentAccountAccess(
     if (response.status === 404) {
       return { allowed: false, statusCode: 403, message: 'Account unavailable; Course access is restricted' };
     }
-    if (!response.ok) return { allowed: false, statusCode: 503, message: 'Account authorization is unavailable' };
+    if (!response.ok) {
+      return response.status === 403
+        ? { allowed: false, statusCode: 403, message: 'Account access is restricted' }
+        : { allowed: false, statusCode: 503, message: 'Account authorization is unavailable' };
+    }
 
     const payload: unknown = await response.json();
     const data = isRecord(payload) && payload.success === true && payload.code === response.status && isRecord(payload.data)

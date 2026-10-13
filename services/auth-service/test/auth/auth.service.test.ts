@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../src/auth/auth.service';
 
 const authMocks = vi.hoisted(() => ({
@@ -82,6 +82,8 @@ describe('AuthService containment policy', () => {
     });
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   it('always registers a learner even when a legacy accountType requests Creator', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'learner-1', email: 'creator@example.test', password: 'hashed-new-password', name: 'Creator', username: 'creator', avatar: null,
@@ -135,6 +137,23 @@ describe('AuthService containment policy', () => {
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
 
+  it('does not mint login tokens for an active Admin outside the configured allowlist', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.user.findMany.mockResolvedValue([{
+      id: 'admin-1', email: 'blocked@example.test', password: 'hash', name: 'Admin', username: 'admin', role: 'ADMIN', status: 'ACTIVE',
+    }]);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'admin-1', email: 'blocked@example.test', password: 'hash', name: 'Admin', username: 'admin', avatar: null, role: 'ADMIN', status: 'ACTIVE',
+    });
+
+    await expect(service.login({ email: 'blocked@example.test', password: 'password123' }, 'trace-login-admin-denied'))
+      .rejects.toMatchObject({ status: 403 });
+
+    expect(authMocks.generateTokenPair).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(authMocks.setSession).not.toHaveBeenCalled();
+  });
+
   it.each(['SUSPENDED', 'BANNED'])('revokes and rejects a refresh token for a %s account', async (status) => {
     prisma.refreshToken.findUnique.mockResolvedValue({
       id: 'refresh-1', token: 'refresh', expiresAt: new Date(Date.now() + 60_000),
@@ -148,6 +167,25 @@ describe('AuthService containment policy', () => {
 
     expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
     expect(authMocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('does not rotate refresh tokens for an active Admin outside the configured allowlist', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'refresh-1', token: 'refresh', expiresAt: new Date(Date.now() + 60_000),
+      user: { id: 'admin-1', email: 'blocked@example.test', role: 'ADMIN', status: 'ACTIVE' },
+    });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'admin-1', email: 'blocked@example.test', role: 'ADMIN', status: 'ACTIVE',
+    });
+    authMocks.verifyToken.mockReturnValue({ type: 'refresh', userId: 'admin-1' });
+
+    await expect(service.refresh({ refreshToken: 'refresh' }, 'trace-refresh-admin-denied'))
+      .rejects.toMatchObject({ status: 403 });
+
+    expect(authMocks.generateTokenPair).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expect(authMocks.setSession).not.toHaveBeenCalled();
   });
 
   it('hashes the refresh token before storing it in the database on login and refresh', async () => {

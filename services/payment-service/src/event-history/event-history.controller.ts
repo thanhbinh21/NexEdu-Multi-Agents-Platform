@@ -6,6 +6,7 @@ import { logger } from '@lms/logger';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { foldOrderEvents } from '../lib/order-aggregate.js';
 import { AdminGuard } from '@lms/nestjs-common';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const paramsSchema = z.object({
   orderId: z.string().min(1),
@@ -17,7 +18,7 @@ function apiError(res: Response, code: number, message: string, traceId: string)
 }
 
 @Controller('api/admin/orders')
-@UseGuards(AdminGuard)
+@UseGuards(AdminGuard, ActiveAccountGuard)
 export class EventHistoryController {
   constructor(private readonly prisma: PrismaService) {}
 

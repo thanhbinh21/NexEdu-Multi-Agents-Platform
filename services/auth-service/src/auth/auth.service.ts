@@ -12,6 +12,7 @@ import { setSession, deleteSession } from '../lib/redis';
 import { getEnv } from '../lib/env';
 import { writeAuditLog } from '../lib/audit';
 import { lockUserSessions, updatePasswordAndRevokeSessions } from './session-security';
+import { isAdminEmailAllowed } from './admin-email-allowlist';
 import { withRetry } from '@lms/db-prisma';
 import { randomBytes } from 'node:crypto';
 import {
@@ -187,6 +188,7 @@ export class AuthService {
     }
 
     this.assertActiveAccount(user.status, traceId);
+    this.assertAdminEmailAllowed(user.role, user.email, traceId);
 
     const isPasswordValid = await bcrypt.compare(parsed.data.password, user.password);
     if (!isPasswordValid) {
@@ -210,6 +212,7 @@ export class AuthService {
         );
       }
       this.assertActiveAccount(currentUser.status, traceId);
+      this.assertAdminEmailAllowed(currentUser.role, currentUser.email, traceId);
       if (currentUser.password !== user.password) {
         throw new HttpException(
           { success: false, code: 401, message: 'Invalid email or password', data: null, trace_id: traceId } as ApiResponse<null>,
@@ -293,11 +296,16 @@ export class AuthService {
       });
       if (!currentUser || currentUser.status !== 'ACTIVE') {
         await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
-        return { kind: 'RESTRICTED' as const, status: currentUser?.status ?? 'DELETED' };
+        return { kind: 'RESTRICTED' as const, status: currentUser?.status ?? 'DELETED', adminEmailDenied: false };
       }
       if (storedToken.expiresAt <= new Date()) {
         await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
         return { kind: 'EXPIRED' as const };
+      }
+
+      if (currentUser.role === 'ADMIN' && !isAdminEmailAllowed(currentUser.email)) {
+        await tx.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+        return { kind: 'RESTRICTED' as const, status: currentUser.status, adminEmailDenied: true };
       }
 
       const deleted = await tx.refreshToken.deleteMany({ where: { id: storedToken.id, token: storedToken.token } });
@@ -321,6 +329,7 @@ export class AuthService {
 
     if (rotated.kind === 'RESTRICTED') {
       await deleteSession(storedToken.user.id);
+      if (rotated.adminEmailDenied) throw this.adminEmailDenied(traceId);
       this.assertActiveAccount(rotated.status, traceId);
       return;
     }
@@ -668,6 +677,7 @@ export class AuthService {
         const identityUser = await tx.user.findUnique({ where: { id: existingIdentity.userId } }) as OAuthUser | null;
         if (!identityUser) throw this.oauthException(404, 'Linked user not found', params.traceId);
         this.assertActiveAccount(identityUser.status, params.traceId);
+        this.assertAdminEmailAllowed(identityUser.role, identityUser.email, params.traceId);
         return { kind: 'USER' as const, user: identityUser };
       }
 
@@ -676,6 +686,7 @@ export class AuthService {
         const target = await tx.user.findUnique({ where: { id: savedState.userId } }) as OAuthUser | null;
         if (!target) throw this.oauthException(404, 'User not found', params.traceId);
         this.assertActiveAccount(target.status, params.traceId);
+        this.assertAdminEmailAllowed(target.role, target.email, params.traceId);
         const emailOwners = await this.findUsersByNormalizedEmail(claims.email, tx);
         if (emailOwners.length > 1 || (emailOwners.length === 1 && emailOwners[0]?.id !== target.id)) return { kind: 'LINK_CONFLICT' as const };
         await tx.googleOAuthIdentity.create({
@@ -778,6 +789,7 @@ export class AuthService {
       const user = await tx.user.findUnique({ where: { id: handoff.userId } }) as OAuthUser | null;
       if (!user) throw this.oauthException(404, 'User not found', params.traceId);
       this.assertActiveAccount(user.status, params.traceId);
+      this.assertAdminEmailAllowed(user.role, user.email, params.traceId);
 
       const tokens = generateTokenPair({ userId: user.id, email: user.email, role: user.role }, getEnv().JWT_SECRET);
       const refreshTokenExpiry = new Date();
@@ -965,6 +977,17 @@ export class AuthService {
     if (status === 'ACTIVE') return;
     throw new HttpException(
       { success: false, code: 403, message: 'Account is not active', data: null, trace_id: traceId } as ApiResponse<null>,
+      HttpStatus.FORBIDDEN,
+    );
+  }
+
+  private assertAdminEmailAllowed(role: string, email: string | null | undefined, traceId: string): void {
+    if (role === 'ADMIN' && !isAdminEmailAllowed(email)) throw this.adminEmailDenied(traceId);
+  }
+
+  private adminEmailDenied(traceId: string): HttpException {
+    return new HttpException(
+      { success: false, code: 403, message: 'Admin account is not authorized', data: null, trace_id: traceId } as ApiResponse<null>,
       HttpStatus.FORBIDDEN,
     );
   }

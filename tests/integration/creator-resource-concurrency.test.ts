@@ -97,7 +97,7 @@ describe.runIf(enabled)('Creator resource workflow concurrency through Kong', ()
       });
       expect(response.status, `Development ${identity.role} identity login`).toBe(200);
       const body = await response.json() as { data: { accessToken: string } };
-      tokens[identity.role.toLowerCase()] = body.data.accessToken;
+      tokens[identity.role.toLowerCase()] ??= body.data.accessToken;
     }
   }, 60_000);
 

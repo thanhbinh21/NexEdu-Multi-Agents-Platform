@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">HTTP và API: thực hành</title>
+  <desc id="desc">A blue route diagram connects a browser request to an API response.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3f9ff"/><stop offset="1" stop-color="#dceeff"/></linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1977ad"/><stop offset="1" stop-color="#42b8bf"/></linearGradient>
+    <filter id="shadow" x="-.2" y="-.2" width="1.4" height="1.5"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#225276" flood-opacity=".14"/></filter>
+  </defs>
+  <rect width="1200" height="630" rx="36" fill="url(#surface)"/>
+  <circle cx="1066" cy="92" r="144" fill="#fff" fill-opacity=".55"/>
+  <circle cx="1100" cy="544" r="184" fill="#bce8ee" fill-opacity=".4"/>
+  <path d="M592 224h188c54 0 76 31 76 80v7" fill="none" stroke="#69b8ca" stroke-width="10" stroke-linecap="round" stroke-dasharray="2 22"/>
+  <path d="M592 403h188c54 0 76-31 76-80v-7" fill="none" stroke="#347ea8" stroke-width="10" stroke-linecap="round" stroke-dasharray="2 22"/>
+  <g filter="url(#shadow)">
+    <rect x="92" y="166" width="498" height="298" rx="28" fill="#fff"/>
+    <rect x="92" y="166" width="498" height="58" rx="28" fill="#e8f4fb"/>
+    <path d="M92 196v28h498v-28" fill="#e8f4fb"/>
+    <circle cx="128" cy="195" r="7" fill="#f4937c"/><circle cx="153" cy="195" r="7" fill="#eabd66"/><circle cx="178" cy="195" r="7" fill="#6fc3a5"/>
+    <rect x="128" y="267" width="174" height="36" rx="18" fill="#e3f4fb"/>
+    <text x="151" y="292" fill="#206b93" font-family="Arial, sans-serif" font-size="19" font-weight="700">BROWSER REQUEST</text>
+    <text x="128" y="354" fill="#172f45" font-family="Arial, sans-serif" font-size="26" font-weight="700">GET /api/courses</text>
+    <text x="128" y="397" fill="#647b8d" font-family="Arial, sans-serif" font-size="19">method · URL · headers · body</text>
+    <rect x="850" y="237" width="258" height="148" rx="26" fill="url(#accent)"/>
+    <path d="M888 280h56m-56 30h126m-126 30h95" stroke="#e7ffff" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="1084" cy="280" r="9" fill="#e7ffff"/>
+  </g>
+  <text x="128" y="540" fill="#125b82" font-family="Arial, sans-serif" font-size="17" font-weight="700" letter-spacing="4">NEXEDU · MIỄN PHÍ</text>
+  <text x="128" y="594" fill="#15334b" font-family="Arial, sans-serif" font-size="39" font-weight="700">Đọc một request từ trình duyệt</text>
+</svg>

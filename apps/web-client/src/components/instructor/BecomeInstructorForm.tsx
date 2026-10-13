@@ -324,7 +324,7 @@ export default function BecomeInstructorForm() {
           Hồ sơ Creator
         </CardTitle>
         <CardDescription className="text-base font-medium text-muted-foreground">
-          Chia sẻ kiến thức hoặc kinh nghiệm để xin quyền đóng góp nội dung công khai. Đóng góp miễn phí, không cần bán Course; hồ sơ được duyệt để cấp quyền publish, không xác nhận trước chất lượng mọi nội dung bạn gửi.
+          Chia sẻ kiến thức hoặc kinh nghiệm để xin quyền gửi nội dung. Đóng góp miễn phí, không cần bán Course; Admin xét duyệt từng nội dung và quyết định nội dung nào được xuất bản.
         </CardDescription>
       </CardHeader>
 
@@ -354,14 +354,14 @@ export default function BecomeInstructorForm() {
             {requestStatus === 'PENDING' && (
               <p className="text-sm text-muted-foreground">
                 {existingRequest.requestType === 'EVIDENCE_UPDATE'
-                  ? 'Bản cập nhật hồ sơ đang được Admin xử lý. Quyền publish hiện tại vẫn giữ nguyên; việc xử lý này không phải chứng nhận chuyên môn độc lập.'
+                  ? 'Bản cập nhật hồ sơ đang được Admin xử lý. Quyền gửi nội dung hiện tại vẫn giữ nguyên; việc xử lý này không phải chứng nhận chuyên môn độc lập.'
                   : 'Hồ sơ của bạn đang được xem xét. Admin sẽ thấy đơn trong trang quản lý và bạn sẽ nhận thông báo khi có kết quả.'}
               </p>
             )}
               {requestStatus === 'APPROVED' && (
                 <div className="flex flex-col gap-2">
                   <p className="text-sm font-medium text-emerald-700">
-                    {existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền publish hiện tại không đổi.' : 'Hồ sơ Creator đã được duyệt. Bạn có thể đóng góp miễn phí hoặc tùy chọn tạo Course.'}
+                    {existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ đã được Admin xử lý; quyền gửi nội dung hiện tại không đổi.' : 'Hồ sơ Creator đã được duyệt để cấp quyền gửi nội dung. Admin vẫn xét duyệt và quyết định xuất bản từng nội dung.'}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button onClick={enterStudio} className="w-fit gap-2 font-bold shadow-lg shadow-primary/20">
@@ -374,7 +374,7 @@ export default function BecomeInstructorForm() {
               )}
             {requestStatus === 'REJECTED' && (
               <div className="space-y-2">
-                <p className="text-sm font-medium text-red-700">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ chưa được duyệt. Quyền publish đã có vẫn giữ nguyên; bạn có thể chỉnh thông tin và gửi lại.' : 'Hồ sơ trước đó chưa được duyệt. Bạn có thể chỉnh thông tin và gửi lại.'}</p>
+                <p className="text-sm font-medium text-red-700">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật hồ sơ chưa được duyệt. Quyền gửi nội dung đã có vẫn giữ nguyên; bạn có thể chỉnh thông tin và gửi lại.' : 'Hồ sơ trước đó chưa được duyệt. Bạn có thể chỉnh thông tin và gửi lại.'}</p>
                 {existingRequest.rejectionReason && (
                   <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                     Lý do từ chối: {existingRequest.rejectionReason}
@@ -387,7 +387,7 @@ export default function BecomeInstructorForm() {
 
         {canShowForm && (
           <>
-            {isEvidenceUpdate && <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Admin sẽ xử lý bản cập nhật hồ sơ riêng. Quyền publish hiện tại vẫn giữ nguyên trong lúc chờ; việc xử lý không đồng nghĩa với review chuyên môn độc lập.</div>}
+            {isEvidenceUpdate && <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Admin sẽ xử lý bản cập nhật hồ sơ riêng. Quyền gửi nội dung hiện tại vẫn giữ nguyên trong lúc chờ; việc xử lý không đồng nghĩa với review chuyên môn độc lập.</div>}
             <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-sm text-muted-foreground">
               <p className="mb-3 flex items-center gap-2 font-semibold text-foreground">
                 <ShieldCheck className="size-4 text-primary" />
@@ -396,7 +396,7 @@ export default function BecomeInstructorForm() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {[
                   'Gửi hồ sơ Creator và thông tin về kinh nghiệm của bạn.',
-                  'Admin xử lý hồ sơ để cấp hoặc từ chối quyền publish; bước này không xác nhận trước từng nội dung.',
+                  'Admin xử lý hồ sơ để cấp hoặc từ chối quyền gửi nội dung; Admin xét duyệt từng nội dung và quyết định xuất bản.',
                   'Khi được duyệt, bạn nhận thông báo và vào Creator Studio.',
                   'Đóng góp miễn phí; Course và doanh thu là lựa chọn riêng.',
                 ].map((item) => (

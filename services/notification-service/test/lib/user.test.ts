@@ -62,4 +62,10 @@ describe('getUserStatus', () => {
 
     await expect(getUserStatus('missing-user')).resolves.toEqual({ ok: false, reason: 'not-found' });
   });
+
+  it('preserves an Auth permission denial as restricted account access', async () => {
+    httpMocks.fetchWithTimeout.mockResolvedValue({ ok: false, status: 403 });
+
+    await expect(getUserStatus('admin-123')).resolves.toEqual({ ok: false, reason: 'forbidden' });
+  });
 });

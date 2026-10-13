@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { withReturnIntent } from '@/lib/return-intent';
 
 interface NavLink {
   label: string;
@@ -45,7 +46,7 @@ const navGroups: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
+      { label: 'Khóa học', description: 'Soạn, sửa và gửi duyệt nội dung', href: '/instructor/courses', icon: BookOpen },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },
@@ -96,7 +97,8 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
     if (isLoading) return;
 
     if (!isAuthenticated) {
-      router.replace('/login');
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(withReturnIntent('/login', currentPath));
     } else if (user?.role === 'ADMIN') {
       router.replace('/');
     } else if (user?.role !== 'INSTRUCTOR' && user?.role !== 'CREATOR') {

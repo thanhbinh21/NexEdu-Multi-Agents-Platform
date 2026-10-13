@@ -21,7 +21,7 @@ describe.runIf(process.env.KNOWLEDGE_RUNTIME_TEST==='true')('Creator resource ma
     await resolveAndVerifyDevelopmentTargets(['auth','course']);
     for(const actor of resolveDevelopmentIdentities()){
       const response=await request('/auth/login','POST',{email:actor.email,password:actor.password});
-      expect(response.status).toBe(200);tokens[actor.role]=response.body.data.accessToken;
+      expect(response.status).toBe(200);tokens[actor.role]??=response.body.data.accessToken;
     }
     const courses=await request('/course/api/instructor/courses','GET',undefined,'INSTRUCTOR');
     expect(courses.status).toBe(200);

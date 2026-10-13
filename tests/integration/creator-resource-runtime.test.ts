@@ -6,6 +6,7 @@ import { loadDevelopmentIdentityEnv, resolveDevelopmentIdentities } from '../../
 const tokens: Record<string, string> = {};
 const apiBase = process.env.KONG_BASE_URL || 'http://localhost:8000';
 const createdCourseIds: string[] = [];
+const createdPlanIds: string[] = [];
 const publishedFixtureIds = new Set<string>();
 const createdSubmissionIds: Array<{ courseId: string; submissionId: string }> = [];
 const createdMappingIds: Array<{ courseId: string; mappingId: string }> = [];
@@ -99,11 +100,28 @@ describe.runIf(process.env.R5_RUNTIME_TEST === 'true')(
         });
         expect(response.status, `Development ${identity.role} identity login`).toBe(200);
         const body = await response.json() as { data: { accessToken: string } };
-        tokens[identity.role.toLowerCase()] = body.data.accessToken;
+        tokens[identity.role.toLowerCase()] ??= body.data.accessToken;
       }
+
+      const reviewerLogin = await fetch(`${apiBase}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'knowledge-reviewer@nexedu.test', password: process.env.E2E_PASSWORD }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      expect(reviewerLogin.status, 'Reviewer identity login').toBe(200);
+      const reviewerBody = await reviewerLogin.json() as { data: { accessToken: string } };
+      tokens.reviewer = reviewerBody.data.accessToken;
     }, 60_000);
 
     afterAll(async () => {
+      for (const planId of createdPlanIds) {
+        try {
+          await request(`/learning/api/my-roadmaps/${planId}/archive`, 'POST', {}, 'student');
+        } catch {
+          // best-effort cleanup
+        }
+      }
       for (const courseId of createdCourseIds) {
         if (keepPublishedFixture && publishedFixtureIds.has(courseId)) continue;
 
@@ -355,10 +373,20 @@ describe.runIf(process.env.R5_RUNTIME_TEST === 'true')(
 
       const catalog = expectOk(await request<{
         revision: number;
-        dataset: { items: Array<{ id: string; content: { outcomes: Array<{ id: string }> } }> };
+        dataset: {
+          roadmaps: Array<{ id: string; status: string; placements: Array<{ itemId: string }> }>;
+          items: Array<{ id: string; content: { outcomes: Array<{ id: string }> } }>;
+        };
       }>('/course/api/admin/roadmaps/state', 'GET', undefined, 'admin'));
-      const target = catalog.dataset.items.find((item) => item.content.outcomes.length > 0);
-      expect(target, 'development roadmap catalog must contain a target item').toBeDefined();
+      const publicRoadmaps = catalog.dataset.roadmaps.filter(
+        (r) => r.status === 'PREVIEW' || r.status === 'SUPPORTED',
+      );
+      const publicItemIds = new Set(publicRoadmaps.flatMap((r) => r.placements.map((p) => p.itemId)));
+      const target = catalog.dataset.items.find(
+        (item) => publicItemIds.has(item.id) && item.content.outcomes.length > 0,
+      );
+      expect(target, 'development roadmap catalog must contain a public target item').toBeDefined();
+      const parentRoadmap = publicRoadmaps.find((r) => r.placements.some((p) => p.itemId === target!.id))!;
       const mapping = expectOk(await request<{
         id: string; revision: number; status: string; catalogRevision: number;
       }>('/course/api/creator/roadmap/mappings', 'POST', {
@@ -404,7 +432,7 @@ describe.runIf(process.env.R5_RUNTIME_TEST === 'true')(
       const latestCatalog = expectOk(await request<{ revision: number }>(
         '/course/api/admin/roadmaps/state', 'GET', undefined, 'admin',
       ));
-      const approvedMapping = expectOk(await request<{ status: string; catalogRevision: number }>(
+      const approvedMapping = expectOk(await request<{ status: string; catalogRevision: number; revision: number }>(
         `/course/api/admin/roadmap-mappings/${mapping.id}/review`, 'POST', {
           commandId: randomUUID(),
           expectedRevision: mappingRevision.revision,
@@ -414,6 +442,155 @@ describe.runIf(process.env.R5_RUNTIME_TEST === 'true')(
         }, 'admin',
       ));
       expect(approvedMapping.status).toBe('APPROVED');
+
+      // C14 Creator Resource public handoff: Independent review & publish
+      const reviewedCatalog = expectOk(await request<{ revision: number; status: string }>(
+        '/course/api/admin/roadmaps/review',
+        'POST',
+        { expectedRevision: approvedMapping.catalogRevision, note: 'Independent technical review for C14 public handoff.' },
+        'reviewer',
+      ));
+      expect(reviewedCatalog.status).toBe('REVIEW');
+
+      const publishedCatalog = expectOk(await request<{ revision: number; status: string }>(
+        '/course/api/admin/roadmaps/publish',
+        'POST',
+        { expectedRevision: reviewedCatalog.revision },
+        'admin',
+      ));
+      expect(publishedCatalog.status).toBe('PUBLISHED');
+
+      // Verify public item reader exposes the materialized creator resource
+      const publicItem = expectOk(await request<{
+        item: { id: string };
+        resources: Array<{ id: string; origin: string; courseSelector?: { kind: string; lessonVersionId?: string } }>;
+      }>(`/course/api/public/roadmap-items/${target!.id}`));
+      expect(publicItem.item.id).toBe(target!.id);
+      const publishedCreatorResource = publicItem.resources.find(
+        (r) => r.origin === 'CREATOR' && r.courseSelector?.lessonVersionId === lessonVersionId,
+      );
+      expect(publishedCreatorResource, 'Materialized creator resource must be visible on public item reader').toBeDefined();
+
+      // Learner clones roadmap and saves resource selection (G08/G09)
+      const previewPlan = expectOk(await request<{ sourceFingerprint: string }>(
+        '/learning/api/my-roadmaps/preview',
+        'POST',
+        { mode: 'CLONE', sourceRoadmapId: parentRoadmap.id },
+        'student',
+      ));
+      const planAck = expectOk(await request<{ planId: string; revision: number }>(
+        '/learning/api/my-roadmaps',
+        'POST',
+        {
+          mode: 'CLONE',
+          title: 'C14 Personal Roadmap Selection',
+          sourceRoadmapId: parentRoadmap.id,
+          sourceFingerprint: previewPlan.sourceFingerprint,
+          commandId: randomUUID(),
+        },
+        'student',
+      ), 201);
+      createdPlanIds.push(planAck.planId);
+
+      const planView = expectOk(await request<{
+        id: string;
+        revision: number;
+        document: {
+          placements: Array<{ id: string; ref: { kind: string; itemId?: string } }>;
+          resourceSelections?: Array<any>;
+        };
+      }>(`/learning/api/my-roadmaps/${planAck.planId}`, 'GET', undefined, 'student'));
+
+      const placement = planView.document.placements.find(
+        (p) => p.ref.kind === 'CANONICAL' && p.ref.itemId === target!.id,
+      );
+      expect(placement, 'Target placement must exist in cloned personal roadmap').toBeDefined();
+
+      const selectionId = randomUUID();
+      const planDocWithSelection = structuredClone(planView.document);
+      planDocWithSelection.resourceSelections = [
+        {
+          id: selectionId,
+          placementId: placement!.id,
+          resourceId: publishedCreatorResource!.id,
+          courseId: created.id,
+          selector: { kind: 'LESSON', courseVersionId: versionId, lessonVersionId },
+        },
+      ];
+
+      const savedPlan = expectOk(await request<{ revision: number }>(
+        `/learning/api/my-roadmaps/${planView.id}`,
+        'PUT',
+        {
+          commandId: randomUUID(),
+          expectedRevision: planView.revision,
+          title: 'C14 Personal Roadmap Selection',
+          document: planDocWithSelection,
+        },
+        'student',
+      ));
+      expect(savedPlan.revision).toBe(planView.revision + 1);
+
+      const verifiedPlan = expectOk(await request<{
+        document: { resourceSelections?: Array<{ id: string; resourceId: string }> };
+      }>(`/learning/api/my-roadmaps/${planView.id}`, 'GET', undefined, 'student'));
+      expect(verifiedPlan.document.resourceSelections).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: selectionId, resourceId: publishedCreatorResource!.id }),
+        ]),
+      );
+
+      // Creator withdraws mapping -> unmaterialization from draft dataset
+      const catalogBeforeWithdraw = expectOk(await request<{ revision: number }>(
+        '/course/api/admin/roadmaps/state', 'GET', undefined, 'admin',
+      ));
+      const withdrawn = expectOk(await request<{ id: string; status: string; catalogRevision: number }>(
+        `/course/api/creator/roadmap/mappings/${mapping.id}/withdraw`,
+        'POST',
+        {
+          commandId: randomUUID(),
+          expectedRevision: approvedMapping.revision,
+          expectedCatalogRevision: catalogBeforeWithdraw.revision,
+          reason: 'C14 verification withdrawal.',
+        },
+        'instructor',
+      ));
+      expect(withdrawn.status).toBe('WITHDRAWN');
+
+      const reviewedClean = expectOk(await request<{ revision: number; status: string }>(
+        '/course/api/admin/roadmaps/review',
+        'POST',
+        { expectedRevision: withdrawn.catalogRevision, note: 'Independent review after C14 withdrawal.' },
+        'reviewer',
+      ));
+      const publishedClean = expectOk(await request<{ revision: number; status: string }>(
+        '/course/api/admin/roadmaps/publish',
+        'POST',
+        { expectedRevision: reviewedClean.revision },
+        'admin',
+      ));
+      expect(publishedClean.status).toBe('PUBLISHED');
+
+      const publicItemAfterWithdraw = expectOk(await request<{
+        resources: Array<{ id: string }>;
+      }>(`/course/api/public/roadmap-items/${target!.id}`));
+      expect(publicItemAfterWithdraw.resources.some((r) => r.id === publishedCreatorResource!.id)).toBe(false);
+
+      // Verify learner can clean up tombstoned selection cleanly
+      const cleanDoc = structuredClone(verifiedPlan.document);
+      cleanDoc.resourceSelections = [];
+      const cleanedPlan = expectOk(await request<{ revision: number }>(
+        `/learning/api/my-roadmaps/${planView.id}`,
+        'PUT',
+        {
+          commandId: randomUUID(),
+          expectedRevision: savedPlan.revision,
+          title: 'C14 Cleaned Personal Roadmap',
+          document: cleanDoc,
+        },
+        'student',
+      ));
+      expect(cleanedPlan.revision).toBe(savedPlan.revision + 1);
 
       if (keepPublishedFixture) {
         console.info(`R5_BROWSER_FIXTURE courseId=${created.id} courseVersionId=${versionId} lessonVersionId=${lessonVersionId} mappingId=${mapping.id}`);

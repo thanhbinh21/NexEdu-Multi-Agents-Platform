@@ -4,6 +4,7 @@ import type { ApiResponse } from '@lms/types';
 import type { Request, Response } from '../common/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { buildMetricSnapshot } from './learning-journey.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 type Metric = ReturnType<typeof buildMetricSnapshot>;
 
@@ -26,7 +27,7 @@ function median(values: number[]): number | null {
 }
 
 @Controller('api/admin')
-@UseGuards(AuthGuard, AdminGuard)
+@UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
 export class PilotMetricsController {
   constructor(private readonly prisma: PrismaService) {}
 

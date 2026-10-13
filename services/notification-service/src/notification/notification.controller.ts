@@ -58,11 +58,15 @@ export class NotificationController {
   private async requireActiveOwner(userId: string, traceId: string, res: Response): Promise<boolean> {
     const owner = await getUserStatus(userId, traceId);
     if (!owner.ok) {
-      const code = owner.reason === 'not-found' ? 403 : 503;
+      const code = owner.reason === 'unavailable' ? 503 : 403;
       res.status(code).json({
         success: false,
         code,
-        message: owner.reason === 'not-found' ? 'Notification account is unavailable' : 'Account authorization is unavailable',
+        message: owner.reason === 'not-found'
+          ? 'Notification account is unavailable'
+          : owner.reason === 'forbidden'
+            ? 'Account is not authorized for private notifications'
+            : 'Account authorization is unavailable',
         data: null,
         trace_id: traceId,
       } satisfies ApiResponse<null>);
@@ -84,11 +88,15 @@ export class NotificationController {
   private async requireActiveAdmin(userId: string, claimedRole: string, traceId: string, res: Response): Promise<boolean> {
     const admin = userId ? await getUserStatus(userId, traceId) : { ok: false as const, reason: 'not-found' as const };
     if (!admin.ok) {
-      const code = admin.reason === 'not-found' ? 403 : 503;
+      const code = admin.reason === 'unavailable' ? 503 : 403;
       res.status(code).json({
         success: false,
         code,
-        message: admin.reason === 'not-found' ? 'Admin account is unavailable' : 'Account authorization is unavailable',
+        message: admin.reason === 'not-found'
+          ? 'Admin account is unavailable'
+          : admin.reason === 'forbidden'
+            ? 'Admin account is not authorized'
+            : 'Account authorization is unavailable',
         data: null,
         trace_id: traceId,
       } satisfies ApiResponse<null>);

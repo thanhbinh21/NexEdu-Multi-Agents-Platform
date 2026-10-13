@@ -12,7 +12,7 @@ export interface UserInternalData {
 
 export type UserStatusLookup =
   | { ok: true; id: string; role: string; status: string }
-  | { ok: false; reason: 'not-found' | 'unavailable' };
+  | { ok: false; reason: 'not-found' | 'forbidden' | 'unavailable' };
 
 export async function getUserStatus(userId: string, traceId = ''): Promise<UserStatusLookup> {
   const baseUrl = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -23,6 +23,7 @@ export async function getUserStatus(userId: string, traceId = ''): Promise<UserS
     }, timeoutMs);
 
     if (res.status === 404) return { ok: false, reason: 'not-found' };
+    if (res.status === 403) return { ok: false, reason: 'forbidden' };
     if (!res.ok) {
       logger.warn({ userId, status: res.status }, 'Failed to fetch internal account status');
       return { ok: false, reason: 'unavailable' };

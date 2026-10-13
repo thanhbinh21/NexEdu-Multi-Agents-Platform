@@ -1,9 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
-const creatorEmail = process.env.P2_COURSE_AUTHOR_EMAIL || 'p2-course-author@nexedu.test';
-const password = process.env.NEXEDU_P2_TEST_PASSWORD!;
-const courseTitle = 'Plan 2 Course authoring draft acceptance';
+const creatorEmail = process.env.E2E_INSTRUCTOR_EMAIL!;
+const password = process.env.E2E_PASSWORD!;
+const courseTitle = `Step 1 language regression ${Date.now()}`;
 const apiBase = process.env.KONG_BASE_URL || 'http://localhost:8000';
+let taskCourseId: string | null = null;
+
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 type Course = {
   id: string;
@@ -14,8 +18,9 @@ type Course = {
   description: string;
   thumbnail: string;
   draftRevision: number;
+  promise?: { language: string } | null;
   authoringDraft: {
-    promise: { outcomes: string[]; targetLearners: string[]; completionSummary: string };
+    promise: { outcomes: string[]; targetLearners: string[]; completionSummary: string; language: string; [key: string]: unknown };
     completionPolicy: { requiredAssessmentKeys: string[]; outcomeMappings: unknown[] };
   } | null;
 };
@@ -49,42 +54,116 @@ async function readCourse(page: Page, courseId: string): Promise<Course> {
   return body.data as Course;
 }
 
-test('Creator Course promise and assessment drafts survive reload and stale writes', async ({ page }) => {
+test.afterEach(async ({ page }) => {
+  const courseId = taskCourseId;
+  taskCourseId = null;
+  if (!courseId) return;
+
+  const current = await readCourse(page, courseId);
+  if (current.status === 'ARCHIVED') return;
+  const archived = await ownerRequest(page, 'post', `/course/api/instructor/courses/${courseId}/draft-archive`, {
+    commandId: randomUUID(),
+    expectedRevision: current.draftRevision,
+    reason: 'Archive the task-owned Step 1 language regression draft after technical verification.',
+  });
+  expect(archived.status()).toBe(200);
+  expect((await readCourse(page, courseId)).status).toBe('ARCHIVED');
+});
+
+test('Step 1 language preserves the saved promise and policy across reload, autosave, and stale writes', async ({ page }) => {
   test.setTimeout(180_000);
   const assessmentTitle = `Retry safety acceptance check ${Date.now()}`;
+  const outcome = 'Explain safe retries without duplicating a write';
+  const learner = 'Backend developers who own retrying clients';
+  const completion = 'Read the lesson and pass the saved knowledge check.';
+  const unsavedCompletion = 'Finish the saved lesson and explain why retrying is safe.';
+  const description = 'A short backend course used to verify persisted authoring and publish readiness.';
+  const thumbnail = 'http://localhost:3000/nexedu-logo.svg';
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await login(page);
-  const coursesResponse = await ownerRequest(page, 'get', '/course/api/instructor/courses');
-  expect(coursesResponse.status()).toBe(200);
-  const coursesBody = await coursesResponse.json();
-  let course = (coursesBody.data as Course[]).find((item) => item.title === courseTitle);
+  const categoriesResponse = await ownerRequest(page, 'get', '/course/api/categories');
+  expect(categoriesResponse.status()).toBe(200);
+  const categories = (await categoriesResponse.json()).data as Array<{ id: string }>;
+  expect(categories.length).toBeGreaterThan(0);
+  const categoryId = categories[0].id;
 
-  if (!course) {
-    await page.goto('/instructor/courses/create');
-    await page.locator('#create-course-form input').fill(courseTitle);
-    await page.locator('button[form="create-course-form"]').click();
-    await page.waitForURL((url: URL) => /\/instructor\/courses\/[0-9a-f-]+\?step=1/i.test(`${url.pathname}${url.search}`), { timeout: 30_000 });
-    course = await readCourse(page, page.url().match(/\/courses\/([0-9a-f-]+)/i)![1]);
-  }
+  const createdResponse = await ownerRequest(page, 'post', '/course/api/courses', {
+    title: courseTitle,
+    description,
+    price: 0,
+    level: 'BEGINNER',
+    categoryId,
+  });
+  expect(createdResponse.status()).toBe(201);
+  const created = (await createdResponse.json()).data as { id: string };
+  const courseId = created.id;
+  taskCourseId = courseId;
+  let course = await readCourse(page, courseId);
 
-  const courseId = course.id;
+  const chapterResponse = await ownerRequest(page, 'post', `/course/api/courses/${courseId}/chapters`, {
+    title: 'Retry safety',
+    expectedRevision: course.draftRevision,
+  });
+  expect(chapterResponse.status()).toBe(201);
+  const chapter = (await chapterResponse.json()).data as { id: string };
+  course = await readCourse(page, courseId);
+
+  const lessonResponse = await ownerRequest(page, 'post', `/course/api/courses/${courseId}/chapters/${chapter.id}/lessons`, {
+    title: 'Idempotent retries',
+    isFree: true,
+    sourceType: 'UPLOAD',
+    content: 'A meaningful development lesson fixture for Step 1 authoring persistence.',
+    expectedRevision: course.draftRevision,
+  });
+  expect(lessonResponse.status()).toBe(201);
+  const lesson = (await lessonResponse.json()).data as { id: string };
+  course = await readCourse(page, courseId);
+
+  const seededDraft = {
+    promise: {
+      outcomes: [outcome],
+      targetLearners: [learner],
+      prerequisites: ['Experience with backend write requests'],
+      workload: 'One short technical lesson',
+      guidedLearningMinutes: 20,
+      optionalPracticeMinutes: 10,
+      language: 'en',
+      completionSummary: completion,
+      accessibilitySummary: 'Readable lesson text with keyboard-accessible controls.',
+      supportPromise: { hasDirectSupport: false, supportTermsSummary: 'Self-paced; no direct support.' },
+      instructorRelevanceStatement: 'Development fixture for retry safety authoring.',
+    },
+    completionPolicy: {
+      requiredAssessmentKeys: [],
+      outcomeMappings: [{
+        outcome,
+        lessonKeys: [`lesson:${lesson.id}`],
+        assessmentVersionIds: [],
+        assessmentEvidence: [],
+      }],
+    },
+  };
   await page.goto(`/instructor/courses/${courseId}?step=1`);
-  const categorySelect = page.locator('select').first();
+  const categorySelect = page.locator('#course-category');
   await expect.poll(async () => categorySelect.locator('option').count(), { timeout: 20_000 }).toBeGreaterThan(1);
-  const categoryId = await categorySelect.locator('option').nth(1).getAttribute('value');
-  expect(categoryId).toBeTruthy();
-  await categorySelect.selectOption(categoryId!);
-  await page.getByRole('button', { name: /Lưu thông tin cơ bản/ }).click();
+  await categorySelect.selectOption(categoryId);
+  await page.locator('#course-language').selectOption('en');
   await expect.poll(async () => (await readCourse(page, courseId)).categoryId, { timeout: 20_000 }).toBe(categoryId);
+  await expect.poll(async () => (await readCourse(page, courseId)).authoringDraft?.promise.language, { timeout: 20_000 }).toBe('en');
+  course = await readCourse(page, courseId);
+
+  const seededResponse = await ownerRequest(page, 'put', `/course/api/courses/${courseId}`, {
+    thumbnail,
+    authoringDraft: seededDraft,
+    expectedRevision: course.draftRevision,
+  });
+  expect(seededResponse.status()).toBe(200);
 
   await page.goto(`/instructor/courses/${courseId}?step=5`);
-  const outcome = 'Explain safe retries without duplicating a write';
-  const learner = 'Backend developers who own retrying clients';
-  const completion = 'Read the lesson and pass the saved knowledge check.';
   await page.locator('#course-outcomes').fill(outcome);
   await page.locator('#target-learners').fill(learner);
   await page.locator('#completion-summary').fill(completion);
@@ -111,14 +190,66 @@ test('Creator Course promise and assessment drafts survive reload and stale writ
   course = await readCourse(page, courseId);
   expect(course.authoringDraft).toMatchObject({
     promise: { outcomes: [outcome], targetLearners: [learner], completionSummary: completion },
-    completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+    completionPolicy: {
+      requiredAssessmentKeys: [],
+      outcomeMappings: [{ outcome, lessonKeys: [`lesson:${lesson.id}`], assessmentVersionIds: [] }],
+    },
   });
   expect(course.draftRevision).toBeGreaterThan(0);
 
+  const originalDraft = course.authoringDraft!;
+  const originalLanguage = originalDraft.promise.language;
+  const updatedLanguage = originalLanguage === 'en' ? 'ja' : 'en';
+  await page.locator('#completion-summary').fill(unsavedCompletion);
+  await expect.poll(async () => page.evaluate(({ nextLanguage, nextCompletion }) => Object.values(localStorage).some((value) => {
+    try {
+      const draft = JSON.parse(value) as { language?: string; completionSummary?: string };
+      return draft.language === nextLanguage && draft.completionSummary === nextCompletion;
+    } catch {
+      return false;
+    }
+  }), { nextLanguage: originalLanguage, nextCompletion: unsavedCompletion }), { timeout: 10_000 }).toBe(true);
+  await page.getByRole('button', { name: 'Bước 1: Cơ bản' }).click();
+  await expect(page.locator('#course-language')).toHaveValue(originalLanguage);
+  await page.locator('#course-language').selectOption(updatedLanguage);
+  await expect.poll(async () => page.evaluate(({ nextLanguage, nextCompletion }) => Object.values(localStorage).some((value) => {
+    try {
+      const draft = JSON.parse(value) as { language?: string; completionSummary?: string };
+      return draft.language === nextLanguage && draft.completionSummary === nextCompletion;
+    } catch {
+      return false;
+    }
+  }), { nextLanguage: updatedLanguage, nextCompletion: unsavedCompletion }), { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await readCourse(page, courseId)).authoringDraft?.promise.language, { timeout: 20_000 }).toBe(updatedLanguage);
+  const languageUpdatedCourse = await readCourse(page, courseId);
+  expect(languageUpdatedCourse.authoringDraft?.promise).toEqual({
+    ...originalDraft.promise,
+    language: updatedLanguage,
+  });
+  expect(languageUpdatedCourse.authoringDraft?.completionPolicy).toEqual(originalDraft.completionPolicy);
+
+  await page.goto(`/instructor/courses/${courseId}?step=5`);
+  await page.getByRole('button', { name: 'Khôi phục bản local' }).click();
+  await expect(page.locator('#completion-summary')).toHaveValue(unsavedCompletion);
+  await page.getByRole('button', { name: /Lưu bản nháp cam kết và mapping/ }).click();
+  await expect.poll(async () => (await readCourse(page, courseId)).authoringDraft?.promise.completionSummary, { timeout: 20_000 }).toBe(unsavedCompletion);
+  course = await readCourse(page, courseId);
+  expect(course.authoringDraft?.promise).toEqual({
+    ...originalDraft.promise,
+    language: updatedLanguage,
+    completionSummary: unsavedCompletion,
+  });
+  expect(course.authoringDraft?.completionPolicy).toEqual(originalDraft.completionPolicy);
+
+  await page.goto(`/instructor/courses/${courseId}?step=1`);
+  await page.reload();
+  await expect(page.locator('#course-language')).toHaveValue(updatedLanguage);
+
+  await page.goto(`/instructor/courses/${courseId}?step=5`);
   await page.reload();
   await expect(page.locator('#course-outcomes')).toHaveValue(outcome);
   await expect(page.locator('#target-learners')).toHaveValue(learner);
-  await expect(page.locator('#completion-summary')).toHaveValue(completion);
+  await expect(page.locator('#completion-summary')).toHaveValue(unsavedCompletion);
   await expect(assessment.getByLabel('Tên bài đánh giá')).toHaveValue(assessmentTitle);
   await expect(assessment.getByLabel('Nội dung câu 1')).toHaveValue('What should a client do after a write request times out?');
   await expect(assessment.getByLabel('A là đáp án đúng')).toBeChecked();
@@ -134,8 +265,6 @@ test('Creator Course promise and assessment drafts survive reload and stale writ
   expect((await readCourse(page, courseId)).authoringDraft?.promise.outcomes).toEqual([outcome]);
 
   await page.goto(`/instructor/courses/${courseId}?step=2`);
-  const description = 'A short backend course used to verify persisted authoring and publish readiness.';
-  const thumbnail = 'http://localhost:3000/nexedu-logo.svg';
   await page.getByPlaceholder('Nhập mô tả chi tiết về khóa học...').fill(description);
   await page.locator('#course-thumbnail-url').fill(thumbnail);
   await page.getByRole('button', { name: 'Lưu chi tiết' }).click({ timeout: 15_000 });
@@ -146,16 +275,8 @@ test('Creator Course promise and assessment drafts survive reload and stale writ
 
   await page.goto(`/instructor/courses/${courseId}?step=5`);
   await page.getByRole('button', { name: /Kiểm tra readiness theo Publisher/ }).click();
-  await expect(page.getByText(/Publisher yêu cầu chỉnh sửa trước khi xuất bản/)).toBeVisible({ timeout: 30_000 });
-  const publishAttempt = await ownerRequest(page, 'post', `/course/api/courses/${courseId}/publish`, {
-    promise: course.authoringDraft!.promise,
-    requiredAssessmentKeys: [],
-    outcomeMappings: [],
-  });
-  expect(publishAttempt.status()).toBe(400);
-  const afterFailedPublish = await readCourse(page, courseId);
-  expect(afterFailedPublish.status).toBe('DRAFT');
-  expect(afterFailedPublish.authoringDraft?.promise.outcomes).toEqual([outcome]);
+  await expect(page.getByRole('main').getByText(/Publisher xác nhận nội dung đã sẵn sàng/)).toBeVisible({ timeout: 30_000 });
+  expect((await readCourse(page, courseId)).status).toBe('DRAFT');
 
   await page.setViewportSize({ width: 390, height: 844 });
   const dimensions = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }));

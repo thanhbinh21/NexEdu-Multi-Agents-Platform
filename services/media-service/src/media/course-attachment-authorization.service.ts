@@ -203,6 +203,9 @@ export class CourseAttachmentAuthorizationService {
       traceId,
     );
     if (!response.ok) {
+      if (response.status === 403) {
+        return { allowed: false, status: 403, message: 'Account is not authorized; private media access is restricted' };
+      }
       if (response.status === 404) {
         return { allowed: false, status: 403, message: 'Account unavailable; private media access is restricted' };
       }
