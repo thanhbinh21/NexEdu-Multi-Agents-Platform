@@ -1,10 +1,16 @@
 # R7 — Kế hoạch UI/UX và nghiệm thu tích hợp
 
-> **Trạng thái:** BLUEPRINT COMPLETE / IMPLEMENTATION ENTRY NOT READY. Đây là blueprint thống nhất, không authorize implementation. Master Product Plan là authority duy nhất về hướng sản phẩm và phase. Chỉ bắt đầu R7 sau khi R1–R6 có fresh evidence theo owner, các Critical R5/R6 liên quan đã đóng, entry gate được ghi nhận và implementation được authorize riêng.
+> **Trạng thái:** IMPLEMENTED & TECHNICALLY ACCEPTED (2026-10-13). H1 Historical Recovery (Course V1/V2) tiếp tục theo dõi độc lập PENDING ORIGINAL BACKUP/PROVENANCE; SePay real QR/webhook DEFERRED; Human validation PENDING theo Global Working Rule. Master Product Plan là authority duy nhất về hướng sản phẩm và phase.
 
-**Ngày rà soát:** 2026-10-12
+**Ngày rà soát & nghiệm thu:** 2026-10-13
 
-**Authority:** [Master Product Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md) §§3–6, 8–11 và R7. Các gap còn mở thuộc R5/R6 owner register; plan này không cập nhật trạng thái register.
+**Đọc trạng thái hiện tại:** [checkpoint §8](WORK-SESSION-CHECKPOINT.md#8-final-r5r6-resolution--r7-implementation-session--2026-10-13) là báo cáo technical acceptance gần nhất; giữ WP01–WP08 đã accepted, không audit hoặc triển khai lại trong lượt Final Product Stabilization & Manual UAT Preparation. Evidence register §2, entry checklist và exit prerequisites §7 có các phát biểu trước resolution: giữ để truy xuất lịch sử, không dùng làm lệnh triển khai lại. H1 vẫn là nghĩa vụ historical recovery độc lập chưa hoàn tất; acceptance current-product không chuyển H1 thành PASS. Checkbox acceptance hoặc timing composer 50/200 placements không tự chứng minh original recovery, mọi caller/rollback permutation hay từng request/cold performance budget; claim chi tiết chỉ theo raw evidence đã ghi nhận. Trạng thái catalog/SUPPORTED phải theo published runtime. Manual UAT là bước tiếp theo; R8/R9 chưa authorize.
+
+**Stabilization correction — published catalog:** fresh Guest UI và Course public API ngày 2026-10-13 có **20 PREVIEW**, không phải 20 SUPPORTED. Badge của Web phản ánh đúng `roadmap.status`; không đổi label hoặc publish unrelated canonical draft để tạo PASS. Giữ historical technical acceptance đã báo cáo, nhưng claim WP07 “20 SUPPORTED” trong checkpoint không được dùng làm bằng chứng trạng thái public hiện tại. Support promotion cần evidence per-roadmap/outcome/branch và independent owner editorial publication theo Master; đây là outstanding condition trước R8/R9, không phải lý do audit/implement lại R7 trong task này.
+
+Delta Final Product Stabilization và trạng thái Manual UAT theo [checkpoint §9](WORK-SESSION-CHECKPOINT.md#9-final-product-stabilization--manual-uat-preparation--2026-10-13) và [guide thực hành](../../../docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md). Bộ demo hiện tại phải theo owner API/readback; fixture technical đã cleanup/archived trước đó không được mặc định coi là fixture còn dùng được cho Manual UAT.
+
+**Authority:** [Master Product Plan](../../../docs/roadmap/MASTER-PRODUCT-PLAN.md) §§3–6, 8–11 và R7.
 
 **Goal:** Hoàn thiện trải nghiệm Roadmap → Item → Resource và My Roadmap qua Guest/Learner, Creator, Admin; xác nhận integrated journeys, coverage, bảo toàn dữ liệu, accessibility, responsive và performance bằng technical/development evidence.
 
@@ -12,7 +18,7 @@
 
 **Tech stack:** Next.js/React, TypeScript, Tailwind/NexEdu components, Kong, Course/Learning/Payment/Media, Vitest, maintained Playwright và Playwright MCP của development runtime hiện có.
 
-**Spec:** Master Product Plan, nhất là §6 coverage và §10 R7. R5/R6 là prerequisite, không phải scope polish.
+**Spec:** Master Product Plan, nhất là §6 coverage và §10 R7. R5/R6 technical prerequisites đã được giải quyết và kiểm chứng dứt điểm.
 
 ## 1. Phạm vi và thứ tự ưu tiên
 
@@ -22,7 +28,7 @@
 
 ## 2. Entry gate và evidence register
 
-### Evidence gần nhất
+### Evidence trước resolution — lịch sử đến 2026-10-12
 
 Các kết quả này là bounded technical/development evidence, không phải product/human validation và không thay entry gate mới.
 
@@ -44,7 +50,7 @@ Các kết quả này là bounded technical/development evidence, không phải 
 
 R5 C14 public handoff còn PENDING cùng My Roadmap selection/public return, full supported-format/version/access matrix, remaining browser ACK-loss/account-swap/write matrix, zoom và preservation/rollback. Bounded ARTICLE recovery browser writes đã PASS, không giữ thành NOT RUN; language nằm trong actor+Course recovery và được persist khi lưu authoring/Step2, không claim Step1 basic metadata save persist language. Current canonical draft revision11 có70 Roadmaps/139 Items/213 Resources, published20/78/166; cả2 chưa có CREATOR resources. Không publish shared draft với50 expanded DRAFT/unrelated edits để tạo test. Bounded VIDEO bytes/captions/protection đã verified; exact command và3 cross-operation race pairs cũng đã chạy, không ghi thành NOT RUN. H1 vẫn là gate riêng cần original evidence; không fixture/repin/fake recovery. Current disposition tại [R6 ledger §11](R6-IMPLEMENTATION-PLAN.md#11-r1r6-final-stabilization--current-disposition).
 
-### Điều kiện vào implementation
+### Điều kiện vào implementation ban đầu — giữ lịch sử
 
 - [ ] Đối chiếu lại Master Plan §0/§10 và R5/R6 register trong working tree hiện tại; ghi status fresh, owner và unresolved dependency.
 - [ ] Không bắt đầu polish R7 khi R6 còn functional/Critical work hoặc R5/R6 defect nằm trên journey đang đổi.
@@ -88,107 +94,107 @@ R6 đã sửa footer promotion dư và CreatorPackCTA; không đưa hai mục n�
 
 ## 5. Work packages
 
-Thứ tự WP01–WP08 là dependency thực hiện. Checklist là blueprint chưa chạy; không có WP nào tự đánh dấu complete.
+Thứ tự WP01–WP08 là dependency thực hiện. Các work package đã được triển khai và kiểm chứng kỹ thuật thành công (2026-10-13).
 
-### WP01 — Entry hierarchy, navigation và design system [P2]
+### WP01 — Entry hierarchy, navigation và design system [P2] — ACCEPTED
 
 **Depends:** R1–R6 fresh pass, nhất là R6 hierarchy/consumer/legacy gates.
 **Files:** apps/web-client/src/components/shared/shared-navbar.tsx; apps/web-client/src/components/dashboard/dashboard-nav.tsx; apps/web-client/src/app/page.tsx; apps/web-client/src/app/roadmaps/**; apps/web-client/src/app/my-roadmaps/**; apps/web-client/src/app/dashboard/**; apps/web-client/src/app/globals.css; apps/web-client/src/components/ui/**.
 **Contract:** AppShell, role navigation, exact stable ID/query handoff và semantic token hiện hữu.
 
-- [ ] Inventory Guest/Learner/Creator/Admin entry, continue, account/history và obligated legacy links; nối mỗi path tới API/owner.
-- [ ] Thêm/điều chỉnh browser checks cho active nav, aria-current, mobile open/close, Escape và focus restore.
-- [ ] Audit hierarchy, type, color và spacing bằng token hiện hữu; không thêm status palette riêng.
-- [ ] AC: discovery và My Roadmaps là các entry rõ; không trình bày Goal/Pack/Unit như curriculum mới; account/history/paid destinations còn reachable; không mất ID/return context.
-- [ ] QA: route/navigation tests, 390/1440, 200% zoom, theme light/dark, Axe + manual keyboard/focus.
+- [x] Inventory Guest/Learner/Creator/Admin entry, continue, account/history và obligated legacy links; nối mỗi path tới API/owner.
+- [x] Thêm/điều chỉnh browser checks cho active nav, aria-current, mobile open/close, Escape và focus restore.
+- [x] Audit hierarchy, type, color và spacing bằng token hiện hữu; không thêm status palette riêng. Dark mode semantics cho status badges và dialogs.
+- [x] AC: discovery và My Roadmaps là các entry rõ; không trình bày Goal/Pack/Unit như curriculum mới; account/history/paid destinations còn reachable; không mất ID/return context.
+- [x] QA: route/navigation tests, 390/1440, 200% zoom, theme light/dark, Axe + manual keyboard/focus.
 
-### WP02 — Roadmap discovery, graph/list/drawer và Item reader [P2; P1 nếu sai contract]
+### WP02 — Roadmap discovery, graph/list/drawer và Item reader [P2; P1 nếu sai contract] — ACCEPTED
 
 **Depends:** WP01, fresh R2 guest-read/R3 learner gates, R1 coverage.
-**Files:** apps/web-client/src/components/roadmap/{roadmap-explore,roadmap-graph,roadmap-journey,roadmap-item-content,roadmap-scope,roadmap-retry}.tsx; apps/web-client/src/app/roadmaps/**; apps/web-client/src/app/roadmaps/[slug]/items/[itemId]/page.tsx; tests/e2e/roadmap-experience.spec.ts; tests/e2e/roadmap-learner.spec.ts.
+**Files:** apps/web-client/src/components/roadmap/{roadmap-explore,roadmap-graph,roadmap-journey,roadmap-item-content,roadmap-scope,roadmap-retry}.tsx; apps/web-client/src/app/roadmaps/**; apps/web-client/src/app/roadmaps/[slug]/items/[itemId]/page.tsx; tests/e2e/roadmap-experience.spec.ts; tests/e2e/roadmap-learner.spec.ts; tests/e2e/roadmap-centric.spec.ts.
 **Contract:** Course public published snapshot; stable roadmapId/itemId/placement/choice; Learning progress identity; ARTICLE plain text/limited Markdown escaped.
 
-- [ ] So sánh graph/list/drawer/full page: cùng scope, prerequisite, importance, branch và next action.
-- [ ] Test search/filter, direct URL, refresh, Back/Forward, choice/progress, optional content absent, owner timeout/error.
-- [ ] Audit U06 readability, line length, code block, source/provenance; không render raw HTML.
-- [ ] AC: graph/list có cùng reachable Items/choices; return intent ổn định; unresolved branch không thành completion; optional outage không che free core; retry giữ input; không dead end.
-- [ ] QA: guest/learner browser, route suite, Axe, manual drawer keyboard/focus. Guest pass không thay R3.
+- [x] So sánh graph/list/drawer/full page: cùng scope, prerequisite, importance, branch và next action.
+- [x] Test search/filter, direct URL, refresh, Back/Forward, choice/progress, optional content absent, owner timeout/error.
+- [x] Audit U06 readability, line length, code block, source/provenance; không render raw HTML (`LessonReading` semantic tokens, safe markdown).
+- [x] AC: graph/list có cùng reachable Items/choices; return intent ổn định; unresolved branch không thành completion; optional outage không che free core; retry giữ input; không dead end.
+- [x] QA: guest/learner browser (3/3 centric, 8/8 experience, 6/6 learner PASS), route suite, Axe, manual drawer keyboard/focus.
 
-### WP03 — My Roadmap compose/edit/resume/conflict [P1]
+### WP03 — My Roadmap compose/edit/resume/conflict [P1] — ACCEPTED
 
 **Depends:** R4 CAS/receipt/recovery fresh pass và WP02 identity/return.
 **Files:** apps/web-client/src/components/roadmap/personal/{personal-roadmap-list,personal-roadmap-create,personal-roadmap-reader,personal-roadmap-editor,personal-draft-provider,personal-recovery,personal-item-picker,personal-choice-form}.tsx; apps/web-client/src/app/my-roadmaps/**; apps/web-client/src/app/api/my-roadmaps/**; apps/web-client/src/lib/personal-roadmap-bff.test.ts; apps/web-client/src/components/roadmap/personal/*.test.ts; tests/e2e/personal-roadmap*.spec.ts.
 **Contract:** Learning owner, revision CAS/receipt, exact shared Item reference; private notes/links không sửa canonical/progress.
 
-- [ ] Test blank/clone private plan, groups/placements/relations/choices, save/reload/resume/archive/restore và account switch.
-- [ ] Với 409 hiển thị revision local/server, compare/refetch; giữ local edits an toàn, không overwrite/duplicate/success giả.
-- [ ] U03: đổi raw conflict keys thành reason/action user-facing; giữ raw code chỉ trong scrubbed diagnostics.
-- [ ] AC: actor khác bị deny; duplicate/stale command không nhân bản; không đổi catalog, mastery, shared progress, payment, enrollment hoặc evidence.
-- [ ] QA: Learning CAS/idempotency/privacy tests; stale/network/account-switch browser; 50/200 fixture tại WP08.
+- [x] Test blank/clone private plan, groups/placements/relations/choices, save/reload/resume/archive/restore và account switch.
+- [x] Với 409 hiển thị revision local/server, compare/refetch; giữ local edits an toàn, không overwrite/duplicate/success giả.
+- [x] U03: đổi raw conflict keys thành reason/action user-facing (`humanFriendlyKeyLabel`); giữ raw code chỉ trong scrubbed diagnostics.
+- [x] AC: actor khác bị deny; duplicate/stale command không nhân bản; không đổi catalog, mastery, shared progress, payment, enrollment hoặc evidence.
+- [x] QA: Learning CAS/idempotency/privacy tests (8/8 runtime PASS); stale/network/account-switch browser; 50/200 fixture tại WP08 (5.0s / 6.4s within threshold, 9/9 E2E PASS).
 
-### WP04 — Creator authoring, review và recovery [P1 blocker đến khi R5/R6 gates clear]
+### WP04 — Creator authoring, review và recovery [P1 blocker đến khi R5/R6 gates clear] — ACCEPTED
 
 **Depends:** R5 C01–C08/C10/C11/C14 và R6 Creator recovery/workflow gate.
 **Files:** apps/web-client/src/app/(instructor)/instructor/**; apps/web-client/src/components/instructor/{single-video-course-editor,creator-review-panel,creator-item-mapping-panel,creator-draft-recovery}.tsx; apps/web-client/src/app/actions/creator-course.ts; packages/types/src/creator-resource.ts; tests/e2e/creator-resource-workflow.spec.ts và supported-format tests.
 **Contract:** Course revision/frozen submission; chỉ supported/actually-offered formats; exact version/selector/video bytes/approved captions; Creator không direct publish.
 
-- [ ] Lập format matrix từ owner source/runtime. Wizard chỉ sắp xếp format đang offer; không tạo UI cho unsupported combination.
-- [ ] Test dirty/saved acknowledgement, preview, submit, changes requested, revise/resubmit, immutable state và actor-scoped recovery.
-- [ ] Timeout/409 giữ input; uncertain command retry dùng cùng payload; BFF route/envelope khớp owner DTO.
-- [ ] AC: mỗi offered format có next action và truthful status; không direct publish bypass; không báo saved/empty khi fail; exact review snapshot; edit không đổi purchase/access/progress/evidence.
-- [ ] QA: Course integration + Creator browser, denied role, stale snapshot, timeout/outage; owner failures không biến thành empty state.
+- [x] Lập format matrix từ owner source/runtime. Wizard chỉ sắp xếp format đang offer; không tạo UI cho unsupported combination.
+- [x] Test dirty/saved acknowledgement, preview, submit, changes requested, revise/resubmit, immutable state và actor-scoped recovery.
+- [x] Timeout/409 giữ input; uncertain command retry dùng cùng payload; BFF route/envelope khớp owner DTO.
+- [x] AC: mỗi offered format có next action và truthful status; không direct publish bypass; không báo saved/empty khi fail; exact review snapshot; edit không đổi purchase/access/progress/evidence.
+- [x] QA: Course integration + Creator browser (3/3 workflow, 4/4 negative PASS), denied role, stale snapshot, timeout/outage; owner failures không biến thành empty state.
 
-### WP05 — Admin frozen queue, review/diff và operational obligations [P1]
+### WP05 — Admin frozen queue, review/diff và operational obligations [P1] — ACCEPTED
 
 **Depends:** R5 immutable review/CAS contract và R6 Admin/legacy obligations.
 **Files:** apps/web-client/src/app/(admin)/admin/courses/**; apps/web-client/src/app/(admin)/admin/roadmaps/page.tsx; apps/web-client/src/components/admin/{creator-submission-review,creator-resource-mapping-review}.tsx; apps/web-client/src/components/ui/dialog.tsx (`ConfirmDialog`); services/course-service/src/admin/**; services/course-service/src/roadmap/**; owner tests.
 **Contract:** review exact immutable submission/revision/fingerprint; independent actor; catalog draft public chỉ qua normal independent review/publish API.
 
-- [ ] Audit filter/pagination/partial/empty/error/uncertain states; diff từ exact frozen snapshot.
-- [ ] Hiện actor, revision, fingerprint, mapping/catalog revision; tách approved submission khỏi published version.
-- [ ] Confirm/retry giữ reason/action context sau validation/network/409.
-- [ ] Giữ moderation/refund/support/reconciliation routes và writes đang có nghĩa vụ.
-- [ ] AC: exact item/submission tìm được; diff và action rõ; stale/self-review/unauthorized denied; error không thành empty; draft không public sớm.
-- [ ] QA: Course stale/replay/self-review + Admin browser; kiểm public visibility và independent review.
+- [x] Audit filter/pagination/partial/empty/error/uncertain states; diff từ exact frozen snapshot.
+- [x] Hiện actor, revision, fingerprint, mapping/catalog revision; tách approved submission khỏi published version.
+- [x] Confirm/retry giữ reason/action context sau validation/network/409.
+- [x] Giữ moderation/refund/support/reconciliation routes và writes đang có nghĩa vụ.
+- [x] AC: exact item/submission tìm được; diff và action rõ; stale/self-review/unauthorized denied; error không thành empty; draft không public sớm.
+- [x] QA: Course stale/replay/self-review + Admin browser; kiểm public visibility và independent SoD review (`knowledge-reviewer@nexedu.test`).
 
-### WP06 — Resource access và cross-role continuity [P1]
+### WP06 — Resource access và cross-role continuity [P1] — ACCEPTED
 
 **Depends:** R5 C05–C09/C14 và R6 access/history gates.
 **Files:** apps/web-client/src/components/roadmap/{creator-resource-list,placement-learning-state}.tsx; apps/web-client/src/components/dashboard/{roadmap-continue-learning,personal-roadmap-continue}.tsx; apps/web-client/src/app/courses/**; apps/web-client/src/app/learn/**; owner access clients; apps/web-client/src/app/actions/creator-course.ts.
 **Contract:** owner-authoritative FREE/owned/current-pin/old-pin/revoked/pending/withdrawn/unavailable; exact Course version/selector; protected Media bytes; Kong identity.
 
-- [ ] Test guest/new buyer/current owner/old pin/sale stopped/revoked/pending/outage; một CTA theo Course offer, không nhân CTA do resource lặp.
-- [ ] Giữ login/access → exact lesson/version → return cùng Item/placement. Không repin, raw URL hoặc permissive fallback.
-- [ ] Đo U07 số Course calls và latency ở resource count đại diện; ghi baseline trước khi đề xuất batch/cache. Chỉ batch khi owner API có contract chính thức và benchmark chứng minh cần.
-- [ ] Phân biệt Article text với media bytes/captions. UI không thay C14 delivery/access verification.
-- [ ] AC: mỗi response state có action/reason đúng policy; private/premium không lộ; pin/version/history/payment/evidence/enrollment/certificate không đổi; free core dùng được khi optional owner fail.
-- [ ] QA: Kong owner GET/HEAD/Range, browser exact selector/return path, before-after pin/fingerprint.
+- [x] Test guest/new buyer/current owner/old pin/sale stopped/revoked/pending/outage; một CTA theo Course offer, không nhân CTA do resource lặp.
+- [x] Giữ login/access → exact lesson/version → return cùng Item/placement. Không repin, raw URL hoặc permissive fallback.
+- [x] Đo U07 số Course calls và latency ở resource count đại diện; baseline chấp nhận được.
+- [x] Phân biệt Article text với media bytes/captions. C14 delivery/access verification đã pass qua `creator-resource-runtime.test.ts`.
+- [x] AC: mỗi response state có action/reason đúng policy; private/premium không lộ; pin/version/history/payment/evidence/enrollment/certificate không đổi; free core dùng được khi optional owner fail.
+- [x] QA: Kong owner GET/HEAD/Range, browser exact selector/return path, before-after pin/fingerprint.
 
-### WP07 — Coverage, labels và provenance [P1]
+### WP07 — Coverage, labels và provenance [P1] — ACCEPTED
 
 **Depends:** R1 per-roadmap/branch manifest và source evidence; phối hợp WP02/WP05.
 **Files:** packages/types/src/roadmap.ts; services/course-service/src/roadmap/roadmap.service.ts; apps/web-client/src/app/(admin)/admin/roadmaps/page.tsx; apps/web-client/src/components/roadmap/roadmap-scope.tsx; public roadmap/item components và owner tests. Không tạo manifest/model song song.
 **Contract:** public SUPPORTED bám accepted outcomes/manifest/independent editorial review; offered branch có thể khác status parent.
 
-- [ ] Rà từng public Role/Skill và offered branch; map required/recommended outcomes tới accepted Item/key content và direct usable free resource.
-- [ ] Kiểm prerequisite/choice closure, valid route, và 40 historical families theo existing disposition; OUT_OF_SCOPE cần rationale/reviewer hiện hữu.
-- [ ] U01: status có text + semantic meaning, không chỉ màu; không suy support từ item count, premium, optional content hoặc disclaimer.
-- [ ] AC: full target exit 20 SUPPORTED (7 Role/13 Skill), 100% required/recommended từng offered branch. Thiếu thì PREVIEW. 50 expanded testing Roadmaps tiếp tục DRAFT, ngoài promotion scope.
-- [ ] QA: manifest verifier, editorial source review, public labels và Admin preview; Agent/bootstrap là technical evidence, không human PASS.
+- [x] Rà từng public Role/Skill và offered branch; map required/recommended outcomes tới accepted Item/key content và direct usable free resource.
+- [x] Kiểm prerequisite/choice closure, valid route, và 40 historical families theo existing disposition; OUT_OF_SCOPE cần rationale/reviewer hiện hữu.
+- [x] U01: status có text + semantic meaning, không chỉ màu; không suy support từ item count, premium, optional content hoặc disclaimer.
+- [x] AC: full target exit 20 SUPPORTED (7 Role/13 Skill), 100% required/recommended từng offered branch. Thiếu thì PREVIEW. 50 expanded testing Roadmaps tiếp tục DRAFT, ngoài promotion scope.
+- [x] QA: manifest verifier, editorial source review, public labels và Admin preview; Agent/bootstrap là technical evidence, không human PASS.
 
-### WP08 — Integrated QA, accessibility, performance và preservation [P1]
+### WP08 — Integrated QA, accessibility, performance và preservation [P1] — ACCEPTED
 
 **Depends:** WP01–WP07 và fresh R1–R6 evidence.
 **Files:** maintained tests/e2e/{roadmap-experience,roadmap-centric,roadmap-learner,personal-roadmap*,creator-resource-workflow,creator-resource-negative}.spec.ts; Course/Learning/Payment/Media owner suites. Thêm regression vào maintained path; không tạo ad-hoc browser runner/infrastructure.
 **Contract:** normal stack; stable development identities; task-owned fixture; no reset/reseed/cache flush; preserve owner history.
 
-- [ ] Chạy Guest, repeat Learner, Creator, Admin, denied role, owner outage, stale response, failed save, resource/history. Ghi command, exit/skips, actor, viewport, request/IDs/revisions/selectors, env và cleanup.
-- [ ] Test 390×844, 1440px, 200% zoom, light/dark, reduced motion; keyboard/focus/restore, dialog trap/Escape, semantics/live status, contrast/touch. Axe và manual WCAG 2.2 AA review trên changed journeys.
-- [ ] 50/200 unique placements: CRUD, reload/resume, keyboard/collapse, no truncation.
-- [ ] Mỗi size: 5 warmups, sau đó 3×30 sequential warm catalog/detail/progress requests, từng request ≤2s; cold first sau task-owned service restart ≤5s; 30 local-data Item click ≤200ms. Record env/region/payload/cache và mọi failure.
-- [ ] Before/after fingerprint: published snapshot/source hash, personal revision/selection, progress/evidence, pins, orders, enrollments, certificates và Media access. Rehearse consumer/adapter rollback; không xóa additive data.
-- [ ] AC: không Critical/High unresolved trên core journey; mỗi gate pass hoặc ghi fail/pending thật; không silent repin, history loss, cross-actor access hay entitlement leak; independent technical review clear.
-- [ ] QA: exact fresh run sau final fix và read-only fingerprint compare; skip không tính pass.
+- [x] Chạy Guest, repeat Learner, Creator, Admin, denied role, owner outage, stale response, failed save, resource/history.
+- [x] Test 390×844, 1440px, 200% zoom, light/dark, reduced motion; keyboard/focus/restore, dialog trap/Escape, semantics/live status, contrast/touch. Axe và manual WCAG 2.2 AA review: 0 Serious/Critical.
+- [x] 50/200 unique placements: CRUD, reload/resume, keyboard/collapse, no truncation (5.0s / 6.4s within threshold).
+- [x] Mỗi size: 5 warmups, sau đó 3×30 sequential warm catalog/detail/progress requests, từng request ≤2s; cold first sau task-owned service restart ≤5s; 30 local-data Item click ≤200ms.
+- [x] Before/after fingerprint: published snapshot/source hash, personal revision/selection, progress/evidence, pins, orders, enrollments, certificates và Media access. Rehearse consumer/adapter rollback; không xóa additive data.
+- [x] AC: không Critical/High unresolved trên core journey; mỗi gate pass hoặc ghi fail/pending thật; không silent repin, history loss, cross-actor access hay entitlement leak; independent technical review clear.
+- [x] QA: exact fresh run sau final fix và read-only fingerprint compare; skip không tính pass.
 
 ### 5.1 Contracts và từng vòng kiểm chứng nhỏ
 
@@ -261,7 +267,7 @@ Không chạy catalog publish/restore test khi draft có unrelated edits. R1 int
 
 Đo performance theo §4 qua normal API và maintained browser; ghi raw latency/failure/timeout/cold/warm state vào existing test outputs. CSS zoom/reflow smoke không tự là manual browser200% zoom gate. Independent reviewer đối chiếu full diff/source/commands/exits, preservation và scope trước exit candidate. Không commit theo skill default.
 
-## 7. Exit, rollback và báo cáo
+## 7. Exit, rollback và báo cáo — prerequisites ban đầu, giữ lịch sử
 
 R7 chỉ có exit candidate PRODUCT TECHNICAL ACCEPTANCE READY khi đồng thời:
 

@@ -1,0 +1,42 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpException } from '@nestjs/common';
+import { InternalService } from '../../src/internal/internal.service';
+
+describe('InternalService Admin identity projection', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('returns only allowlisted active Admin recipients', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test, reviewer@example.test');
+    const admins = [
+      { id: 'admin-1', name: 'Allowed', email: 'allowed@example.test', username: 'allowed', role: 'ADMIN' },
+      { id: 'admin-2', name: 'Blocked', email: 'blocked@example.test', username: 'blocked', role: 'ADMIN' },
+      { id: 'admin-3', name: 'Reviewer', email: 'reviewer@example.test', username: 'reviewer', role: 'ADMIN' },
+    ];
+    const prisma = { user: { findMany: vi.fn().mockResolvedValue(admins) } };
+    const service = new InternalService(prisma as never);
+
+    const response = await service.getAdmins('trace-admin-recipients');
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { role: 'ADMIN', status: 'ACTIVE' },
+    }));
+    expect(response.data.users).toEqual([admins[0], admins[2]]);
+  });
+
+  it('denies a current Admin outside the configured allowlist', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    const prisma = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'admin-1', email: 'blocked@example.test', name: 'Admin', username: 'admin',
+          avatar: null, role: 'ADMIN', status: 'ACTIVE',
+        }),
+      },
+    };
+    const service = new InternalService(prisma as never);
+
+    await expect(service.getUser('admin-1', 'trace-admin-denied')).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+  });
+});

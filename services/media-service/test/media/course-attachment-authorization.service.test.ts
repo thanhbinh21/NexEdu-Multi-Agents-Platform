@@ -55,6 +55,18 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves an Auth permission denial as restricted private-media access', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Admin account is not authorized', data: null,
+    }), { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeActiveAccount('admin-1', 'ADMIN', 'trace-admin-allowlist-denied'))
+      .resolves.toMatchObject({ allowed: false, status: 403 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('denies suspended users before admin, uploader, course-owner, or enrollment shortcuts', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200, data: { id: 'suspended-1', role: 'ADMIN', status: 'SUSPENDED' } }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

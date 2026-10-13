@@ -748,10 +748,54 @@ function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
     if (title.trim().length < 3) { setStatus('error', 'Tiêu đề cần ít nhất 3 ký tự.'); return false; }
     if (!categoryId.trim()) { setStatus('error', 'Vui lòng chọn danh mục.'); return false; }
 
+    const savedFields = lastServerDraftRef.current ?? currentDraftFields;
+    const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
+    const creatorContent = course.authoringDraft?.creatorContent ?? course.creatorContent;
+    const step1AuthoringDraft: NonNullable<CourseDto['authoringDraft']> = {
+      ...(creatorContent ? { creatorContent } : {}),
+      promise: course.authoringDraft
+        ? {
+            ...course.authoringDraft.promise,
+            guidedLearningMinutes: course.authoringDraft.promise.guidedLearningMinutes ?? (savedFields.guidedLearningMinutes.trim() ? Number(savedFields.guidedLearningMinutes) : null),
+            optionalPracticeMinutes: course.authoringDraft.promise.optionalPracticeMinutes ?? (savedFields.optionalPracticeMinutes.trim() ? Number(savedFields.optionalPracticeMinutes) : null),
+            language,
+          }
+        : {
+            outcomes: toLines(savedFields.outcomesText),
+            targetLearners: toLines(savedFields.targetLearnersText),
+            prerequisites: toLines(savedFields.prerequisitesText),
+            workload: savedFields.workload,
+            guidedLearningMinutes: savedFields.guidedLearningMinutes.trim() ? Number(savedFields.guidedLearningMinutes) : null,
+            optionalPracticeMinutes: savedFields.optionalPracticeMinutes.trim() ? Number(savedFields.optionalPracticeMinutes) : null,
+            language,
+            completionSummary: savedFields.completionSummary,
+            accessibilitySummary: savedFields.accessibilitySummary || undefined,
+            supportPromise: savedFields.hasDirectSupport
+              ? {
+                  hasDirectSupport: true,
+                  supportedTypes: ['QA_QUESTION', 'PRACTICAL_REVIEW'],
+                  expectedResponseWindowHours: savedFields.expectedResponseWindowHours.trim() ? Number(savedFields.expectedResponseWindowHours) : 48,
+                  supportTermsSummary: savedFields.supportTermsSummary || undefined,
+                }
+              : {
+                  hasDirectSupport: false,
+                  supportTermsSummary: savedFields.supportTermsSummary || undefined,
+                },
+            instructorRelevanceStatement: savedFields.instructorRelevanceStatement || undefined,
+          },
+      completionPolicy: {
+        requiredAssessmentKeys: course.authoringDraft?.completionPolicy.requiredAssessmentKeys ?? savedFields.requiredAssessmentKeys,
+        outcomeMappings: (course.authoringDraft?.completionPolicy.outcomeMappings ?? savedFields.outcomeMappings).map((mapping) => ({
+          ...mapping,
+          assessmentEvidence: mapping.assessmentEvidence ?? [],
+        })),
+      },
+    };
+
     saveInFlightRef.current = true;
     setSavingStep(true);
     const result = await updateCourseAction(course.id, {
-      title: title.trim(), categoryId, level, expectedRevision: course.draftRevision || 0,
+      title: title.trim(), categoryId, level, authoringDraft: step1AuthoringDraft, expectedRevision: course.draftRevision || 0,
     });
     setSavingStep(false);
     saveInFlightRef.current = false;
@@ -763,7 +807,7 @@ function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
     }
 
     setCourse(result.data);
-    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level };
+    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level, language };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
     if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(localDraftKey);
@@ -771,7 +815,7 @@ function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
     setLastSavedAt(new Date());
     if (!silent) setStatus('success', 'Đã lưu thông tin cơ bản.');
     return true;
-  }, [course, title, categoryId, level, currentDraftFields, currentDraftFingerprint, localDraftKey]);
+  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey]);
 
 
   const saveTemplateSelection = useCallback(async (): Promise<boolean> => {
@@ -887,7 +931,7 @@ function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
 
     const serverDraft = lastServerDraftRef.current;
     const step1Dirty = !serverDraft
-      || title !== serverDraft.title || categoryId !== serverDraft.categoryId || level !== serverDraft.level;
+      || title !== serverDraft.title || categoryId !== serverDraft.categoryId || level !== serverDraft.level || language !== serverDraft.language;
     const step2Dirty = !serverDraft
       || description !== serverDraft.description || thumbnail !== serverDraft.thumbnail
       || price !== serverDraft.price || pricingMode !== serverDraft.pricingMode;
@@ -904,7 +948,7 @@ function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
     }, 1_500);
 
     return () => window.clearTimeout(timer);
-  }, [course, courseId, localDraftKey, loading, publishing, draftConflict, recoveryDraft, draftLocked, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, description, thumbnail, pricingMode, price, saveStep1, saveStep2]);
+  }, [course, courseId, localDraftKey, loading, publishing, draftConflict, recoveryDraft, draftLocked, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, language, description, thumbnail, pricingMode, price, saveStep1, saveStep2]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {

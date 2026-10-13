@@ -1,5 +1,5 @@
 import { HttpException } from '@nestjs/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CurrentAccountGuard } from '../../src/auth/current-account.guard';
 
 function createContext(headers: Record<string, string>) {
@@ -19,6 +19,7 @@ describe('CurrentAccountGuard', () => {
   const guard = new CurrentAccountGuard(prisma as any);
 
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.unstubAllEnvs());
 
   it('rejects an active account whose role changed after an Admin token was issued', async () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'LEARNER', status: 'ACTIVE' });
@@ -36,6 +37,22 @@ describe('CurrentAccountGuard', () => {
   it('rejects a suspended account even when its current and claimed roles still match', async () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'admin-1', role: 'ADMIN', status: 'SUSPENDED' });
     const { context } = createContext({ 'x-user-id': 'admin-1', 'x-user-role': 'ADMIN' });
+
+    await expect(guard.canActivate(context)).rejects.toSatisfy(
+      (error) => error instanceof HttpException && error.getStatus() === 403,
+    );
+  });
+
+  it('rejects a stale Admin JWT when the database email is outside the configured allowlist', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'admin-1', email: 'blocked@example.test', role: 'ADMIN', status: 'ACTIVE',
+    });
+    const { context } = createContext({
+      'x-user-id': 'admin-1',
+      'x-user-role': 'ADMIN',
+      'x-user-email': 'allowed@example.test',
+    });
 
     await expect(guard.canActivate(context)).rejects.toSatisfy(
       (error) => error instanceof HttpException && error.getStatus() === 403,
@@ -66,7 +83,7 @@ describe('CurrentAccountGuard', () => {
     expect(response.locals.userRole).toBe('LEARNER');
     expect(prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'learner-1' },
-      select: { id: true, role: true, status: true },
+      select: { id: true, email: true, role: true, status: true },
     });
   });
 });

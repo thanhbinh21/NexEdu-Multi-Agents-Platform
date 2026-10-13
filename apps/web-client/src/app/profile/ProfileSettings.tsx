@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollReveal } from '@/components/ui/scroll-reveal';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,7 @@ import { AdminInstructorRequestsPanel } from '@/components/admin/AdminInstructor
 import { SecurityPanel } from './panels/SecurityPanel';
 import { NotificationsPanel } from './panels/NotificationsPanel';
 import { DisplayPanel } from './panels/DisplayPanel';
+import { withReturnIntent } from '@/lib/return-intent';
 
 type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'instructor-requests';
 
@@ -46,10 +47,11 @@ function roleLabelVi(role: string): string {
 }
 
 export function ProfileSettings() {
+  const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
-  const { user, isAuthenticated, accessToken } = useAppSelector((state) => state.auth);
+  const { user, isAuthenticated, isLoading, accessToken } = useAppSelector((state) => state.auth);
   const identityRef = useRef({ userId: user?.id, accessToken });
   const previousAvatarOwnerId = useRef(user?.id);
   const normalizedRole = (user?.role || '').toUpperCase();
@@ -59,6 +61,7 @@ export function ProfileSettings() {
 
   const tabParam = searchParams.get('tab') as TabId | null;
   const requestId = searchParams.get('requestId');
+  const profileReturnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
 
   const activeTab: TabId = useMemo(() => {
     const t = tabParam || 'personal';
@@ -103,16 +106,16 @@ export function ProfileSettings() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      router.push('/login');
+    if (!isLoading && !isAuthenticated) {
+      router.push(withReturnIntent('/login', profileReturnTo));
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, isLoading, profileReturnTo, router]);
 
   useEffect(() => {
-    if (tabParam === 'instructor-requests' && !isAdmin) {
+    if (!isLoading && tabParam === 'instructor-requests' && !isAdmin) {
       router.replace('/profile?tab=personal');
     }
-  }, [tabParam, isAdmin, router]);
+  }, [tabParam, isAdmin, isLoading, router]);
 
   useEffect(() => {
     if (tabParam === 'payments') {

@@ -4,6 +4,7 @@ import type { ApiResponse } from '@lms/types';
 import { Prisma } from '../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { writeAuditLog } from '../lib/audit';
+import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
 
 const PUBLIC_CREATOR_LIMIT = 500;
 // Preserve these acceptance identities and references, but keep them out of guest-facing Creator discovery.
@@ -27,6 +28,12 @@ export class InternalService {
       throw new HttpException(
         { success: false, code: 404, message: 'User not found', data: null, trace_id: traceId } as ApiResponse<null>,
         HttpStatus.NOT_FOUND,
+      );
+    }
+    if (user.role === 'ADMIN' && (user.status !== 'ACTIVE' || !isAdminEmailAllowed(user.email))) {
+      throw new HttpException(
+        { success: false, code: 403, message: 'Admin account is not authorized', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.FORBIDDEN,
       );
     }
     return { success: true, code: 200, message: 'OK', data: user, trace_id: traceId } as ApiResponse<any>;
@@ -221,7 +228,8 @@ export class InternalService {
       orderBy: { name: 'asc' },
       take: 100,
     });
-    return { success: true, code: 200, message: 'OK', data: { users: admins }, trace_id: traceId } as ApiResponse<any>;
+    const eligibleAdmins = admins.filter((admin) => isAdminEmailAllowed(admin.email));
+    return { success: true, code: 200, message: 'OK', data: { users: eligibleAdmins }, trace_id: traceId } as ApiResponse<any>;
   }
 
   async createAuditLog(body: any, traceId: string) {

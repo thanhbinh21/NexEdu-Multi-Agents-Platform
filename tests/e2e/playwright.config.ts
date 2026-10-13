@@ -4,6 +4,7 @@ loadDevelopmentIdentityEnv();
 resolveDevelopmentIdentities();
 
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
+const disableArtifacts = process.env.E2E_DISABLE_ARTIFACTS === 'true';
 
 export default defineConfig({
   testDir: '.',
@@ -17,9 +18,9 @@ export default defineConfig({
   reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL,
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    trace: disableArtifacts ? 'off' : 'retain-on-failure',
+    screenshot: disableArtifacts ? 'off' : 'only-on-failure',
+    video: disableArtifacts ? 'off' : 'retain-on-failure',
     ...devices['Desktop Chrome'],
   },
   webServer: process.env.E2E_START_WEB === 'true'

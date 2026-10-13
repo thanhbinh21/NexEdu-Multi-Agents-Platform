@@ -16,19 +16,19 @@ export function RoadmapScopeNotice({ roadmap }: { roadmap: Roadmap }) {
             variant="outline"
             className={
               isSupported
-                ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 text-xs font-semibold'
-                : 'border-amber-600/30 bg-amber-50 text-amber-900 text-xs font-semibold'
+                ? 'border-emerald-600/30 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200 text-xs font-semibold'
+                : 'border-amber-600/30 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 text-xs font-semibold'
             }
           >
             <span
-              className={`mr-1.5 size-1.5 rounded-full ${isSupported ? 'bg-emerald-600' : 'bg-amber-600'}`}
+              className={`mr-1.5 size-1.5 rounded-full ${isSupported ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-amber-600 dark:bg-amber-400'}`}
               aria-hidden="true"
             />
             {isSupported ? 'Đã hỗ trợ' : 'Bản xem trước'}
           </Badge>
           {!isSupported && (
             <p className="text-xs text-muted-foreground flex items-center gap-1">
-              <AlertTriangle className="size-3.5 text-amber-600" aria-hidden="true" />
+              <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
               Chưa cam kết đầy đủ phạm vi hỗ trợ.
             </p>
           )}
@@ -68,7 +68,7 @@ export function RoadmapScopeNotice({ roadmap }: { roadmap: Roadmap }) {
               <ul className="space-y-1.5 pl-1">
                 {roadmap.scope.outcomes.map(o => (
                   <li key={o.id} className="flex items-start gap-2 text-foreground/90">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{o.description}</span>
                   </li>
                 ))}

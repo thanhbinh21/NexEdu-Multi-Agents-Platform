@@ -266,7 +266,7 @@ export function CreatorSubmissionReview({
 
       {/* Tab Content */}
       {activeTab === 'diff' && (
-        <Card className="glass-panel rounded-2xl border-white/70">
+        <Card className="glass-panel rounded-2xl border-border/70">
           <CardHeader>
             <CardTitle className="text-base font-bold">Nội dung đóng băng trong bản gửi</CardTitle>
             <CardDescription className="text-xs">

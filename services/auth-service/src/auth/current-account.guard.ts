@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { canonicalRole, readTraceId, readUserContextFromHeaders, type HeaderValue } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAdminEmailAllowed } from './admin-email-allowlist';
 
 type AuthRequest = Request & {
   userId?: string;
@@ -26,11 +27,11 @@ export class CurrentAccountGuard implements CanActivate {
 
     if (!userId) throw this.error(HttpStatus.UNAUTHORIZED, 'Unauthorized', traceId);
 
-    let account: { id: string; role: string; status: string } | null;
+    let account: { id: string; email: string; role: string; status: string } | null;
     try {
       account = await this.prisma.user.findUnique({
         where: { id: userId },
-        select: { id: true, role: true, status: true },
+        select: { id: true, email: true, role: true, status: true },
       });
     } catch {
       throw this.error(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is temporarily unavailable', traceId);
@@ -42,14 +43,17 @@ export class CurrentAccountGuard implements CanActivate {
     if (!claimedRole || canonicalRole(claimedRole) !== canonicalRole(account.role)) {
       throw this.error(HttpStatus.FORBIDDEN, 'Account role changed; refresh your session before continuing', traceId);
     }
+    if (canonicalRole(account.role) === 'admin' && !isAdminEmailAllowed(account.email)) {
+      throw this.error(HttpStatus.FORBIDDEN, 'Admin account is not authorized', traceId);
+    }
 
     request.userId = account.id;
     request.userRole = account.role;
-    request.user = { userId: account.id, userRole: account.role, userEmail: request.userEmail || gatewayUser.userEmail };
+    request.user = { userId: account.id, userRole: account.role, userEmail: account.email };
     if (response?.locals) {
       response.locals.userId = account.id;
       response.locals.userRole = account.role;
-      response.locals.userEmail = request.user.userEmail;
+      response.locals.userEmail = account.email;
     }
     return true;
   }

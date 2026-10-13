@@ -45,6 +45,9 @@ export class ActiveAccountGuard implements CanActivate {
       if (response.status === HttpStatus.NOT_FOUND) {
         throw authorizationError(HttpStatus.FORBIDDEN, 'Account unavailable; Learning access is restricted', traceId);
       }
+      if (response.status === HttpStatus.FORBIDDEN) {
+        throw authorizationError(HttpStatus.FORBIDDEN, 'Account is not authorized; Learning access is restricted', traceId);
+      }
       if (!response.ok) {
         throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);
       }

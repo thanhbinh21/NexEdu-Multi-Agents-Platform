@@ -1,12 +1,17 @@
 import { HttpException, type ExecutionContext } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AuthGuard } from '@lms/nestjs-common';
+import { AdminGuard, AuthGuard, RoleGuard } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
 import { AssessmentAttemptController, AssessmentAuthoringController, AssessmentQuizController, AdminAssessmentSupportController } from '../../src/assessment/assessment.controller.js';
 import { PracticeCoachController } from '../../src/coach/practice-coach.controller.js';
 import { FoundationController } from '../../src/foundation/foundation.controller.js';
 import { RetrievalDefinitionController } from '../../src/foundation/retrieval-definition.controller.js';
+import { DlqController } from '../../src/dlq/dlq.controller.js';
+import { DlqModule } from '../../src/dlq/dlq.module.js';
+import { PilotMetricsController } from '../../src/metrics/pilot-metrics.controller.js';
+import { MetricsModule } from '../../src/metrics/metrics.module.js';
+import { LearningController } from '../../src/learning/learning.controller.js';
 
 function makeContext(request: Record<string, unknown>): ExecutionContext {
   return {
@@ -81,6 +86,20 @@ describe('ActiveAccountGuard', () => {
     expect((thrown as HttpException).getResponse()).toMatchObject({ code: 403, trace_id: 'trace-missing' });
   });
 
+  it('blocks an Auth permission denial as restricted account access', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Admin account is not authorized', data: null,
+    }), { status: 403 }));
+
+    await expect(guard.canActivate(makeContext({
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+      headers: { 'x-trace-id': 'trace-admin-allowlist-denied' },
+    }))).rejects.toMatchObject({
+      status: 403,
+      response: { success: false, code: 403, trace_id: 'trace-admin-allowlist-denied' },
+    });
+  });
+
   it('blocks a recognized banned account as restricted', async () => {
     fetchMock.mockResolvedValue(ownerResponse('BANNED'));
 
@@ -135,6 +154,24 @@ describe('ActiveAccountGuard', () => {
 
     for (const method of ['list', 'create', 'publish']) {
       expect(Reflect.getMetadata(GUARDS_METADATA, (RetrievalDefinitionController.prototype as any)[method]), method).toContain(ActiveAccountGuard);
+    }
+  });
+
+  it('applies current-account authorization to admin DLQ, pilot metrics, and support routes', () => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, DlqController)).toEqual([AuthGuard, RoleGuard, ActiveAccountGuard]);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, DlqModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, PilotMetricsController)).toEqual([AuthGuard, AdminGuard, ActiveAccountGuard]);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, MetricsModule)).toContain(ActiveAccountGuard);
+
+    for (const method of [
+      'getAdminSupportEvidence',
+      'adminReconcileEnrollment',
+      'adminRestoreEnrollment',
+      'adminRevokeEnrollment',
+      'adminReconcileCompletion',
+    ]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, (LearningController.prototype as any)[method]), method)
+        .toEqual([AdminGuard, ActiveAccountGuard]);
     }
   });
 

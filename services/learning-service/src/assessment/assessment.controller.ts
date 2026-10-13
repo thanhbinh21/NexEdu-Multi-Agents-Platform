@@ -65,6 +65,7 @@ export class AssessmentAttemptController {
       await this.attemptService.startAttempt(userId, parsed.data.assessmentVersionId),
       'Assessment attempt started',
       traceId,
+      201,
     );
   }
 
@@ -79,12 +80,12 @@ export class AssessmentAttemptController {
     if (!parsed.success) {
       throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid answer body', 400, traceId), 400);
     }
-    return createSuccessResponse(await this.attemptService.saveAnswer(userId, attemptId, parsed.data), 'Answer saved', traceId);
+    return createSuccessResponse(await this.attemptService.saveAnswer(userId, attemptId, parsed.data), 'Answer saved', traceId, 201);
   }
 
   @Post(':attemptId/submit')
   async submitAttempt(@Param('attemptId') attemptId: string, @UserId() userId: string, @TraceId() traceId: string) {
-    return createSuccessResponse(await this.attemptService.submitAttempt(userId, attemptId, traceId), 'Assessment submitted', traceId);
+    return createSuccessResponse(await this.attemptService.submitAttempt(userId, attemptId, traceId), 'Assessment submitted', traceId, 201);
   }
 
   @Get(':attemptId')
@@ -145,7 +146,7 @@ export class AssessmentAuthoringController {
     if (!parsed.success) {
       throw new HttpException(createErrorResponse(parsed.error.errors[0]?.message || 'Invalid assessment body', 400, traceId), 400);
     }
-    return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId);
+    return createSuccessResponse(await this.attemptService.createAssessment(userId, userRole, parsed.data), 'Assessment draft created', traceId, 201);
   }
 
   @Put(':assessmentId/draft')
@@ -183,6 +184,7 @@ export class AssessmentAuthoringController {
       await this.attemptService.publishAssessment(userId, userRole, assessmentId, parsed.data.expectedUpdatedAt),
       'Assessment version published',
       traceId,
+      201,
     );
   }
 }

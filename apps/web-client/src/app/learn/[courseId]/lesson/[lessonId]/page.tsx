@@ -13,6 +13,7 @@ import { LearnerTranscriptPanel } from '@/components/learning/learner-transcript
 import { CreatorContentPanel } from '@/components/learning/creator-content-panel';
 import { LessonReading } from '@/components/learning/lesson-reading';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { scheduleTask } from '@/lib/schedule-task';
 import { normalizeReturnIntent, withNestedReturnIntent } from '@/lib/return-intent';
@@ -194,10 +195,6 @@ export default function LessonPage() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowShortcuts(false);
-        return;
-      }
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
       if (e.key === '?') {
@@ -531,31 +528,30 @@ export default function LessonPage() {
       </button>
 
       {/* Shortcuts overlay */}
-      {showShortcuts && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm"
-          onClick={() => setShowShortcuts(false)}
-        >
-          <div role="dialog" aria-modal="true" aria-labelledby="shortcut-dialog-title" onClick={(event) => event.stopPropagation()} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 id="shortcut-dialog-title" className="text-base font-bold text-slate-800">Phím tắt</h3>
-              <button type="button" onClick={() => setShowShortcuts(false)} aria-label="Đóng hướng dẫn phím tắt" className="rounded-lg p-1 hover:bg-slate-100">
-                <X className="size-4 text-slate-500" />
-              </button>
+      <Dialog
+        open={showShortcuts}
+        onOpenChange={setShowShortcuts}
+        aria-labelledby="shortcut-dialog-title"
+      >
+        <DialogContent className="max-w-md">
+          <div className="mb-4 flex items-center justify-between">
+            <DialogTitle id="shortcut-dialog-title" className="text-base">Phím tắt</DialogTitle>
+            <button type="button" onClick={() => setShowShortcuts(false)} aria-label="Đóng hướng dẫn phím tắt" className="rounded-lg p-1 hover:bg-slate-100">
+              <X className="size-4 text-slate-500" />
+            </button>
+          </div>
+          <div className="space-y-3 text-sm text-slate-600">
+            <div className="flex items-center gap-4">
+              <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">?</kbd>
+              <span>Mở hoặc đóng hướng dẫn</span>
             </div>
-            <div className="space-y-3 text-sm text-slate-600">
-              <div className="flex items-center gap-4">
-                <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">?</kbd>
-                <span>Mở hoặc đóng hướng dẫn</span>
-              </div>
-              <div className="flex items-center gap-4">
-                <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">Esc</kbd>
-                <span>Đóng hướng dẫn</span>
-              </div>
+            <div className="flex items-center gap-4">
+              <kbd className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs shadow-sm">Esc</kbd>
+              <span>Đóng hướng dẫn</span>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
 
     </div>

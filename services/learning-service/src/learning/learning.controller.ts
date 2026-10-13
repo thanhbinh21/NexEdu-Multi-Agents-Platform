@@ -1062,7 +1062,7 @@ export class LearningController {
    * 1. Support Case 1: Reconcile Enrollment (paid-no-access)
    */
   @Get('api/admin/support/evidence')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async getAdminSupportEvidence(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1154,7 +1154,7 @@ export class LearningController {
   }
 
   @Post('api/admin/support/reconcile-enrollment')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminReconcileEnrollment(@Req() req: Request) {
     const actorId = (req as Request & { userId?: string }).userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
@@ -1166,7 +1166,7 @@ export class LearningController {
    * version, and original free/payment evidence still match the support case.
    */
   @Post('api/admin/support/restore-enrollment')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminRestoreEnrollment(@Req() req: Request) {
     const res = createResponseAdapter(req);
     const traceId = (req.headers['x-trace-id'] as string) || '';
@@ -1364,7 +1364,7 @@ export class LearningController {
    * made idempotent through SupportActionAudit.
    */
   @Post('api/admin/support/revoke-enrollment')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminRevokeEnrollment(@Req() req: Request) {
     const actorId = (req as Request & { userId?: string }).userId || req.user?.userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };
@@ -1372,7 +1372,7 @@ export class LearningController {
   }
 
   @Post('api/admin/support/reconcile-completion')
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, ActiveAccountGuard)
   async adminReconcileCompletion(@Req() req: Request) {
     const actorId = (req as Request & { userId?: string }).userId || '';
     req.body = { ...((req.body as Record<string, unknown>) || {}), actorId };

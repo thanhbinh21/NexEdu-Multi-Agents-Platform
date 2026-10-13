@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashEvidence } from '@lms/nestjs-common';
 import { AdminService } from '../../src/admin/admin.service';
 
@@ -18,6 +18,8 @@ describe('AdminService Creator role policy', () => {
     prisma.user.update.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'INSTRUCTOR' });
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   it('requires reviewed application approval instead of direct learner-to-Creator role changes', async () => {
     await expect(service.updateUserRole(
       'user-1',
@@ -28,6 +30,18 @@ describe('AdminService Creator role policy', () => {
       status: 409,
       response: expect.objectContaining({ message: 'Use the Creator application on this same account; approval preserves identity and learning history.' }),
     });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('rejects an Admin promotion when the target email is outside the configured allowlist', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'blocked@example.test', role: 'LEARNER', status: 'ACTIVE' });
+
+    await expect(service.updateUserRole(
+      'user-1', { role: 'ADMIN', reason: 'Development admin access' }, 'admin-1', 'trace-admin-promotion',
+    )).rejects.toMatchObject({ status: 403 });
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(auditMock.writeAuditLog).not.toHaveBeenCalled();

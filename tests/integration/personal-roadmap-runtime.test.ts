@@ -38,7 +38,7 @@ describe.runIf(process.env.R4_RUNTIME_TEST === 'true')('R4 real Kong/PostgreSQL 
     authConnection = targets.find(t => t.service === 'auth')!.connectionString;
     for (const identity of resolveDevelopmentIdentities()) {
       const response = await fetch('http://localhost:8000/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: identity.email, password: identity.password }), signal: AbortSignal.timeout(30_000) });
-      expect(response.status).toBe(200); const body = await response.json(); tokens[identity.role.toLowerCase()] = body.data.accessToken;
+      expect(response.status).toBe(200); const body = await response.json(); tokens[identity.role.toLowerCase()] ??= body.data.accessToken;
     }
     // Isolate first-write shared progress races from reusable account history.
     const email = `r4-runtime-${randomUUID()}@nexedu.test`;
