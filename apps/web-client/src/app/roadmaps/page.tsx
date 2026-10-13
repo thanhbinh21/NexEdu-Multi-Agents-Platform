@@ -6,11 +6,12 @@ import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
 export default async function RoadmapsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string; q?: string }>;
+  searchParams: Promise<{ kind?: string; q?: string; domain?: string }>;
 }) {
   const [params, result] = await Promise.all([searchParams, getRoadmapCatalog()]);
   const kind = params.kind === 'ROLE_BASED' || params.kind === 'SKILL_BASED' ? params.kind : undefined;
   const query = typeof params.q === 'string' ? params.q.trim().slice(0, 160) : '';
+  const domain = typeof params.domain === 'string' ? params.domain.trim() : undefined;
 
   return (
     <PublicPageShell mainClassName="flex flex-col gap-8 py-4 md:py-8">
@@ -26,7 +27,7 @@ export default async function RoadmapsPage({
           action={<RoadmapRetry />}
         />
       ) : (
-        <RoadmapExplore dataset={result.data.dataset} query={query} kind={kind} />
+        <RoadmapExplore dataset={result.data.dataset} query={query} kind={kind} domain={domain} />
       )}
     </PublicPageShell>
   );

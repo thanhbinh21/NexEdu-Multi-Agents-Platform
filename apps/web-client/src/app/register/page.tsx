@@ -19,21 +19,21 @@ export default function RegisterPage() {
           </Link>
           
           <div className="space-y-4">
-              <h3 className="text-xl font-bold mb-1 text-primary">Học kiến thức công nghệ theo nhu cầu</h3>
+              <h3 className="text-xl font-bold mb-1 text-primary">Nền tảng học công nghệ theo lộ trình</h3>
               <h1 className="text-5xl font-bold leading-tight drop-shadow-sm text-balance">
-              Bắt đầu từ điều <br /><span className="text-primary">bạn cần hiểu</span>
+              Bắt đầu hành trình <br /><span className="text-primary">làm chủ công nghệ</span>
               </h1>
               <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-lg pb-4">
-              Tạo tài khoản để lưu nhu cầu và tiến độ trong nội dung có phạm vi công bố. Goal bạn nhập không tự tạo lời hứa hỗ trợ hay kết quả nghề nghiệp.
+              Tạo tài khoản miễn phí để khám phá toàn bộ lộ trình nghề nghiệp và kỹ năng công nghệ chuẩn hoá.
               </p>
           </div>
 
           <div className="grid grid-cols-2 gap-6 pt-2">
             {[
-              { title: "Nhu cầu có scope", desc: "Đối chiếu goal với nội dung đã công bố." },
-              { title: "Kiến thức có nguồn", desc: "Xem prerequisite, phạm vi và nguồn tham khảo." },
-              { title: "Practice theo coverage", desc: "Nhận phản hồi và bước tiếp theo nếu nội dung hỗ trợ có sẵn." },
-              { title: "Creator minh bạch", desc: "Thông tin hồ sơ tự công bố không xác nhận mọi nội dung." },
+              { title: "Lộ trình bài bản", desc: "Định hướng rõ ràng từ cơ bản đến nâng cao cho từng chuyên ngành." },
+              { title: "Kỹ năng thực chiến", desc: "Học qua các dự án và tình huống giải quyết vấn đề thực tế." },
+              { title: "Theo dõi tiến độ", desc: "Ghi nhận từng cột mốc, kỹ năng và chứng chỉ bạn đạt được." },
+              { title: "Nội dung Creator", desc: "Học hỏi từ những chuyên gia và kỹ sư công nghệ dày dạn kinh nghiệm." },
             ].map((item, idx) => (
               <div key={idx} className="flex flex-col gap-1 border-l-2 border-primary/30 pl-4">
                 <span className="font-bold text-foreground">{item.title}</span>

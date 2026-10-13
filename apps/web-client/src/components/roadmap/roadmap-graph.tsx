@@ -54,9 +54,17 @@ export function RoadmapGraph({
   const containerRef = useRef<HTMLDivElement>(null);
   const markerPrereqId = useId().replace(/:/g, '') + '-prereq';
   const markerRecId = useId().replace(/:/g, '') + '-rec';
+  const markerDepId = useId().replace(/:/g, '') + '-dep';
 
   const [paths, setPaths] = useState<
-    { id: string; d: string; recommended: boolean; related: boolean }[]
+    {
+      id: string;
+      d: string;
+      recommended: boolean;
+      related: boolean;
+      isPrereqToSelected: boolean;
+      isDepFromSelected: boolean;
+    }[]
   >([]);
   const [focused, setFocused] = useState<string | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -65,6 +73,37 @@ export function RoadmapGraph({
   const [domainFilter, setDomainFilter] = useState<'ALL' | TechDomain>('ALL');
 
   const selected = activeItem ?? focused;
+
+  // Selected item placement and relation relationships
+  const selectedPlacement = useMemo(
+    () => (selected ? roadmap.placements.find((p) => p.itemId === selected) : null),
+    [selected, roadmap.placements],
+  );
+
+  const { prereqPlacementIds, dependentPlacementIds, relatedPlacementIds } = useMemo(() => {
+    if (!selectedPlacement) {
+      return {
+        prereqPlacementIds: new Set<string>(),
+        dependentPlacementIds: new Set<string>(),
+        relatedPlacementIds: new Set<string>(),
+      };
+    }
+    const prereqs = new Set(
+      roadmap.relations
+        .filter((r) => r.toPlacementId === selectedPlacement.id)
+        .map((r) => r.fromPlacementId),
+    );
+    const dependents = new Set(
+      roadmap.relations
+        .filter((r) => r.fromPlacementId === selectedPlacement.id)
+        .map((r) => r.toPlacementId),
+    );
+    return {
+      prereqPlacementIds: prereqs,
+      dependentPlacementIds: dependents,
+      relatedPlacementIds: new Set([selectedPlacement.id, ...prereqs, ...dependents]),
+    };
+  }, [selectedPlacement, roadmap.relations]);
 
   useEffect(() => {
     const canvas = root.current;
@@ -87,24 +126,73 @@ export function RoadmapGraph({
           const to = elements.get(relation.toPlacementId);
           if (!from || !to) return [];
 
-          const horizontal = Math.abs(from.top - to.top) < 28;
-          const x1 = ((horizontal ? from.right : from.left + from.width / 2) - rect.left) / zoom;
-          const y1 = ((horizontal ? from.top + from.height / 2 : from.bottom) - rect.top) / zoom;
-          const x2 = ((horizontal ? to.left : to.left + to.width / 2) - rect.left) / zoom;
-          const y2 = ((horizontal ? to.top + to.height / 2 : to.top) - rect.top) / zoom;
-          const bend = Math.max(28, Math.abs(y2 - y1) / 2);
+          const fromPlacement = roadmap.placements.find((p) => p.id === relation.fromPlacementId);
+          const toPlacement = roadmap.placements.find((p) => p.id === relation.toPlacementId);
+          const fromItem = fromPlacement?.itemId;
+          const toItem = toPlacement?.itemId;
 
-          const fromItem = roadmap.placements.find((p) => p.id === relation.fromPlacementId)?.itemId;
-          const toItem = roadmap.placements.find((p) => p.id === relation.toPlacementId)?.itemId;
+          const isPrereqToSelected = Boolean(selected && toItem === selected);
+          const isDepFromSelected = Boolean(selected && fromItem === selected);
+          const related = isPrereqToSelected || isDepFromSelected;
+
+          const dy = to.top - from.top;
+          const isRoughlySameRow = Math.abs(dy) < 40;
+
+          let x1: number;
+          let y1: number;
+          let x2: number;
+          let y2: number;
+          let d: string;
+
+          if (isRoughlySameRow) {
+            // Horizontal relation
+            if (to.left >= from.right - 10) {
+              x1 = (from.right - rect.left) / zoom;
+              y1 = (from.top + from.height / 2 - rect.top) / zoom;
+              x2 = (to.left - rect.left) / zoom;
+              y2 = (to.top + to.height / 2 - rect.top) / zoom;
+              const curve = Math.max(16, (x2 - x1) * 0.4);
+              d = `M${x1},${y1} C${x1 + curve},${y1} ${x2 - curve},${y2} ${x2},${y2}`;
+            } else {
+              x1 = (from.left - rect.left) / zoom;
+              y1 = (from.top + from.height / 2 - rect.top) / zoom;
+              x2 = (to.right - rect.left) / zoom;
+              y2 = (to.top + to.height / 2 - rect.top) / zoom;
+              const curve = Math.max(16, (x1 - x2) * 0.4);
+              d = `M${x1},${y1} C${x1 - curve},${y1} ${x2 + curve},${y2} ${x2},${y2}`;
+            }
+          } else if (dy >= 40) {
+            // Downward relation: exits from bottom of source, enters top of target
+            x1 = (from.left + from.width / 2 - rect.left) / zoom;
+            y1 = (from.bottom - rect.top) / zoom;
+            x2 = (to.left + to.width / 2 - rect.left) / zoom;
+            y2 = (to.top - rect.top) / zoom;
+
+            if (Math.abs(x1 - x2) < 8) {
+              d = `M${x1},${y1} L${x2},${y2}`;
+            } else {
+              const gutterDrop = Math.min(24, Math.abs(y2 - y1) * 0.4);
+              d = `M${x1},${y1} C${x1},${y1 + gutterDrop} ${x2},${y2 - gutterDrop} ${x2},${y2}`;
+            }
+          } else {
+            // Upward relation: exits from top of source, enters bottom of target
+            x1 = (from.left + from.width / 2 - rect.left) / zoom;
+            y1 = (from.top - rect.top) / zoom;
+            x2 = (to.left + to.width / 2 - rect.left) / zoom;
+            y2 = (to.bottom - rect.top) / zoom;
+
+            const gutterRise = Math.min(24, Math.abs(y1 - y2) * 0.4);
+            d = `M${x1},${y1} C${x1},${y1 - gutterRise} ${x2},${y2 + gutterRise} ${x2},${y2}`;
+          }
 
           return [
             {
               id: relation.id,
-              d: horizontal
-                ? `M${x1},${y1} C${x1 + 28},${y1} ${x2 - 28},${y2} ${x2},${y2}`
-                : `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 - bend} ${x2},${y2}`,
+              d,
               recommended: relation.type === 'RECOMMENDED_BEFORE',
-              related: fromItem === selected || toItem === selected,
+              related,
+              isPrereqToSelected,
+              isDepFromSelected,
             },
           ];
         }),
@@ -135,6 +223,27 @@ export function RoadmapGraph({
   const handleZoomIn = () => setZoom((prev) => Math.min(1.25, Number((prev + 0.1).toFixed(2))));
   const handleZoomOut = () => setZoom((prev) => Math.max(0.75, Number((prev - 0.1).toFixed(2))));
   const handleZoomReset = () => setZoom(1);
+
+  // Keyboard navigation for zoom & clearing focus
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoom((prev) => Math.min(1.25, Number((prev + 0.1).toFixed(2))));
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setZoom((prev) => Math.max(0.75, Number((prev - 0.1).toFixed(2))));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoom(1);
+      } else if (e.key === 'Escape') {
+        setFocused(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <div className="space-y-6 rounded-3xl border border-white/80 bg-white/50 p-4 shadow-sm backdrop-blur-md md:p-6 lg:p-8">
@@ -256,14 +365,18 @@ export function RoadmapGraph({
           )}
 
           {/* Graph Legend */}
-          <div className="hidden sm:flex items-center gap-4 text-[11px] text-muted-foreground ml-auto">
-            <div className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 rounded-full bg-primary inline-block" />
-              <span>Tiên quyết (bắt buộc)</span>
+          <div className="hidden sm:flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground ml-auto">
+            <div className="flex items-center gap-1.5" title="Điều kiện tiên quyết cần hoàn thành trước">
+              <span className="h-0.5 w-4 rounded-full bg-blue-600 inline-block" />
+              <span className="font-medium text-foreground/80">Tiên quyết (bắt buộc)</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 border-t-2 border-dashed border-primary inline-block" />
-              <span>Khuyến nghị học trước</span>
+            <div className="flex items-center gap-1.5" title="Khuyến nghị học trước để tiếp thu nhanh hơn">
+              <span className="h-0.5 w-4 border-t-2 border-dashed border-sky-500 inline-block" />
+              <span>Khuyến nghị</span>
+            </div>
+            <div className="flex items-center gap-1.5" title="Chủ đề được mở khóa tiếp theo">
+              <span className="h-0.5 w-4 rounded-full bg-emerald-600 inline-block" />
+              <span>Mở ra tiếp theo</span>
             </div>
           </div>
         </div>
@@ -276,12 +389,12 @@ export function RoadmapGraph({
           style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined, transformOrigin: 'top center' }}
           className="relative flex flex-col gap-16 transition-transform duration-150 min-w-[340px]"
         >
-          {/* SVG Connectors overlay */}
+          {/* SVG Connectors overlay (at z-0 so lines stay strictly underneath cards) */}
           <svg
             aria-hidden="true"
             width={size.width}
             height={size.height}
-            className="pointer-events-none absolute inset-0 overflow-visible text-primary transition-opacity duration-200"
+            className="pointer-events-none absolute inset-0 z-0 overflow-visible transition-opacity duration-200"
           >
             <defs>
               <marker
@@ -293,7 +406,7 @@ export function RoadmapGraph({
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb" />
               </marker>
               <marker
                 id={markerRecId}
@@ -304,23 +417,58 @@ export function RoadmapGraph({
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" opacity="0.8" />
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#0284c7" opacity="0.85" />
+              </marker>
+              <marker
+                id={markerDepId}
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669" />
               </marker>
             </defs>
-            {paths.map((path) => (
-              <path
-                key={path.id}
-                data-relation-id={path.id}
-                d={path.d}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={path.related ? 2.75 : 1.5}
-                strokeOpacity={selected ? (path.related ? 0.95 : 0.08) : 0.35}
-                strokeDasharray={path.recommended ? '5 5' : undefined}
-                markerEnd={`url(#${path.recommended ? markerRecId : markerPrereqId})`}
-                className="transition-all duration-200"
-              />
-            ))}
+            {paths.map((path) => {
+              let stroke = '#2563eb';
+              let strokeWidth = path.recommended ? 1.5 : 1.75;
+              let strokeOpacity = 0.35;
+              let marker = path.recommended ? markerRecId : markerPrereqId;
+
+              if (selected) {
+                if (path.isPrereqToSelected) {
+                  stroke = '#2563eb'; // blue-600
+                  strokeWidth = 3;
+                  strokeOpacity = 1;
+                  marker = markerPrereqId;
+                } else if (path.isDepFromSelected) {
+                  stroke = '#059669'; // emerald-600
+                  strokeWidth = 3;
+                  strokeOpacity = 1;
+                  marker = markerDepId;
+                } else {
+                  strokeOpacity = 0.04;
+                  strokeWidth = 1;
+                }
+              }
+
+              return (
+                <path
+                  key={path.id}
+                  data-relation-id={path.id}
+                  d={path.d}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={strokeWidth}
+                  strokeOpacity={strokeOpacity}
+                  strokeDasharray={path.recommended ? '5 5' : undefined}
+                  markerEnd={`url(#${marker})`}
+                  className="transition-all duration-200"
+                />
+              );
+            })}
           </svg>
 
           {/* Milestone Groups / Learning Stages */}
@@ -443,7 +591,13 @@ export function RoadmapGraph({
                               const isDomainFiltered =
                                 domainFilter !== 'ALL' && techTheme.domain !== domainFilter;
 
-                              const isDimmed = isImportanceFiltered || isDomainFiltered;
+                              // Relationship state relative to currently selected/focused node
+                              const isPrereq = prereqPlacementIds.has(placement.id);
+                              const isDependent = dependentPlacementIds.has(placement.id);
+                              const isRelated = relatedPlacementIds.has(placement.id);
+                              const isDimmedByFilter = isImportanceFiltered || isDomainFiltered;
+                              const isDimmedByFocus = Boolean(selected && !isRelated);
+                              const isDimmed = isDimmedByFilter || isDimmedByFocus;
 
                               // Progress status if learner is logged in
                               const itemStatus = progress?.statuses[placement.itemId];
@@ -456,11 +610,13 @@ export function RoadmapGraph({
                                   id={`roadmap-item-${placement.itemId}`}
                                   data-placement-id={placement.id}
                                   className={cn(
-                                    'group relative flex min-w-0 flex-col justify-between rounded-2xl border p-4 shadow-2xs backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm',
+                                    'group relative z-10 flex min-w-0 flex-col justify-between rounded-2xl border p-4 shadow-2xs backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm bg-card/95',
                                     techTheme.cardStyles,
                                     chosen && 'ring-1 ring-primary/40',
-                                    isItemSelected && cn('ring-2 ring-offset-2', techTheme.cardActiveStyles),
-                                    isDimmed && 'opacity-25 grayscale-[60%]',
+                                    isItemSelected && cn('ring-2 ring-primary ring-offset-2 z-20 shadow-md', techTheme.cardActiveStyles),
+                                    isPrereq && 'ring-2 ring-blue-500 ring-offset-1 border-blue-400 bg-blue-50/50 shadow-xs z-15',
+                                    isDependent && 'ring-2 ring-emerald-500 ring-offset-1 border-emerald-400 bg-emerald-50/50 shadow-xs z-15',
+                                    isDimmed && 'opacity-25 grayscale-[60%] hover:opacity-85 hover:grayscale-0',
                                   )}
                                   onMouseEnter={() => setFocused(placement.itemId)}
                                   onMouseLeave={() => setFocused(null)}
@@ -487,7 +643,19 @@ export function RoadmapGraph({
                                         </span>
                                       </div>
 
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                                        {isPrereq && (
+                                          <span className="flex items-center gap-1 rounded-full border border-blue-300 bg-blue-100/95 px-2 py-0.5 text-[10px] font-bold text-blue-900 shadow-2xs">
+                                            <ArrowDown className="size-3 text-blue-700" aria-hidden="true" />
+                                            Nền tảng cần trước
+                                          </span>
+                                        )}
+                                        {isDependent && (
+                                          <span className="flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/95 px-2 py-0.5 text-[10px] font-bold text-emerald-900 shadow-2xs">
+                                            <ArrowRight className="size-3 text-emerald-700" aria-hidden="true" />
+                                            Mở ra tiếp theo
+                                          </span>
+                                        )}
                                         {isCompleted && (
                                           <span className="flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-950">
                                             <CheckCircle2 className="size-3 text-emerald-700" aria-hidden="true" />

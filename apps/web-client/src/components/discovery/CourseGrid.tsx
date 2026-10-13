@@ -103,7 +103,7 @@ export function CourseGrid({ courses }: CourseGridProps) {
       <div className="col-span-full">
         <PublicState
           icon={BookOpen}
-          title="Không tìm thấy khóa học phù hợp"
+          title="Không tìm thấy nội dung Creator phù hợp"
           description="Thử đổi từ khóa, bỏ bớt bộ lọc hoặc chọn danh mục khác để xem thêm nội dung Creator."
         />
       </div>
