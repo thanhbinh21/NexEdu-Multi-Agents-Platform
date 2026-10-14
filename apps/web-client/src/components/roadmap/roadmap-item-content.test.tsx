@@ -25,4 +25,31 @@ describe('roadmap item provenance', () => {
     expect(html).toContain('href="https://docs.example/core"');
     expect(html).not.toContain('https://creator.example/resource');
   });
+
+  it('links concept sources, explains reading references, and keeps review answers collapsed', () => {
+    const source = { id: 'mdn.http', title: 'HTTP overview', publisher: 'MDN', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview', language: 'en' };
+    const view = {
+      item: {
+        content: {
+          scope: 'HTTP', outcomes: [], inScope: [], outOfScope: [], sourceIds: [source.id],
+          coreIdeas: [{ id: 'http.request', title: 'Request và response', explanation: 'Kiểm tra `response.ok`, giữ <script> như văn bản.', sourceIds: [source.id], outcomeIds: [] }],
+          learningReferences: [{ sourceId: source.id, supports: 'Cấu trúc thông điệp HTTP', coreIdeaIds: ['http.request'] }],
+          reviewQuestions: [{ id: 'q1', prompt: 'Vì sao cần status code?', answer: 'Để mô tả kết quả.', explanation: 'Client phân loại phản hồi.', coreIdeaIds: ['http.request'] }],
+        }, provenance: { derivation: 'NEXEDU_AUTHORED' },
+      }, sources: [source],
+      resources: [{ id: 'resource.http', sourceId: source.id, title: source.title, access: 'FREE', origin: 'EXTERNAL', kind: 'DOCUMENTATION', language: 'en', level: 'Cơ bản' }],
+      resourceMappings: [{ resourceId: 'resource.http', supports: 'Mô tả mapping cũ' }],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+    const concept = html.slice(html.indexOf('<article'), html.indexOf('</article>'));
+    expect(concept).toContain(`href="${source.url}"`);
+    expect(concept).toContain('response.ok</code>');
+    expect(concept).toContain('&lt;script&gt;');
+    expect(html).toContain('Cấu trúc thông điệp HTTP');
+    expect(html).not.toContain('Mô tả mapping cũ');
+    expect(html).toContain('Tài liệu đọc thêm');
+    expect(html).toContain('Câu hỏi ôn tập &amp; phỏng vấn');
+    expect(html).not.toMatch(/<details[^>]*\bopen/);
+    expect(html).not.toContain('đã bao quát đầy đủ');
+  });
 });

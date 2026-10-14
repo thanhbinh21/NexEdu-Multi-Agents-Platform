@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { FocusTrap } from 'focus-trap-react';
 import {
   Activity,
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   GraduationCap,
   Headphones,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageCircle,
   Route,
@@ -18,7 +20,9 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useAppSelector } from '@/lib/redux/hooks';
+import { logoutAction } from '@/app/actions/auth';
+import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
+import { logout } from '@/lib/redux/authSlice';
 
 type TabId =
   | 'overview'
@@ -54,8 +58,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Học tập',
     items: [
-      { id: 'roadmaps', label: 'Lộ trình Roadmap', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
-      { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Tiếp tục và sắp xếp lộ trình đã lưu', href: '/my-roadmaps', icon: Route },
+      { id: 'roadmaps', label: 'Khám phá lộ trình', description: 'Sơ đồ tri thức & kỹ năng', href: '/dashboard/roadmaps', icon: Compass },
+      { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Tiếp tục và sắp xếp lộ trình đã lưu', href: '/dashboard/my-roadmaps', icon: Route },
     ],
   },
   {
@@ -65,7 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'activity', label: 'Tiến trình & hoạt động', description: 'Tự luyện, đánh giá và lịch sử học', href: '/dashboard/activity', icon: Activity },
       { id: 'certificates', label: 'Chứng chỉ', description: 'Chứng chỉ đã nhận', href: '/dashboard/certificates', icon: Award },
       { id: 'qa', label: 'Hỏi đáp', description: 'Theo dõi câu hỏi và trả lời', href: '/dashboard/qa', icon: MessageCircle },
-      { id: 'orders', label: 'Lịch sử đơn hàng', description: 'SePay và vào học sau thanh toán', href: '/dashboard/orders', icon: Wallet },
+      { id: 'orders', label: 'Lịch sử đơn hàng', description: 'Đơn hàng và quyền học', href: '/dashboard/orders', icon: Wallet },
       { id: 'support', label: 'Hỗ trợ', description: 'Ticket với admin', href: '/dashboard/support', icon: Headphones },
     ],
   },
@@ -74,6 +78,12 @@ const NAV_GROUPS: NavGroup[] = [
 function isActivePath(pathname: string, href: string) {
   if (href === '/dashboard') {
     return pathname === '/dashboard' || pathname === '/dashboard/overview';
+  }
+  if (href === '/dashboard/roadmaps') {
+    return pathname === '/dashboard/roadmaps' || pathname.startsWith('/dashboard/roadmaps/') || pathname === '/roadmaps' || pathname.startsWith('/roadmaps/');
+  }
+  if (href === '/dashboard/my-roadmaps') {
+    return pathname === '/dashboard/my-roadmaps' || pathname.startsWith('/dashboard/my-roadmaps/') || pathname === '/my-roadmaps' || pathname.startsWith('/my-roadmaps/');
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -85,8 +95,20 @@ interface DashboardNavProps {
 export function DashboardNav({ activeTab }: DashboardNavProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const dispatch = useAppDispatch();
   const { user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const navigationRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    await logoutAction();
+    dispatch(logout());
+    setMobileOpen(false);
+    router.push('/login');
+  };
 
   useEffect(() => {
     if (!mobileOpen) return undefined;
@@ -101,32 +123,51 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
     <>
       <div className="glass-navbar fixed top-0 z-40 flex w-full items-center justify-between px-4 py-3 md:hidden">
         <Link href="/dashboard" className="text-sm font-bold text-foreground">NEXEDU Dashboard</Link>
-        <Button variant="ghost" size="icon" onClick={() => setMobileOpen((prev) => !prev)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
-          {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+        <Button variant="ghost" size="icon" onClick={() => setMobileOpen(true)} aria-label="Mở menu dashboard" aria-expanded={mobileOpen} aria-controls="dashboard-navigation">
+          <Menu className="size-5" />
         </Button>
       </div>
 
       {mobileOpen && (
-        <div
+        <button
+          type="button"
           className="fixed inset-0 z-30 bg-slate-900/30 backdrop-blur-xs md:hidden"
           onClick={() => setMobileOpen(false)}
-          role="button"
-          tabIndex={0}
           aria-label="Đóng menu dashboard"
-          onKeyDown={(event) => { if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') setMobileOpen(false); }}
+          tabIndex={-1}
         />
       )}
 
+      <FocusTrap
+        active={mobileOpen}
+        focusTrapOptions={{
+          initialFocus: '#dashboard-navigation-close',
+          fallbackFocus: () => navigationRef.current ?? document.body,
+          escapeDeactivates: false,
+          clickOutsideDeactivates: false,
+          returnFocusOnDeactivate: true,
+        }}
+      >
       <aside
         id="dashboard-navigation"
-        aria-label="Điều hướng dashboard học viên"
-        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-screen w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        ref={navigationRef}
+        tabIndex={-1}
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen ? true : undefined}
+        aria-labelledby="dashboard-navigation-title"
+        aria-label={mobileOpen ? undefined : 'Điều hướng dashboard học viên'}
+        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-40 h-dvh w-[19rem] border-r border-white/50 transition-transform duration-200 md:sticky md:h-screen md:translate-x-0 ${
+          mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full md:visible'
         }`}
       >
         <div className="flex h-full flex-col overflow-y-auto overscroll-contain p-5 pt-20 [scrollbar-width:thin] md:pt-6">
           <div className="mb-6">
-            <h2 className="text-base font-bold text-foreground">Dashboard học viên</h2>
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="dashboard-navigation-title" className="text-base font-bold text-foreground">Dashboard học viên</h2>
+              <Button id="dashboard-navigation-close" ref={closeButtonRef} type="button" variant="ghost" size="icon" className="-mr-2 -mt-2 md:hidden" onClick={() => setMobileOpen(false)} aria-label="Đóng menu dashboard">
+                <X className="size-5" />
+              </Button>
+            </div>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Theo dõi học tập, đơn hàng và hỗ trợ trong một nơi.</p>
           </div>
 
@@ -139,9 +180,8 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
                     const Icon = item.icon;
                     const isActive = activeTab === item.id || isActivePath(pathname, item.href);
                     return (
-                      <Link key={item.id} href={item.href} onClick={() => setMobileOpen(false)}>
+                      <Link key={item.id} href={item.href} onClick={() => setMobileOpen(false)} aria-current={isActive ? 'page' : undefined}>
                         <div
-                          aria-current={isActive ? 'page' : undefined}
                           className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                             isActive
                               ? 'border-primary/20 bg-primary/10 text-primary shadow-xs'
@@ -165,23 +205,49 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
           </nav>
 
           <div className="mt-auto space-y-3 border-t border-white/30 pt-4">
-            <Button variant="outline" className="w-full justify-start gap-2 text-sm font-semibold rounded-xl" onClick={() => router.push('/')}>
-              <ArrowLeft className="size-4" /> Về trang chủ
+            <Button asChild variant="outline" className="w-full justify-start gap-2 text-sm font-semibold rounded-xl bg-white/40 hover:bg-white/70">
+              <Link href="/">
+                <ArrowLeft className="size-4" /> Về trang chủ
+              </Link>
             </Button>
             {user && (
-              <div className="flex items-center gap-3 rounded-xl border border-white/50 bg-white/40 p-2.5">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary">
-                  {user.name?.charAt(0) || 'U'}
-                </div>
-                <div className="min-w-0 overflow-hidden">
-                  <p className="truncate text-xs font-bold text-foreground">{user.name}</p>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Học viên</p>
-                </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/profile"
+                  onClick={() => setMobileOpen(false)}
+                  aria-label={`Cài đặt tài khoản ${user.name ?? ''}`}
+                  className={`flex flex-1 min-w-0 items-center gap-3 rounded-xl border p-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    pathname === '/profile' || pathname.startsWith('/profile/')
+                      ? 'border-primary/30 bg-primary/10 text-primary shadow-xs'
+                      : 'border-white/50 bg-white/40 hover:bg-white/70'
+                  }`}
+                >
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary">
+                    {user.name?.charAt(0) || 'U'}
+                  </div>
+                  <div className="min-w-0 overflow-hidden">
+                    <p className="truncate text-xs font-bold text-foreground">{user.name}</p>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Học viên · Cài đặt</p>
+                  </div>
+                </Link>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-10 shrink-0 rounded-xl text-muted-foreground hover:bg-red-50 hover:text-red-600 transition-colors"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  title="Đăng xuất"
+                  aria-label="Đăng xuất"
+                >
+                  <LogOut className="size-4" />
+                </Button>
               </div>
             )}
           </div>
         </div>
       </aside>
+      </FocusTrap>
     </>
   );
 }

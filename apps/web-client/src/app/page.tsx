@@ -366,8 +366,8 @@ export default function Home() {
         <InstructorRequestFlash />
       </Suspense>
 
-      {/* Hero Section */}
-      <RoadmapContinue />
+      {/* Keep the landing hero first; group the learner widget with compact spacing. */}
+      <div className="flex flex-col gap-5">
       <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-xl shadow-blue-900/5 backdrop-blur-xl md:p-8 lg:p-10 xl:p-12">
         {/* Ambient Glass Glow Layers */}
         <div
@@ -446,6 +446,8 @@ export default function Home() {
           <HeroInteractivePipeline />
         </div>
       </section>
+      <RoadmapContinue />
+      </div>
 
       {/* Redesigned Core Values: Asymmetric Bento Grid */}
       <section className="space-y-10" aria-labelledby="core-values-title">

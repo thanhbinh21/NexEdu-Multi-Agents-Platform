@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { ROADMAP_DATASET } from '../../data/canonical/dataset.js';
-const selected = new Set(ROADMAP_DATASET.resources.flatMap(r => r.access === 'FREE' ? [r.sourceId] : []));
+const selected = new Set(process.argv.includes('--all-sources') ? ROADMAP_DATASET.sources.map(s => s.id) : ROADMAP_DATASET.resources.flatMap(r => r.access === 'FREE' ? [r.sourceId] : []));
 const sources = ROADMAP_DATASET.sources.filter(s => selected.has(s.id));
 const results: Array<{ id: string; sourceUrl: string; destination?: string; status?: number; title?: string; titleOrigin?: string; verified: boolean; reason?: string }> = [];
 let cursor = 0;
@@ -20,7 +20,10 @@ async function worker() {
 async function main() {
   await Promise.all(Array.from({ length: 5 }, () => worker()));
   results.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  await writeFile('tasks/audits/roadmap-centric/RESOURCE-DESTINATIONS.json', JSON.stringify({ checkedAt: new Date().toISOString(), method: 'Direct HTTP destination/title verification; supports no pedagogical effectiveness claim', results }, null, 2) + '\n');
+  const outputIndex = process.argv.indexOf('--output');
+  const output = outputIndex >= 0 ? process.argv[outputIndex + 1] : 'tasks/audits/roadmap-centric/RESOURCE-DESTINATIONS.json';
+  if (!output || output.startsWith('--')) throw new Error('--output requires a file path');
+  await writeFile(output, JSON.stringify({ checkedAt: new Date().toISOString(), method: 'Direct HTTP destination/title verification; does not establish topic relevance, rights, or pedagogical effectiveness', results }, null, 2) + '\n');
   console.log(JSON.stringify({ checked: results.length, verified: results.filter(r => r.verified).length, unresolved: results.filter(r => !r.verified).map(r => ({ id: r.id, status: r.status })) }));
 }
 main().catch(error => { console.error(error instanceof Error ? error.message : 'Source verification failed'); process.exitCode = 1; });

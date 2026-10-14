@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { getTechTheme, type TechDomain } from './roadmap-tech-theme';
+import { orderedRoadmapGroups } from './roadmap-group-order';
 
 export const importanceLabels = {
   REQUIRED: 'Cốt lõi',
@@ -42,6 +43,9 @@ export function RoadmapGraph({
   choices,
   progress,
   onOpen,
+  itemHref,
+  itemLabels,
+  statusLabels,
 }: {
   roadmap: Roadmap;
   items: RoadmapItem[];
@@ -49,6 +53,9 @@ export function RoadmapGraph({
   choices: Record<string, string>;
   progress?: RoadmapProgressView | null;
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>, id: string) => void;
+  itemHref?: (id: string) => string;
+  itemLabels?: Record<string, string>;
+  statusLabels?: Record<string, string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -472,8 +479,7 @@ export function RoadmapGraph({
           </svg>
 
           {/* Milestone Groups / Learning Stages */}
-          {[...roadmap.groups]
-            .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+          {orderedRoadmapGroups(roadmap.groups)
             .map((group, groupIdx) => {
               const groupPlacements = roadmap.placements.filter((p) => p.groupId === group.id);
               const groupBranches = roadmap.branches.filter((b) =>
@@ -601,7 +607,7 @@ export function RoadmapGraph({
 
                               // Progress status if learner is logged in
                               const itemStatus = progress?.statuses[placement.itemId];
-                              const isCompleted = itemStatus === 'COMPLETED';
+                              const isCompleted = itemStatus === 'COMPLETED' || !!statusLabels && itemStatus === 'REVIEWED';
                               const isLearning = itemStatus === 'LEARNING';
 
                               return (
@@ -616,7 +622,7 @@ export function RoadmapGraph({
                                     isItemSelected && cn('ring-2 ring-primary ring-offset-2 z-20 shadow-md', techTheme.cardActiveStyles),
                                     isPrereq && 'ring-2 ring-blue-500 ring-offset-1 border-blue-400 bg-blue-50/50 shadow-xs z-15',
                                     isDependent && 'ring-2 ring-emerald-500 ring-offset-1 border-emerald-400 bg-emerald-50/50 shadow-xs z-15',
-                                    isDimmed && 'opacity-25 grayscale-[60%] hover:opacity-85 hover:grayscale-0',
+                                    isDimmed && 'grayscale-[35%] hover:grayscale-0',
                                   )}
                                   onMouseEnter={() => setFocused(placement.itemId)}
                                   onMouseLeave={() => setFocused(null)}
@@ -668,6 +674,7 @@ export function RoadmapGraph({
                                             Đang học
                                           </span>
                                         )}
+                                        {statusLabels && progress && !isCompleted && !isLearning && <span className="text-[11px] font-medium text-muted-foreground">Chuẩn bị học</span>}
                                         <Badge
                                           variant="outline"
                                           className={cn('text-xs py-0 px-2', importanceVariants[placement.importance])}
@@ -685,11 +692,11 @@ export function RoadmapGraph({
                                     {/* Item Title Link */}
                                     <a
                                       data-item-link
-                                      href={`/roadmaps/${roadmap.slug}/items/${placement.itemId}`}
+                                      href={itemHref?.(placement.itemId) ?? `/roadmaps/${roadmap.slug}/items/${placement.itemId}`}
                                       onClick={(event) => onOpen(event, placement.itemId)}
                                       className="min-h-11 font-bold text-base leading-snug text-foreground group-hover:text-primary transition-colors underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm line-clamp-2"
                                     >
-                                      {item?.title ?? placement.itemId}
+                                      {item?.title ?? itemLabels?.[placement.itemId] ?? placement.itemId}
                                     </a>
 
                                     {/* Concept context snippet */}

@@ -1,7 +1,7 @@
 'use client';
 
 import type { PersonalRoadmapDocument, PersonalProgressView, PersonalRoadmapResolutions, RoadmapProgressStatus } from '@lms/types';
-import { ArrowDownRight, BookOpen, Check, Circle, GitBranch, Layers3, LockKeyhole } from 'lucide-react';
+import { ArrowDownRight, BookOpen, Check, Circle, GitBranch, Layers3, LockKeyhole, Pencil, Plus } from 'lucide-react';
 import { useId } from 'react';
 
 type ProjectedRelation = {
@@ -111,6 +111,9 @@ export function PersonalRoadmapGraph({
   progress,
   resolutions = [],
   onOpen,
+  layout = 'graph',
+  onEdit,
+  onAdd,
 }: {
   document: PersonalRoadmapDocument;
   labels: Record<string, string>;
@@ -119,6 +122,9 @@ export function PersonalRoadmapGraph({
   progress?: Pick<PersonalProgressView, 'statuses' | 'cursorPlacementId' | 'selectedChoices' | 'skippedPlacementIds'>;
   resolutions?: PersonalRoadmapResolutions[];
   onOpen: (placementId: string) => void;
+  layout?: 'graph' | 'sections';
+  onEdit?: (placementId: string) => void;
+  onAdd?: (groupId: string) => void;
 }) {
   const projection = projectPersonalRoadmapGraph(document, labels);
   const headingId = useId().replace(/:/g, '');
@@ -128,8 +134,8 @@ export function PersonalRoadmapGraph({
     <div className="min-w-0 rounded-2xl border border-border/80 bg-card/80 p-4 shadow-2xs backdrop-blur-sm md:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold tracking-tight text-foreground">Sơ đồ lộ trình</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{projection.placementCount} mục được sắp theo nhóm, nhánh và quan hệ.</p>
+          <h2 className="text-lg font-bold tracking-tight text-foreground">{layout === 'graph' ? 'Sơ đồ lộ trình' : 'Các phần trong lộ trình'}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{projection.placementCount} mục học · {onEdit ? 'Chọn bút chì trên mục để tùy chỉnh.' : 'Chọn một mục để mở nội dung và học.'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground" aria-label="Chú giải sơ đồ">
           <span className="inline-flex items-center gap-1.5"><ArrowDownRight className="size-3.5 text-primary" aria-hidden="true" />Nền tảng trước</span>
@@ -139,11 +145,11 @@ export function PersonalRoadmapGraph({
       </div>
 
       <div role="region" aria-label="Sơ đồ các nhóm và mục đã lưu" tabIndex={0} className="max-w-full overflow-x-auto overscroll-x-contain pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-        <div className="grid auto-cols-[minmax(18rem,24rem)] grid-flow-col items-start gap-4">
+        <div className={layout === 'graph' ? 'grid auto-cols-[minmax(min(18rem,100%),24rem)] grid-flow-col items-start gap-4' : 'grid min-w-0 gap-4'}>
           {projection.groups.map((group, groupIndex) => (
             <section key={group.id} aria-labelledby={`personal-roadmap-group-${headingId}-${groupIndex}`} className="min-w-0 rounded-2xl border border-border/70 bg-background/75 p-3.5">
               <header className="mb-3 rounded-xl border border-primary/15 bg-primary/[0.045] p-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-primary"><Layers3 className="size-4" aria-hidden="true" />Nhóm {groupIndex + 1}</div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-primary"><Layers3 className="size-4" aria-hidden="true" />Phần {groupIndex + 1}</div>
                 <h3 id={`personal-roadmap-group-${headingId}-${groupIndex}`} className="mt-1 break-words font-bold text-foreground">{group.title}</h3>
                 {group.parentTitle && <p className="mt-1 text-xs text-muted-foreground">Thuộc nhóm: {group.parentTitle}</p>}
                 <p className="mt-1 text-xs text-muted-foreground">{group.placements.length} mục</p>
@@ -156,7 +162,7 @@ export function PersonalRoadmapGraph({
                       {track.branchId ? <GitBranch className="size-4 shrink-0 text-primary" aria-hidden="true" /> : <Layers3 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
                       <span className="break-words">{track.title}</span>
                     </h4>
-                    <ol className="space-y-2.5">
+                    <ol className={layout === 'sections' ? 'grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3' : 'space-y-2.5'}>
                       {track.placements.map((placement, placementIndex) => {
                         const label = displayLabel(document, labels, placement.id);
                         const saved = savedPlacementIds.has(placement.id);
@@ -177,6 +183,7 @@ export function PersonalRoadmapGraph({
                                 {placement.ref.kind === 'PRIVATE' && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-foreground"><LockKeyhole className="size-3" aria-hidden="true" />Riêng tư</span>}
                                 {isCursor && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">Vị trí tiếp tục</span>}
                               </div>
+                              {onEdit && <button type="button" onClick={() => onEdit(placement.id)} aria-label={`Tùy chỉnh ${label}`} className="mb-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Pencil className="size-3.5" aria-hidden="true" />Tùy chỉnh</button>}
                               {saved ? <button type="button" onClick={() => onOpen(placement.id)} aria-label={`${label}. ${status ? statusLabels[status] : 'Chưa có trạng thái'}. Mở mục đã lưu.`} className="flex min-h-11 w-full min-w-0 items-start gap-2 rounded-lg text-left font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                 <BookOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                                 <span className="min-w-0 break-words">{label}</span>
@@ -185,16 +192,16 @@ export function PersonalRoadmapGraph({
                               </button>}
                               {!saved && <p id={unsavedDescriptionId} className="mt-1 text-xs text-muted-foreground">Lưu thay đổi để mở mục này.</p>}
                               {status && <p className="mt-2 text-xs font-medium text-primary">{statusLabels[status]}</p>}
-                              {resolution && <p className={`mt-1 text-xs ${resolution.state === 'AVAILABLE' ? 'text-muted-foreground' : 'text-amber-800'}`}>
-                                {resolution.state === 'AVAILABLE' ? resolution.title ? `Mục chuẩn: ${resolution.title}` : 'Mục chuẩn đang dùng chung.' : resolution.state === 'UNAVAILABLE' ? 'Mục chuẩn hiện không khả dụng.' : 'Chưa xác minh được mục chuẩn.'}
+                              {resolution && resolution.state !== 'AVAILABLE' && <p className="mt-1 text-xs text-amber-800">
+                                {resolution.state === 'UNAVAILABLE' ? 'Mục chuẩn hiện không khả dụng.' : 'Chưa xác minh được mục chuẩn.'}
                               </p>}
-                              {placement.context && <p className="mt-2 break-words text-sm leading-relaxed text-muted-foreground">{placement.context}</p>}
+                              {placement.context && placement.context !== label && <details className="mt-2 text-xs"><summary className="cursor-pointer rounded-md py-2 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ngữ cảnh học</summary><p className="mt-1 break-words text-sm leading-relaxed text-muted-foreground">{placement.context}</p></details>}
                               {choice && <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                 <GitBranch className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                                 <span>{choice.title}: {choice.candidateTitle}</span>
                                 {isChoiceSelected && <span className="inline-flex items-center gap-1 font-medium text-success"><Check className="size-3.5" aria-hidden="true" />Đang chọn</span>}
                               </p>}
-                              {relationRows.length > 0 && <ul className="mt-3 space-y-2 border-l-2 border-primary/25 pl-3">
+                              {relationRows.length > 0 && <details className="mt-3 text-xs"><summary className="cursor-pointer rounded-md py-2 font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{relationRows.length} mục nền tảng / khuyến nghị</summary><ul className="mt-1 space-y-2 rounded-lg bg-muted/40 p-2">
                                 {relationRows.map((relation) => <li key={relation.id} className="flex min-w-0 items-start gap-1.5 text-xs leading-relaxed">
                                   <ArrowDownRight className={`mt-0.5 size-3.5 shrink-0 ${relation.type === 'PREREQUISITE' ? 'text-primary' : 'text-sky-700'}`} aria-hidden="true" />
                                   <span className="min-w-0 break-words text-muted-foreground">
@@ -203,7 +210,7 @@ export function PersonalRoadmapGraph({
                                     {relation.reason ? ` · ${relation.reason}` : ''}
                                   </span>
                                 </li>)}
-                              </ul>}
+                              </ul></details>}
                             </article>
                           </li>
                         );
@@ -212,6 +219,7 @@ export function PersonalRoadmapGraph({
                   </section>
                 ))}
               </div> : <p className="rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">Nhóm chưa có mục.</p>}
+              {onAdd && <button type="button" onClick={() => onAdd(group.id)} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/30 text-sm font-medium text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Plus className="size-4" aria-hidden="true" />Thêm mục vào phần này</button>}
             </section>
           ))}
         </div>

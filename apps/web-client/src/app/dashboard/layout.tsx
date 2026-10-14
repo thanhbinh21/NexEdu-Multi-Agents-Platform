@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
+import { DashboardBreadcrumb } from '@/components/dashboard/dashboard-breadcrumb';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
 import { withReturnIntent } from '@/lib/return-intent';
@@ -38,7 +39,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <AppShell variant="workspace" sidebar={<DashboardNav />}>
+    <AppShell
+      variant="workspace"
+      sidebar={<DashboardNav />}
+      breadcrumb={<DashboardBreadcrumb />}
+      mainClassName="pt-20! md:pt-8!"
+    >
       {children}
     </AppShell>
   );

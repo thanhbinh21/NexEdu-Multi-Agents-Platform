@@ -148,12 +148,6 @@ export default function MyCoursesPage() {
           </div>
         </CardHeader>
         <CardContent className="pt-6">
-          {error && (
-            <div className="mb-4 rounded-xl border border-amber-300/70 bg-amber-50/50 p-4 text-sm font-semibold text-amber-800">
-              {error}
-            </div>
-          )}
-
           {error ? (
             <div role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-5 text-sm text-amber-900">
               <p className="font-semibold">Không thể tải danh sách khóa học.</p>
@@ -182,7 +176,7 @@ export default function MyCoursesPage() {
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {filtered.map((item) => {
-                const progress = item.progressPercent ?? 0;
+                const progress = typeof item.progressPercent !== 'number' ? null : Math.max(0, Math.min(100, item.progressPercent));
                 const isDone = item.completionOutcome === 'COMPLETED';
                 const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
                 const isUnavailable = item.accessStatus === 'UNAVAILABLE';
@@ -236,17 +230,17 @@ export default function MyCoursesPage() {
                         <div className="flex justify-between text-xs font-semibold text-muted-foreground">
                           <span>Tiến độ</span>
                           <span>
-                            {item.progressPercent === null ? 'Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? 0}/${item.totalLessons ?? 0} bài`}
+                            {progress === null ? 'Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? 0}/${item.totalLessons ?? 0} bài`}
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+                        {progress !== null && <div role="progressbar" aria-label={`Tiến độ ${item.title ?? 'khóa học'}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                           <div
                             className={`h-full rounded-full transition-all duration-700 ${
                               isDone ? 'bg-emerald-500' : 'bg-primary'
                             }`}
-                            style={{ width: `${Math.min(100, progress)}%` }}
+                            style={{ width: `${progress}%` }}
                           />
-                        </div>
+                        </div>}
                       </div>
                       {isRevoked || isUnavailable ? (
                         <Button disabled variant="outline" className="w-full rounded-xl font-bold">
