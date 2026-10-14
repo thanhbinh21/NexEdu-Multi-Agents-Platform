@@ -16,6 +16,8 @@ import {
   Route,
   X,
   Wallet,
+  Headphones,
+  Activity,
 } from 'lucide-react';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
@@ -79,7 +81,7 @@ export function SharedNavbar() {
   const accountLinks = useMemo(() => {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
-      { label: 'Lộ trình của tôi', href: isLearner ? '/dashboard/my-roadmaps' : '/my-roadmaps', icon: Route },
+      { label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
       { label: 'Hồ sơ & cài đặt', href: '/profile', icon: Settings },
     ];
     if (isLearner) {
@@ -89,6 +91,8 @@ export function SharedNavbar() {
         { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },
       );
       links.push({ label: 'Đăng ký trở thành Creator', href: '/creator/apply', icon: Clapperboard });
+      links.push({ label: 'Tiến trình & hoạt động', href: '/dashboard/activity', icon: Activity });
+      links.push({ label: 'Yêu cầu hỗ trợ', href: '/dashboard/support', icon: Headphones });
     }
     if (normalizedRole === 'ADMIN') {
       links.push({ label: 'Quản trị hệ thống', href: '/admin/system', icon: ShieldCheck });
@@ -235,7 +239,7 @@ export function SharedNavbar() {
       </div>
 
       {mobileOpen ? (
-        <div className="border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
+        <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
           <nav id="mobile-navigation" aria-label="Điều hướng chính trên thiết bị nhỏ" className="flex flex-col gap-1">
             {primaryNavItems.map((item) => (
               <Link

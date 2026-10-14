@@ -50,19 +50,20 @@ export async function listMyQuestionsAction(
   status: 'all' | 'open' | 'answered' = 'all',
   page = 1,
   limit = 10,
+  expectedUserId?: string,
 ): Promise<ApiResponse<QaQuestionList>> {
   const params = new URLSearchParams({ status, page: String(page), limit: String(limit) });
-  return callApi(`/learning/api/qa/my?${params.toString()}`, { method: 'GET' }, true);
+  return callApi(`/learning/api/qa/my?${params.toString()}`, { method: 'GET' }, true, undefined, expectedUserId);
 }
 
-export async function getQuestionAction(questionId: string): Promise<ApiResponse<QaQuestion>> {
-  return callApi(`/learning/api/qa/${encodeURIComponent(questionId)}`, { method: 'GET' }, true);
+export async function getQuestionAction(questionId: string, expectedUserId?: string): Promise<ApiResponse<QaQuestion>> {
+  return callApi(`/learning/api/qa/${encodeURIComponent(questionId)}`, { method: 'GET' }, true, undefined, expectedUserId);
 }
 
 export async function createQuestionAction(courseId: string, input: { title: string; content: string; lessonId?: string }): Promise<ApiResponse<QaQuestion>> {
   return callApi(`/learning/api/courses/${courseId}/qa`, { method: 'POST', body: JSON.stringify(input) }, true);
 }
 
-export async function answerQuestionAction(courseId: string, questionId: string, content: string): Promise<ApiResponse<QaAnswer>> {
-  return callApi(`/learning/api/courses/${courseId}/qa/${questionId}/answers`, { method: 'POST', body: JSON.stringify({ content }) }, true);
+export async function answerQuestionAction(courseId: string, questionId: string, content: string, expectedUserId?: string): Promise<ApiResponse<QaAnswer>> {
+  return callApi(`/learning/api/courses/${courseId}/qa/${questionId}/answers`, { method: 'POST', body: JSON.stringify({ content }) }, true, undefined, expectedUserId);
 }

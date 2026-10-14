@@ -7,9 +7,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  Clock,
   Compass,
-  Layers,
   RefreshCw,
   RotateCcw,
   Route,
@@ -32,7 +30,7 @@ type Attempts = NonNullable<Awaited<ReturnType<typeof getFoundationPracticeAttem
 type Journey = NonNullable<Awaited<ReturnType<typeof getCurrentLearningJourneyAction>>['data']>;
 type ActivityFilter = 'all' | 'goals' | 'current' | 'attempts';
 
-export function LearningActivity({ userId }: { userId: string }) {
+export function LegacyLearningActivity({ userId }: { userId: string }) {
   const [snapshot, setSnapshot] = useState<{
     userId: string;
     goals: History;
@@ -110,14 +108,14 @@ export function LearningActivity({ userId }: { userId: string }) {
       {/* Metric Cards Row */}
       <div className="grid gap-4 sm:grid-cols-3">
         <MetricCard
-          label="Lộ trình đã lưu"
+          label="Mục tiêu trước đây"
           value={data ? stats.totalGoals.toString() : '...'}
           hint="Mục tiêu học tập"
           icon={<Route className="size-5" />}
           tone="default"
         />
         <MetricCard
-          label="Đang theo học"
+          label="Mục tiêu hoạt động"
           value={data ? stats.activeGoals.toString() : '...'}
           hint="Lộ trình đang hoạt động"
           icon={<Compass className="size-5" />}
@@ -134,7 +132,7 @@ export function LearningActivity({ userId }: { userId: string }) {
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Lọc loại hoạt động">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc lịch sử trước đây">
           {(
             [
               { key: 'all', label: 'Tất cả' },
@@ -149,8 +147,7 @@ export function LearningActivity({ userId }: { userId: string }) {
               variant={activeFilter === tab.key ? 'default' : 'outline'}
               className="rounded-xl font-semibold shadow-xs"
               onClick={() => setActiveFilter(tab.key)}
-              role="tab"
-              aria-selected={activeFilter === tab.key}
+              aria-pressed={activeFilter === tab.key}
             >
               {tab.label}
             </Button>
@@ -405,7 +402,7 @@ export function LearningActivity({ userId }: { userId: string }) {
                       </div>
                       {detailHref && (
                         <Button asChild size="sm" variant="outline" className="rounded-xl font-bold bg-white/70">
-                          <Link href={detailHref}>Chỉnh sửa lộ trình</Link>
+                          <Link href={detailHref}>Mở lộ trình của tôi</Link>
                         </Button>
                       )}
                     </div>

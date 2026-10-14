@@ -28,7 +28,7 @@ export default async function InstructorsPage({
         centered
         eyebrow="Creator"
         title={<><span className="text-primary">Chuyên gia</span> đồng hành cùng bạn</>}
-        description="Khám phá hồ sơ Creator, chuyên môn và các khóa học đang được giảng dạy trên NEXEDU."
+        description="Khám phá hồ sơ Creator và các lĩnh vực chuyên môn được chia sẻ trên NexEdu."
       />
 
       {/* Bộ lọc tìm kiếm và sắp xếp */}
@@ -54,7 +54,7 @@ export default async function InstructorsPage({
         <PublicState
           icon={UserCircle}
           title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
-          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Bạn có thể trở thành Creator đầu tiên và xây dựng khóa học trên NEXEDU.'}
+          description={q ? 'Thử tìm bằng tên khác hoặc bỏ bộ lọc tìm kiếm.' : 'Hồ sơ Creator công khai sẽ xuất hiện tại đây. Bạn có thể gửi hồ sơ để xin quyền đóng góp nội dung.'}
           action={
             <Button asChild className="rounded-xl font-semibold shadow-xs">
               <Link href="/register/creator">

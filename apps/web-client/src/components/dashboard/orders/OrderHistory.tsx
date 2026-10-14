@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, ErrorState } from '@/components/ui/empty-state';
 import { withReturnIntent } from '@/lib/return-intent';
 import { ContinuePaymentButton } from './ContinuePaymentButton';
+import { PageRetry } from '@/components/ui/page-retry';
 
 function formatCurrency(amount: number, currency: string) {
   return `${Number(amount).toLocaleString('vi-VN')} ${currency === 'VND' ? 'đ' : currency}`;
@@ -30,16 +31,18 @@ export async function OrderHistory() {
   const completedCount = orders.filter((order) => order.status === 'COMPLETED').length;
   const pendingCount = orders.filter((order) => order.status === 'PENDING').length;
   const retryableCount = orders.filter((order) => order.status === 'EXPIRED' || order.status === 'FAILED').length;
-  const paidAmount = orders
-    .filter((order) => order.status === 'COMPLETED')
-    .reduce((sum, order) => sum + Number(order.amount), 0);
+  const paidByCurrency = new Map<string, number>();
+  for (const order of orders.filter((order) => order.status === 'COMPLETED')) {
+    paidByCurrency.set(order.currency, (paidByCurrency.get(order.currency) ?? 0) + Number(order.amount));
+  }
+  const paidAmount = [...paidByCurrency].map(([currency, amount]) => formatCurrency(amount, currency)).join(' · ') || '0 đ';
 
   return (
     <section className="space-y-6">
       <PageHeader
         eyebrow="Thanh toán"
         title="Lịch sử đơn hàng"
-        description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Thanh toán đang tắt trong môi trường development; không chuyển khoản.' : 'Theo dõi trạng thái thanh toán và lịch sử giao dịch. Khi tiếp tục thanh toán, hệ thống kiểm tra đơn rồi hiển thị thông tin QR còn hiệu lực.'}
+        description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Thanh toán đang tắt trong môi trường development; không chuyển khoản.' : 'Theo dõi trạng thái giao dịch và kiểm tra quyền học của từng đơn hàng.'}
         variant="workspace"
         actions={
           <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
@@ -54,35 +57,35 @@ export async function OrderHistory() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <MetricCard
           label="Tổng đơn"
-          value={orders.length.toLocaleString('vi-VN')}
+          value={result.success ? orders.length.toLocaleString('vi-VN') : '—'}
           hint="Tất cả giao dịch"
           icon={<ReceiptText className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Đã thanh toán"
-          value={completedCount.toLocaleString('vi-VN')}
-          hint="Có thể vào học ngay"
+          value={result.success ? completedCount.toLocaleString('vi-VN') : '—'}
+          hint="Quyền học được kiểm tra riêng"
           icon={<CheckCircle2 className="size-5" />}
           tone="success"
         />
         <MetricCard
           label="Chờ thanh toán"
-          value={pendingCount.toLocaleString('vi-VN')}
+          value={result.success ? pendingCount.toLocaleString('vi-VN') : '—'}
           hint="Đang chờ xác nhận"
           icon={<Clock3 className="size-5" />}
           tone="warning"
         />
         <MetricCard
           label="Cần thanh toán lại"
-          value={retryableCount.toLocaleString('vi-VN')}
+          value={result.success ? retryableCount.toLocaleString('vi-VN') : '—'}
           hint="Hết hạn hoặc lỗi"
           icon={<XCircle className="size-5" />}
           tone="danger"
         />
         <MetricCard
           label="Tổng đã chi"
-          value={`${paidAmount.toLocaleString('vi-VN')} đ`}
+          value={result.success ? paidAmount : '—'}
           hint="Đã hoàn tất thanh toán"
           icon={<Wallet className="size-5" />}
           tone="primary"
@@ -101,6 +104,7 @@ export async function OrderHistory() {
               để tiếp tục xem đơn hàng.
             </>
           ) : result.message || 'Đã xảy ra sự cố khi tải dữ liệu đơn hàng.'}
+          action={!sessionExpired ? <PageRetry /> : undefined}
         />
       )}
 
@@ -119,7 +123,7 @@ export async function OrderHistory() {
           <Card key={order.id} className="glass-panel rounded-2xl border-white/70 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
             <CardHeader className="flex flex-col gap-3 pb-3 md:flex-row md:items-start md:justify-between border-b border-white/50">
               <div className="min-w-0">
-                <CardTitle className="truncate text-base font-bold text-foreground">Đơn #{order.paymentCode}</CardTitle>
+                <CardTitle className="break-all text-base font-bold text-foreground">Đơn #{order.paymentCode}</CardTitle>
                 <p className="mt-1 text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
               </div>
               {order.checkoutEnabled === false && order.status === 'PENDING'

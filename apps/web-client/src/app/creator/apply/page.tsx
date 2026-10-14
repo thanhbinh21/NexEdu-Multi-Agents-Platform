@@ -1,15 +1,17 @@
 import BecomeInstructorForm from '@/components/instructor/BecomeInstructorForm';
-import { PublicPageShell } from '@/components/shared/public-page';
+import Link from 'next/link';
+import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
 export default function CreatorApplicationPage() {
   return (
-    <PublicPageShell mainClassName="py-12 text-foreground">
-      <div className="mx-auto w-full max-w-5xl space-y-8">
-        <div className="max-w-2xl space-y-3">
-          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">Hồ sơ người sáng tạo</p>
-          <h1 className="text-4xl font-bold tracking-tight">Chia sẻ kiến thức có giá trị</h1>
-          <p className="text-muted-foreground">Gửi hồ sơ trên tài khoản đang học. Lịch sử, mục tiêu và quyền học giữ cùng danh tính khi hồ sơ chờ duyệt, bị từ chối hoặc được duyệt. Creator có thể đóng góp miễn phí, không cần Course. Admin duyệt quyền đóng góp; việc này không xác nhận độ chính xác, quyền sử dụng hoặc review chuyên môn độc lập cho từng nội dung. Sau khi được duyệt, làm mới phiên để nhận quyền mới.</p>
-        </div>
+    <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+      <div className="mx-auto w-full max-w-5xl space-y-5">
+        <nav aria-label="Điều hướng trang" className="text-xs font-semibold text-muted-foreground"><Link href="/" className="hover:text-primary">Trang chủ</Link><span aria-hidden="true"> / </span><span aria-current="page">Trở thành Creator</span></nav>
+        <PublicPageHeader
+          eyebrow="Đóng góp kiến thức"
+          title="Chia sẻ chuyên môn với người học"
+          description="Gửi hồ sơ trên tài khoản NexEdu hiện tại. Nếu được duyệt, bạn có thể đề xuất tài nguyên; Admin vẫn duyệt riêng từng nội dung trước khi xuất bản."
+        />
         <BecomeInstructorForm />
       </div>
     </PublicPageShell>

@@ -26,7 +26,7 @@ import type {
   TranscriptDto,
 } from './types';
 
-export async function createInstructorRequestAction(data: BecomeInstructorInput): Promise<{ success: boolean; message: string }> {
+export async function createInstructorRequestAction(data: BecomeInstructorInput, expectedUserId?: string): Promise<{ success: boolean; message: string }> {
   const result = await callApi<unknown>(
     '/auth/creator/application',
     {
@@ -34,6 +34,8 @@ export async function createInstructorRequestAction(data: BecomeInstructorInput)
       body: JSON.stringify(data),
     },
     true,
+    undefined,
+    expectedUserId,
   );
 
   return {
@@ -46,7 +48,7 @@ export async function createInstructorRequestAction(data: BecomeInstructorInput)
   };
 }
 
-export async function getMyPendingInstructorRequestAction(): Promise<{
+export async function getMyPendingInstructorRequestAction(expectedUserId?: string): Promise<{
   success: boolean;
   message: string;
   request: InstructorRequestDto | null;
@@ -55,6 +57,8 @@ export async function getMyPendingInstructorRequestAction(): Promise<{
     '/auth/creator/application/me',
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 
   return {

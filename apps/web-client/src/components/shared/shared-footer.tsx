@@ -38,7 +38,7 @@ const footerGroups = [
 export function SharedFooter() {
   return (
     <footer className="glass-panel relative z-10 border-t border-white/55 px-4 py-12 md:px-6">
-      <div className="mx-auto grid w-full max-w-6xl gap-8 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="mx-auto grid w-full max-w-6xl gap-8 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
         <div className="space-y-4">
           <div className="flex items-center gap-3">
             <Image src="/nexedu-logo.svg" alt="" width={44} height={44} />
