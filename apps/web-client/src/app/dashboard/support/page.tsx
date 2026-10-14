@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
+import { CheckCircle2, Clock3, Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -392,18 +392,21 @@ export default function DashboardSupportPage() {
           label="Tổng ticket"
           value={loading ? '...' : stats.total.toLocaleString('vi-VN')}
           hint="Yêu cầu đã gửi"
+          icon={<Headphones className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Đang xử lý"
           value={loading ? '...' : stats.open.toLocaleString('vi-VN')}
           hint="Mới hoặc đang xử lý"
+          icon={<Clock3 className="size-5" />}
           tone="primary"
         />
         <MetricCard
           label="Đã xử lý"
           value={loading ? '...' : stats.resolved.toLocaleString('vi-VN')}
           hint="Đã giải quyết hoặc đóng"
+          icon={<CheckCircle2 className="size-5" />}
           tone="success"
         />
       </div>

@@ -10,12 +10,12 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { PublicState } from '@/components/shared/public-page';
 import { cn } from '@/lib/utils';
-import { RoadmapLearnerProvider, useRequiredLearner, progressLabels } from './roadmap-learner-provider';
+import { RoadmapLearnerProvider, useRequiredLearner } from './roadmap-learner-provider';
 import { ItemProgress } from './item-progress';
 import { RoadmapProgressSummary } from './roadmap-progress-summary';
 import { RoadmapGraph, importanceLabels } from './roadmap-graph';
 import { RoadmapItemContent } from './roadmap-item-content';
-import { getTechTheme } from './roadmap-tech-theme';
+import { RoadmapSections } from './roadmap-sections';
 import styles from './roadmap-reader.module.css';
 
 export { progressLabels } from './roadmap-learner-provider';
@@ -321,98 +321,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
 
       {/* Graph vs Sections View */}
       {sections ? (
-        <div className="flex flex-col gap-10">
-          {[...view.roadmap.groups].sort((a, b) => a.order - b.order).map((group, groupIdx) => (
-            <section key={group.id} className="flex flex-col gap-4">
-              <div className="flex items-center gap-2.5 border-b border-border/70 pb-3">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 font-mono text-xs font-bold text-primary">
-                  {String(groupIdx + 1).padStart(2, '0')}
-                </span>
-                <h2 className="text-h2 font-bold tracking-tight text-foreground">{group.title}</h2>
-                {group.parentId && (
-                  <span className="text-xs text-muted-foreground ml-auto">
-                    Thuộc {view.roadmap.groups.find(g => g.id === group.parentId)?.title}
-                  </span>
-                )}
-              </div>
-
-              <ol className="divide-y divide-border/60 rounded-2xl border border-border/80 bg-card/90 shadow-2xs backdrop-blur-sm overflow-hidden">
-                {view.roadmap.placements.filter(p => p.groupId === group.id).sort((a, b) => a.order - b.order).map(placement => {
-                  const item = view.items.find(i => i.id === placement.itemId);
-                  const theme = getTechTheme(placement.itemId, item?.title, placement.context);
-                  const DomainIcon = theme.icon;
-                  return (
-                    <li
-                      key={placement.id}
-                      id={`roadmap-item-${placement.itemId}`}
-                      data-placement-id={placement.id}
-                      className="flex flex-col gap-3 p-4 transition-colors hover:bg-muted/30 md:p-5"
-                    >
-                      <div className="flex items-start gap-3.5">
-                        <div className="flex flex-col items-center gap-1.5 shrink-0 pt-0.5">
-                          <span className="flex size-7 items-center justify-center rounded-md border border-border/80 bg-background font-mono text-xs font-bold tabular-nums text-foreground">
-                            #{String(placement.order + 1).padStart(2, '0')}
-                          </span>
-                          <div className={cn("flex size-7 items-center justify-center rounded-md", theme.iconStyles)}>
-                            <DomainIcon className="size-3.5" aria-hidden="true" />
-                          </div>
-                        </div>
-                        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <a
-                                data-item-link
-                                className="font-semibold text-base text-foreground hover:text-primary transition-colors underline-offset-4 hover:underline"
-                                href={href(placement.itemId)}
-                                onClick={event => open(event, placement.itemId)}
-                              >
-                                {item?.title ?? placement.itemId}
-                              </a>
-                              <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-md", theme.badgeStyles)}>
-                                {theme.domainLabel}
-                              </span>
-                            </div>
-                            <Badge variant="outline" className="text-xs">
-                              {importanceLabels[placement.importance]}
-                              {placement.branchId && ` · ${view.roadmap.branches.find(b => b.id === placement.branchId)?.title}`}
-                            </Badge>
-                          </div>
-
-                          <p className="text-sm leading-relaxed text-muted-foreground">{placement.context}</p>
-
-                          {progress && (
-                            <p className="text-xs text-primary font-medium mt-1">
-                              {item?.title} · {progressLabels[progress.statuses[placement.itemId] ?? 'NOT_STARTED']}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {view.roadmap.relations.filter(r => r.toPlacementId === placement.id).map(relation => {
-                        const from = view.roadmap.placements.find(p => p.id === relation.fromPlacementId)!;
-                        return (
-                          <div key={relation.id} className="ml-11 rounded-lg bg-muted/40 p-2 text-xs leading-relaxed text-muted-foreground flex items-center gap-1.5">
-                            <span className="font-semibold text-foreground/80">
-                              {relation.type === 'PREREQUISITE' ? 'Nền tảng trước' : 'Khuyến nghị học trước'}:
-                            </span>
-                            <a
-                              href={href(from.itemId)}
-                              className="text-primary font-medium underline underline-offset-2"
-                              onClick={event => open(event, from.itemId)}
-                            >
-                              {view.items.find(i => i.id === from.itemId)?.title}
-                            </a>
-                            <span>: {relation.reason}</span>
-                          </div>
-                        );
-                      })}
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          ))}
-        </div>
+        <RoadmapSections roadmap={view.roadmap} items={view.items} progress={progress} itemHref={href} onOpen={open} />
       ) : (
         <RoadmapGraph roadmap={view.roadmap} items={view.items} choices={choices} activeItem={itemId} progress={progress} onOpen={open} />
       )}

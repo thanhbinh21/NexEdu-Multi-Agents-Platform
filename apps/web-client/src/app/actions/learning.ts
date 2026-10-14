@@ -109,6 +109,9 @@ export interface MyCertificateSummary {
   revokedAt?: string | null;
   issuedAt: string;
   completedAt: string;
+  courseId?: string;
+  courseTitle?: string | null;
+  recipientName?: string | null;
   template: {
     id: string;
     name: string;
@@ -116,9 +119,9 @@ export interface MyCertificateSummary {
   } | null;
   course: {
     id: string;
-    title: string;
-    slug: string;
-    level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+    title?: string;
+    slug?: string;
+    level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | string;
   };
 }
 

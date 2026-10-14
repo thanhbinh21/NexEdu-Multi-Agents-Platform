@@ -37,6 +37,12 @@ export function safeRoadmapSourceUrl(value: string): string | null {
   }
 }
 
+function KnowledgeText({ text }: { text: string }) {
+  return text.split(/(`[^`\n]+`)/g).map((part, index) => part.startsWith('`') && part.endsWith('`')
+    ? <code key={index} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em] text-foreground">{part.slice(1, -1)}</code>
+    : part);
+}
+
 export interface RoadmapItemContentProps {
   view: RoadmapItemView;
   returnContext?: ReturnContext;
@@ -58,6 +64,8 @@ export function RoadmapItemContent({
   const free = resources.filter((r) => r.access === 'FREE' && r.origin !== 'CREATOR');
   const creatorResources = resources.filter((r) => r.origin === 'CREATOR' || Boolean(r.courseSlug));
   const coreSources = getCoreSources(sources, item.content.sourceIds);
+  const readingSources = coreSources.filter(source => !free.some(resource => resource.sourceId === source.id));
+  const sourcesById = new Map(sources.map(source => [source.id, source]));
 
   return (
     <div className="flex min-w-0 flex-col gap-10 break-words text-foreground">
@@ -71,7 +79,7 @@ export function RoadmapItemContent({
           </div>
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-primary">Tầng 1</span>
-            <h2 className="text-lg font-bold tracking-tight text-foreground">Nội dung cốt lõi & Ví dụ</h2>
+            <h2 className="text-lg font-bold tracking-tight text-foreground">Kiến thức cốt lõi</h2>
           </div>
         </div>
 
@@ -113,14 +121,20 @@ export function RoadmapItemContent({
               </div>
               <h3 className="text-base font-bold tracking-tight text-foreground">{idea.title}</h3>
               <p className="whitespace-pre-line text-sm leading-7 text-foreground/90 font-normal">
-                {idea.explanation}
+                <KnowledgeText text={idea.explanation} />
               </p>
               {idea.sourceIds.length > 0 && (
-                <div className="mt-2 pt-3 border-t border-border/50 text-xs text-muted-foreground flex items-center gap-1.5">
-                  <span className="font-medium text-foreground/70">Nguồn tham khảo:</span>{' '}
-                  <span className="truncate">
-                    {idea.sourceIds.map((id) => sources.find((s) => s.id === id)?.title ?? id).join('; ')}
-                  </span>
+                <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-2 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+                  <span className="font-medium">Đọc sâu:</span>
+                  {idea.sourceIds.map(id => {
+                    const source = sourcesById.get(id);
+                    const url = source && safeRoadmapSourceUrl(source.url);
+                    return source && (url ? (
+                      <a key={id} href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                        {source.title}<span className="sr-only"> (mở trong tab mới)</span>
+                      </a>
+                    ) : <span key={id}>{source.title}</span>);
+                  })}
                 </div>
               )}
             </article>
@@ -148,7 +162,7 @@ export function RoadmapItemContent({
                       </Badge>
                     )}
                   </div>
-                  <p className="text-sm leading-relaxed text-foreground/90">{example.explanation}</p>
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90"><KnowledgeText text={example.explanation} /></p>
                   {example.code && (
                     <div className="relative rounded-xl border border-slate-800 bg-slate-950 p-4 shadow-inner">
                       <div className="mb-2 flex items-center justify-between border-b border-slate-800/80 pb-2 text-[11px] font-mono text-slate-400">
@@ -185,7 +199,7 @@ export function RoadmapItemContent({
           </div>
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-primary">Tầng 2</span>
-            <h2 className="text-lg font-bold tracking-tight text-foreground">Tài nguyên học tập bổ trợ</h2>
+            <h2 className="text-lg font-bold tracking-tight text-foreground">Tài liệu đọc thêm</h2>
           </div>
         </div>
 
@@ -194,16 +208,33 @@ export function RoadmapItemContent({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-bold text-sm text-foreground">
               <FileText className="size-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>Tài liệu nguồn miễn phí tuyển chọn</span>
+              <span>Tài liệu nền tảng tuyển chọn</span>
             </div>
-            <span className="text-xs text-muted-foreground">{free.length} tài nguyên</span>
+            <span className="text-xs text-muted-foreground">{free.length + readingSources.length} tài liệu</span>
           </div>
 
-          {free.length ? (
+          {readingSources.length > 0 && (
+            <ul className="flex flex-col gap-4">
+              {readingSources.map(source => {
+                const url = safeRoadmapSourceUrl(source.url);
+                const reference = item.content.learningReferences?.find(ref => ref.sourceId === source.id);
+                return (
+                  <li key={source.id} className="border-b border-border/50 pb-4 text-sm">
+                    {url ? <a href={url} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline underline-offset-4">{source.title}<span className="sr-only"> (mở trong tab mới)</span></a> : <span>{source.title}</span>}
+                    {reference && <p className="mt-1 leading-relaxed text-foreground/90">{reference.supports}</p>}
+                    <p className="mt-1 text-xs text-muted-foreground">{source.publisher} · {source.language} · Đối chiếu ngày {source.accessedAt}</p>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {free.length > 0 ? (
             <ul className="flex flex-col gap-3">
               {free.map((resource) => {
                 const source = sources.find((s) => s.id === resource.sourceId);
                 const mapping = resourceMappings.find((m) => m.resourceId === resource.id);
+                const reference = item.content.learningReferences?.find(ref => ref.sourceId === resource.sourceId);
+                const supports = reference?.supports ?? mapping?.supports;
                 return (
                   source && (
                     <li
@@ -211,7 +242,7 @@ export function RoadmapItemContent({
                       className="flex flex-col gap-2.5 rounded-2xl border border-border/80 bg-card p-4 transition-all hover:border-primary/40 hover:bg-muted/20 shadow-2xs"
                     >
                       <a
-                        href={source.url}
+                        href={safeRoadmapSourceUrl(source.url) ?? undefined}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-start justify-between gap-2 font-bold text-sm text-primary underline-offset-4 hover:underline"
@@ -222,9 +253,6 @@ export function RoadmapItemContent({
                       </a>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="secondary" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-[10px] font-bold">
-                          Miễn phí (Free)
-                        </Badge>
                         <Badge variant="outline" className="text-[10px] py-0">
                           {resourceKinds[resource.kind]}
                         </Badge>
@@ -240,9 +268,9 @@ export function RoadmapItemContent({
                         {source.publisher} · Kiểm tra ngày {source.accessedAt}
                       </p>
 
-                      {mapping && (
+                      {supports && (
                         <div className="mt-1 border-t border-border/40 pt-2 text-xs leading-relaxed text-foreground/80">
-                          <p className="font-medium text-foreground">{mapping.supports}</p>
+                          <p className="font-medium text-foreground">{supports}</p>
                         </div>
                       )}
                     </li>
@@ -250,11 +278,11 @@ export function RoadmapItemContent({
                 );
               })}
             </ul>
-          ) : (
+          ) : readingSources.length === 0 ? (
             <p className="text-xs text-muted-foreground rounded-xl bg-muted/30 p-3.5 border border-border/50">
-              Chưa có tài nguyên ngoài bổ sung. Nội dung cốt lõi của NexEdu ở Tầng 1 đã bao quát đầy đủ.
+              Chưa có tài liệu đọc thêm được tuyển chọn cho chủ đề này.
             </p>
-          )}
+          ) : null}
         </div>
 
         {/* Reusable Creator Resources (Free & Premium) */}
@@ -289,7 +317,7 @@ export function RoadmapItemContent({
           </div>
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-primary">Tầng 3</span>
-            <h2 className="text-lg font-bold tracking-tight text-foreground">Ôn tập & Thực hành gợi ý</h2>
+            <h2 className="text-lg font-bold tracking-tight text-foreground">Câu hỏi ôn tập & phỏng vấn</h2>
           </div>
         </div>
 
@@ -298,8 +326,9 @@ export function RoadmapItemContent({
           <div className="flex flex-col gap-3.5">
             <div className="flex items-center gap-2 text-foreground font-bold text-sm">
               <HelpCircle className="size-4 text-primary shrink-0" aria-hidden="true" />
-              <h3>Câu hỏi tự kiểm tra ({item.content.reviewQuestions.length})</h3>
+              <h3>Tự suy nghĩ trước khi xem đáp án ({item.content.reviewQuestions.length})</h3>
             </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">Câu hỏi tự ôn tập, không chấm điểm và không xác nhận mastery hoặc hoàn thành Course.</p>
             <div className="flex flex-col gap-3">
               {item.content.reviewQuestions.map((question) => (
                 <details
@@ -307,14 +336,14 @@ export function RoadmapItemContent({
                   className="group rounded-2xl border border-border/80 bg-card p-4 transition-all hover:border-primary/40 shadow-2xs"
                 >
                   <summary className="cursor-pointer font-semibold text-sm text-foreground flex items-center justify-between select-none">
-                    <span>{question.prompt}</span>
+                    <span><KnowledgeText text={question.prompt} /></span>
                     <span className="text-xs text-primary font-medium group-open:hidden shrink-0 ml-2">
                       Xem đáp án →
                     </span>
                   </summary>
                   <div className="mt-3.5 flex flex-col gap-2 rounded-xl bg-muted/40 p-3.5 text-sm leading-relaxed border border-border/40">
-                    <p className="font-bold text-foreground">✓ {question.answer}</p>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{question.explanation}</p>
+                    <p className="whitespace-pre-line text-foreground"><KnowledgeText text={question.answer} /></p>
+                    <p className="text-xs text-muted-foreground leading-relaxed"><KnowledgeText text={question.explanation} /></p>
                   </div>
                 </details>
               ))}

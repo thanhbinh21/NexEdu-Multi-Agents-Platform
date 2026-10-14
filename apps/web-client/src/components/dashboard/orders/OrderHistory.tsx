@@ -51,7 +51,7 @@ export async function OrderHistory() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <MetricCard
           label="Tổng đơn"
           value={orders.length.toLocaleString('vi-VN')}
@@ -80,17 +80,14 @@ export async function OrderHistory() {
           icon={<XCircle className="size-5" />}
           tone="danger"
         />
+        <MetricCard
+          label="Tổng đã chi"
+          value={`${paidAmount.toLocaleString('vi-VN')} đ`}
+          hint="Đã hoàn tất thanh toán"
+          icon={<Wallet className="size-5" />}
+          tone="primary"
+        />
       </div>
-
-      <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-bold text-muted-foreground uppercase tracking-wider">Tổng đã chi</CardTitle>
-          <p className="text-xs text-muted-foreground">Chỉ tính các đơn đã hoàn tất thanh toán.</p>
-        </CardHeader>
-        <CardContent>
-          <p className="text-3xl font-extrabold text-primary">{paidAmount.toLocaleString('vi-VN')} đ</p>
-        </CardContent>
-      </Card>
 
       {!result.success && (
         <ErrorState

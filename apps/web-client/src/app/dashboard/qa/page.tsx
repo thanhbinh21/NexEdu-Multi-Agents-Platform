@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
-import { MessageCircle, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Clock3, MessageCircle, RefreshCw } from 'lucide-react';
 import { listMyQuestionsAction, type QaQuestion, type QaQuestionList } from '@/app/actions/qa';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
+import { MetricCard } from '@/components/ui/metric-card';
 import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { scheduleTask } from '@/lib/schedule-task';
@@ -37,6 +38,12 @@ export default function DashboardQaPage() {
   useEffect(() => scheduleTask(() => { void load(); }), [load]);
 
   const questions = data?.items || [];
+  const stats = useMemo(() => {
+    const total = data?.pagination.total ?? 0;
+    const answered = questions.filter((q) => q.isAnswered).length;
+    const waiting = questions.filter((q) => !q.isAnswered).length;
+    return { total, answered, waiting };
+  }, [data?.pagination.total, questions]);
 
   return (
     <div className="space-y-6">
@@ -57,6 +64,30 @@ export default function DashboardQaPage() {
           </Button>
         }
       />
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Tổng câu hỏi"
+          value={loading && !data ? '...' : stats.total.toString()}
+          hint="Thread đã gửi"
+          icon={<MessageCircle className="size-5" />}
+          tone="default"
+        />
+        <MetricCard
+          label="Đã có trả lời"
+          value={loading && !data ? '...' : stats.answered.toString()}
+          hint="Đã được phản hồi"
+          icon={<CheckCircle2 className="size-5" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Đang chờ phản hồi"
+          value={loading && !data ? '...' : stats.waiting.toString()}
+          hint="Đang chờ giải đáp"
+          icon={<Clock3 className="size-5" />}
+          tone="primary"
+        />
+      </div>
 
       {errorMessage && <StatusMessage type="error" message={errorMessage} />}
 

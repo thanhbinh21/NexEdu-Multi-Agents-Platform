@@ -27,18 +27,18 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "machine-learning-fundamentals.outcome.3",
-          "description": "Chọn metric theo chi phí lỗi và cân bằng dữ liệu"
+          "description": "Chọn và diễn giải metric theo chi phí lỗi, đồng thời so sánh validation/test để đánh giá khả năng generalization thay vì chỉ tối ưu điểm train."
         },
         {
           "id": "machine-learning-fundamentals.outcome.4",
-          "description": "Nhận biết leakage và khác biệt phân phối"
+          "description": "Nhận biết leakage và distribution shift, rồi kiểm tra xem metric thay đổi có phản ánh dữ liệu tương lai, quy trình mới hay phân phối triển khai khác."
         }
       ],
       "coreIdeas": [
         {
           "id": "ml.problem",
           "title": "Bài toán, feature và target",
-          "explanation": "Mô hình dự đoán một target được xác định từ feature tại thời điểm có thể sử dụng. Cách đo phải khớp quyết định sẽ được hỗ trợ; label sai nghĩa hoặc feature chứa thông tin tương lai làm kết quả đánh giá mất giá trị.",
+          "explanation": "Xác định target là đại lượng cần dự đoán và chỉ dùng feature sẵn có tại thời điểm ra quyết định. Chọn metric theo hành động mà dự đoán hỗ trợ: ví dụ hệ thống cảnh báo gian lận cần cân bằng số giao dịch bị chặn nhầm với gian lận bị bỏ sót. Nếu nhãn phản ánh quy trình cũ hoặc feature chứa dữ liệu tương lai, điểm số offline không mô tả được quyết định production.",
           "sourceIds": [
             "src.ml"
           ],
@@ -49,7 +49,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "ml.splits",
           "title": "Data split và leakage",
-          "explanation": "Train dùng để fit tham số; validation hỗ trợ chọn mô hình; test dành cho đánh giá cuối. Leakage xuất hiện khi thông tin ngoài dữ liệu train làm lộ target, thường qua bước tiền xử lý hoặc chia dữ liệu sai thời gian.",
+          "explanation": "Tách dữ liệu trước khi học mọi bước tiền xử lý: train fit pipeline, validation chọn cấu hình, test chỉ dùng đánh giá cuối. Với dữ liệu theo thời gian hoặc theo người dùng, chia ngẫu nhiên có thể đưa bản ghi gần trùng hoặc tương lai sang train và làm lộ target. Fit imputer/scaler/selector trong pipeline trên từng train fold; không tính thống kê trên toàn bộ dataset.",
           "sourceIds": [
             "src.ml"
           ],
@@ -60,30 +60,32 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "ml.generalize",
           "title": "Generalization và overfitting",
-          "explanation": "Mục tiêu là hoạt động tốt trên dữ liệu chưa thấy, không chỉ khớp tập train. Chênh lệch lớn giữa train và validation có thể báo overfitting, nhưng cũng cần xem kích thước mẫu, biến thiên và cách split trước khi kết luận.",
+          "explanation": "Generalization là hiệu quả trên mẫu mới thuộc bối cảnh triển khai, không phải điểm train cao. Chênh lệch train-validation là dấu hiệu cần điều tra cùng kích thước mẫu, biến thiên qua các fold, độ phức tạp và cách chia dữ liệu; nó không tự chứng minh overfitting. Nếu cả hai điểm đều thấp, xem lại đặc trưng, nhãn, baseline và khả năng biểu diễn trước khi tăng độ phức tạp. Khi đánh giá, phân biệt khả năng dự đoán mẫu mới với việc chọn metric; leakage hoặc shift có thể làm estimate generalization sai.",
           "sourceIds": [
             "src.ml"
           ],
           "outcomeIds": [
+            "machine-learning-fundamentals.outcome.4",
             "machine-learning-fundamentals.outcome.3"
           ]
         },
         {
           "id": "ml.metrics",
           "title": "Metric và chi phí lỗi",
-          "explanation": "Accuracy có thể che khuất lỗi trên lớp hiếm. Precision, recall, F1, calibration hoặc chi phí quyết định trả lời các câu hỏi khác nhau. Chọn metric và threshold theo hậu quả của false positive/negative, rồi báo độ bất định cùng baseline.",
+          "explanation": "Metric trả lời các câu hỏi khác nhau. Accuracy có thể cao khi lớp hiếm bị bỏ sót; precision đo tỷ lệ cảnh báo đúng, recall đo phần trường hợp dương tính bắt được, còn calibration kiểm tra xác suất có đáng tin hay không. Chọn ngưỡng bằng validation theo chi phí của cả hai loại lỗi, báo baseline và độ bất định; không tối ưu metric trên test. Đọc metric cùng gap train/validation và cách split để tránh một con số tốt giả do leakage hoặc overfit.",
           "sourceIds": [
             "src.learn.ml-metrics",
             "src.learn.ml-metrics-vi"
           ],
           "outcomeIds": [
+            "machine-learning-fundamentals.outcome.3",
             "machine-learning-fundamentals.outcome.4"
           ]
         },
         {
           "id": "ml.shift",
           "title": "Distribution shift và giám sát",
-          "explanation": "Dữ liệu production có thể khác dữ liệu đánh giá do thay đổi người dùng, nguồn hoặc quy trình. Drift feature không tự chứng minh chất lượng giảm; cần quan sát label trễ, metric quyết định và bối cảnh vận hành để kiểm tra giả thuyết.",
+          "explanation": "Feature drift là thay đổi phân phối đầu vào, không đủ để kết luận mô hình sai hơn. Theo dõi chất lượng trên nhãn đến trễ, tỷ lệ abstain/lỗi nghiệp vụ và phân khúc; kiểm tra thay đổi nguồn dữ liệu hoặc quy trình. Chỉ tái huấn luyện sau khi xác nhận nhãn, leakage, metric và khả năng tái lập; tự động train khi PSI vượt ngưỡng có thể khuếch đại dữ liệu lỗi.",
           "sourceIds": [
             "src.learn.ml-production"
           ],
@@ -99,7 +101,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.learn.ml-production"
       ],
       "granularityRationale": "Framing bài toán, kỷ luật dữ liệu, generalization, metric và shift tạo thành quy trình classical ML thống nhất. Deep learning, ứng dụng LLM và kỹ thuật nền tảng production có mục tiêu khác.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra tính toàn vẹn đánh giá và cách diễn giải quyết định, các kỹ năng cốt lõi để tránh tuyên bố sai về mô hình.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.ml",
@@ -131,6 +133,63 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "ml.shift"
           ]
         }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "machine-learning-fundamentals.review.01",
+          "prompt": "Nhãn gian lận chỉ có sau 30 ngày. Có thể dùng cách chia ngẫu nhiên hôm nay để ước lượng hiệu quả triển khai ngày mai không?",
+          "answer": "Không đáng tin nếu cách chia trộn dữ liệu tương lai với quá khứ; hãy chia theo thời gian và loại bỏ đặc trưng/nhãn chưa có tại thời điểm dự đoán.",
+          "explanation": "Đánh giá phải mô phỏng thứ tự dữ liệu mà hệ thống sẽ gặp khi vận hành.",
+          "coreIdeaIds": [
+            "ml.problem"
+          ]
+        },
+        {
+          "id": "machine-learning-fundamentals.review.02",
+          "prompt": "F1 trên tập huấn luyện là 0,98 nhưng trên validation chỉ 0,61. Nên kiểm tra gì trước khi đổi kích thước mô hình?",
+          "answer": "Kiểm tra tính đại diện của cách chia, rò rỉ dữ liệu, biến thiên do cỡ mẫu và chất lượng nhãn; khoảng cách điểm số chưa xác định nguyên nhân.",
+          "explanation": "Tăng độ phức tạp có thể làm vấn đề nặng thêm nếu dữ liệu hoặc cách đánh giá sai.",
+          "coreIdeaIds": [
+            "ml.splits"
+          ]
+        },
+        {
+          "id": "machine-learning-fundamentals.review.03",
+          "prompt": "Chỉ 1% giao dịch là gian lận. Vì sao accuracy có thể gây hiểu nhầm?",
+          "answer": "Mô hình luôn dự đoán bình thường vẫn đạt 99% accuracy nhưng recall gian lận bằng 0; cần xem precision, recall, chi phí lỗi và baseline.",
+          "explanation": "Tỷ lệ lớp chi phối accuracy nên chỉ số này có thể che lấp việc bỏ sót toàn bộ lớp hiếm.",
+          "coreIdeaIds": [
+            "ml.metrics"
+          ]
+        },
+        {
+          "id": "machine-learning-fundamentals.review.04",
+          "prompt": "Sau chiến dịch tiếp thị, bộ giám sát báo phân phối đầu vào thay đổi. Có nên tự động huấn luyện lại ngay?",
+          "answer": "Chưa; hãy điều tra nguồn và quy trình dữ liệu, rồi đối chiếu nhãn thực tế và chất lượng dự đoán trước khi quyết định.",
+          "explanation": "Feature đổi chưa chứng minh hiệu quả mô hình suy giảm.",
+          "coreIdeaIds": [
+            "ml.shift"
+          ]
+        },
+        {
+          "id": "machine-learning-fundamentals.review.05",
+          "prompt": "Ngưỡng phân loại được chọn bằng cách tối đa hóa F1 trên tập test. Sai ở đâu?",
+          "answer": "Tập test đã bị dùng để chọn ngưỡng; hãy chọn bằng validation rồi chỉ đánh giá test sau cùng.",
+          "explanation": "Dùng test để ra quyết định khiến điểm số cuối không còn độc lập.",
+          "coreIdeaIds": [
+            "ml.splits"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Trong bài toán gian lận, nhãn được ghi nhận sau giao dịch; tập đánh giá theo thời gian chỉ chứa thông tin đã có tại lúc ra quyết định."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Khi chiến dịch tiếp thị làm đổi đầu vào, hãy kiểm tra nhãn theo cohort trước khi điều chỉnh ngưỡng hay huấn luyện lại."
+        }
       ]
     },
     "provenance": {
@@ -142,9 +201,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.learn.ml-metrics-vi",
         "src.learn.ml-production"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -169,35 +228,67 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "microservices.outcome.database-per-service",
-          "description": "Ngăn chặn sự phụ thuộc chéo nguy hiểm bằng cách nghiêm cấm việc một dịch vụ truy cập thẳng vào database của dịch vụ khác."
+          "description": "Giữ quyền sở hữu dữ liệu ở service và phối hợp workflow nhiều service bằng local transaction/saga thay vì truy cập trực tiếp database chéo."
+        },
+        {
+          "id": "microservices.outcome.saga",
+          "description": "Điều phối transaction nhiều service bằng saga có bước bù, retry idempotent và trạng thái phục hồi."
         }
       ],
       "coreIdeas": [
         {
           "id": "sys.database-per-service",
           "title": "Mỗi microservice phải là chủ sở hữu duy nhất đối với kho dữ liệu của nó",
-          "explanation": "Nếu hai dịch vụ cùng đọc ghi chung một database, chúng đã bị gắn chặt với nhau tại tầng dữ liệu, phá vỡ hoàn toàn lợi ích của microservices và gây ra xung đột migration không thể kiểm soát.",
+          "explanation": "Trong microservices, service sở hữu dữ liệu và API của miền mình; service khác gọi API hoặc tiêu thụ sự kiện đã công bố thay vì đọc/ghi trực tiếp bảng nội bộ. Ranh giới này cho phép schema thay đổi độc lập nhưng khiến truy vấn xuyên miền và giao dịch nhiều service khó hơn; cần chấp nhận dữ liệu eventual consistency hoặc thiết kế read model phù hợp.",
           "sourceIds": [
             "src.official.martin-fowler-microservices"
           ],
           "outcomeIds": [
+            "microservices.outcome.database-per-service",
             "microservices.outcome.boundaries"
           ]
         },
         {
           "id": "sys.saga-pattern",
           "title": "Saga thay thế giao dịch hai pha (2PC) bằng một chuỗi các giao dịch cục bộ độc lập",
-          "explanation": "Mỗi dịch vụ thực hiện giao dịch của mình và phát sự kiện tiếp theo. Nếu một bước thất bại, Saga sẽ kích hoạt các giao dịch bù trừ (Compensating Transactions) theo chiều ngược lại để hoàn trả trạng thái.",
+          "explanation": "Saga phối hợp một chuỗi transaction cục bộ qua sự kiện hoặc lệnh, với bước bù khi tiến trình cần hoàn tác nghiệp vụ. Bù trừ không phải rollback nguyên tử: nó có thể thất bại, cần retry idempotent, timeout, trạng thái trung gian và can thiệp phục hồi. Dùng saga khi nghiệp vụ thực sự đi qua nhiều owner; transaction trong một database vẫn nên dùng transaction thông thường.",
           "sourceIds": [
             "src.official.martin-fowler-microservices"
           ],
           "outcomeIds": [
+            "microservices.outcome.saga",
             "microservices.outcome.database-per-service"
+          ]
+        },
+        {
+          "id": "sys.bounded-contexts",
+          "title": "Bounded Context đặt ranh giới model theo ngôn ngữ và quy tắc nghiệp vụ",
+          "explanation": "Bounded Context là ranh giới nơi một model/term có ý nghĩa nhất quán; không phải mỗi noun/domain object tự động thành service. Chọn service boundary theo ownership dữ liệu, thay đổi và năng lực deploy độc lập; ranh giới sai làm chatty calls hoặc phối hợp release tăng. Dùng context mapping để nói rõ tích hợp giữa các model.",
+          "sourceIds": [
+            "enrich.p3.fowler.bounded-context"
+          ],
+          "outcomeIds": [
+            "microservices.outcome.boundaries"
+          ]
+        },
+        {
+          "id": "sys.gateway-discovery",
+          "title": "Gateway và service discovery giải quyết hai ranh giới định tuyến khác nhau",
+          "explanation": "API Gateway cung cấp entry point cho client và có thể định tuyến/cross-cutting policy; không nên gom toàn bộ nghiệp vụ hoặc trở thành điểm duy nhất không thể mở rộng. Service discovery tìm instance/service endpoint thay đổi theo môi trường; registration/health và authorization vẫn là trách nhiệm riêng. Chọn gateway/discovery theo topology và failure mode, không mặc định một sản phẩm tự giải quyết identity, health, retry và service ownership.",
+          "sourceIds": [
+            "enrich.p3.aws.api-gateway",
+            "enrich.p3.consul.discovery"
+          ],
+          "outcomeIds": [
+            "microservices.outcome.boundaries"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.martin-fowler-microservices"
+        "src.official.martin-fowler-microservices",
+        "enrich.p3.fowler.bounded-context",
+        "enrich.p3.aws.api-gateway",
+        "enrich.p3.consul.discovery"
       ],
       "learningReferences": [
         {
@@ -207,6 +298,103 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "sys.database-per-service",
             "sys.saga-pattern"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.fowler.bounded-context",
+          "supports": "Bounded contexts and explicit model boundaries",
+          "coreIdeaIds": [
+            "sys.bounded-contexts"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.aws.api-gateway",
+          "supports": "Gateway entry point capabilities and limits",
+          "coreIdeaIds": [
+            "sys.gateway-discovery"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.consul.discovery",
+          "supports": "Service registration, lookup and discovery limits",
+          "coreIdeaIds": [
+            "sys.gateway-discovery"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "microservices-architecture.review.01",
+          "prompt": "Hai service truy vấn trực tiếp bảng dữ liệu của nhau. Ranh giới nào đã bị phá vỡ?",
+          "answer": "Mỗi service sở hữu dữ liệu miền của mình; service khác dùng API hoặc sự kiện đã công bố thay vì phụ thuộc bảng nội bộ.",
+          "explanation": "Truy cập chéo khiến thay đổi schema của một service có thể làm hỏng service kia.",
+          "coreIdeaIds": [
+            "sys.database-per-service"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.02",
+          "prompt": "Đơn hàng đã giữ chỗ hàng tồn nhưng thanh toán thất bại. Saga nên làm gì?",
+          "answer": "Chạy bước bù trừ giải phóng hàng theo cách lặp lại an toàn, đồng thời lưu trạng thái để thử lại hoặc phục hồi.",
+          "explanation": "Bù trừ là hành động nghiệp vụ mới, không phải rollback nguyên tử của cả chuỗi.",
+          "coreIdeaIds": [
+            "sys.saga-pattern"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.03",
+          "prompt": "Một service cập nhật hai bảng trong cùng cơ sở dữ liệu của nó. Có cần Saga không?",
+          "answer": "Không; dùng transaction cục bộ trong cơ sở dữ liệu do service đó sở hữu.",
+          "explanation": "Saga dành cho quy trình trải qua nhiều owner độc lập.",
+          "coreIdeaIds": [
+            "sys.saga-pattern"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.04",
+          "prompt": "Consumer nhận cùng một sự kiện hai lần. Bất biến nào ngăn tác dụng phụ bị lặp?",
+          "answer": "Xử lý idempotent bằng khóa sự kiện/nghiệp vụ ổn định và lưu kết quả đã xử lý.",
+          "explanation": "Giao nhận có thể lặp nên consumer phải nhận diện lần xử lý lại.",
+          "coreIdeaIds": [
+            "sys.saga-pattern"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.05",
+          "prompt": "Database-per-service gây ra đánh đổi gì?",
+          "answer": "Truy vấn xuyên service và transaction nguyên tử nhiều miền khó hơn; cần ghép qua API/sự kiện hoặc read model và chấp nhận độ trễ nhất quán đã thiết kế.",
+          "explanation": "Quyền sở hữu độc lập giảm ghép chặt nhưng làm truy vấn liên miền phức tạp hơn.",
+          "coreIdeaIds": [
+            "sys.database-per-service"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.boundary",
+          "prompt": "Hai team dùng từ “Account” với quy tắc và vòng đời khác nhau. Có nên ép vào một shared model?",
+          "answer": "Không mặc định; xác định bounded context và mô hình tích hợp rõ trước khi chọn service boundary.",
+          "explanation": "Một thuật ngữ có thể mang ý nghĩa khác nhau giữa các miền.",
+          "coreIdeaIds": [
+            "sys.bounded-contexts"
+          ]
+        },
+        {
+          "id": "microservices-architecture.review.routing",
+          "prompt": "Gateway biết URL public nhưng instance backend thay đổi theo deploy. Cơ chế nào giải quyết việc tìm instance?",
+          "answer": "Service discovery/registry cung cấp endpoint hiện hành; gateway và discovery vẫn là hai trách nhiệm khác nhau.",
+          "explanation": "Entry routing và tra cứu service instance không cùng một chức năng.",
+          "coreIdeaIds": [
+            "sys.gateway-discovery"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Khi dịch vụ thanh toán cần dữ liệu kho, nó gọi hợp đồng của dịch vụ tồn kho thay vì đọc thẳng bảng nội bộ."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Nếu thanh toán lỗi sau khi giữ chỗ hàng, tiến trình bù phải có trạng thái lưu bền để phục hồi sau timeout."
         }
       ]
     },
@@ -214,11 +402,14 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc Microservices và Thiết kế hướng Miền (Domain-Driven Design)",
       "sourceIds": [
-        "src.official.martin-fowler-microservices"
+        "src.official.martin-fowler-microservices",
+        "enrich.p3.fowler.bounded-context",
+        "enrich.p3.aws.api-gateway",
+        "enrich.p3.consul.discovery"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -243,14 +434,14 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "ml-features.outcome.evaluation",
-          "description": "Lựa chọn đúng chỉ số đánh giá (F1-score thay vì Accuracy) khi bài toán có tỷ lệ dữ liệu mất cân bằng nghiêm trọng."
+          "description": "Chọn metric theo chi phí false positive/false negative, cân bằng lớp, ngưỡng vận hành và mục tiêu nghiệp vụ; không có một metric tối ưu cho mọi bài toán."
         }
       ],
       "coreIdeas": [
         {
           "id": "ml.data-leakage-prevention",
           "title": "Không bao giờ chuẩn hóa dữ liệu dựa trên toàn bộ tập dữ liệu trước khi chia tập kiểm tra",
-          "explanation": "Mọi phép tính giá trị trung bình hay độ lệch chuẩn chỉ được phép học trên tập Train (fit), sau đó mới áp dụng phép biến đổi lên tập Test (transform) để phản ánh đúng năng lực tổng quát hóa của mô hình.",
+          "explanation": "Chia dữ liệu trước, rồi đặt chuẩn hóa/imputation/chọn đặc trưng trong pipeline để mỗi fold chỉ fit trên phần train của fold đó. Sau khi chọn cấu hình bằng validation, có thể fit pipeline cuối trên dữ liệu phát triển đã cho phép và đánh giá một lần trên test khóa kín. Fit scaler trước split truyền thống trị từ validation/test vào train và làm kết quả lạc quan.",
           "sourceIds": [
             "src.official.scikit-learn"
           ],
@@ -261,7 +452,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "ml.precision-recall-tradeoff",
           "title": "Độ chính xác tổng thể (Accuracy) là chỉ số đánh lừa trong bài toán mất cân bằng",
-          "explanation": "Nếu 99% mẫu là bình thường và 1% là gian lận, mô hình dự đoán tất cả là bình thường vẫn đạt Accuracy 99% nhưng vô dụng. Phải dùng Precision (độ chuẩn xác khi báo động) và Recall (khả năng tóm trúng tội phạm).",
+          "explanation": "Với 99% giao dịch bình thường, mô hình luôn dự đoán “bình thường” đạt accuracy 99% nhưng recall gian lận bằng 0. Precision trả lời “trong cảnh báo, bao nhiêu cảnh báo đúng”; recall trả lời “bao nhiêu gian lận được phát hiện”. Báo cả hai cùng confusion matrix và chọn threshold theo chi phí xử lý/cơ hội bỏ lọt, không coi một metric là tối ưu cho mọi bên.",
           "sourceIds": [
             "src.official.scikit-learn"
           ],
@@ -282,6 +473,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "ml.precision-recall-tradeoff"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "ml-feature-engineering.review.01",
+          "prompt": "Scaler được fit trước khi chạy cross-validation. Thông tin nào đã rò rỉ?",
+          "answer": "Thống kê của fold validation đã lọt vào huấn luyện; đặt tiền xử lý trong pipeline để mỗi fold chỉ fit trên phần train.",
+          "explanation": "Mọi thống kê học từ dữ liệu phải tính riêng trong từng fold.",
+          "coreIdeaIds": [
+            "ml.data-leakage-prevention"
+          ]
+        },
+        {
+          "id": "ml-feature-engineering.review.02",
+          "prompt": "Gian lận chiếm 1%; mô hình đạt accuracy 99% nhưng không phát hiện giao dịch nào. Chỉ số nào phơi bày thất bại?",
+          "answer": "Recall bằng 0; xem thêm confusion matrix, precision và chi phí của hai loại lỗi.",
+          "explanation": "Accuracy cao chỉ phản ánh lớp bình thường chiếm đa số.",
+          "coreIdeaIds": [
+            "ml.precision-recall-tradeoff"
+          ]
+        },
+        {
+          "id": "ml-feature-engineering.review.03",
+          "prompt": "Vì sao không dùng tập test để chọn ngưỡng xác suất?",
+          "answer": "Chọn lặp lại trên test làm điểm số lạc quan; chọn ngưỡng bằng validation rồi đánh giá cuối trên test.",
+          "explanation": "Test cần độc lập khỏi các quyết định chọn cấu hình.",
+          "coreIdeaIds": [
+            "ml.data-leakage-prevention"
+          ]
+        },
+        {
+          "id": "ml-feature-engineering.review.04",
+          "prompt": "Hai dòng của cùng một người rơi vào train và test. Rủi ro nào xuất hiện?",
+          "answer": "Thông tin tương quan theo danh tính có thể rò giữa hai tập; nếu triển khai trên người chưa gặp, hãy chia nhóm theo người.",
+          "explanation": "Chia theo dòng không mô phỏng được tình huống gặp đối tượng mới.",
+          "coreIdeaIds": [
+            "ml.data-leakage-prevention"
+          ]
+        },
+        {
+          "id": "ml-feature-engineering.review.05",
+          "prompt": "Imputer được fit trên toàn bộ dữ liệu trước khi chia. Chỉ dùng cột feature có đủ an toàn không?",
+          "answer": "Không; phân phối feature của test vẫn ảnh hưởng phép biến đổi. Chỉ fit imputer trên train.",
+          "explanation": "Không dùng nhãn vẫn có thể rò thống kê từ tập đánh giá.",
+          "coreIdeaIds": [
+            "ml.data-leakage-prevention"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Trong cross-validation, scaler được fit riêng trên fold train rồi áp dụng lên fold validation tương ứng."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Nếu một khách hàng có nhiều giao dịch, hãy giữ các dòng của họ cùng một fold khi đánh giá người dùng mới."
+        }
       ]
     },
     "provenance": {
@@ -290,9 +539,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.official.scikit-learn"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -313,19 +562,24 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "mlops.outcome.registry",
-          "description": "Kiểm soát chặt chẽ phiên bản mô hình được đưa lên production có khả năng rollback ngay lập tức khi phát sinh lỗi."
+          "description": "Quản lý phiên bản, artifact, lineage và rollback model; ghi cấu hình/môi trường cần thiết để so sánh hoặc tái tạo thử nghiệm."
         },
         {
           "id": "mlops.outcome.drift",
           "description": "Thiết lập hệ thống cảnh báo sớm khi phân phối dữ liệu đầu vào thực tế lệch pha so với dữ liệu huấn luyện ban đầu."
+        },
+        {
+          "id": "mlops.outcome.tracking",
+          "description": "Ghi và tra cứu runs, metric, artifact và lineage để so sánh thử nghiệm."
         }
       ],
       "coreIdeas": [
         {
           "id": "mlops.reproducibility",
-          "title": "Một thử nghiệm học máy chỉ có giá trị khi nó có thể tái lập hoàn toàn",
-          "explanation": "MLOps ghi lại bộ ba: Mã nguồn (Git commit) + Dữ liệu (Data snapshot) + Siêu tham số (Hyperparameters). Thiếu một trong ba yếu tố này, bạn sẽ không thể tái hiện lại mô hình có độ chính xác cao đó trong tương lai.",
+          "title": "Lineage và khả năng tái lập thử nghiệm",
+          "explanation": "Khả năng tái lập giúp điều tra và so sánh thử nghiệm. Ghi phiên bản mã, tham chiếu bất biến tới dữ liệu, cấu hình, dependency và môi trường; giữ artifact, metric và lineage. Các thông tin này hỗ trợ tái tạo nhưng không luôn bảo đảm kết quả giống từng bit do phần cứng hoặc phép toán không xác định. Không ghi credential vào log.",
           "sourceIds": [
+            "enrich.p3.mlflow.tracking",
             "src.official.scikit-learn"
           ],
           "outcomeIds": [
@@ -335,26 +589,148 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mlops.silent-degradation",
           "title": "Mô hình học máy hỏng hóc một cách âm thầm (Silent failure) chứ không báo lỗi sập server",
-          "explanation": "Khi thị hiếu người dùng hoặc kinh tế thay đổi (Concept Drift), mã nguồn API vẫn trả về HTTP 200 nhưng kết quả dự đoán ngày càng sai lệch. Cần liên tục giám sát chất lượng dự đoán thực tế trên môi trường live.",
+          "explanation": "API có thể tiếp tục trả 200 trong khi dự đoán mất chất lượng. Theo dõi độ trễ/lỗi kỹ thuật riêng với phân phối đầu vào, phân bố prediction và metric có nhãn đến trễ; cảnh báo cần chỉ rõ cửa sổ, phân khúc và ngưỡng. Feature drift chỉ kích hoạt điều tra, không tự chứng minh concept drift hay authorize tự động deploy mô hình mới. Pipeline preprocessing cần được áp dụng nhất quán khi train và serve; drift/quality monitoring vẫn cần metric, log và nhãn production riêng, vì scikit-learn pipeline tự nó không phát cảnh báo vận hành.",
           "sourceIds": [
+            "enrich.p3.mlflow.registry",
+            "enrich.p3.mlflow.serving",
+            "enrich.p3.argo.canary",
             "src.official.scikit-learn"
           ],
           "outcomeIds": [
             "mlops.outcome.drift"
           ]
+        },
+        {
+          "id": "mlops.experiment-tracking",
+          "title": "Theo dõi thử nghiệm bằng runs và artifacts",
+          "explanation": "Mỗi run ghi tham số, metric, artifact và metadata để so sánh các thử nghiệm cùng quy trình đánh giá; đặt tên/nhãn giúp tìm run liên quan. Tracking ghi nhận bằng chứng, không bảo đảm dữ liệu đầu vào bất biến hay phép tính tái lập nếu không lưu lineage và môi trường.",
+          "sourceIds": [
+            "enrich.p3.mlflow.tracking"
+          ],
+          "outcomeIds": [
+            "mlops.outcome.tracking"
+          ]
+        },
+        {
+          "id": "mlops.registry-serving",
+          "title": "Registry, serving và rollout có kiểm soát",
+          "explanation": "Registry quản lý phiên bản, lineage và alias để deployment tham chiếu artifact cụ thể; trạng thái registry tự nó không phê duyệt phát hành. Serving cần theo dõi lỗi, độ trễ và chất lượng dự đoán; canary tăng traffic theo giai đoạn và chỉ tiếp tục khi health checks cùng phân tích đạt tiêu chí, với khả năng rollback.",
+          "sourceIds": [
+            "enrich.p3.mlflow.registry",
+            "enrich.p3.mlflow.serving",
+            "enrich.p3.argo.canary"
+          ],
+          "outcomeIds": [
+            "mlops.outcome.registry",
+            "mlops.outcome.drift"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.scikit-learn"
+        "src.official.scikit-learn",
+        "enrich.p3.mlflow.tracking",
+        "enrich.p3.mlflow.registry",
+        "enrich.p3.mlflow.serving",
+        "enrich.p3.argo.canary"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.scikit-learn",
-          "supports": "Một thử nghiệm học máy chỉ có giá trị khi nó có thể tái lập hoàn toàn; Mô hình học máy hỏng hóc một cách âm thầm (Silent failure) chứ không báo lỗi sập server",
+          "supports": "Reusing fitted preprocessing and estimator steps as a pipeline; this does not provide production drift alerts.",
           "coreIdeaIds": [
             "mlops.reproducibility",
             "mlops.silent-degradation"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.mlflow.tracking",
+          "supports": "Theo dõi run, tham số, metric và artifacts",
+          "coreIdeaIds": [
+            "mlops.reproducibility",
+            "mlops.experiment-tracking"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.mlflow.registry",
+          "supports": "Phiên bản, alias và lineage trong Model Registry",
+          "coreIdeaIds": [
+            "mlops.silent-degradation",
+            "mlops.registry-serving"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.mlflow.serving",
+          "supports": "Triển khai và serving model",
+          "coreIdeaIds": [
+            "mlops.silent-degradation",
+            "mlops.registry-serving"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.argo.canary",
+          "supports": "Rollout canary theo giai đoạn",
+          "coreIdeaIds": [
+            "mlops.registry-serving"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mlops-lifecycle.review.01",
+          "prompt": "Artifact mô hình có metric nhưng không có phiên bản dữ liệu. Có thể tái lập lần huấn luyện không?",
+          "answer": "Không đáng tin; cần lưu tham chiếu dữ liệu bất biến, mã, cấu hình, dependency và môi trường chạy.",
+          "explanation": "Cùng mã nhưng khác dữ liệu hoặc môi trường vẫn có thể cho kết quả khác.",
+          "coreIdeaIds": [
+            "mlops.reproducibility",
+            "mlops.experiment-tracking"
+          ]
+        },
+        {
+          "id": "mlops-lifecycle.review.02",
+          "prompt": "API vẫn trả 200 nhưng độ chính xác nghiệp vụ giảm. Thiếu lớp giám sát nào?",
+          "answer": "Theo dõi chất lượng theo nhóm khi nhãn đến; chỉ số sẵn sàng API không đo được ích lợi của dự đoán.",
+          "explanation": "Tình trạng kỹ thuật khỏe không đồng nghĩa dự đoán còn hữu ích.",
+          "coreIdeaIds": [
+            "mlops.silent-degradation"
+          ]
+        },
+        {
+          "id": "mlops-lifecycle.review.03",
+          "prompt": "Cố định seed có bảo đảm trọng số giống từng bit giữa các GPU không?",
+          "answer": "Không; phần cứng, thư viện và phép toán không xác định có thể tạo kết quả khác. Hãy ghi môi trường và giới hạn tái lập.",
+          "explanation": "Seed chỉ kiểm soát một phần nguồn ngẫu nhiên, không chuẩn hóa toàn bộ phép tính.",
+          "coreIdeaIds": [
+            "mlops.reproducibility"
+          ]
+        },
+        {
+          "id": "mlops-lifecycle.review.04",
+          "prompt": "Registry báo ứng viên đã qua validation. Mô hình tự động được phép lên production chưa?",
+          "answer": "Chưa; cần quy trình phê duyệt, đánh giá tác động và kiểm soát triển khai rõ ràng.",
+          "explanation": "Validation là bằng chứng kỹ thuật, không tự thay quyết định phát hành.",
+          "coreIdeaIds": [
+            "mlops.registry-serving"
+          ]
+        },
+        {
+          "id": "mlops-lifecycle.review.05",
+          "prompt": "Không được lưu loại bí mật nào trong tham số thí nghiệm?",
+          "answer": "Thông tin xác thực và API key; chỉ lưu tham chiếu an toàn, đồng thời che chúng khỏi log và artifact.",
+          "explanation": "Metadata thí nghiệm không phải nơi cất credential.",
+          "coreIdeaIds": [
+            "mlops.reproducibility"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Để dựng lại mô hình được duyệt, nhóm lấy đúng snapshot dữ liệu, commit mã và cấu hình gắn với artifact."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Dashboard API vẫn xanh trong lúc kết quả dự đoán suy giảm; cần theo dõi nhãn và chất lượng theo phân khúc."
         }
       ]
     },
@@ -362,11 +738,15 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Vòng đời MLOps: Theo dõi Thử nghiệm, Quản lý Phiên bản Mô hình và Triển khai",
       "sourceIds": [
-        "src.official.scikit-learn"
+        "src.official.scikit-learn",
+        "enrich.p3.mlflow.tracking",
+        "enrich.p3.mlflow.registry",
+        "enrich.p3.mlflow.serving",
+        "enrich.p3.argo.canary"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -391,13 +771,17 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mlops-monitoring-drift.out.2",
           "description": "Tự động hóa chu kỳ vận hành mô hình khép kín từ giám sát đến cập nhật phiên bản mới."
+        },
+        {
+          "id": "mlops.outcome.retraining-gates",
+          "description": "Đánh giá ứng viên model qua dữ liệu, metric, policy và rollout có gate trước promotion."
         }
       ],
       "coreIdeas": [
         {
           "id": "mlops-monitoring-drift.idea.drift",
           "title": "Hiện tượng Data & Concept Drift",
-          "explanation": "Hành vi người dùng và dữ liệu thực tế luôn biến đổi theo thời gian; nếu không giám sát, mô hình AI sẽ nhanh chóng mất đi giá trị dự đoán.",
+          "explanation": "Data drift là thay đổi phân phối feature; concept drift là thay đổi quan hệ giữa feature và target. Một chỉ số phân phối tăng không chứng minh model utility đã giảm, còn chất lượng có thể giảm mà phân phối biên trông ổn định. So sánh theo thời gian/nhóm với baseline, kiểm tra chất lượng nguồn và đối chiếu nhãn thực khi có.",
           "sourceIds": [
             "src.official.mlflow"
           ],
@@ -408,17 +792,38 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mlops-monitoring-drift.idea.monitoring",
           "title": "Giám sát thống kê liên tục",
-          "explanation": "Sử dụng các chỉ số như Population Stability Index (PSI) để định lượng mức độ thay đổi của phân phối tính năng và cảnh báo kịp thời.",
+          "explanation": "Theo dõi feature, prediction, lỗi kỹ thuật và metric có nhãn theo cùng định nghĩa, cửa sổ và phân khúc. KS hai mẫu so sánh phân phối liên tục theo CDF, còn Wasserstein đo khoảng cách phân phối theo đơn vị feature; cả hai nhạy với cỡ mẫu, scale và chọn feature. PSI so sánh histogram đã chia bin. Không phép đo drift nào tự chứng minh utility giảm; xác minh cảnh báo với dữ liệu nguồn và nhãn thực.",
           "sourceIds": [
-            "src.official.mlflow"
+            "src.official.mlflow",
+            "enrich.p3.scipy.ks-test",
+            "enrich.p3.scipy.wasserstein"
           ],
           "outcomeIds": [
             "mlops-monitoring-drift.out.2"
           ]
+        },
+        {
+          "id": "mlops-monitoring-drift.idea.retraining-gates",
+          "title": "Tái huấn luyện là pipeline có gate, không phải phản xạ theo ngưỡng drift",
+          "explanation": "Tín hiệu drift có thể mở run huấn luyện ứng viên, nhưng trước khi promote cần kiểm tra chất lượng dữ liệu/nhãn, leakage, metric theo phân khúc, so sánh baseline, kiểm thử và phê duyệt theo policy. Đăng ký artifact/lineage, triển khai canary có health/quality gate và rollback đã thử. Tự động hóa các bước lặp lại được; không tự coi PSI/KS vượt ngưỡng là quyết định release.",
+          "sourceIds": [
+            "src.official.mlflow",
+            "enrich.p3.mlflow.tracking",
+            "enrich.p3.mlflow.registry",
+            "enrich.p3.argo.canary"
+          ],
+          "outcomeIds": [
+            "mlops.outcome.retraining-gates"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.mlflow"
+        "src.official.mlflow",
+        "enrich.p3.scipy.ks-test",
+        "enrich.p3.scipy.wasserstein",
+        "enrich.p3.mlflow.tracking",
+        "enrich.p3.mlflow.registry",
+        "enrich.p3.argo.canary"
       ],
       "learningReferences": [
         {
@@ -428,6 +833,101 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "mlops-monitoring-drift.idea.drift",
             "mlops-monitoring-drift.idea.monitoring"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.scipy.ks-test",
+          "supports": "KS two-sample distribution comparison and its limits",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.monitoring"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.scipy.wasserstein",
+          "supports": "Wasserstein distance and feature-scale interpretation",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.monitoring"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.mlflow.registry",
+          "supports": "Model versioning and promotion workflow",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.retraining-gates"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.argo.canary",
+          "supports": "Canary analysis and guarded traffic rollout",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.retraining-gates"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mlops-monitoring-drift.review.01",
+          "prompt": "PSI tăng sau khi thêm kênh tiếp thị mới nhưng nhãn chưa đến. Có thể kết luận điều gì?",
+          "answer": "Phân phối đầu vào đã đổi; chỉ dấu này chưa chứng minh chất lượng dự đoán giảm.",
+          "explanation": "PSI so sánh phân phối feature, không đo utility khi chưa có nhãn.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.drift"
+          ]
+        },
+        {
+          "id": "mlops-monitoring-drift.review.02",
+          "prompt": "Nhãn đến trễ hai tuần. Giám sát chất lượng nên so sánh thế nào cho công bằng?",
+          "answer": "Nhóm dự đoán theo ngày ra quyết định, so với cùng cửa sổ nhận nhãn và báo tỷ lệ nhãn còn thiếu.",
+          "explanation": "Nếu bỏ qua độ trễ/thiếu nhãn, cohort mới trông kém hoặc tốt giả tạo.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.monitoring"
+          ]
+        },
+        {
+          "id": "mlops-monitoring-drift.review.03",
+          "prompt": "Phân phối feature ổn định nhưng precision giảm. Khái niệm nào có thể giải thích?",
+          "answer": "Quan hệ giữa feature và target có thể đổi (concept drift), dù phân phối biên của feature không đổi rõ.",
+          "explanation": "Chỉ kiểm tra feature drift có thể bỏ sót thay đổi cơ chế sinh nhãn.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.drift"
+          ]
+        },
+        {
+          "id": "mlops-monitoring-drift.review.04",
+          "prompt": "PSI vượt ngưỡng ở feature ít ảnh hưởng. Có nên tự huấn luyện lại mô hình?",
+          "answer": "Không; coi ngưỡng là tín hiệu điều tra, xác nhận chất lượng dữ liệu và utility trên nhãn trước.",
+          "explanation": "Ngưỡng thống kê không phải quy tắc tái huấn luyện phổ quát.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.monitoring"
+          ]
+        },
+        {
+          "id": "mlops-monitoring-drift.review.05",
+          "prompt": "Bộ phân tích upstream bắt đầu đổi giá trị thiếu thành 0. Đây là drift dữ liệu hay lỗi nguồn?",
+          "answer": "Trước tiên điều tra lỗi chất lượng/nguồn; phân biệt thay đổi dữ liệu thật với instrumentation bị hỏng.",
+          "explanation": "Phân phối bất thường có thể do pipeline sai chứ không phải hành vi người dùng đổi.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.drift"
+          ]
+        },
+        {
+          "id": "mlops-monitoring-drift.review.retraining",
+          "prompt": "Một batch mới vượt ngưỡng KS. Điều kiện nào cần có trước khi promotion model tự động?",
+          "answer": "Ứng viên phải qua kiểm tra dữ liệu, metric/segment so với baseline, policy approval và canary gate; drift chỉ kích hoạt đánh giá.",
+          "explanation": "Thống kê phân phối không thay thế đánh giá utility và kiểm soát phát hành.",
+          "coreIdeaIds": [
+            "mlops-monitoring-drift.idea.retraining-gates"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Kênh quảng cáo mới làm PSI tăng; cảnh báo yêu cầu kiểm tra dữ liệu và chờ nhãn trước khi kết luận chất lượng giảm."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Nhãn đến trễ được ghép theo ngày quyết định, không so lẫn các lứa có thời gian trưởng thành khác nhau."
         }
       ]
     },
@@ -435,17 +935,22 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "MLOps: Giám sát Mô hình, Data Drift & Tái huấn luyện Tự động",
       "sourceIds": [
-        "src.official.mlflow"
+        "src.official.mlflow",
+        "enrich.p3.scipy.ks-test",
+        "enrich.p3.scipy.wasserstein",
+        "enrich.p3.mlflow.tracking",
+        "enrich.p3.mlflow.registry",
+        "enrich.p3.argo.canary"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
     "id": "mobile-cross-platform-core",
     "title": "Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter",
-    "summary": "Làm chủ các khái niệm cốt lõi khi phát triển ứng dụng di động đa nền tảng: Bridge vs Direct native invocation, Widget tree, Component lifecycle và tối ưu hóa hiệu năng render 60fps.",
+    "summary": "Nắm mô hình hiển thị và vòng đời của React Native/Flutter, cùng các đánh đổi khi tích hợp giao diện và API riêng của từng nền tảng.",
     "content": {
       "scope": "React Native (Fabric architecture, TurboModules), Flutter (Dart, Skia/Impeller engine, Widget tree), Responsive mobile UI, Platform-specific code.",
       "inScope": [
@@ -460,19 +965,21 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "mobile.outcome.cross-platform",
-          "description": "Xây dựng ứng dụng di động chạy đồng thời trên cả iOS và Android chia sẻ hơn 85% mã nguồn chung."
+          "description": "Thiết kế ứng dụng iOS/Android dùng chung phần logic phù hợp, xử lý khác biệt tích hợp và vòng đời nền tảng; đo hiệu năng trên thiết bị đích."
         },
         {
           "id": "mobile.outcome.performance",
-          "description": "Tối ưu hóa giao diện ứng dụng đạt chuẩn tốc độ khung hình 60fps mượt mà trên cả các thiết bị cấu hình thấp."
+          "description": "Đo ngân sách khung hình và điểm nghẽn render trên thiết bị đích; xét thêm phục hồi vòng đời khi hệ điều hành tạm dừng hoặc thu hồi tài nguyên."
         }
       ],
       "coreIdeas": [
         {
           "id": "mobile.native-rendering",
-          "title": "Cả React Native và Flutter đều vẽ ra các thành phần đồ họa gốc, không phải chạy trong WebView",
-          "explanation": "Điều này mang lại trải nghiệm cảm ứng chân thực, cử chỉ vuốt mượt mà và hiệu năng vượt trội so với các giải pháp ứng dụng lai HTML cũ.",
+          "title": "Mô hình giao diện khác nhau giữa React Native và Flutter",
+          "explanation": "React Native dùng renderer và host components để kết nối UI với nền tảng native; Flutter dùng framework và engine riêng để vẽ giao diện nhất quán trên các nền tảng. Hai mô hình đều có trade-off về tích hợp platform, fidelity và cập nhật; không thể khái quát rằng cả hai đều render widget native. React Native reuses React’s component model while providing native platform integration; Flutter’s framework/engine is distinct, so shared programming model does not imply the same renderer.",
           "sourceIds": [
+            "enrich.p3.react-native.architecture",
+            "enrich.p3.flutter.architecture",
             "src.official.react"
           ],
           "outcomeIds": [
@@ -482,9 +989,22 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mobile.lifecycle-background",
           "title": "Ứng dụng di động phải thích nghi với việc bị hệ điều hành tạm dừng hoặc thu hồi RAM bất cứ lúc nào",
-          "explanation": "Khi người dùng nhận cuộc gọi hoặc chuyển ứng dụng, hệ điều hành sẽ đưa app vào trạng thái nền (Background). Lập trình viên phải lưu lại trạng thái tức thì để khi người dùng quay lại không bị mất dữ liệu đang nhập dở.",
+          "explanation": "Hệ điều hành có thể pause, thu hồi process hoặc kết thúc ứng dụng nền mà không cho thời gian lưu mọi trạng thái. Lưu tiến độ quan trọng theo các mốc hợp lý và phục hồi từ dữ liệu bền vững; tránh ghi quá thường xuyên hoặc lưu bí mật không mã hóa. Lifecycle callback giúp phản ứng khi app background, nhưng không thay thế autosave bền vững. On app background/foreground transitions, pause or resume platform work and clean up React effects/subscriptions so stale timers or listeners do not survive the screen lifecycle.",
           "sourceIds": [
             "src.official.react"
+          ],
+          "outcomeIds": [
+            "mobile.outcome.cross-platform",
+            "mobile.outcome.performance"
+          ]
+        },
+        {
+          "id": "mobile.performance-budget",
+          "title": "Đo hiệu năng giao diện trên thiết bị mục tiêu",
+          "explanation": "Ngân sách mỗi frame phụ thuộc tần số refresh: khoảng 16,7 ms ở 60 Hz và ngắn hơn ở màn hình tần số cao. Profile JS/UI thread và rendering trên thiết bị mục tiêu để phân biệt tính toán, layout, hình ảnh và bridge/platform work; benchmark debug build hoặc một thiết bị không đại diện không đủ kết luận. Tối ưu điểm nghẽn đã đo và kiểm tra lại trải nghiệm cùng độ chính xác.",
+          "sourceIds": [
+            "enrich.p3.react-native.performance",
+            "enrich.p3.flutter.performance"
           ],
           "outcomeIds": [
             "mobile.outcome.performance"
@@ -492,16 +1012,115 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.react"
+        "src.official.react",
+        "enrich.p3.react-native.architecture",
+        "enrich.p3.flutter.architecture",
+        "enrich.p3.react-native.performance",
+        "enrich.p3.flutter.performance"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.react",
-          "supports": "Cả React Native và Flutter đều vẽ ra các thành phần đồ họa gốc, không phải chạy trong WebView; Ứng dụng di động phải thích nghi với việc bị hệ điều hành tạm dừng hoặc thu hồi RAM bất cứ lúc nào",
+          "supports": "React component/effect model for UI composition and cleanup of subscriptions; platform lifecycle events still come from native integration.",
           "coreIdeaIds": [
             "mobile.native-rendering",
             "mobile.lifecycle-background"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.react-native.architecture",
+          "supports": "Renderer và giao tiếp native của React Native",
+          "coreIdeaIds": [
+            "mobile.native-rendering"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.flutter.architecture",
+          "supports": "Framework, engine và embedder của Flutter",
+          "coreIdeaIds": [
+            "mobile.native-rendering"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.react-native.performance",
+          "supports": "Profiling JS/UI threads on target devices",
+          "coreIdeaIds": [
+            "mobile.performance-budget"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.flutter.performance",
+          "supports": "Flutter rendering profiling and frame performance",
+          "coreIdeaIds": [
+            "mobile.performance-budget"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mobile-cross-platform-core.review.01",
+          "prompt": "React Native và Flutter đều được gọi là đa nền tảng. Chúng cùng hiển thị điều khiển native theo một cách chứ?",
+          "answer": "Không. React Native ánh xạ component tới thành phần native; Flutter thường tự vẽ cây widget bằng engine. Hãy so yêu cầu tích hợp nền tảng.",
+          "explanation": "Cả hai chia sẻ logic/UI nhưng mô hình kết xuất và cầu nối hệ điều hành khác nhau.",
+          "coreIdeaIds": [
+            "mobile.native-rendering"
+          ]
+        },
+        {
+          "id": "mobile-cross-platform-core.review.02",
+          "prompt": "Ứng dụng bị đưa xuống nền khi biểu mẫu còn dang dở. Callback vòng đời có đủ để giữ dữ liệu không?",
+          "answer": "Không; lưu bản nháp quan trọng bền vững và khôi phục sau khi process được tạo lại.",
+          "explanation": "Hệ điều hành có thể kết thúc process mà không cho callback cuối để lưu.",
+          "coreIdeaIds": [
+            "mobile.lifecycle-background"
+          ]
+        },
+        {
+          "id": "mobile-cross-platform-core.review.03",
+          "prompt": "Plugin camera cần thiết đã ngừng bảo trì trên một hệ điều hành đích. Cần cân nhắc gì?",
+          "answer": "Hỗ trợ nền tảng, quyền truy cập và trách nhiệm nâng cấp plugin có thể quan trọng hơn mức tái sử dụng mã.",
+          "explanation": "Plugin lỗi thời có thể làm lựa chọn đa nền tảng không còn khả thi.",
+          "coreIdeaIds": [
+            "mobile.native-rendering"
+          ]
+        },
+        {
+          "id": "mobile-cross-platform-core.review.04",
+          "prompt": "Lưu mọi phím bấm bảo vệ dữ liệu nhưng tốn pin. Cần cân bằng thế nào?",
+          "answer": "Dùng checkpoint có giới hạn hoặc debounce theo rủi ro mất dữ liệu và chi phí lưu.",
+          "explanation": "Tần suất ghi cân bằng độ bền của bản nháp với tài nguyên thiết bị.",
+          "coreIdeaIds": [
+            "mobile.lifecycle-background"
+          ]
+        },
+        {
+          "id": "mobile-cross-platform-core.review.05",
+          "prompt": "Giao diện trông giống native có chứng minh ứng dụng không dùng WebView không?",
+          "answer": "Không; cần kiểm tra kiến trúc kết xuất và plugin thực tế.",
+          "explanation": "Diện mạo không xác định công nghệ hiển thị giao diện.",
+          "coreIdeaIds": [
+            "mobile.native-rendering"
+          ]
+        },
+        {
+          "id": "mobile-cross-platform-core.review.performance",
+          "prompt": "Animation rớt frame trên máy 120 Hz. Có thể dùng ngân sách 16,7 ms để kết luận còn dư thời gian không?",
+          "answer": "Không; 120 Hz cần frame khoảng 8,3 ms. Profile trên thiết bị đích để tìm thread/bước render nghẽn.",
+          "explanation": "Ngân sách frame phụ thuộc refresh rate và hiệu năng thiết bị.",
+          "coreIdeaIds": [
+            "mobile.performance-budget"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Màn hình dùng camera phụ thuộc plugin; cần kiểm tra quyền và hỗ trợ trên từng OS trước khi chọn framework."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Bản nháp biểu mẫu được lưu theo mốc khi ứng dụng chuyển nền để khôi phục sau khi hệ điều hành thu hồi process."
         }
       ]
     },
@@ -509,11 +1128,15 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Phát triển Ứng dụng Di động Đa nền tảng: Kiến trúc React Native và Flutter",
       "sourceIds": [
-        "src.official.react"
+        "src.official.react",
+        "enrich.p3.react-native.architecture",
+        "enrich.p3.flutter.architecture",
+        "enrich.p3.react-native.performance",
+        "enrich.p3.flutter.performance"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -534,7 +1157,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "mongo-agg.outcome.stages",
-          "description": "Xây dựng đường ống xử lý dữ liệu tuần tự với các giai đoạn được tối ưu thứ tự thực thi."
+          "description": "Xây pipeline theo ngữ nghĩa từng stage và kiểm tra execution plan, kích thước dữ liệu trung gian trên mẫu đại diện."
         },
         {
           "id": "mongo-agg.outcome.lookup",
@@ -545,7 +1168,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mongo.pipeline-stages",
           "title": "Aggregation Pipeline hoạt động như một dây chuyền sản xuất xử lý tài liệu",
-          "explanation": "Đầu ra của giai đoạn trước là đầu vào của giai đoạn sau. Đặt `$match` và `$sort` ở đầu đường ống để MongoDB có thể tận dụng chỉ mục trước khi chuyển dữ liệu vào RAM để tính toán gom nhóm.",
+          "explanation": "Aggregation pipeline chuyển tài liệu qua các stage. `$match` sớm thường giảm dữ liệu cho stage sau và MongoDB có thể tối ưu/di chuyển bộ lọc khi ngữ nghĩa cho phép; khả năng dùng index phụ thuộc vị trí, biểu thức và phiên bản. Kiểm tra explain, số tài liệu trung gian và thời gian trên dữ liệu đại diện. `$sort` lớn có thể tốn kém nếu không được hỗ trợ bởi index.",
           "sourceIds": [
             "src.official.mongodb"
           ],
@@ -556,7 +1179,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mongo.lookup-left-outer-join",
           "title": "$lookup thực hiện phép Left Outer Join sang một collection khác",
-          "explanation": "Kết quả của các bản ghi khớp nhau sẽ được nhúng dưới dạng một mảng tài liệu vào bản ghi gốc, cho phép liên kết linh hoạt mà vẫn giữ nguyên bản chất hướng tài liệu.",
+          "explanation": "`$lookup` bổ sung các tài liệu khớp từ collection khác thành một mảng; không có kết quả thì mảng rỗng. Kiểm tra index của khóa join và cardinality vì `$unwind` có thể nhân số hàng. Với quan hệ lớn hoặc dùng chung, cân nhắc reference/read model; embedding đổi giảm round trip lấy chi phí cập nhật và kích thước tài liệu.",
           "sourceIds": [
             "src.official.mongodb"
           ],
@@ -577,6 +1200,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "mongo.lookup-left-outer-join"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mongodb-aggregation-pipeline.review.01",
+          "prompt": "Bộ lọc tenant giảm hàng triệu sự kiện còn ít bản ghi. Nên đặt ở đâu và xác nhận lợi ích bằng gì?",
+          "answer": "Đặt `$match` sớm nếu không đổi ngữ nghĩa; kiểm tra explain và việc dùng index trên dữ liệu đại diện.",
+          "explanation": "Lọc sớm thường giảm dữ liệu cho stage sau, nhưng execution plan mới xác nhận hiệu quả.",
+          "coreIdeaIds": [
+            "mongo.pipeline-stages"
+          ]
+        },
+        {
+          "id": "mongodb-aggregation-pipeline.review.02",
+          "prompt": "`$lookup` rồi `$unwind` làm số dòng tăng mạnh. Nguyên nhân là gì?",
+          "answer": "Mỗi tài liệu con khớp có thể mở rộng tài liệu cha thành một dòng; kiểm tra cardinality và gom nhóm/giới hạn quan hệ.",
+          "explanation": "Số dòng tăng theo số kết quả khớp của quan hệ.",
+          "coreIdeaIds": [
+            "mongo.lookup-left-outer-join"
+          ]
+        },
+        {
+          "id": "mongodb-aggregation-pipeline.review.03",
+          "prompt": "`$lookup` không tìm thấy tài liệu con thì kết quả chứa gì?",
+          "answer": "Mảng kết quả rỗng; `$unwind` sau đó có thể loại tài liệu cha nếu không bật tùy chọn giữ phần tử rỗng.",
+          "explanation": "Cần tách hành vi left lookup khỏi stage unwind kế tiếp.",
+          "coreIdeaIds": [
+            "mongo.lookup-left-outer-join"
+          ]
+        },
+        {
+          "id": "mongodb-aggregation-pipeline.review.04",
+          "prompt": "Có nên luôn đặt `$sort` trước mọi stage khác không?",
+          "answer": "Không; sort lớn không có index có thể tốn kém và stage trước có thể làm đổi ngữ nghĩa. Hãy xem explain.",
+          "explanation": "Thứ tự stage phải vừa đúng kết quả vừa phù hợp plan thực tế.",
+          "coreIdeaIds": [
+            "mongo.pipeline-stages"
+          ]
+        },
+        {
+          "id": "mongodb-aggregation-pipeline.review.05",
+          "prompt": "Khi nào read model có thể phù hợp hơn `$lookup` lớn lặp đi lặp lại?",
+          "answer": "Khi chi phí ghép collection quá cao và dữ liệu phi chuẩn hóa có thể cập nhật với độ trễ phù hợp nghiệp vụ.",
+          "explanation": "Read model đổi chi phí truy vấn lấy độ phức tạp đồng bộ và độ mới dữ liệu.",
+          "coreIdeaIds": [
+            "mongo.lookup-left-outer-join"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Truy vấn báo cáo theo tenant lọc bằng `$match` trước các bước gom nhóm khi điều đó giữ nguyên ngữ nghĩa."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Một phụ huynh có nhiều tài liệu con sẽ bung thành nhiều dòng sau `$unwind`; kiểm tra số khớp trước khi cộng tổng."
+        }
       ]
     },
     "provenance": {
@@ -585,9 +1266,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.official.mongodb"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -612,14 +1293,14 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "mongo-model.outcome.validation",
-          "description": "Thiết lập JSON Schema Validation ở tầng collection để ngăn ngừa dữ liệu rác."
+          "description": "Dùng schema validation cho cấu trúc và kiểu dữ liệu; kiểm tra giới hạn document 16 MiB cùng ràng buộc nghiệp vụ, lựa chọn embed/reference để tránh document tăng không giới hạn."
         }
       ],
       "coreIdeas": [
         {
           "id": "mongo.embedding-philosophy",
           "title": "Dữ liệu được truy cập cùng nhau nên được lưu trữ cùng nhau",
-          "explanation": "Nhúng tài liệu con giúp lấy toàn bộ thông tin cần thiết chỉ trong một thao tác đọc duy nhất từ đĩa, loại bỏ nhu cầu thực hiện các phép JOIN phức tạp tốn kém.",
+          "explanation": "Embedding hữu ích khi dữ liệu con thường được đọc cùng cha, có vòng đời gắn với cha và tăng trưởng bị giới hạn; nó giảm round trip và cho phép cập nhật nguyên tử trong một document. Reference phù hợp quan hệ nhiều-nhiều, dữ liệu lớn/tăng vô hạn hoặc cần cập nhật độc lập. Thiết kế theo access pattern và nhất quán cập nhật, không áp dụng “store together” cho mọi quan hệ.",
           "sourceIds": [
             "src.official.mongodb"
           ],
@@ -630,7 +1311,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mongo.document-size-limit",
           "title": "Giới hạn kích thước tài liệu BSON là 16MB",
-          "explanation": "Không bao giờ nhúng một mảng có khả năng tăng trưởng vô hạn (unbounded array) vào trong tài liệu. Khi mảng có thể chứa hàng nghìn phần tử, bắt buộc phải chuyển sang mô hình tham chiếu.",
+          "explanation": "MongoDB giới hạn mỗi BSON document ở 16 MiB. Danh sách lớn hoặc tăng vô hạn gây document vượt giới hạn, bản ghi cập nhật ngày càng nặng và tranh chấp ghi; tách thành collection liên quan hoặc bucket hóa khi cần. Không nên tham chiếu hóa mọi mảng nhỏ có giới hạn vì sẽ tăng số lần đọc và độ phức tạp.",
           "sourceIds": [
             "src.official.mongodb"
           ],
@@ -651,6 +1332,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "mongo.document-size-limit"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mongodb-document-model.review.01",
+          "prompt": "Hồ sơ có tối đa ba địa chỉ và thường được đọc cùng nhau. Vì sao có thể embed?",
+          "answer": "Dữ liệu con có giới hạn, cùng vòng đời, có thể đọc/cập nhật cùng tài liệu cha.",
+          "explanation": "Embedding hợp access pattern có quan hệ sở hữu rõ và tăng trưởng bị chặn.",
+          "coreIdeaIds": [
+            "mongo.embedding-philosophy"
+          ]
+        },
+        {
+          "id": "mongodb-document-model.review.02",
+          "prompt": "Mảng lịch sử hoạt động có thể tăng vô hạn. Vì sao nên tham chiếu/tách collection?",
+          "answer": "Tài liệu có thể tiến tới giới hạn 16 MiB và cập nhật ngày càng tốn kém; lưu sự kiện riêng.",
+          "explanation": "Mảng không giới hạn làm phình tài liệu và khó phân trang/cập nhật.",
+          "coreIdeaIds": [
+            "mongo.document-size-limit"
+          ]
+        },
+        {
+          "id": "mongodb-document-model.review.03",
+          "prompt": "Nhiều hồ sơ dùng chung một địa chỉ và địa chỉ đổi độc lập. Vì sao không nên nhân bản?",
+          "answer": "Các bản sao dễ lệch khi cập nhật; tham chiếu bản ghi chung nếu việc dùng lại độc lập phổ biến.",
+          "explanation": "Phi chuẩn hóa chỉ có lợi khi quản lý được đồng bộ các bản sao.",
+          "coreIdeaIds": [
+            "mongo.embedding-philosophy"
+          ]
+        },
+        {
+          "id": "mongodb-document-model.review.04",
+          "prompt": "Embed giảm số lượt đọc. Cần kiểm tra đánh đổi ghi nào?",
+          "answer": "Giá trị nhân bản có thể cũ và cạnh tranh cập nhật một tài liệu có thể tăng.",
+          "explanation": "Đọc ít hơn có thể đổi lấy công sức giữ nhất quán và điểm nóng ghi.",
+          "coreIdeaIds": [
+            "mongo.embedding-philosophy"
+          ]
+        },
+        {
+          "id": "mongodb-document-model.review.05",
+          "prompt": "Mọi mảng có kích thước giới hạn có nên tách thành collection riêng không?",
+          "answer": "Không; dữ liệu nhỏ, luôn đi cùng cha có thể tốn thêm truy vấn/ghép nếu tách riêng.",
+          "explanation": "Chọn theo cách truy cập và vòng đời thay vì áp dụng quy tắc tuyệt đối.",
+          "coreIdeaIds": [
+            "mongo.embedding-philosophy"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Danh sách địa chỉ giới hạn và thường đọc cùng hồ sơ phù hợp lưu trong cùng tài liệu."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Nhật ký hoạt động không giới hạn nên để ở collection riêng để tránh hồ sơ ngày càng phình lớn."
+        }
       ]
     },
     "provenance": {
@@ -659,9 +1398,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.official.mongodb"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -682,18 +1421,26 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "mysql-innodb.outcome.clustered",
-          "description": "Thiết kế Primary Key số nguyên tăng tự động (Auto-increment) để tối ưu việc chèn trang dữ liệu vào Clustered Index."
+          "description": "Chọn khóa chính dựa trên tính ổn định, kích thước index và kiểu ghi; đánh giá khóa tăng dần trên workload thực tế."
         },
         {
           "id": "mysql-innodb.outcome.locking",
-          "description": "Phân tích các loại khóa InnoDB để chẩn đoán nguyên nhân gây chậm trễ và tranh chấp khóa dòng giữa các giao dịch."
+          "description": "Phân tích lock, working set và buffer-pool memory/I/O pressure để chẩn đoán độ trễ và tranh chấp trong workload InnoDB."
+        },
+        {
+          "id": "mysql-innodb.outcome.recovery",
+          "description": "Phân biệt redo, undo và backup trong recovery/rollback."
+        },
+        {
+          "id": "mysql-innodb.outcome.buffer-pool",
+          "description": "Đo và điều chỉnh buffer pool theo working set và giới hạn memory của workload."
         }
       ],
       "coreIdeas": [
         {
           "id": "mysql.clustered-index-layout",
           "title": "Trong InnoDB, bảng chính là một cây B-Tree Clustered Index",
-          "explanation": "Toàn bộ dữ liệu của hàng được lưu trữ ngay tại các trang lá của Primary Key. Nếu một bảng không có Primary Key, InnoDB buộc phải tự sinh một khóa ẩn 6 byte, gây lãng phí tài nguyên và làm giảm hiệu năng tìm kiếm.",
+          "explanation": "InnoDB tổ chức hàng theo clustered index; thường là primary key. Nếu không khai báo primary key, InnoDB chọn một unique index phù hợp hoặc tạo clustered index ẩn với row ID. Primary key rộng làm mọi secondary index tốn thêm chỗ vì secondary entry mang khóa chính; chọn khóa ổn định, ngắn và duy nhất khi có thể.",
           "sourceIds": [
             "src.official.mysql"
           ],
@@ -704,9 +1451,32 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "mysql.buffer-pool-tuning",
           "title": "Buffer Pool là thành phần tiêu thụ RAM lớn nhất và quan trọng nhất của MySQL",
-          "explanation": "Nó lưu trữ cả trang dữ liệu và trang chỉ mục trong bộ nhớ. Tinh chỉnh kích thước `innodb_buffer_pool_size` lên 70-80% dung lượng RAM máy chủ là bước tối ưu hóa quan trọng nhất cho hệ thống production.",
+          "explanation": "Buffer pool giữ các trang dữ liệu và index thường dùng để giảm đọc vật lý; tỷ lệ RAM phù hợp phụ thuộc tổng RAM, workload, connection, OS và các tiến trình khác. Đo cache hit, I/O, memory pressure và working set rồi tăng dần trong giới hạn an toàn. Không lấy 70–80% RAM làm cấu hình mặc định cho mọi server/container. Khi buffer pool quá nhỏ so working set, I/O wait có thể kéo dài transaction và giữ locks lâu hơn; đo memory/I/O cùng lock wait trước khi tuning.",
           "sourceIds": [
             "src.official.mysql"
+          ],
+          "outcomeIds": [
+            "mysql-innodb.outcome.buffer-pool",
+            "mysql-innodb.outcome.locking"
+          ]
+        },
+        {
+          "id": "mysql.redo-undo-recovery",
+          "title": "Redo và undo phục vụ phục hồi/transaction với mục đích khác nhau",
+          "explanation": "Redo log ghi thông tin cần thiết để phục hồi thay đổi đã commit sau crash; undo lưu thông tin để rollback transaction và hỗ trợ consistent reads. Hai loại log không thay thế backup/PITR và restore rehearsal. Chọn durability/recovery policy theo cấu hình InnoDB và đo I/O, log capacity cùng mục tiêu RPO.",
+          "sourceIds": [
+            "enrich.p3.mysql.transactions"
+          ],
+          "outcomeIds": [
+            "mysql-innodb.outcome.recovery"
+          ]
+        },
+        {
+          "id": "mysql.locking-contention",
+          "title": "Index, isolation và predicate quyết định phạm vi lock",
+          "explanation": "InnoDB có record, gap và next-key locks; phạm vi thực tế phụ thuộc isolation level, index được dùng và predicate của câu lệnh. Deadlock có thể xảy ra khi transaction lấy lock theo thứ tự khác nhau; giữ transaction ngắn, index phù hợp, đọc deadlock report rồi thiết kế retry giới hạn và idempotent. Không suy ra mọi UPDATE chỉ khóa đúng một row từ câu SQL bề mặt.",
+          "sourceIds": [
+            "enrich.p3.mysql.locking"
           ],
           "outcomeIds": [
             "mysql-innodb.outcome.locking"
@@ -714,7 +1484,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.mysql"
+        "src.official.mysql",
+        "enrich.p3.mysql.transactions",
+        "enrich.p3.mysql.locking"
       ],
       "learningReferences": [
         {
@@ -724,6 +1496,96 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "mysql.clustered-index-layout",
             "mysql.buffer-pool-tuning"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.mysql.transactions",
+          "supports": "Redo/undo roles and transaction recovery",
+          "coreIdeaIds": [
+            "mysql.redo-undo-recovery"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.mysql.locking",
+          "supports": "Record, gap and next-key locking behavior",
+          "coreIdeaIds": [
+            "mysql.locking-contention"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "mysql-innodb-engine.review.01",
+          "prompt": "Khóa chính dài xuất hiện trong mọi entry của secondary index. Chi phí là gì?",
+          "answer": "Secondary index rộng hơn, tốn dung lượng/cache và có thể làm tăng I/O.",
+          "explanation": "InnoDB dùng khóa chính làm phần định vị hàng trong secondary index.",
+          "coreIdeaIds": [
+            "mysql.clustered-index-layout"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.02",
+          "prompt": "Bảng không khai báo khóa chính thì InnoDB làm gì?",
+          "answer": "InnoDB chọn unique index phù hợp, nếu không có thì tạo row ID ẩn; nên khai báo khóa ổn định, tường minh khi có thể.",
+          "explanation": "Khóa tường minh giúp dự đoán định danh và chi phí index tốt hơn.",
+          "coreIdeaIds": [
+            "mysql.clustered-index-layout"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.03",
+          "prompt": "Container có thể dành an toàn 80% RAM máy chủ cho buffer pool không?",
+          "answer": "Không thể áp dụng như quy tắc; cần tính giới hạn container, connection, hệ điều hành và tiến trình khác.",
+          "explanation": "Cấp quá nhiều RAM có thể gây áp lực bộ nhớ hoặc OOM.",
+          "coreIdeaIds": [
+            "mysql.buffer-pool-tuning"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.04",
+          "prompt": "Tỷ lệ buffer-pool hit cao nhưng độ trễ vẫn kém. Yếu tố nào khác có thể chi phối?",
+          "answer": "Khóa chờ, CPU, storage, query plan hoặc working set nóng; kiểm tra bằng chứng xuyên suốt request.",
+          "explanation": "Hit ratio không đo toàn bộ điểm nghẽn của truy vấn.",
+          "coreIdeaIds": [
+            "mysql.buffer-pool-tuning"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.05",
+          "prompt": "Khóa chính UUID dài, ngẫu nhiên có thể gây đánh đổi gì?",
+          "answer": "Độ cục bộ trang kém, page split và secondary index rộng hơn; đối chiếu với kiểu ghi và yêu cầu khóa.",
+          "explanation": "Khóa ngẫu nhiên có thể làm tăng phân mảnh tùy workload.",
+          "coreIdeaIds": [
+            "mysql.clustered-index-layout"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.logs",
+          "prompt": "Crash recovery cần redo log; transaction rollback cần dữ liệu nào?",
+          "answer": "Undo log giữ thông tin để rollback và consistent reads; backup/PITR vẫn phục vụ phục hồi dữ liệu rộng hơn.",
+          "explanation": "Redo, undo và backup giải quyết các tình huống phục hồi khác nhau.",
+          "coreIdeaIds": [
+            "mysql.redo-undo-recovery"
+          ]
+        },
+        {
+          "id": "mysql-innodb-engine.review.locks",
+          "prompt": "UPDATE lọc theo cột không có index giữ lock trên nhiều hàng. Nên kiểm tra gì?",
+          "answer": "Execution plan/index, predicate, isolation level và lock wait/deadlock report.",
+          "explanation": "Access path và transaction semantics ảnh hưởng phạm vi khóa.",
+          "coreIdeaIds": [
+            "mysql.locking-contention"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Bảng có nhiều secondary index chịu thêm dung lượng khi mỗi entry phải mang theo khóa chính dài."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Trong container, tăng buffer pool từng bước và theo dõi memory limit cùng dấu hiệu swap/OOM."
         }
       ]
     },
@@ -731,11 +1593,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Công cụ lưu trữ MySQL InnoDB: Kiến trúc, Buffer Pool và Khóa dòng",
       "sourceIds": [
-        "src.official.mysql"
+        "src.official.mysql",
+        "enrich.p3.mysql.transactions",
+        "enrich.p3.mysql.locking"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -756,18 +1620,18 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "nestjs-pipeline.outcome.guards",
-          "description": "Bảo vệ các route API nhạy cảm bằng Guards chạy trước khi request chạm vào controller handler."
+          "description": "Bảo vệ route nhạy cảm bằng Guard và phân biệt quyết định authorize với interceptor xử lý response sau handler."
         },
         {
           "id": "nestjs-pipeline.outcome.interceptors",
-          "description": "Chuẩn hóa định dạng JSON response và ghi log thời gian phản hồi bằng Interceptor toàn cục."
+          "description": "Dùng interceptor để bao quanh handler, chuẩn hóa response/đo thời gian; phân biệt thứ tự với Guard, nơi quyết định authorize request trước khi handler chạy."
         }
       ],
       "coreIdeas": [
         {
           "id": "nest.execution-order",
           "title": "Thứ tự thực thi rõ ràng: Middleware -> Guards -> Interceptors (trước) -> Pipes -> Handler -> Interceptors (sau)",
-          "explanation": "Hiểu vòng đời request giúp đặt đúng logic vào đúng vị trí: kiểm tra quyền ở Guard, biến đổi kiểu ở Pipe, đo đạc thời gian ở Interceptor.",
+          "explanation": "Trong request lifecycle tiêu chuẩn của Nest, middleware chạy trước guards; interceptor bao quanh lời gọi handler và pipes biến đổi/validate argument trước handler. Dùng guard cho quyết định cho phép truy cập, pipe cho input, interceptor cho cross-cutting behavior như đo thời gian/định dạng response. Kiểm tra thứ tự với exception filter và adapter đang dùng thay vì nhét mọi logic vào middleware.",
           "sourceIds": [
             "src.official.nestjs"
           ],
@@ -778,7 +1642,19 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "nest.guards-authorization",
           "title": "Guards trả về boolean để quyết định request có được phép tiếp tục hay không",
-          "explanation": "Nếu Guard trả về `false`, NestJS tự động ném ra `ForbiddenException` (HTTP 403), ngăn chặn request truy cập trái phép mà không cần lặp lại logic if-else trong controller.",
+          "explanation": "Guard trả `true` để tiếp tục, `false` thường tạo `ForbiddenException`; guard cũng có thể ném exception phù hợp. Guard có thể xác thực quyền theo metadata/actor, nhưng resource ownership thường cần dữ liệu resource trong service hoặc policy layer. Không coi `false` là lỗi mạng và không chỉ ẩn nút ở client để bảo vệ API. Guard quyết định trước handler; interceptor có thể tiếp tục đo/biến đổi response sau handler, nhưng không thay resource authorization.",
+          "sourceIds": [
+            "src.official.nestjs"
+          ],
+          "outcomeIds": [
+            "nestjs-pipeline.outcome.guards",
+            "nestjs-pipeline.outcome.interceptors"
+          ]
+        },
+        {
+          "id": "nest.interceptors-response",
+          "title": "Interceptors bao quanh handler cho response và telemetry",
+          "explanation": "Interceptor chạy sau Guard và bao quanh handler; nó có thể đo thời gian, map/serialize response hoặc xử lý lỗi theo policy. Giữ việc authorize ở Guard/service thay vì biến interceptor response thành security check.",
           "sourceIds": [
             "src.official.nestjs"
           ],
@@ -799,6 +1675,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "nest.guards-authorization"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "nestjs-middleware-guards.review.01",
+          "prompt": "Route kiểm tra metadata vai trò trước khi controller chạy. Thành phần Nest nào phù hợp?",
+          "answer": "Guard quyết định có cho request tiếp tục dựa trên actor và metadata.",
+          "explanation": "Guard chạy trước handler và dành cho quyết định cho phép truy cập.",
+          "coreIdeaIds": [
+            "nest.guards-authorization"
+          ]
+        },
+        {
+          "id": "nestjs-middleware-guards.review.02",
+          "prompt": "Tham số đường dẫn cần chuyển thành số nguyên đã được kiểm tra. Thành phần nào phù hợp?",
+          "answer": "Pipe biến đổi và xác thực argument trước khi gọi handler.",
+          "explanation": "Pipe xử lý kiểu và hình dạng dữ liệu đưa vào handler.",
+          "coreIdeaIds": [
+            "nest.execution-order"
+          ]
+        },
+        {
+          "id": "nestjs-middleware-guards.review.03",
+          "prompt": "Cần đo thời gian trước và sau khi gọi handler. Thành phần nào phù hợp?",
+          "answer": "Interceptor bao quanh handler nên quan sát được cả trước lẫn sau.",
+          "explanation": "Interceptor dành cho hành vi xuyên suốt mà không trộn với nghiệp vụ.",
+          "coreIdeaIds": [
+            "nest.execution-order"
+          ]
+        },
+        {
+          "id": "nestjs-middleware-guards.review.04",
+          "prompt": "Guard trả `false` thì thường xảy ra gì?",
+          "answer": "Nest thường ném `ForbiddenException` (403); lỗi xác thực có thể được xử lý thành 401.",
+          "explanation": "403 biểu thị request không được phép; 401 biểu thị chưa xác thực theo chính sách.",
+          "coreIdeaIds": [
+            "nest.guards-authorization"
+          ]
+        },
+        {
+          "id": "nestjs-middleware-guards.review.05",
+          "prompt": "Vì sao ẩn nút trên giao diện không phải kiểm soát quyền?",
+          "answer": "Người gọi vẫn có thể gửi request trực tiếp; phải kiểm tra quyền ở máy chủ.",
+          "explanation": "Giao diện không phải ranh giới tin cậy của endpoint.",
+          "coreIdeaIds": [
+            "nest.guards-authorization"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Guard kiểm tra quyền vai trò; pipe chuyển ID route thành số đã validate trước khi handler nhận."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Nếu quyết định phụ thuộc chủ sở hữu bản ghi, kiểm tra resource trong service thay vì chỉ dựa metadata vai trò."
+        }
       ]
     },
     "provenance": {
@@ -807,9 +1741,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.official.nestjs"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -830,20 +1764,25 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "nestjs-arch.outcome.di",
-          "description": "Áp dụng cơ chế Inversion of Control (IoC) của NestJS để xây dựng các service dễ dàng viết unit test với mock."
+          "description": "Dùng IoC, provider và module boundary của NestJS để tổ chức dependency, đóng gói capability và kiểm thử implementation qua injection."
         },
         {
           "id": "nestjs-arch.outcome.validation",
-          "description": "Tự động kiểm tra tính hợp lệ của dữ liệu đầu vào và chuyển đổi kiểu bằng ValidationPipe toàn cục."
+          "description": "Validate/transform input tại boundary và tổ chức module/provider rõ ràng để validation policy không bị chia sẻ ngầm hoặc bỏ qua."
+        },
+        {
+          "id": "nestjs-arch.outcome.controllers",
+          "description": "Giữ controller mỏng: ánh xạ HTTP request/response, gọi provider/use case và giữ quy tắc nghiệp vụ ngoài transport boundary."
         }
       ],
       "coreIdeas": [
         {
           "id": "nest.ioc-container",
           "title": "NestJS IoC Container quản lý việc khởi tạo và vòng đời của các service",
-          "explanation": "Các service không tự tạo instance của dependency mà khai báo qua constructor. Container sẽ tự động tìm kiếm, khởi tạo và truyền instance vào, giúp mã nguồn decoupling hoàn toàn.",
+          "explanation": "Nest container khởi tạo provider từ token và dependency khai báo trong module, hỗ trợ thay implementation bằng provider khác khi test hoặc cấu hình. Singleton scope là mặc định phù hợp nhiều service stateless; request scope có overhead và lan theo dependency graph. Không đăng ký cùng provider lặp ở module khác nếu cần cùng instance.",
           "sourceIds": [
-            "src.official.nestjs"
+            "src.official.nestjs",
+            "enrich.p3.nest.providers"
           ],
           "outcomeIds": [
             "nestjs-arch.outcome.di"
@@ -852,9 +1791,34 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "nest.modular-boundaries",
           "title": "Modules đóng gói tính năng và chỉ công khai những gì cần thiết",
-          "explanation": "Mỗi module nhóm các controller và provider liên quan. Muốn service được module khác sử dụng, bạn bắt buộc phải thêm nó vào mảng `exports`, thiết lập ranh giới kiến trúc rõ ràng.",
+          "explanation": "Module nhóm controller/provider, import module khác và chỉ export provider cần dùng bên ngoài. Boundary giúp phụ thuộc rõ và giảm chia sẻ ngầm; module có thể import nhau vòng tròn nhưng forwardRef chỉ xử lý kỹ thuật, không thay thiết kế dependency tốt. Giữ module theo capability/domain và test wiring ở composition boundary. Đặt ValidationPipe/DTO tại HTTP module boundary, export provider tường minh và tránh module wiring làm validation policy bị bỏ qua.",
           "sourceIds": [
-            "src.official.nestjs"
+            "src.official.nestjs",
+            "enrich.p3.nest.modules"
+          ],
+          "outcomeIds": [
+            "nestjs-arch.outcome.di",
+            "nestjs-arch.outcome.validation"
+          ]
+        },
+        {
+          "id": "nest.controllers-http-boundary",
+          "title": "Controller ánh xạ HTTP vào use case",
+          "explanation": "Controller dùng route/parameter decorators để nhận request, gọi provider và biểu diễn response/status; giữ controller mỏng để quy tắc nghiệp vụ và transaction nằm ở service/use case có thể test độc lập. Route handler vẫn phải áp authentication/authorization phù hợp và không để HTTP DTO trở thành persistence model ngầm định.",
+          "sourceIds": [
+            "enrich.p3.nest.controllers"
+          ],
+          "outcomeIds": [
+            "nestjs-arch.outcome.di",
+            "nestjs-arch.outcome.controllers"
+          ]
+        },
+        {
+          "id": "nest.dto-validation",
+          "title": "DTO và ValidationPipe kiểm tra dữ liệu đầu vào tại boundary",
+          "explanation": "DTO class mô tả shape request; ValidationPipe cùng decorators kiểm tra ràng buộc, còn `transform` có thể chuyển đổi primitive theo cấu hình. Whitelist/forbidNonWhitelisted quyết định cách xử lý field lạ. Validation không thay authorization, kiểm tra ownership hoặc invariant liên quan database; input cần được kiểm tra tại server boundary.",
+          "sourceIds": [
+            "enrich.p3.nest.validation"
           ],
           "outcomeIds": [
             "nestjs-arch.outcome.validation"
@@ -862,7 +1826,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.nestjs"
+        "src.official.nestjs",
+        "enrich.p3.nest.modules",
+        "enrich.p3.nest.providers",
+        "enrich.p3.nest.controllers",
+        "enrich.p3.nest.validation"
       ],
       "learningReferences": [
         {
@@ -872,6 +1840,110 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "nest.ioc-container",
             "nest.modular-boundaries"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.nest.modules",
+          "supports": "Imports, exports và module encapsulation",
+          "coreIdeaIds": [
+            "nest.modular-boundaries"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.nest.providers",
+          "supports": "Provider injection và scope",
+          "coreIdeaIds": [
+            "nest.ioc-container"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.nest.controllers",
+          "supports": "Route decorators and controller request handling",
+          "coreIdeaIds": [
+            "nest.controllers-http-boundary"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.nest.validation",
+          "supports": "DTO validation and ValidationPipe behavior",
+          "coreIdeaIds": [
+            "nest.dto-validation"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "nestjs-modules-controllers.review.01",
+          "prompt": "Billing cần PaymentGateway có thể thay thế trong test. Nên lấy dependency thế nào?",
+          "answer": "Tiêm provider đã export qua module container thay vì tự tạo lớp cụ thể trong controller.",
+          "explanation": "Dependency injection cho phép thay implementation theo cấu hình hoặc test.",
+          "coreIdeaIds": [
+            "nest.ioc-container"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.02",
+          "prompt": "Hai feature module import lẫn nhau. Câu hỏi thiết kế nào cần giải quyết trước?",
+          "answer": "Trách nhiệm có đang ghép chặt và nên được tách lại không; `forwardRef` chỉ xử lý vòng phụ thuộc.",
+          "explanation": "Sửa cú pháp tham chiếu vòng không sửa ranh giới miền chưa hợp lý.",
+          "coreIdeaIds": [
+            "nest.modular-boundaries"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.03",
+          "prompt": "Provider singleton lưu dữ liệu mutable theo request trong field. Điều gì có thể xảy ra?",
+          "answer": "Request đồng thời có thể thấy trạng thái của nhau; giữ provider dùng chung không trạng thái hoặc chọn scope phù hợp.",
+          "explanation": "Một instance singleton phục vụ nhiều request nên field mutable không thuộc riêng một request.",
+          "coreIdeaIds": [
+            "nest.ioc-container"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.04",
+          "prompt": "Module khác không tìm thấy provider. Module sở hữu cần làm gì?",
+          "answer": "Export provider và để module tiêu thụ import module sở hữu.",
+          "explanation": "Provider chỉ khả dụng bên ngoài module khi được đưa vào exports.",
+          "coreIdeaIds": [
+            "nest.modular-boundaries"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.05",
+          "prompt": "Vì sao nên giữ controller mỏng?",
+          "answer": "Để ánh xạ HTTP tách khỏi quy tắc nghiệp vụ và xử lý transaction có thể tái sử dụng.",
+          "explanation": "Tách lớp giúp nghiệp vụ không phụ thuộc trực tiếp vào giao thức HTTP.",
+          "coreIdeaIds": [
+            "nest.modular-boundaries"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.controller",
+          "prompt": "Controller nhận request rồi chứa toàn bộ pricing, authorization và persistence logic. Nên tách gì?",
+          "answer": "Giữ HTTP mapping ở controller và chuyển use case/transaction vào provider service với boundary test rõ.",
+          "explanation": "Controller gọn giảm phụ thuộc transport và tránh nhân bản logic.",
+          "coreIdeaIds": [
+            "nest.controllers-http-boundary"
+          ]
+        },
+        {
+          "id": "nestjs-modules-controllers.review.dto",
+          "prompt": "Request JSON có field ngoài DTO. Cấu hình nào vừa reject field lạ vừa validate?",
+          "answer": "ValidationPipe với `whitelist: true` và `forbidNonWhitelisted: true`, cùng decorators phù hợp trên DTO.",
+          "explanation": "Chuyển đổi/validation rõ ràng giữ boundary input theo contract.",
+          "coreIdeaIds": [
+            "nest.dto-validation"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Controller nhận PaymentGateway qua provider token để test thay implementation bằng fake."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Hai module cần `forwardRef`; xem lại dependency miền và cân nhắc tách trách nhiệm trước khi giữ vòng tham chiếu."
         }
       ]
     },
@@ -879,11 +1951,15 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc NestJS: Modules, Controllers, Providers và Dependency Injection",
       "sourceIds": [
-        "src.official.nestjs"
+        "src.official.nestjs",
+        "enrich.p3.nest.modules",
+        "enrich.p3.nest.providers",
+        "enrich.p3.nest.controllers",
+        "enrich.p3.nest.validation"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -981,6 +2057,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "network-addressing-routing.nat"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "network-addressing-routing.review.01",
+          "prompt": "Hai máy cùng subnet `/24` nhưng không kết nối được. Mặt nạ mạng chưa chứng minh điều gì?",
+          "answer": "Nó chỉ mô tả prefix/subnet; liên kết, ARP, firewall và tình trạng máy đích vẫn có thể lỗi.",
+          "explanation": "Cùng subnet không kiểm tra trạng thái các tầng kết nối khác.",
+          "coreIdeaIds": [
+            "network-addressing-routing.cidr-subnet"
+          ]
+        },
+        {
+          "id": "network-addressing-routing.review.02",
+          "prompt": "Có route tới đích nhưng TCP hết thời gian chờ. Nên kiểm tra tiếp gì?",
+          "answer": "Khả năng tới next hop, ACL/firewall, route chiều về, NAT và cổng dịch vụ đang lắng nghe.",
+          "explanation": "Có đường định tuyến không chứng minh gói đến được ứng dụng hai chiều.",
+          "coreIdeaIds": [
+            "network-addressing-routing.forwarding"
+          ]
+        },
+        {
+          "id": "network-addressing-routing.review.03",
+          "prompt": "Log client và server ghi tuple nguồn khác nhau. Vì sao?",
+          "answer": "NAT có thể đổi địa chỉ/cổng ở ranh giới; xác định vị trí thu log của mỗi phía.",
+          "explanation": "Điểm quan sát trước và sau dịch địa chỉ sẽ thấy tuple khác nhau.",
+          "coreIdeaIds": [
+            "network-addressing-routing.nat"
+          ]
+        },
+        {
+          "id": "network-addressing-routing.review.04",
+          "prompt": "NAT có tự cấp quyền đi qua firewall không?",
+          "answer": "Không; dịch địa chỉ và lọc/ủy quyền truy cập là hai chính sách riêng.",
+          "explanation": "NAT thay thông tin địa chỉ chứ không tự quyết định cho phép lưu lượng.",
+          "coreIdeaIds": [
+            "network-addressing-routing.nat"
+          ]
+        },
+        {
+          "id": "network-addressing-routing.review.05",
+          "prompt": "Một mạng IPv4 `/26` có bao nhiêu địa chỉ?",
+          "answer": "Có 64 địa chỉ tổng cộng; cách dùng subnet thông thường dành địa chỉ mạng và broadcast, còn 62 địa chỉ host.",
+          "explanation": "Có 6 bit host nên tổng số địa chỉ là 2⁶ trước quy ước sử dụng.",
+          "coreIdeaIds": [
+            "network-addressing-routing.cidr-subnet"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Hai máy cùng prefix vẫn có thể lỗi do ARP hoặc firewall; kiểm tra link và đường phản hồi."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Log hai phía khác địa chỉ nguồn sau NAT; ghi tuple tại mỗi ranh giới để ghép request."
+        }
       ]
     },
     "provenance": {
@@ -991,9 +2125,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.rfc4632",
         "network.rfc3022"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1014,40 +2148,59 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "net-proto.outcome.dns",
-          "description": "Chẩn đoán và khắc phục sự cố định tuyến tên miền bằng các công cụ nslookup, dig và hiểu rõ cơ chế DNS caching."
+          "description": "Chẩn đoán đường từ name resolution tới transport: kiểm tra resolver/cache bằng dig/nslookup rồi phân biệt lỗi record DNS với retransmission, timeout hoặc kết nối TCP."
         },
         {
           "id": "net-proto.outcome.tls",
-          "description": "Giải thích cách TLS 1.3 vừa mã hóa an toàn toàn bộ dữ liệu đường truyền vừa giảm độ trễ bắt tay xuống chỉ còn 1 vòng mạng (1-RTT)."
+          "description": "Giải thích TLS bảo vệ dữ liệu trên kết nối tới điểm kết thúc TLS; phân biệt full handshake TLS 1.3 1-RTT với 0-RTT tùy điều kiện, cùng rủi ro replay của early data và nhu cầu bảo vệ các chặng sau proxy."
+        },
+        {
+          "id": "net-proto.outcome.tcp",
+          "description": "Giải thích byte stream có thứ tự, retransmission và trách nhiệm framing/timeout ở ứng dụng."
         }
       ],
       "coreIdeas": [
         {
           "id": "net.tcp-reliability",
-          "title": "TCP biến một mạng IP chập chờn thành một dòng dữ liệu byte tin cậy, không mất mát và đúng thứ tự",
-          "explanation": "Thông qua việc bắt tay 3 bước, đánh số thứ tự gói tin (Sequence Numbers) và gửi phản hồi xác nhận (ACK), TCP tự động gửi lại các gói tin bị mất và điều tiết tốc độ để không làm nghẽn đường truyền.",
+          "title": "TCP cung cấp byte stream có thứ tự trong một kết nối",
+          "explanation": "TCP cung cấp byte stream có thứ tự và cơ chế xác nhận/truyền lại trong kết nối; ứng dụng vẫn phải định nghĩa framing, timeout và xử lý disconnect. Mất gói có thể gây retransmission, tăng trễ hoặc giảm throughput; timeout không cho biết một side effect đã commit hay chưa. Dùng idempotency/recovery cho request nghiệp vụ có kết quả chưa rõ. Trong chẩn đoán end-to-end, kiểm tra DNS record trước rồi transport timeout/retransmission; tên resolve thành công chưa chứng minh socket kết nối được.",
           "sourceIds": [
             "src.official.ietf-tcp"
           ],
           "outcomeIds": [
+            "net-proto.outcome.tcp",
             "net-proto.outcome.dns"
           ]
         },
         {
           "id": "net.tls13-speed-security",
           "title": "TLS 1.3 loại bỏ các thuật toán mã hóa lỗi thời và cắt giảm thời gian bắt tay xuống một nửa",
-          "explanation": "Bằng cách kết hợp bước trao đổi khóa Diffie-Hellman ngay trong thông điệp ClientHello đầu tiên, TLS 1.3 chỉ mất duy nhất 1 vòng truyền nhận (1-RTT) để bắt đầu truyền dữ liệu mã hóa an toàn.",
+          "explanation": "TLS 1.3 thường hoàn tất bắt tay đầy đủ trong một round trip sau khi có kết nối transport; 0-RTT chỉ áp dụng khi điều kiện session resumption phù hợp và có rủi ro replay cho dữ liệu sớm. TLS xác thực peer theo cấu hình trust và bảo vệ confidentiality/integrity trên đoạn kết nối đó. TLS terminate ở proxy nghĩa là cần bảo vệ riêng đoạn proxy-to-origin.",
           "sourceIds": [
             "src.official.ietf-tls"
           ],
           "outcomeIds": [
             "net-proto.outcome.tls"
           ]
+        },
+        {
+          "id": "net.dns-resolution-path",
+          "title": "DNS phân giải tên qua resolver và cache trước khi kết nối IP",
+          "explanation": "Stub/client hỏi recursive resolver; resolver có thể trả cache còn hạn hoặc truy vấn hệ thống phân cấp tới authoritative nameserver. A/AAAA, CNAME và MX có mục đích khác nhau; TTL giới hạn tuổi cache nhưng không đồng bộ mọi client. DNS thành công chỉ cung cấp record, chưa chứng minh route/TCP/TLS hay service hoạt động.",
+          "sourceIds": [
+            "network.rfc1034",
+            "network.rfc1035"
+          ],
+          "outcomeIds": [
+            "net-proto.outcome.dns"
+          ]
         }
       ],
       "sourceIds": [
         "src.official.ietf-tcp",
-        "src.official.ietf-tls"
+        "src.official.ietf-tls",
+        "network.rfc1034",
+        "network.rfc1035"
       ],
       "learningReferences": [
         {
@@ -1063,6 +2216,87 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "coreIdeaIds": [
             "net.tls13-speed-security"
           ]
+        },
+        {
+          "sourceId": "network.rfc1034",
+          "supports": "DNS concepts, resolver path and cache boundaries",
+          "coreIdeaIds": [
+            "net.dns-resolution-path"
+          ]
+        },
+        {
+          "sourceId": "network.rfc1035",
+          "supports": "DNS record types and resolver details",
+          "coreIdeaIds": [
+            "net.dns-resolution-path"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "network-protocols-core.review.01",
+          "prompt": "Server đã ghi đơn hàng nhưng phản hồi bị mất. TCP retry có chứng minh thao tác chỉ chạy một lần không?",
+          "answer": "Không; TCP truyền lại byte trong kết nối, không bảo đảm tính duy nhất nghiệp vụ. Hãy dùng khóa idempotency.",
+          "explanation": "Client có thể không biết request đã commit hay chưa dù server đã xử lý.",
+          "coreIdeaIds": [
+            "net.tcp-reliability"
+          ]
+        },
+        {
+          "id": "network-protocols-core.review.02",
+          "prompt": "Vì sao một lần đọc TCP có thể chỉ trả về một phần thông điệp ứng dụng?",
+          "answer": "TCP cung cấp luồng byte có thứ tự, không giữ ranh giới thông điệp; ứng dụng phải định nghĩa framing.",
+          "explanation": "Một lần ghi ở bên gửi không bắt buộc tương ứng với một lần đọc bên nhận.",
+          "coreIdeaIds": [
+            "net.tcp-reliability"
+          ]
+        },
+        {
+          "id": "network-protocols-core.review.03",
+          "prompt": "Yêu cầu thanh toán gửi qua TLS 1.3 0-RTT có rủi ro gì?",
+          "answer": "Dữ liệu sớm có thể bị phát lại; tránh thao tác không idempotent hoặc bảo vệ bằng cơ chế chống replay.",
+          "explanation": "Giảm lượt bắt tay đánh đổi với khả năng replay của early data.",
+          "coreIdeaIds": [
+            "net.tls13-speed-security"
+          ]
+        },
+        {
+          "id": "network-protocols-core.review.04",
+          "prompt": "Cipher mạnh nhưng hostname của chứng chỉ không khớp. Danh tính server đã được xác minh chưa?",
+          "answer": "Chưa; mã hóa tới peer không được xác thực không chứng minh đó là máy chủ dự định.",
+          "explanation": "Khớp hostname bổ sung cho việc kiểm tra chuỗi tin cậy của chứng chỉ.",
+          "coreIdeaIds": [
+            "net.tls13-speed-security"
+          ]
+        },
+        {
+          "id": "network-protocols-core.review.05",
+          "prompt": "Mất gói có thể ảnh hưởng độ trễ ứng dụng TCP thế nào?",
+          "answer": "Truyền lại và điều khiển tắc nghẽn có thể giữ độ tin cậy nhưng tăng trễ hoặc giảm thông lượng.",
+          "explanation": "TCP ưu tiên luồng byte tin cậy nên phục hồi mất gói có thể làm chậm dữ liệu sau đó.",
+          "coreIdeaIds": [
+            "net.tcp-reliability"
+          ]
+        },
+        {
+          "id": "network-protocols-core.review.dns",
+          "prompt": "Authoritative A record vừa đổi nhưng resolver trả IP cũ. Điều gì cần kiểm tra trước?",
+          "answer": "Resolver/query type và TTL của câu trả lời đang cache; lưu kết quả trước khi flush hoặc đổi resolver.",
+          "explanation": "Cache không đồng bộ cùng lúc và câu trả lời vẫn có thể còn hạn.",
+          "coreIdeaIds": [
+            "net.dns-resolution-path"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Client timeout sau lệnh tạo đơn nên tra cứu bằng idempotency key trước khi gửi lại."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Endpoint thanh toán không nên nhận thao tác không idempotent qua TLS 0-RTT nếu không có bảo vệ replay."
         }
       ]
     },
@@ -1071,11 +2305,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "topic": "Các giao thức Mạng cốt lõi: DNS, TCP 3-Way Handshake và Bắt tay TLS 1.3",
       "sourceIds": [
         "src.official.ietf-tcp",
-        "src.official.ietf-tls"
+        "src.official.ietf-tls",
+        "network.rfc1034",
+        "network.rfc1035"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1184,6 +2420,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "networking-dns-resolution.resolution-diagnostics"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "networking-dns-resolution.review.01",
+          "prompt": "DNS authoritative đã đổi nhưng một client vẫn nhận địa chỉ cũ. Nên ghi nhận gì?",
+          "answer": "Resolver, loại truy vấn, thời điểm và TTL; các cache khác nhau có thể còn câu trả lời chưa hết hạn.",
+          "explanation": "Kết quả phụ thuộc cache resolver và thời hạn bản ghi.",
+          "coreIdeaIds": [
+            "networking-dns-resolution.ttl-and-cache"
+          ]
+        },
+        {
+          "id": "networking-dns-resolution.review.02",
+          "prompt": "Tên miền phân giải được nhưng TCP connect timeout. Cần điều tra tầng nào tiếp?",
+          "answer": "Định tuyến, firewall, cổng đích và tiến trình lắng nghe; DNS thành công chỉ cung cấp địa chỉ.",
+          "explanation": "Phân giải tên không kiểm tra đường truyền hay dịch vụ đang chạy.",
+          "coreIdeaIds": [
+            "networking-dns-resolution.resolution-diagnostics"
+          ]
+        },
+        {
+          "id": "networking-dns-resolution.review.03",
+          "prompt": "Resolver đệ quy làm gì khi cache không có câu trả lời?",
+          "answer": "Nó truy vấn các máy chủ DNS cần thiết tới authoritative, rồi trả và cache câu trả lời theo TTL cho phép.",
+          "explanation": "Resolver thay client thực hiện chuỗi truy vấn để tìm câu trả lời.",
+          "coreIdeaIds": [
+            "networking-dns-resolution.resolver-path"
+          ]
+        },
+        {
+          "id": "networking-dns-resolution.review.04",
+          "prompt": "Bản ghi A và AAAA cho kết quả khác nhau. Vì sao cần thử cả hai?",
+          "answer": "Client có thể chọn đường IPv4 hoặc IPv6 khác nhau, làm lộ lỗi route/firewall riêng của từng giao thức.",
+          "explanation": "Hai họ địa chỉ không nhất thiết đi qua cùng hạ tầng mạng.",
+          "coreIdeaIds": [
+            "networking-dns-resolution.resolution-diagnostics"
+          ]
+        },
+        {
+          "id": "networking-dns-resolution.review.05",
+          "prompt": "TLS báo hostname không khớp dù DNS trả về IP. Có nên xóa cache DNS trước?",
+          "answer": "Chưa; đối chiếu hostname yêu cầu với SAN của chứng chỉ và định tuyến proxy/origin trước.",
+          "explanation": "Lỗi nhận dạng chứng chỉ thường không được sửa bằng xóa cache khi IP đã phân giải.",
+          "coreIdeaIds": [
+            "networking-dns-resolution.resolution-diagnostics"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Sau khi đổi bản ghi, resolver vẫn trả IP cũ trong TTL; đối chiếu resolver và thời điểm truy vấn."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Tên miền có A và AAAA nhưng kết nối chỉ lỗi IPv6; thử từng đường để khoanh vùng route/firewall."
+        }
       ]
     },
     "provenance": {
@@ -1195,9 +2489,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.rfc1035",
         "network.sre.troubleshooting"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1330,7 +2624,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.sre.troubleshooting"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
-      "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "network.rfc9293",
@@ -1406,6 +2700,63 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "network.request-diagnosis"
           ]
         }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "networking-fundamentals.review.01",
+          "prompt": "DNS phân giải và TCP kết nối được nhưng HTTPS lỗi. Bằng chứng nào cần kiểm tra tiếp?",
+          "answer": "Bắt tay TLS, chuỗi chứng chỉ và hostname; thành công ở tầng thấp chưa chứng minh tầng kế tiếp đúng.",
+          "explanation": "HTTPS cần xác thực và thiết lập TLS sau kết nối TCP.",
+          "coreIdeaIds": [
+            "network.request-diagnosis"
+          ]
+        },
+        {
+          "id": "networking-fundamentals.review.02",
+          "prompt": "Cổng 443 có phản hồi. Điều đó chứng minh caller đã được cấp quyền chưa?",
+          "answer": "Chưa; kết nối tới transport không nói gì về danh tính HTTP hoặc quyền trên tài nguyên.",
+          "explanation": "Reachability và authorization là hai vấn đề riêng.",
+          "coreIdeaIds": [
+            "network.transport-endpoints"
+          ]
+        },
+        {
+          "id": "networking-fundamentals.review.03",
+          "prompt": "Vì sao HTTP/3 có thể lỗi trong khi HTTP/2 chạy được trên cùng URL?",
+          "answer": "HTTP/3 dùng QUIC trên UDP, còn HTTP/2 thường chạy trên TCP; firewall và đường truyền có thể khác nhau.",
+          "explanation": "Hai phiên bản ứng dụng dùng transport khác nên kết quả kết nối có thể khác.",
+          "coreIdeaIds": [
+            "network.http-versions"
+          ]
+        },
+        {
+          "id": "networking-fundamentals.review.04",
+          "prompt": "Client timeout sau khi ghi dữ liệu nhưng server có thể đã commit. Transport tin cậy có cho biết kết quả ghi không?",
+          "answer": "Không; ứng dụng cần khóa idempotency hoặc tra cứu trạng thái để xử lý kết quả chưa rõ.",
+          "explanation": "TCP xác nhận truyền byte, không xác nhận trạng thái nghiệp vụ.",
+          "coreIdeaIds": [
+            "network.request-trace"
+          ]
+        },
+        {
+          "id": "networking-fundamentals.review.05",
+          "prompt": "Ghi chú sự cố cần dữ liệu gì để xác định tầng bị lỗi?",
+          "answer": "Thời điểm, endpoint, resolver, giao thức/cổng, lỗi chính xác và hop/tầng cuối cùng đã thành công.",
+          "explanation": "Các mốc quan sát giúp thu hẹp vị trí sự cố thay vì suy đoán theo triệu chứng.",
+          "coreIdeaIds": [
+            "network.transport-endpoints"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "HTTPS lỗi sau khi TCP thành công; kiểm tra handshake, SAN và chuỗi chứng chỉ để xác định tầng lỗi."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "HTTP/3 không qua firewall chặn UDP trong khi HTTP/2 qua TCP vẫn hoạt động."
+        }
       ]
     },
     "provenance": {
@@ -1423,9 +2774,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.book.ipv4-companions",
         "network.sre.troubleshooting"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1500,7 +2851,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "networking-intermediaries.forwarded-trust",
           "title": "Forwarded header chỉ đáng tin sau cấu hình proxy có chủ đích",
-          "explanation": "Client có thể gửi header giả nếu ingress không xóa/ghi lại giá trị hoặc app trust quá nhiều hop. Chỉ dùng forwarded address khi request đến từ proxy trong danh sách kiểm soát và cấu hình phù hợp topology; địa chỉ IP không thay thế authentication hay authorization.",
+          "explanation": "Forwarded headers do client gửi có thể giả mạo. Chỉ tin header sau khi ingress được kiểm soát xóa giá trị đầu vào, ghi giá trị mới, và ứng dụng giới hạn đúng số hop/proxy tin cậy theo topology. IP nguồn chỉ là tín hiệu mạng, không phải danh tính hay quyết định authorization; tránh log nguyên header không giới hạn.",
           "sourceIds": [
             "network.express.trust-proxy"
           ],
@@ -1545,6 +2896,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "networking-intermediaries.forwarded-trust"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "networking-intermediaries.review.01",
+          "prompt": "Client tự gửi `X-Forwarded-For` giả. Ingress đáng tin cần làm gì?",
+          "answer": "Xóa giá trị đầu vào rồi ghi giá trị ingress xác định; ứng dụng chỉ tin số hop proxy đã cấu hình.",
+          "explanation": "Nếu giữ header do client kiểm soát, log và chính sách IP có thể bị giả mạo.",
+          "coreIdeaIds": [
+            "networking-intermediaries.forwarded-trust"
+          ]
+        },
+        {
+          "id": "networking-intermediaries.review.02",
+          "prompt": "Health check xanh nhưng checkout lỗi do database. Probe đã chứng minh điều gì?",
+          "answer": "Chỉ chứng minh phép kiểm tra được cấu hình đã qua, không chứng minh nghiệp vụ hoạt động.",
+          "explanation": "Phạm vi health check quyết định chính xác điều nó xác nhận.",
+          "coreIdeaIds": [
+            "networking-intermediaries.load-balancer"
+          ]
+        },
+        {
+          "id": "networking-intermediaries.review.03",
+          "prompt": "Trình duyệt thấy 502. Làm sao xác định nơi tạo lỗi?",
+          "answer": "Đối chiếu request ID và thời điểm giữa log proxy/origin, gồm kết quả kết nối upstream.",
+          "explanation": "502 có thể do proxy tạo khi upstream lỗi nên cần tương quan hai phía.",
+          "coreIdeaIds": [
+            "networking-intermediaries.diagnosis"
+          ]
+        },
+        {
+          "id": "networking-intermediaries.review.04",
+          "prompt": "Readiness kiểm tra sâu thất bại do database dùng chung. Có thể xảy ra điều gì?",
+          "answer": "Toàn bộ instance bị loại khỏi load balancer cùng lúc; readiness nên phản ánh instance có thể nhận traffic an toàn hay không.",
+          "explanation": "Phụ thuộc sâu dùng chung có thể khiến tất cả bản sao bị đánh dấu không sẵn sàng.",
+          "coreIdeaIds": [
+            "networking-intermediaries.load-balancer"
+          ]
+        },
+        {
+          "id": "networking-intermediaries.review.05",
+          "prompt": "Reverse proxy cache JSON theo đường dẫn nhưng response chứa dữ liệu từng người dùng. Rủi ro là gì?",
+          "answer": "Rò dữ liệu giữa người dùng; cần cache key đúng hoặc chính sách không lưu response riêng tư.",
+          "explanation": "Cache key chỉ theo path khiến nhiều danh tính dùng chung một bản sao.",
+          "coreIdeaIds": [
+            "networking-intermediaries.proxy"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Ingress xóa `X-Forwarded-For` do client gửi rồi tạo header đáng tin của chính nó."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Readiness không nên loại mọi replica chỉ vì dependency dùng chung lỗi nếu instance vẫn phục vụ an toàn."
+        }
       ]
     },
     "provenance": {
@@ -1556,9 +2965,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.sre.troubleshooting",
         "network.express.trust-proxy"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1594,7 +3003,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "networking-tls-certificates.handshake",
           "title": "Handshake tạo kênh trước khi request HTTP đi qua",
-          "explanation": "Client và server thương lượng cấu hình, trao đổi thông tin cần thiết để tạo khóa phiên và xác thực server theo cơ chế TLS. HTTP qua HTTPS chỉ bắt đầu sau khi handshake thành công. Vì TLS có thể terminate ở reverse proxy, dữ liệu phía sau điểm terminate cần được bảo vệ theo ranh giới riêng.",
+          "explanation": "TLS handshake thương lượng phiên bản/cipher và tạo khóa phiên; certificate thường giúp client xác thực danh tính server theo hostname và trust store. TLS 1.3 và TLS 1.2 khác chi tiết bắt tay; không mô tả một chuỗi cố định cho mọi cấu hình. Chỉ request HTTP sau khi handshake thành công, và nếu proxy terminate TLS thì bảo mật đoạn tiếp theo riêng.",
           "sourceIds": [
             "network.mdntls.current",
             "network.rfc8446"
@@ -1606,7 +3015,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "networking-tls-certificates.certificate-validation",
           "title": "Certificate phải khớp hostname và chuỗi tin cậy",
-          "explanation": "Chứng chỉ chứa public key gắn với danh tính máy chủ theo chuỗi chứng thực mà client tin. Client cần kiểm tra chain, hostname và thời hạn; một kết nối mã hóa với certificate không được xác minh vẫn có thể tới nhầm peer. Thu thập lỗi cụ thể để sửa tên, chain hoặc thời hạn thay vì bỏ kiểm tra TLS.",
+          "explanation": "Client cần xác minh chain tới CA được tin, hostname khớp Subject Alternative Name và thời hạn/chính sách phù hợp. Chứng chỉ có chữ ký hợp lệ nhưng cấp cho tên khác vẫn không xác thực peer mong muốn. Sửa chain, hostname hoặc renewal; không tắt xác minh để che lỗi, đặc biệt với client gửi credential.",
           "sourceIds": [
             "network.mdntls.current",
             "network.owasp.tls.current"
@@ -1618,7 +3027,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "networking-tls-certificates.transport-boundary",
           "title": "TLS không thay thế quyền ứng dụng",
-          "explanation": "TLS bảo vệ dữ liệu trên đoạn connection đã thiết lập và xác thực server theo trust model của client. Nó không tự chứng minh caller là user nào, caller được đọc resource gì, hay dữ liệu vẫn được bảo vệ sau khi TLS kết thúc ở proxy. API vẫn phải xác thực và authorization theo actor/resource.",
+          "explanation": "TLS bảo vệ dữ liệu giữa hai đầu TLS cụ thể. Nếu load balancer giải mã rồi gửi HTTP nội bộ, segment nội bộ không có cùng bảo vệ; nếu re-encrypt, phải xác minh certificate ở upstream. Vẽ rõ nơi kết thúc TLS, dữ liệu nhạy cảm và trust boundary để chọn TLS nội bộ, network controls và log an toàn.",
           "sourceIds": [
             "network.mdntls.current",
             "network.owasp.tls.current"
@@ -1658,6 +3067,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "networking-tls-certificates.transport-boundary"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "networking-tls-certificates.review.01",
+          "prompt": "Chuỗi CA được tin cậy nhưng SAN của chứng chỉ không có hostname yêu cầu. Có chấp nhận không?",
+          "answer": "Không; việc khớp hostname là bước xác minh danh tính riêng.",
+          "explanation": "Chứng chỉ hợp lệ cho tên khác không xác thực peer được yêu cầu.",
+          "coreIdeaIds": [
+            "networking-tls-certificates.certificate-validation"
+          ]
+        },
+        {
+          "id": "networking-tls-certificates.review.02",
+          "prompt": "TLS kết thúc ở load balancer rồi backend dùng HTTP. Chặng nào còn lộ dữ liệu?",
+          "answer": "Chặng từ load balancer tới backend; bảo vệ theo dữ liệu và ranh giới tin cậy mạng.",
+          "explanation": "Mã hóa phía ngoài không tự bảo vệ hop sau điểm terminate TLS.",
+          "coreIdeaIds": [
+            "networking-tls-certificates.transport-boundary"
+          ]
+        },
+        {
+          "id": "networking-tls-certificates.review.03",
+          "prompt": "Chứng chỉ hết hạn; vì sao không tắt xác minh để xử lý tạm?",
+          "answer": "Cách đó bỏ xác thực peer và có thể cho phép nghe lén/giả mạo; hãy gia hạn hoặc sửa chuỗi/thời gian hệ thống.",
+          "explanation": "TLS không kiểm tra chứng chỉ có thể mã hóa tới nhầm máy chủ.",
+          "coreIdeaIds": [
+            "networking-tls-certificates.certificate-validation"
+          ]
+        },
+        {
+          "id": "networking-tls-certificates.review.04",
+          "prompt": "Request HTTP có được gửi trước bắt tay TLS của HTTPS không?",
+          "answer": "Không; kết nối TLS được thiết lập trước khi gửi dữ liệu request HTTP được bảo vệ.",
+          "explanation": "Bắt tay tạo kênh bảo vệ cho thông điệp ứng dụng.",
+          "coreIdeaIds": [
+            "networking-tls-certificates.handshake"
+          ]
+        },
+        {
+          "id": "networking-tls-certificates.review.05",
+          "prompt": "Proxy mã hóa lại kết nối tới origin. Nó cần xác minh điều gì?",
+          "answer": "Xác minh hostname upstream và chuỗi chứng chỉ origin; chứng chỉ ngoài phía client được kiểm tra riêng.",
+          "explanation": "Hai kết nối TLS là hai ranh giới xác thực độc lập.",
+          "coreIdeaIds": [
+            "networking-tls-certificates.certificate-validation"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "TLS kết thúc ở load balancer không bảo vệ hop HTTP nội bộ; mã hóa backend theo ranh giới dữ liệu."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Proxy tới origin cần xác thực hostname upstream; bỏ kiểm tra chứng chỉ có thể kết nối nhầm máy chủ."
+        }
       ]
     },
     "provenance": {
@@ -1668,9 +3135,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "network.rfc8446",
         "network.owasp.tls.current"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1696,13 +3163,17 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "pytorch.outcome.transformers",
           "description": "Giải thích và áp dụng cơ chế Self-Attention trong việc tính toán trọng số tương quan giữa các từ trong câu."
+        },
+        {
+          "id": "pytorch.outcome.cnn",
+          "description": "Giải thích shape và phép tích chập cơ bản khi dùng CNN cho dữ liệu dạng lưới như ảnh."
         }
       ],
       "coreIdeas": [
         {
           "id": "pytorch.autograd-graph",
           "title": "PyTorch xây dựng đồ thị tính toán động (Dynamic Computational Graph) trong thời gian chạy",
-          "explanation": "Mỗi phép toán trên Tensor đều được ghi nhận lại. Khi gọi `loss.backward()`, PyTorch tự động áp dụng quy tắc đạo hàm chuỗi (Chain Rule) để tính gradient cho mọi trọng số cần cập nhật.",
+          "explanation": "Autograd ghi lại các phép toán có liên quan tới Tensor cần gradient khi grad mode đang bật; inference trong `no_grad`/`inference_mode`, tensor đã detach hoặc phép toán không khả vi có thể không tạo đường gradient. `loss.backward()` áp dụng chain rule ngược qua graph tới leaf parameters cần gradient. Gradient thường tích lũy nên vòng train gọi `optimizer.zero_grad()`, forward, loss, backward rồi `optimizer.step()`; kiểm tra `requires_grad`, `grad_fn` và graph trước khi giả định mọi phép toán được theo dõi.",
           "sourceIds": [
             "src.official.pytorch"
           ],
@@ -1713,17 +3184,41 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "pytorch.attention-mechanism",
           "title": "Cơ chế Attention cho phép mô hình tập trung vào các phần liên quan nhất của ngữ cảnh",
-          "explanation": "Thay vì nén toàn bộ chuỗi văn bản vào một vector kích thước cố định gây mất mát thông tin, Self-Attention tính toán ma trận tương quan giữa Query, Key và Value cho từng cặp từ, cách mạng hóa xử lý ngôn ngữ tự nhiên.",
+          "explanation": "Self-attention tạo Query, Key và Value bằng các projection học được từ input; điểm tương thích QKᵀ được scale và mask, softmax thành trọng số, rồi các trọng số trộn Value. Nhiều head học phép chiếu khác nhau và kết quả được ghép/chiếu lại. Attention không “chọn từ quan trọng nhất” một cách tuyệt đối và weights không phải giải thích nhân quả; chi phí bộ nhớ/tính toán chuẩn thường tăng gần bình phương theo chiều dài chuỗi.",
           "sourceIds": [
             "src.official.pytorch"
           ],
           "outcomeIds": [
             "pytorch.outcome.transformers"
           ]
+        },
+        {
+          "id": "pytorch.training-loop",
+          "title": "Vòng huấn luyện gồm forward, loss, backward và optimizer step",
+          "explanation": "Mỗi batch cần đưa input qua model, tính loss với target, xóa gradient cũ, gọi backward rồi để optimizer cập nhật parameters. Tách validation khỏi cập nhật trọng số; lưu state model/optimizer, epoch và cấu hình cần thiết cho resume. Batching, device placement, `train()`/`eval()` và gradient mode phải khớp mục đích; một vòng lặp chạy không đồng nghĩa quá trình học đúng.",
+          "sourceIds": [
+            "enrich.p3.pytorch.training"
+          ],
+          "outcomeIds": [
+            "pytorch.outcome.training-loop"
+          ]
+        },
+        {
+          "id": "pytorch.cnn-basics",
+          "title": "Convolution khai thác cấu trúc lân cận trong dữ liệu có chiều không gian",
+          "explanation": "Conv2d áp dụng kernel dùng chung trên các vị trí, kết hợp stride/padding để trích đặc trưng không gian với ít parameters hơn lớp fully connected tương đương cho ảnh. Shape phụ thuộc channels, kernel, stride và padding nên cần kiểm tra tensor dimensions. CNN là một lựa chọn cho cấu trúc lưới như ảnh, không phải kiến trúc tốt nhất cho mọi loại dữ liệu.",
+          "sourceIds": [
+            "enrich.p3.pytorch.cnn"
+          ],
+          "outcomeIds": [
+            "pytorch.outcome.cnn"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.pytorch"
+        "src.official.pytorch",
+        "enrich.p3.pytorch.training",
+        "enrich.p3.pytorch.cnn"
       ],
       "learningReferences": [
         {
@@ -1733,6 +3228,87 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "pytorch.autograd-graph",
             "pytorch.attention-mechanism"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.pytorch.training",
+          "supports": "Training loop, loss, gradient và optimizer step",
+          "coreIdeaIds": [
+            "pytorch.training-loop"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.pytorch.cnn",
+          "supports": "Convolution layers, nn.Module và forward computation",
+          "coreIdeaIds": [
+            "pytorch.cnn-basics"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "neural-network-architectures.review.01",
+          "prompt": "`loss.backward()` không tạo gradient cho một layer. Cần kiểm tra gì?",
+          "answer": "Layer có nằm trên đồ thị tính toán tới loss không, có bật gradient không và đồ thị có bị detach không.",
+          "explanation": "Autograd chỉ lan truyền qua phép toán còn nối với loss.",
+          "coreIdeaIds": [
+            "pytorch.autograd-graph"
+          ]
+        },
+        {
+          "id": "neural-network-architectures.review.02",
+          "prompt": "Vì sao tăng gấp đôi độ dài chuỗi Transformer có thể làm bộ nhớ tăng mạnh?",
+          "answer": "Một số tensor attention tăng gần bậc hai theo độ dài chuỗi; cân nhắc rút ngắn/chia ngữ cảnh hoặc attention hiệu quả.",
+          "explanation": "Attention chuẩn xử lý nhiều cặp vị trí trong chuỗi.",
+          "coreIdeaIds": [
+            "pytorch.attention-mechanism"
+          ]
+        },
+        {
+          "id": "neural-network-architectures.review.03",
+          "prompt": "Gọi backward mỗi batch nhưng vô tình giữ đồ thị. Triệu chứng nào có thể xuất hiện?",
+          "answer": "VRAM tăng dần qua các batch; giải phóng tham chiếu đồ thị và chỉ dùng `retain_graph` khi cần.",
+          "explanation": "Giữ đồ thị cũ khiến bộ nhớ trung gian không được thu hồi.",
+          "coreIdeaIds": [
+            "pytorch.autograd-graph"
+          ]
+        },
+        {
+          "id": "neural-network-architectures.review.04",
+          "prompt": "Bản đồ attention có trọng số cao. Điều đó chứng minh giải thích nhân quả không?",
+          "answer": "Không; trọng số mô tả một phần phép tính, không nhất thiết giải thích trung thực nguyên nhân dự đoán.",
+          "explanation": "Tín hiệu nội bộ tương quan không tự chứng minh quan hệ nhân quả.",
+          "coreIdeaIds": [
+            "pytorch.attention-mechanism"
+          ]
+        },
+        {
+          "id": "neural-network-architectures.review.05",
+          "prompt": "Phải giảm batch size để vừa VRAM. Đánh đổi nào cần đo?",
+          "answer": "Bộ nhớ giảm nhưng thông lượng và thống kê gradient có thể đổi; benchmark tích lũy gradient hoặc checkpointing.",
+          "explanation": "Kỹ thuật tiết kiệm bộ nhớ có thể đổi thời gian hoặc cách tối ưu.",
+          "coreIdeaIds": [
+            "pytorch.training-loop"
+          ]
+        },
+        {
+          "id": "neural-network-architectures.review.cnn",
+          "prompt": "Ảnh đầu vào có shape NCHW nhưng lớp Conv2d được cấu hình sai `in_channels`. Nên đối chiếu gì?",
+          "answer": "Số channel ở trục C với `in_channels`, rồi kiểm tra output shape theo kernel/stride/padding.",
+          "explanation": "Shape tensor và cấu hình convolution xác định phép toán có thể chạy đúng.",
+          "coreIdeaIds": [
+            "pytorch.cnn-basics"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Layer không có gradient thường do bị detach khỏi loss hoặc `requires_grad` tắt; lần theo đồ thị trước khi đổi optimizer."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Tăng gấp đôi độ dài chuỗi có thể làm tensor attention phình mạnh; đo peak VRAM trước khi nâng giới hạn ngữ cảnh."
         }
       ]
     },
@@ -1740,11 +3316,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Mạng nơ-ron sâu và Kiến trúc Hiện đại với PyTorch",
       "sourceIds": [
-        "src.official.pytorch"
+        "src.official.pytorch",
+        "enrich.p3.pytorch.training",
+        "enrich.p3.pytorch.cnn"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1769,16 +3347,21 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "nextjs-app.outcome.routing",
-          "description": "Xây dựng hệ thống điều hướng phân tầng với layout lồng nhau và loading states tự động."
+          "description": "Tổ chức layout/loading lồng nhau và đặt Client Component boundary theo nhánh route để chỉ gửi JavaScript nơi cần tương tác."
+        },
+        {
+          "id": "nextjs-app.outcome.mutations",
+          "description": "Xử lý mutation qua server boundary với xác thực, validation và kiểm tra quyền trên resource."
         }
       ],
       "coreIdeas": [
         {
           "id": "next.rsc-boundary",
           "title": "Server Components chạy hoàn toàn trên server và không gửi mã JS về client",
-          "explanation": "Chúng có thể truy vấn trực tiếp cơ sở dữ liệu, giữ kín API keys và render ra HTML tĩnh, giúp người dùng tải trang cực nhanh mà không phải chờ tải bundle khổng lồ.",
+          "explanation": "Server Components chạy trên server để tạo UI và có thể đọc dữ liệu qua server-side code; chúng không gửi component implementation JavaScript tương ứng xuống client, nhưng HTML/RSC payload và client dependencies vẫn có kích thước. Giữ dữ liệu bí mật ở server, xác thực và kiểm tra quyền tại mutation/read boundary. Chọn Client Component ở phần cần state, event hoặc browser API.",
           "sourceIds": [
-            "src.official.nextjs"
+            "src.official.nextjs",
+            "enrich.p3.next.server-client"
           ],
           "outcomeIds": [
             "nextjs-app.outcome.rsc"
@@ -1787,7 +3370,31 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "next.use-client",
           "title": "\"use client\" đánh dấu ranh giới bắt đầu của tương tác người dùng",
-          "explanation": "Chỉ thêm chỉ thị \"use client\" khi component cần dùng React Hooks (useState, useEffect) hoặc lắng nghe sự kiện nhấp chuột. Càng đẩy ranh giới này xuống sâu ở các lá của cây component, ứng dụng càng nhẹ.",
+          "explanation": "\"use client\" đánh dấu ranh giới module nơi component và dependency phía dưới được đưa vào client bundle; props qua server/client boundary cần serializable. Đặt boundary gần phần tương tác để hạn chế JavaScript gửi xuống, nhưng đo bundle vì import lớn có thể làm tăng tải dù chỉ một component cần tương tác. Trong nested route, đặt ranh giới client gần control tương tác để layout/data branch có thể giữ server rendering và loading boundary riêng.",
+          "sourceIds": [
+            "src.official.nextjs",
+            "enrich.p3.next.server-client"
+          ],
+          "outcomeIds": [
+            "nextjs-app.outcome.rsc",
+            "nextjs-app.outcome.routing"
+          ]
+        },
+        {
+          "id": "next.server-actions",
+          "title": "Server Action là mutation endpoint cần bảo vệ như mọi server boundary",
+          "explanation": "Server Action chạy phía server và có thể được gọi qua request; không coi việc UI chỉ gọi action là cơ chế phân quyền. Xác thực actor, validate input, kiểm tra quyền trên resource và áp idempotency cho side effect có retry; sau mutation cập nhật/revalidate dữ liệu phù hợp. Không đưa secret hoặc object nhạy cảm qua props/client boundary.",
+          "sourceIds": [
+            "enrich.p3.next.updating-data"
+          ],
+          "outcomeIds": [
+            "nextjs-app.outcome.mutations"
+          ]
+        },
+        {
+          "id": "next.route-layout-loading",
+          "title": "Nested layouts và loading boundary theo segment",
+          "explanation": "App Router ghép layout theo segment và có thể stream trạng thái loading ở boundary tương ứng. Đặt boundary theo nhánh để điều hướng giữ phần UI ổn định; kiểm soát Client Component theo tương tác trong route thay vì đẩy cả layout sang client.",
           "sourceIds": [
             "src.official.nextjs"
           ],
@@ -1797,7 +3404,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.nextjs"
+        "src.official.nextjs",
+        "enrich.p3.next.server-client",
+        "enrich.p3.next.updating-data"
       ],
       "learningReferences": [
         {
@@ -1807,6 +3416,88 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "next.rsc-boundary",
             "next.use-client"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.next.server-client",
+          "supports": "Server/Client Component boundaries",
+          "coreIdeaIds": [
+            "next.rsc-boundary",
+            "next.use-client"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.next.updating-data",
+          "supports": "Server mutations and Server Actions",
+          "coreIdeaIds": [
+            "next.server-actions"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "nextjs-app-router.review.01",
+          "prompt": "Chỉ biểu đồ cần state trình duyệt, còn trang lấy dữ liệu riêng tư ở server. Đặt ranh giới client ở đâu?",
+          "answer": "Giữ trang và việc lấy dữ liệu ở server; chỉ đánh dấu nhánh biểu đồ tương tác là client.",
+          "explanation": "Ranh giới hẹp giảm mã gửi tới trình duyệt và giữ dữ liệu nhạy cảm phía server.",
+          "coreIdeaIds": [
+            "next.rsc-boundary"
+          ]
+        },
+        {
+          "id": "nextjs-app-router.review.02",
+          "prompt": "Server Component đọc `window` khi render. Vì sao lỗi?",
+          "answer": "`window` không tồn tại trên server; chuyển phần phụ thuộc trình duyệt sang Client Component hoặc effect.",
+          "explanation": "Render server chạy trong môi trường không có DOM trình duyệt.",
+          "coreIdeaIds": [
+            "next.use-client"
+          ]
+        },
+        {
+          "id": "nextjs-app-router.review.03",
+          "prompt": "Vì sao không nên mặc định đặt `use client` ở layout gốc?",
+          "answer": "Nó đẩy cây con lớn qua ranh giới client và làm tăng JavaScript phía trình duyệt.",
+          "explanation": "Ranh giới gốc mở rộng phạm vi hydration dù nhiều phần không cần tương tác.",
+          "coreIdeaIds": [
+            "next.rsc-boundary"
+          ]
+        },
+        {
+          "id": "nextjs-app-router.review.04",
+          "prompt": "Server fetch dùng secret. Có được truyền secret làm prop xuống Client Component không?",
+          "answer": "Không; chỉ trả dữ liệu hiển thị cần thiết và giữ credential phía server.",
+          "explanation": "Props của client có thể được gửi tới trình duyệt.",
+          "coreIdeaIds": [
+            "next.use-client"
+          ]
+        },
+        {
+          "id": "nextjs-app-router.review.05",
+          "prompt": "Server Action có loại bỏ yêu cầu xác minh actor không?",
+          "answer": "Không; mỗi mutation vẫn phải xác thực, kiểm tra input và quyền sở hữu tài nguyên.",
+          "explanation": "Server Action có thể bị gọi trực tiếp nên không tự cung cấp ủy quyền.",
+          "coreIdeaIds": [
+            "next.use-client"
+          ]
+        },
+        {
+          "id": "nextjs-app-router.review.action",
+          "prompt": "Form action chỉ hiển thị cho owner nhưng caller gửi trực tiếp request với ID khác. Action cần làm gì?",
+          "answer": "Xác thực actor và kiểm tra quyền trên resource ở server action trước khi thực hiện mutation.",
+          "explanation": "Server Action là entry point phía server, không kế thừa authorization từ UI.",
+          "coreIdeaIds": [
+            "next.server-actions"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Trang giữ truy vấn riêng tư ở server, chỉ gửi dữ liệu cần thiết cho biểu đồ client-side."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Không truyền secret qua prop; Server Action vẫn kiểm tra session và quyền sở hữu mỗi mutation."
         }
       ]
     },
@@ -1814,11 +3505,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc Next.js App Router: Server và Client Components",
       "sourceIds": [
-        "src.official.nextjs"
+        "src.official.nextjs",
+        "enrich.p3.next.server-client",
+        "enrich.p3.next.updating-data"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1849,10 +3542,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "next.fetch-caching",
-          "title": "Next.js mở rộng hàm fetch để kiểm soát bộ đệm chi tiết theo từng yêu cầu",
-          "explanation": "Dữ liệu có thể được cache vĩnh viễn (`force-cache`), không cache (`no-store`) hoặc tự động revalidate sau số giây nhất định (`next: { revalidate: 60 }`).",
+          "title": "Cache và revalidation phụ thuộc phiên bản, route và chính sách dữ liệu",
+          "explanation": "Next.js 15 đổi default `fetch` sang không cache theo mặc định; các phiên bản/chế độ Cache Components có semantics khác, nên ghi rõ version/config thay vì dựa vào giả định cũ. Chọn policy theo độ mới và quyền riêng tư: nội dung công khai có thể cache/revalidate, dữ liệu cá nhân cần tránh chia sẻ sai scope. Sau mutation, invalidate đúng tag/path; caching không thay authorization.",
           "sourceIds": [
-            "src.official.nextjs"
+            "src.official.nextjs",
+            "enrich.p3.next.caching"
           ],
           "outcomeIds": [
             "nextjs-render.outcome.isr"
@@ -1861,9 +3555,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "next.suspense-streaming",
           "title": "Streaming chia nhỏ HTML và gửi về trình duyệt ngay khi sẵn sàng",
-          "explanation": "Người dùng có thể nhìn thấy khung trang và dữ liệu nhanh ngay lập tức trong khi các widget tốn thời gian tính toán vẫn đang hiển thị skeleton loading.",
+          "explanation": "Streaming gửi phần UI sẵn sàng trước và giữ boundary Suspense cho nhánh tải chậm, giúp trang phản hồi sớm. Skeleton chỉ là trạng thái chờ; vẫn cần xử lý lỗi, timeout và layout shift. Nó cải thiện thời gian hiển thị phần đầu chứ không làm backend computation nhanh hơn.",
           "sourceIds": [
-            "src.official.nextjs"
+            "src.official.nextjs",
+            "enrich.p3.next.server-client"
           ],
           "outcomeIds": [
             "nextjs-render.outcome.streaming"
@@ -1871,30 +3566,62 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.nextjs"
+        "src.official.nextjs",
+        "enrich.p3.next.server-client",
+        "enrich.p3.next.caching"
       ],
       "examples": [
         {
-          "title": "Incremental Static Regeneration (ISR) với fetch cache",
-          "explanation": "Trang tĩnh được phục vụ siêu nhanh từ Edge cache và tự động tái tạo nền khi hết hạn thời gian revalidate.",
-          "code": "export default async function ProductPage({ params }: { params: { id: string } }) {\n  const res = await fetch(`https://api.example.com/products/${params.id}`, {\n    next: { revalidate: 3600 } // Revalidate tối đa 1 lần mỗi giờ\n  });\n  const product = await res.json();\n  return <div><h1>{product.name}</h1><p>{product.price}</p></div>;\n}",
-          "language": "typescript",
-          "expectedResult": "Người dùng nhận phản hồi HTML tức thì từ cache, tiến trình build ngầm tự kích hoạt khi có request sau 3600 giây."
+          "title": "Ví dụ áp dụng",
+          "explanation": "Danh mục công khai có thể revalidate mỗi phút, còn dữ liệu tài khoản không dùng chung cache."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Panel tải chậm có trạng thái chờ và lỗi riêng mà không giữ toàn trang trắng."
         }
       ],
       "reviewQuestions": [
         {
-          "id": "nextjs-rendering-strategies.q1",
-          "prompt": "Trong Incremental Static Regeneration (ISR) của Next.js với `revalidate: 60`, khi một người dùng gửi request vào giây thứ 75, điều gì xảy ra?",
-          "options": [
-            "Request bị chặn (blocked) chờ server render xong HTML mới rồi mới gửi về cho người dùng",
-            "Next.js trả về trang cũ đã cache ngay lập tức (stale content), đồng thời kích hoạt tác vụ tái tạo trang mới dưới nền cho các request tiếp theo",
-            "Next.js trả về mã lỗi HTTP 429 Too Many Requests",
-            "Toàn bộ trang web bị xóa cache và buộc người dùng tải lại từ đầu bằng Client-Side Rendering"
-          ],
-          "correctOption": 1,
-          "answer": "Next.js trả về trang cũ đã cache ngay lập tức (stale content), đồng thời kích hoạt tác vụ tái tạo trang mới dưới nền cho các request tiếp theo.",
-          "explanation": "Mô hình Stale-While-Revalidate của ISR đảm bảo độ trễ (latency) của request đầu tiên sau khi hết hạn vẫn là O(1) như trang tĩnh. Server gửi trang cũ ngay, sau đó thực thi render nền; nếu render thành công, bản cache mới sẽ thay thế bản cũ cho các người dùng tiếp theo.",
+          "id": "nextjs-rendering-strategies.review.01",
+          "prompt": "Danh mục có thể cũ một phút nhưng dữ liệu tài khoản thì không. Có nên dùng một cache policy cho cả hai?",
+          "answer": "Không; đặt thời hạn/revalidation riêng cho dữ liệu công khai và dữ liệu riêng theo người dùng.",
+          "explanation": "Mức freshness và khả năng chia sẻ cache của hai loại dữ liệu khác nhau.",
+          "coreIdeaIds": [
+            "next.fetch-caching"
+          ]
+        },
+        {
+          "id": "nextjs-rendering-strategies.review.02",
+          "prompt": "Streaming gửi khung trang trong khi panel tải chậm. Panel cần cung cấp trạng thái gì?",
+          "answer": "Trạng thái đang tải và lỗi có ý nghĩa; streaming không loại bỏ khả năng dependency thất bại.",
+          "explanation": "Phần được stream vẫn phải xử lý pending và lỗi để người dùng hiểu tình trạng.",
+          "coreIdeaIds": [
+            "next.suspense-streaming"
+          ]
+        },
+        {
+          "id": "nextjs-rendering-strategies.review.03",
+          "prompt": "Render phía server có đồng nghĩa fetch mới ở mọi request không?",
+          "answer": "Không; cache và revalidation có thể tái sử dụng kết quả. Hãy kiểm tra ngữ nghĩa fetch/cache đã cấu hình.",
+          "explanation": "Phía server vẫn dùng cache theo chính sách framework/runtime.",
+          "coreIdeaIds": [
+            "next.fetch-caching"
+          ]
+        },
+        {
+          "id": "nextjs-rendering-strategies.review.04",
+          "prompt": "Shared cache chứa response cá nhân hóa của một người dùng. Điều gì sai?",
+          "answer": "Cách cô lập/cache key; đánh dấu dữ liệu riêng tư không cache hoặc phân vùng an toàn theo danh tính.",
+          "explanation": "Cache dùng chung có thể trả nhầm dữ liệu nếu khóa không xét quyền riêng tư.",
+          "coreIdeaIds": [
+            "next.fetch-caching"
+          ]
+        },
+        {
+          "id": "nextjs-rendering-strategies.review.05",
+          "prompt": "Request đầu sau revalidation có thể trả dữ liệu cũ. Cần ghi rõ điều gì?",
+          "answer": "Hành vi stale-while-revalidate chính xác của framework/runtime và khoảng dữ liệu cũ chấp nhận được.",
+          "explanation": "Không thể hứa freshness nếu cơ chế vẫn cho phép trả bản cũ.",
           "coreIdeaIds": [
             "next.fetch-caching"
           ]
@@ -1908,18 +3635,35 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "next.fetch-caching",
             "next.suspense-streaming"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.next.server-client",
+          "supports": "Server and Client Components",
+          "coreIdeaIds": [
+            "next.suspense-streaming"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.next.caching",
+          "supports": "Version-sensitive caching layers and cache policy",
+          "coreIdeaIds": [
+            "next.fetch-caching"
+          ]
         }
-      ]
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Chiến lược Render trong Next.js: SSR, SSG, ISR và Streaming",
       "sourceIds": [
-        "src.official.nextjs"
+        "src.official.nextjs",
+        "enrich.p3.next.server-client",
+        "enrich.p3.next.caching"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1945,15 +3689,19 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "nodejs-backend-fundamentals.outcome.2",
-          "description": "Nhận biết công việc CPU blocking và tác vụ không giới hạn"
+          "description": "Nhận biết công việc CPU blocking và giới hạn kích thước/chi phí xử lý đồng bộ ở ranh giới request để không chặn event loop."
         },
         {
           "id": "nodejs-backend-fundamentals.outcome.3",
-          "description": "Validate input và ánh xạ lỗi sang ngữ nghĩa HTTP"
+          "description": "Validate request và startup configuration; ánh xạ lỗi dự kiến sang HTTP semantics và không mở server khi cấu hình không hợp lệ."
         },
         {
           "id": "nodejs-backend-fundamentals.outcome.4",
-          "description": "Quản lý cấu hình và shutdown có thể dự đoán"
+          "description": "Quản lý cấu hình, module/dependency, tài nguyên lỗi và shutdown có thể dự đoán để process dừng an toàn."
+        },
+        {
+          "id": "nodejs-backend-fundamentals.outcome.modules",
+          "description": "Tổ chức module và dependency quanh capability để ranh giới service có thể dùng lại và kiểm thử."
         }
       ],
       "coreIdeas": [
@@ -1972,46 +3720,62 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "node.boundary",
           "title": "Ranh giới HTTP và kiểm tra input",
-          "explanation": "HTTP service chuyển request bên ngoài thành hành động miền dữ liệu rồi tạo response. Kiểm tra cấu trúc, kích thước và giá trị được phép tại ranh giới; ánh xạ kết quả nghiệp vụ dự kiến sang status phù hợp mà không lộ stack nội bộ.",
+          "explanation": "HTTP service chuyển request bên ngoài thành hành động miền dữ liệu rồi tạo response. Kiểm tra cấu trúc, kích thước và giá trị được phép tại ranh giới; ánh xạ kết quả nghiệp vụ dự kiến sang status phù hợp mà không lộ stack nội bộ. Giới hạn body/complexity và chuyển CPU work nặng khỏi handler đồng bộ để validation không chặn toàn event loop.",
           "sourceIds": [
             "src.node",
             "src.http"
           ],
           "outcomeIds": [
+            "nodejs-backend-fundamentals.outcome.3",
             "nodejs-backend-fundamentals.outcome.2"
           ]
         },
         {
           "id": "node.lifecycle",
           "title": "Vòng đời process và cấu hình",
-          "explanation": "Service chạy như process với cấu hình theo môi trường, kiểm tra lúc khởi động và trách nhiệm lúc dừng. Validate cấu hình sớm; shutdown có kiểm soát sẽ ngừng nhận việc mới và đóng tài nguyên trong thời hạn giới hạn.",
+          "explanation": "Service chạy như process với cấu hình theo môi trường, kiểm tra lúc khởi động và trách nhiệm lúc dừng. Validate cấu hình sớm; shutdown có kiểm soát sẽ ngừng nhận việc mới và đóng tài nguyên trong thời hạn giới hạn. Kiểm tra env/config lúc startup như một input boundary, fail fast trước khi nhận request và map lỗi cấu hình thành health/readiness phù hợp.",
           "sourceIds": [
             "src.learn.node-env"
           ],
           "outcomeIds": [
+            "nodejs-backend-fundamentals.outcome.4",
             "nodejs-backend-fundamentals.outcome.3"
           ]
         },
         {
           "id": "node.errors",
           "title": "Lỗi và quản lý tài nguyên",
-          "explanation": "Lỗi cần giữ ngữ cảnh và tới được nơi có thể phản ứng. Promise rejection phải được quan sát; handler phân biệt lỗi dự kiến với defect bất ngờ. Stream và connection cần vòng đời tường minh, đồng thời phải chú ý backpressure.",
+          "explanation": "Lỗi cần giữ ngữ cảnh và tới được nơi có thể phản ứng. Promise rejection phải được quan sát; handler phân biệt lỗi dự kiến với defect bất ngờ. Stream và connection cần vòng đời tường minh, đồng thời phải chú ý backpressure. Khi shutdown, chờ/abort công việc có giới hạn, đóng resource và ghi nhận Promise rejection thay vì để lỗi thành trạng thái im lặng.",
           "sourceIds": [
             "src.node"
           ],
           "outcomeIds": [
+            "nodejs-backend-fundamentals.outcome.3",
             "nodejs-backend-fundamentals.outcome.4"
           ]
         },
         {
           "id": "node.modules",
           "title": "Module và ranh giới service",
-          "explanation": "Module tách trách nhiệm và làm dependency rõ ràng. Nên phân biệt parse transport, quyết định miền dữ liệu và thao tác lưu trữ để có thể kiểm thử hoặc thay đổi từng phần mà không dồn mọi logic vào handler.",
+          "explanation": "Module tách trách nhiệm và làm dependency rõ ràng. Nên phân biệt parse transport, quyết định miền dữ liệu và thao tác lưu trữ để có thể kiểm thử hoặc thay đổi từng phần mà không dồn mọi logic vào handler. Tách module configuration và resource owner giúp shutdown đóng đúng dependency theo vòng đời process.",
           "sourceIds": [
             "src.learn.node-modules"
           ],
           "outcomeIds": [
+            "nodejs-backend-fundamentals.outcome.modules",
             "nodejs-backend-fundamentals.outcome.4"
+          ]
+        },
+        {
+          "id": "node.cpu-work",
+          "title": "Giới hạn CPU work chạy đồng bộ trên event loop",
+          "explanation": "Một tác vụ CPU đồng bộ kéo dài chặn callback của request khác; giới hạn input và thời gian xử lý ở boundary, rồi dùng worker/job queue có concurrency bounded cho phép tính nặng.",
+          "sourceIds": [
+            "src.node",
+            "src.learn.node-loop"
+          ],
+          "outcomeIds": [
+            "nodejs-backend-fundamentals.outcome.2"
           ]
         }
       ],
@@ -2024,7 +3788,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.learn.node-modules"
       ],
       "granularityRationale": "Runtime và ranh giới service kết hợp thành kiến thức cần cho backend Node.js. Framework, hệ thống lưu trữ và nền tảng triển khai là các phạm vi riêng.",
-      "reviewQuestionRationale": "Câu hỏi nhấn vào ranh giới bất đồng bộ, validation và vòng đời có ý nghĩa khi vận hành; không kiểm tra trivia runtime.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.learn.node-loop",
@@ -2069,6 +3833,63 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "node.modules"
           ]
         }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "nodejs-backend-fundamentals.review.01",
+          "prompt": "Phép biến đổi JSON nặng CPU chạy đồng bộ trên event loop. Request khác bị ảnh hưởng thế nào?",
+          "answer": "Callback của chúng phải chờ event loop rảnh; giới hạn kích thước hoặc chuyển việc CPU nặng sang worker/job.",
+          "explanation": "Node xử lý I/O đồng thời nhưng JavaScript đồng bộ vẫn chiếm luồng sự kiện.",
+          "coreIdeaIds": [
+            "node.async"
+          ]
+        },
+        {
+          "id": "nodejs-backend-fundamentals.review.02",
+          "prompt": "Route khởi chạy Promise nhưng không await hoặc return. Điều gì có thể mất?",
+          "answer": "Vòng đời response/lỗi có thể kết thúc sớm và rejection bị bỏ sót; hãy return hoặc await công việc.",
+          "explanation": "Framework không theo dõi Promise nếu handler không nối nó vào luồng xử lý.",
+          "coreIdeaIds": [
+            "node.boundary"
+          ]
+        },
+        {
+          "id": "nodejs-backend-fundamentals.review.03",
+          "prompt": "Client hủy request khi truy vấn database vẫn chạy. Hành động nào có thể tiết kiệm tài nguyên?",
+          "answer": "Truyền tín hiệu hủy nếu driver hỗ trợ và an toàn, đồng thời dọn dẹp mà không tạo tác dụng phụ lặp.",
+          "explanation": "Hủy ở client không tự dừng công việc đã gửi tới database.",
+          "coreIdeaIds": [
+            "node.lifecycle"
+          ]
+        },
+        {
+          "id": "nodejs-backend-fundamentals.review.04",
+          "prompt": "Bộ nhớ tăng sau mỗi request vì listener tích lũy. Cần xem gì trước?",
+          "answer": "Vòng đời đăng ký/gỡ listener và các tham chiếu request còn bị giữ lại.",
+          "explanation": "Listener giữ closure có thể giữ dữ liệu request khỏi được thu hồi.",
+          "coreIdeaIds": [
+            "node.errors"
+          ]
+        },
+        {
+          "id": "nodejs-backend-fundamentals.review.05",
+          "prompt": "Ứng dụng chạy khác giữa ESM và CommonJS. Cấu hình nào cần đối chiếu?",
+          "answer": "Phiên bản Node, trường `type` của package, exports map và đường dẫn import được phân giải.",
+          "explanation": "Quy tắc nạp module ảnh hưởng cách resolve và thực thi mã.",
+          "coreIdeaIds": [
+            "node.modules"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Một lần parse JSON đồng bộ trên payload lớn làm chậm callback; giới hạn kích thước hoặc chuyển việc nặng sang worker."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Route cần `return` Promise để framework quan sát đúng kết quả và lỗi bất đồng bộ."
+        }
       ]
     },
     "provenance": {
@@ -2082,9 +3903,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.learn.node-env",
         "src.learn.node-modules"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2105,62 +3926,97 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "nodejs-streams.outcome.pipeline",
-          "description": "Truyền tải và nén tệp tin hàng gigabyte với bộ nhớ RAM duy trì ổn định dưới 50MB."
+          "description": "Dùng pipeline để truyền tải/biến đổi theo chunk, phối hợp lỗi/cleanup và giữ backpressure; đo memory trên workload thực tế."
         },
         {
           "id": "nodejs-streams.outcome.backpressure",
-          "description": "Xử lý đúng cơ chế backpressure để không làm sập tiến trình khi tốc độ đọc vượt quá tốc độ ghi."
+          "description": "Tôn trọng backpressure trong stream/pipeline để giới hạn buffer khi producer nhanh hơn consumer."
         }
       ],
       "coreIdeas": [
         {
           "id": "node.streams-backpressure",
-          "title": "Backpressure ngăn ngừa tràn bộ nhớ khi producer nhanh hơn consumer",
-          "explanation": "Khi đệm ghi của Writable stream bị đầy, hàm `write()` trả về false. Readable stream phải tạm dừng phát dữ liệu cho đến khi sự kiện `drain` được kích hoạt.",
+          "title": "Backpressure giúp giới hạn buffer khi producer nhanh hơn consumer",
+          "explanation": "Writable.write() trả false khi producer nên ngừng ghi cho đến sự kiện drain; nếu bỏ qua tín hiệu này, buffer có thể tăng theo tốc độ input và làm cạn bộ nhớ. Dùng pipeline để nối readable/transform/writable và tôn trọng backpressure; giới hạn concurrency hoặc kích thước chunk khi nguồn có thể tăng nhanh hơn consumer.",
           "sourceIds": [
-            "src.official.nodejs"
+            "src.official.nodejs",
+            "enrich.p3.node.streams"
           ],
           "outcomeIds": [
+            "nodejs-streams.outcome.backpressure",
             "nodejs-streams.outcome.pipeline"
           ]
         },
         {
           "id": "node.stream-pipeline",
-          "title": "stream.pipeline tự động dọn dẹp và xử lý lỗi cho toàn bộ chuỗi stream",
-          "explanation": "Khác với `pipe()` cũ có thể rò rỉ file descriptors khi có lỗi xảy ra ở giữa, `pipeline()` đảm bảo đóng tất cả các stream trong chuỗi khi có bất kỳ sự cố nào.",
+          "title": "stream.pipeline phối hợp lỗi và cleanup trong chuỗi stream",
+          "explanation": "stream.pipeline() nối các stream, truyền lỗi và dọn chuỗi khi kết thúc/thất bại, phù hợp với file upload, transform và network transfer. Xử lý lỗi ở caller và quyết định cleanup/response phù hợp; pipeline không tự bảo vệ khỏi input quá lớn, timeout hay logic transform sai.",
           "sourceIds": [
-            "src.official.nodejs"
+            "src.official.nodejs",
+            "enrich.p3.node.streams"
           ],
           "outcomeIds": [
+            "nodejs-streams.outcome.pipeline",
             "nodejs-streams.outcome.backpressure"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.nodejs"
+        "src.official.nodejs",
+        "enrich.p3.node.streams"
       ],
       "examples": [
         {
-          "title": "Nén và sao chép tệp tin lớn bằng `stream.promises.pipeline`",
-          "explanation": "Sử dụng pipeline giúp xử lý tệp tin nhiều gigabytes với dung lượng RAM tiêu thụ cố định và tự động dọn file descriptor khi có lỗi mạng.",
-          "code": "import { pipeline } from 'node:stream/promises';\nimport { createReadStream, createWriteStream } from 'node:fs';\nimport { createGzip } from 'node:zlib';\n\nawait pipeline(\n  createReadStream('large_dataset.csv'),\n  createGzip(),\n  createWriteStream('large_dataset.csv.gz')\n);",
-          "language": "typescript",
-          "expectedResult": "Tệp tin được nén trực tiếp vào tệp đích với mức tiêu thụ RAM ổn định dưới 30MB."
+          "title": "Ví dụ áp dụng",
+          "explanation": "Upload được nối qua pipeline để áp dụng backpressure khi nơi lưu chậm hơn client."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Khi người dùng hủy upload, đóng stream và xóa file tạm trước khi đánh dấu artifact hoàn chỉnh."
         }
       ],
       "reviewQuestions": [
         {
-          "id": "nodejs-streams-buffers.q1",
-          "prompt": "Hiện tượng Backpressure trong Node.js Streams xảy ra khi nào và tại sao cần được xử lý đúng cách?",
-          "options": [
-            "Xảy ra khi CPU bị quá tải 100%, cần ngắt kết nối mạng ngay lập tức",
-            "Xảy ra khi tốc độ đọc của Readable Stream nhanh hơn tốc độ ghi của Writable Stream; nếu không tạm dừng đọc, dữ liệu đệm sẽ tích tụ không giới hạn trong RAM dẫn đến crash OOM",
-            "Xảy ra khi Node.js Event Loop bị block bởi các hàm toán học đồng bộ",
-            "Xảy ra khi tệp tin đích bị khóa quyền ghi file bởi hệ điều hành"
-          ],
-          "correctOption": 1,
-          "answer": "Xảy ra khi tốc độ đọc của Readable Stream nhanh hơn tốc độ ghi của Writable Stream; nếu không tạm dừng đọc, dữ liệu đệm sẽ tích tụ không giới hạn trong RAM dẫn đến crash OOM.",
-          "explanation": "Khi consumer không kịp ghi dữ liệu (ví dụ mạng chậm hoặc đĩa I/O bận), buffer nội bộ của stream sẽ tăng dần. Cơ chế backpressure báo hiệu bằng cách trả về `false` từ `write()`, yêu cầu producer dừng phát qua `pause()` và chỉ tiếp tục khi consumer phát tín hiệu `drain`.",
+          "id": "nodejs-streams-buffers.review.01",
+          "prompt": "Dịch vụ đọc file 5 GB vào buffer rồi mới chuyển tiếp. Vì sao bộ nhớ tăng vọt?",
+          "answer": "Toàn bộ nội dung nằm trong RAM; stream xử lý từng khối với bộ nhớ giới hạn.",
+          "explanation": "Đọc tuần tự tránh giữ toàn bộ payload cùng lúc.",
+          "coreIdeaIds": [
+            "node.streams-backpressure"
+          ]
+        },
+        {
+          "id": "nodejs-streams-buffers.review.02",
+          "prompt": "Đích ghi chậm hơn nguồn đọc. Readable nên phản ứng thế nào?",
+          "answer": "Tôn trọng backpressure, chẳng hạn chờ `drain` hoặc dùng `pipeline`.",
+          "explanation": "Nếu nguồn không giảm tốc, hàng đợi buffer tiếp tục phình.",
+          "coreIdeaIds": [
+            "node.streams-backpressure"
+          ]
+        },
+        {
+          "id": "nodejs-streams-buffers.review.03",
+          "prompt": "Upload bị hủy giữa chừng. Cần làm gì với file dở dang?",
+          "answer": "Hủy và đóng tài nguyên, sau đó xóa hoặc cách ly dữ liệu chưa hoàn tất trước khi công bố.",
+          "explanation": "File dở dang không được lẫn với artifact hợp lệ có thể tải xuống.",
+          "coreIdeaIds": [
+            "node.stream-pipeline"
+          ]
+        },
+        {
+          "id": "nodejs-streams-buffers.review.04",
+          "prompt": "Vì sao dùng `pipeline` cho nhiều transform?",
+          "answer": "Nó phối hợp backpressure và truyền lỗi/dọn dẹp xuyên suốt chuỗi stream.",
+          "explanation": "Các stream nối thủ công dễ bỏ sót lỗi hoặc đóng một đầu khi đầu kia hỏng.",
+          "coreIdeaIds": [
+            "node.stream-pipeline"
+          ]
+        },
+        {
+          "id": "nodejs-streams-buffers.review.05",
+          "prompt": "Vì sao không giải mã mọi byte tùy ý thành UTF-8 trước khi chuyển tiếp?",
+          "answer": "Byte không hợp lệ có thể bị thay thế/hỏng; giữ nguyên byte nếu giao thức chưa định nghĩa encoding.",
+          "explanation": "Giải mã chỉ an toàn khi biết payload thực sự là văn bản theo encoding đó.",
           "coreIdeaIds": [
             "node.streams-backpressure"
           ]
@@ -2174,18 +4030,28 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "node.streams-backpressure",
             "node.stream-pipeline"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.node.streams",
+          "supports": "Backpressure, pipeline và vòng đời stream",
+          "coreIdeaIds": [
+            "node.streams-backpressure",
+            "node.stream-pipeline"
+          ]
         }
-      ]
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Xử lý dữ liệu lớn trong Node.js: Streams và Buffers",
       "sourceIds": [
-        "src.official.nodejs"
+        "src.official.nodejs",
+        "enrich.p3.node.streams"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2215,11 +4081,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "observability-performance-fundamentals.outcome.3",
-          "description": "Theo dấu request qua nhiều component"
+          "description": "Theo dấu request qua component và tương quan trace với throughput, error, queue/saturation để tìm điểm nghẽn."
         },
         {
           "id": "observability-performance-fundamentals.outcome.4",
-          "description": "Đo trước và sau thay đổi hiệu năng"
+          "description": "Đo hiệu năng trước/sau thay đổi và xác định ngưỡng/objective vận hành có thể hành động dựa trên hành vi người dùng."
         }
       ],
       "coreIdeas": [
@@ -2248,31 +4114,45 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "obs.saturation",
           "title": "Throughput, lỗi và saturation",
-          "explanation": "Throughput đo tốc độ hoàn thành công việc; error rate mô tả lỗi; saturation báo mức tài nguyên hoặc hàng đợi đang gần giới hạn. Queue tăng có thể cho thấy producer nhanh hơn consumer, nhưng cần xem cùng latency và dependency.",
+          "explanation": "Throughput đo tốc độ hoàn thành công việc; error rate mô tả lỗi; saturation báo mức tài nguyên hoặc hàng đợi đang gần giới hạn. Queue tăng có thể cho thấy producer nhanh hơn consumer, nhưng cần xem cùng latency và dependency. Correlate queue/saturation với trace span cụ thể để tìm component đang tích lũy work, thay vì suy nguyên nhân từ một metric.",
           "sourceIds": [
             "src.perf"
           ],
           "outcomeIds": [
+            "observability-performance-fundamentals.outcome.1",
             "observability-performance-fundamentals.outcome.3"
           ]
         },
         {
           "id": "obs.diagnosis",
           "title": "Correlation và điều tra nguyên nhân",
-          "explanation": "Correlation giúp tìm sự kiện đồng thời nhưng không tự chứng minh quan hệ nhân quả. So sánh trước/sau, kiểm tra thay đổi triển khai, trace lỗi và dependency để hình thành giả thuyết rồi thử xác nhận.",
+          "explanation": "Correlation giúp tìm sự kiện đồng thời nhưng không tự chứng minh quan hệ nhân quả. So sánh trước/sau, kiểm tra thay đổi triển khai, trace lỗi và dependency để hình thành giả thuyết rồi thử xác nhận. Xác minh giả thuyết bằng cùng workload trước/sau và theo dõi SLI mục tiêu để không nhầm correlation với cải thiện.",
           "sourceIds": [
             "src.perf"
           ],
           "outcomeIds": [
+            "observability-performance-fundamentals.outcome.3",
             "observability-performance-fundamentals.outcome.4"
           ]
         },
         {
           "id": "obs.objectives",
           "title": "Mục tiêu service và cảnh báo",
-          "explanation": "Service level indicator đo hành vi quan trọng với người dùng; objective đặt mục tiêu cho cửa sổ thời gian. Alert nên báo điều cần hành động và dẫn tới owner hoặc runbook. Ngưỡng cần dựa trên mục tiêu thay vì cảnh báo mọi biến động nhỏ.",
+          "explanation": "Service level indicator đo hành vi quan trọng với người dùng; objective đặt mục tiêu cho cửa sổ thời gian. Alert nên báo điều cần hành động và dẫn tới owner hoặc runbook. Ngưỡng cần dựa trên mục tiêu thay vì cảnh báo mọi biến động nhỏ. Dùng mục tiêu SLI/SLO làm tiêu chí cho phép đo trước/sau và alert theo budget, thay vì ngưỡng tùy ý.",
           "sourceIds": [
             "src.learn.obs-slo"
+          ],
+          "outcomeIds": [
+            "observability-performance-fundamentals.outcome.1",
+            "observability-performance-fundamentals.outcome.4"
+          ]
+        },
+        {
+          "id": "obs.performance-measurement",
+          "title": "Thiết lập baseline và đo lại sau tối ưu",
+          "explanation": "Ghi workload, percentile, error rate và resource baseline trước khi đổi; chạy cùng điều kiện sau đổi rồi so sánh ý nghĩa thực tế. Một benchmark riêng lẻ hoặc correlation chưa chứng minh cải thiện nhân quả.",
+          "sourceIds": [
+            "src.perf"
           ],
           "outcomeIds": [
             "observability-performance-fundamentals.outcome.4"
@@ -2285,7 +4165,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.learn.obs-slo"
       ],
       "granularityRationale": "Tín hiệu, latency, saturation, chẩn đoán và mục tiêu tạo gói reliability/performance có thể dùng chung. Profiler, dashboard và công cụ vendor là cách triển khai các khái niệm này.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra chẩn đoán và kỷ luật bằng chứng thay vì học thuộc thuật ngữ sản phẩm observability.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.learn.obs-signals",
@@ -2310,6 +4190,63 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "obs.objectives"
           ]
         }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "observability-performance-fundamentals.review.01",
+          "prompt": "Độ trễ trung bình ổn nhưng người dùng than các request đuôi chậm. Metric nào hữu ích?",
+          "answer": "Theo dõi histogram p95/p99 theo route/nhóm, rồi dùng trace tìm span chậm.",
+          "explanation": "Trung bình che khuất số ít request có độ trễ rất cao.",
+          "coreIdeaIds": [
+            "obs.latency"
+          ]
+        },
+        {
+          "id": "observability-performance-fundamentals.review.02",
+          "prompt": "CPU thấp nhưng request phải chờ nhiều giây. Nên xem span nào?",
+          "answer": "Database, queue, dependency mạng, lock và độ trễ event loop.",
+          "explanation": "Thời gian chờ I/O có thể cao dù CPU không bận.",
+          "coreIdeaIds": [
+            "obs.diagnosis"
+          ]
+        },
+        {
+          "id": "observability-performance-fundamentals.review.03",
+          "prompt": "Lỗi tăng nhưng latency phẳng. Độ tin cậy service có giữ nguyên không?",
+          "answer": "Không; error rate là tín hiệu tác động riêng và cần đối chiếu SLO.",
+          "explanation": "Request thất bại nhanh vẫn ảnh hưởng dù không tăng latency.",
+          "coreIdeaIds": [
+            "obs.signals"
+          ]
+        },
+        {
+          "id": "observability-performance-fundamentals.review.04",
+          "prompt": "Ba service ghi log không có request ID chung. Việc gì khó đi?",
+          "answer": "Ghép các sự kiện thuộc cùng request phân tán; hãy truyền trace/correlation context.",
+          "explanation": "Dấu thời gian riêng không đủ nhận diện đáng tin log cùng luồng.",
+          "coreIdeaIds": [
+            "obs.diagnosis"
+          ]
+        },
+        {
+          "id": "observability-performance-fundamentals.review.05",
+          "prompt": "Bộ nhớ cao nhưng ổn định và chưa tác động người dùng. Có nên page ngay?",
+          "answer": "Chỉ cảnh báo khi có bão hòa hoặc tác động có thể hành động kéo dài, không dựa riêng mức dùng thô.",
+          "explanation": "Cảnh báo không gắn triệu chứng hay hành động thường gây nhiễu.",
+          "coreIdeaIds": [
+            "obs.objectives"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Latency trung bình ổn nhưng p99 tăng ở checkout; trace theo route xác định span database chậm."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Lỗi tăng nhanh dù request lỗi trả về sớm; alert theo SLO vẫn cần kích hoạt."
+        }
       ]
     },
     "provenance": {
@@ -2320,9 +4257,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.perf",
         "src.learn.obs-slo"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2354,9 +4291,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "php.strict-typing",
           "title": "declare(strict_types=1) buộc PHP không tự động ép kiểu ngầm",
-          "explanation": "Đặt khai báo strict types ở đầu file giúp loại bỏ các lỗi sai kiểu dữ liệu khó phát hiện khi truyền tham số hoặc trả về giá trị trong ứng dụng doanh nghiệp.",
+          "explanation": "`declare(strict_types=1)` ảnh hưởng việc kiểm tra/ép kiểu scalar tại các lời gọi từ file gọi có khai báo strict; nó không xác thực payload JSON hay bảo đảm toàn bộ dữ liệu đúng miền. Parse và validate input không tin cậy tại boundary, rồi xử lý lỗi trước logic nghiệp vụ.",
           "sourceIds": [
-            "src.official.php"
+            "src.official.php",
+            "enrich.p3.php.types"
           ],
           "outcomeIds": [
             "php-modern.outcome.types"
@@ -2365,7 +4303,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "php.property-promotion",
           "title": "Constructor property promotion định nghĩa và gán thuộc tính ngay tại chữ ký hàm",
-          "explanation": "Giảm bớt hàng chục dòng boilerplate lặp lại khi khởi tạo service dependencies hoặc Value Objects.",
+          "explanation": "Constructor property promotion khai báo property và gán giá trị từ parameter trong chữ ký constructor, giảm boilerplate cho DTO/value object. Nó không tự validate invariant hoặc làm object immutable; dùng readonly/validation phù hợp với phiên bản PHP và yêu cầu domain.",
           "sourceIds": [
             "src.official.php"
           ],
@@ -2375,7 +4313,8 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.php"
+        "src.official.php",
+        "enrich.p3.php.types"
       ],
       "learningReferences": [
         {
@@ -2385,6 +4324,71 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "php.strict-typing",
             "php.property-promotion"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.php.types",
+          "supports": "Scalar type declarations và strict_types boundary behavior",
+          "coreIdeaIds": [
+            "php.strict-typing"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "php-modern-syntax.review.01",
+          "prompt": "Endpoint nhận JSON và bật `strict_types`. Điều đó có xác thực giá trị JSON đầu vào không?",
+          "answer": "Không; strict scalar typing ảnh hưởng lời gọi hàm, còn payload không tin cậy vẫn phải parse và validate lúc chạy.",
+          "explanation": "Khai báo kiểu không thay việc kiểm tra dữ liệu bên ngoài.",
+          "coreIdeaIds": [
+            "php.strict-typing"
+          ]
+        },
+        {
+          "id": "php-modern-syntax.review.02",
+          "prompt": "Constructor dùng property promotion nhưng lại gọi mạng. Property promotion có phải vấn đề không?",
+          "answer": "Không; đó là cú pháp rút gọn. Tác dụng phụ và vòng đời constructor mới cần xem xét.",
+          "explanation": "Cách viết thuộc tính không quyết định constructor có làm I/O hay không.",
+          "coreIdeaIds": [
+            "php.property-promotion"
+          ]
+        },
+        {
+          "id": "php-modern-syntax.review.03",
+          "prompt": "Union type là `int|string`. Khi nào được gọi thao tác chỉ dành cho chuỗi?",
+          "answer": "Sau khi kiểm tra lúc chạy và thu hẹp giá trị thành `string`.",
+          "explanation": "Union type biểu thị nhiều khả năng nên cần xác nhận nhánh hiện tại.",
+          "coreIdeaIds": [
+            "php.strict-typing"
+          ]
+        },
+        {
+          "id": "php-modern-syntax.review.04",
+          "prompt": "Attribute đánh dấu một trường DTO. PHP có tự thực hiện ý nghĩa đó không?",
+          "answer": "Không; framework hoặc mã reflection phải đọc metadata rồi áp dụng hành vi.",
+          "explanation": "Attribute lưu metadata, không tự đăng ký validator hay hành động.",
+          "coreIdeaIds": [
+            "php.strict-typing"
+          ]
+        },
+        {
+          "id": "php-modern-syntax.review.05",
+          "prompt": "Decoder tạo chuỗi số sai định dạng. Boundary validation nên làm gì?",
+          "answer": "Kiểm tra tường minh hình dạng và miền giá trị, rồi từ chối trước logic nghiệp vụ.",
+          "explanation": "Ép kiểu ngầm có thể biến input sai thành dữ liệu hợp lệ giả.",
+          "coreIdeaIds": [
+            "php.strict-typing"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "API giải mã JSON thành mảng vẫn phải validate trường bắt buộc và miền giá trị dù file bật strict types."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Constructor chỉ gán dependency; đưa gọi mạng ra khỏi bước khởi tạo để vòng đời dễ kiểm soát."
         }
       ]
     },
@@ -2392,11 +4396,12 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Cú pháp PHP 8+ hiện đại: Typing, Attributes và OOP",
       "sourceIds": [
-        "src.official.php"
+        "src.official.php",
+        "enrich.p3.php.types"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2427,9 +4432,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "playwright-pom-network-mocking.idea.pom",
           "title": "Mẫu thiết kế Page Object Model",
-          "explanation": "Đóng gói các thao tác và phần tử của từng trang thành các class đại diện, khi giao diện thay đổi chỉ cần cập nhật một nơi duy nhất.",
+          "explanation": "Page Object Model gói locator và thao tác theo page/component để test diễn tả journey, đồng thời tập trung cập nhật khi UI đổi. Giữ assertion có ý nghĩa ở test hoặc API rõ ràng trong page object; abstraction quá rộng có thể che lỗi và làm phụ thuộc test khó nhận.",
           "sourceIds": [
-            "src.official.playwright"
+            "src.official.playwright",
+            "enrich.p3.playwright.pom"
           ],
           "outcomeIds": [
             "playwright-pom-network-mocking.out.1"
@@ -2438,9 +4444,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "playwright-pom-network-mocking.idea.mocking",
           "title": "Đánh chặn và giả lập mạng",
-          "explanation": "Playwright cho phép can thiệp trực tiếp vào luồng HTTP của trình duyệt, giúp kiểm thử frontend độc lập mà không cần môi trường backend thật.",
+          "explanation": "Route interception cho phép observe, fulfill hoặc sửa request để kiểm tra loading/error và cô lập case phụ thuộc dịch vụ. Mock xác nhận hành vi client theo response giả định, không chứng minh backend thật tuân contract; giữ một số integration/E2E journey dùng service thật và bảo đảm test chờ tín hiệu UI thay vì timing cố định.",
           "sourceIds": [
-            "src.official.playwright"
+            "src.official.playwright",
+            "enrich.p3.playwright.network"
           ],
           "outcomeIds": [
             "playwright-pom-network-mocking.out.2"
@@ -2448,7 +4455,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.playwright"
+        "src.official.playwright",
+        "enrich.p3.playwright.pom",
+        "enrich.p3.playwright.network"
       ],
       "learningReferences": [
         {
@@ -2458,6 +4467,78 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "playwright-pom-network-mocking.idea.pom",
             "playwright-pom-network-mocking.idea.mocking"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.playwright.pom",
+          "supports": "Encapsulating reusable page operations",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.pom"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.playwright.network",
+          "supports": "Observing, intercepting và mocking browser requests",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.mocking"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "playwright-pom-network-mocking.review.01",
+          "prompt": "API thanh toán bị mock nhưng route checkout thật cấu hình sai. Hành trình test có thể qua không?",
+          "answer": "Có; mock bỏ qua tích hợp route nên vẫn cần kiểm tra giới hạn trên runtime/API thật.",
+          "explanation": "Mock chỉ chứng minh hành vi với phản hồi giả đã thiết lập.",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.pom"
+          ]
+        },
+        {
+          "id": "playwright-pom-network-mocking.review.02",
+          "prompt": "Page Object bọc selector nhưng không có assertion. Còn thiếu gì?",
+          "answer": "Assertion ở cấp test về kết quả người dùng nhìn thấy.",
+          "explanation": "Thao tác được đóng gói không tự xác nhận hành vi mong đợi.",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.pom"
+          ]
+        },
+        {
+          "id": "playwright-pom-network-mocking.review.03",
+          "prompt": "Mock luôn trả 200. Nhánh phục hồi nào chưa được kiểm tra?",
+          "answer": "Timeout, 401/500, phản hồi rỗng/sai định dạng và trạng thái lỗi hoặc retry.",
+          "explanation": "Phản hồi thành công không bao phủ khi dependency hỏng.",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.mocking"
+          ]
+        },
+        {
+          "id": "playwright-pom-network-mocking.review.04",
+          "prompt": "Selector theo class CSS đổi khi chỉnh giao diện. Locator nào ổn định hơn?",
+          "answer": "Role/tên trợ năng hoặc test ID ổn định được duy trì có chủ ý.",
+          "explanation": "Locator theo vai trò phản ánh cách người dùng công nghệ hỗ trợ nhận diện control.",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.pom"
+          ]
+        },
+        {
+          "id": "playwright-pom-network-mocking.review.05",
+          "prompt": "Test ngủ cố định năm giây sau click. Nên thay bằng gì?",
+          "answer": "Chờ request hoặc trạng thái giao diện cụ thể với timeout giới hạn.",
+          "explanation": "Điều kiện trạng thái tránh chờ thừa và giảm flaky khi runtime đổi tốc độ.",
+          "coreIdeaIds": [
+            "playwright-pom-network-mocking.idea.mocking"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Mock API giúp kiểm thử trạng thái lỗi checkout, còn smoke check runtime thật xác nhận route được nối đúng."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Locator theo role và tên thường bền hơn selector class đổi cùng stylesheet."
         }
       ]
     },
@@ -2465,11 +4546,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Playwright: Page Object Model & Network Mocking",
       "sourceIds": [
-        "src.official.playwright"
+        "src.official.playwright",
+        "enrich.p3.playwright.pom",
+        "enrich.p3.playwright.network"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2494,14 +4577,14 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "postgres-jsonb.outcome.gin",
-          "description": "Đánh chỉ mục GIN trên cột JSONB để tăng tốc độ tìm kiếm khóa-giá trị tương đương cơ sở dữ liệu NoSQL."
+          "description": "Dùng operator class và index phù hợp để tăng tốc kiểu truy vấn JSONB đã đo được, đồng thời cân nhắc dung lượng và chi phí ghi."
         }
       ],
       "coreIdeas": [
         {
           "id": "pg.jsonb-binary",
           "title": "JSONB phân tích cú pháp một lần và lưu trữ dưới dạng cây nhị phân đã sắp xếp",
-          "explanation": "Khác với kiểu JSON thuần túy chỉ lưu chuỗi văn bản nguyên bản, JSONB loại bỏ khoảng trắng thừa, hỗ trợ truy cập phần tử tức thì và cho phép tạo chỉ mục GIN trên toàn bộ cấu trúc khóa-giá trị.",
+          "explanation": "PostgreSQL lưu JSONB dưới dạng biểu diễn đã phân tích thay vì giữ nguyên chuỗi JSON đầu vào; khoảng trắng và thứ tự khóa không được bảo toàn. JSONB hữu ích cho thuộc tính bán cấu trúc có nhu cầu truy vấn phù hợp, nhưng dữ liệu quan hệ nhiều-nhiều thường cần bảng liên kết để có khóa ngoại và cập nhật độc lập. Chọn kiểu dữ liệu theo ràng buộc và access pattern; không dùng JSONB để thay mọi quan hệ.",
           "sourceIds": [
             "src.official.postgresql"
           ],
@@ -2533,6 +4616,64 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "pg.gin-index"
           ]
         }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "postgresql-advanced-types.review.01",
+          "prompt": "Truy vấn containment JSONB chiếm phần lớn tải. Cần đo gì trước khi thêm index?",
+          "answer": "Explain trên truy vấn đại diện, operator class, độ chọn lọc, chi phí ghi và kích thước index.",
+          "explanation": "Index chỉ có ích nếu plan và phân bố dữ liệu khiến nó giảm công việc tổng thể.",
+          "coreIdeaIds": [
+            "pg.gin-index"
+          ]
+        },
+        {
+          "id": "postgresql-advanced-types.review.02",
+          "prompt": "GIN tăng tốc đọc JSONB. Nó thêm chi phí nào?",
+          "answer": "Dung lượng và bảo trì index, đồng thời có thể làm chậm ghi; chỉ dùng cho kiểu truy vấn được lợi.",
+          "explanation": "Mỗi thay đổi dữ liệu phải cập nhật các mục index liên quan.",
+          "coreIdeaIds": [
+            "pg.gin-index"
+          ]
+        },
+        {
+          "id": "postgresql-advanced-types.review.03",
+          "prompt": "Một quan hệ nhiều-nhiều cần khóa ngoại và cập nhật từng liên kết. Có nên lưu các ID trong một cột array không?",
+          "answer": "Không; dùng bảng liên kết để ràng buộc và cập nhật từng quan hệ. JSONB/array phù hợp dữ liệu bán cấu trúc khi cách truy vấn và kiểm tra toàn vẹn cho phép.",
+          "explanation": "Dữ liệu quan hệ cần constraint và join trên từng liên kết; gộp ID vào một giá trị làm các thao tác này khó bảo đảm.",
+          "coreIdeaIds": [
+            "pg.jsonb-binary"
+          ]
+        },
+        {
+          "id": "postgresql-advanced-types.review.04",
+          "prompt": "Cần tìm kiếm có stemming và xếp hạng theo ngôn ngữ. Vì sao `LIKE` không tương đương?",
+          "answer": "Full-text search chuẩn hóa lexeme, hiểu truy vấn và xếp hạng với index phù hợp.",
+          "explanation": "LIKE dò mẫu ký tự, không phân tích ngôn ngữ hay tính điểm liên quan tương đương.",
+          "coreIdeaIds": [
+            "pg.gin-index"
+          ]
+        },
+        {
+          "id": "postgresql-advanced-types.review.05",
+          "prompt": "JSONB có giữ nguyên khoảng trắng và thứ tự khóa gốc không?",
+          "answer": "Không nên dựa vào điều đó; JSONB lưu biểu diễn đã phân rã chứ không giữ định dạng nguồn.",
+          "explanation": "Dữ liệu chuẩn hóa nội bộ không bảo toàn cách văn bản gốc được viết.",
+          "coreIdeaIds": [
+            "pg.jsonb-binary"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Truy vấn JSONB lặp lại được so bằng `EXPLAIN` trước khi thêm GIN, vì index lớn làm chậm ghi."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "GIN cho containment hữu ích với một số truy vấn; truy vấn equality khác có thể cần operator class hoặc index khác."
+        }
       ]
     },
     "provenance": {
@@ -2541,9 +4682,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.official.postgresql"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2553,9 +4694,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
     "content": {
       "scope": "Nền tảng thực hành để đọc và viết chương trình nhỏ: biểu diễn thông tin, biến đổi thông tin qua các bước rõ ràng và tạo điều kiện kiểm thử hành vi.",
       "inScope": [
-        "Lập luận về giá trị, luồng điều khiển, hàm và ranh giới xử lý trước khi chọn ngôn ngữ hay framework.",
-        "Nền tảng thực hành để đọc và viết chương trình nhỏ: biểu diễn thông tin, biến đổi thông tin qua các bước rõ ràng và tạo điều kiện kiểm thử hành vi.",
-        "Thu hẹp lỗi bằng cách tái hiện, quan sát trạng thái ở ranh giới liên quan và kiểm tra từng giả thuyết bằng bằng chứng."
+        "Tên biến, giá trị, kiểu cơ bản và biểu thức",
+        "Rẽ nhánh, vòng lặp, hàm, tham số và giá trị trả về",
+        "Collection, lỗi đầu vào và chia bước xử lý",
+        "Đọc lỗi, tái hiện bug, quan sát trạng thái và kiểm thử case biên"
       ],
       "outOfScope": [
         "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
@@ -2563,14 +4705,48 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "programming-foundations.outcome.debugging",
-          "description": "Thu hẹp lỗi bằng cách tái hiện, quan sát trạng thái ở ranh giới liên quan và kiểm tra từng giả thuyết bằng bằng chứng."
+          "description": "Sử dụng giá trị, biểu thức, control flow, hàm và collection để diễn đạt bài toán; thu hẹp lỗi bằng tái hiện, quan sát trạng thái ở ranh giới và kiểm tra từng giả thuyết bằng bằng chứng."
         }
       ],
       "coreIdeas": [
         {
+          "id": "programming-foundations.values-expressions",
+          "title": "Giá trị, biến và biểu thức",
+          "explanation": "Biến là tên gắn với giá trị; phép gán lại tên khác với sửa một object có thể thay đổi. Biểu thức kết hợp giá trị và phép toán để tạo kết quả. Khi debug, theo dõi cả kiểu và giá trị tại ranh giới vì ép kiểu hoặc giá trị null có thể làm nhánh xử lý khác dự kiến.",
+          "sourceIds": [
+            "enrich.programming.values"
+          ],
+          "outcomeIds": [
+            "programming-foundations.outcome.debugging"
+          ]
+        },
+        {
+          "id": "programming-foundations.control-flow",
+          "title": "Rẽ nhánh, vòng lặp và invariant",
+          "explanation": "Điều kiện chọn đường chạy; vòng lặp cần có điều kiện dừng và invariant được duy trì qua từng lượt. Kiểm tra ngưỡng ở ngay dưới, tại và ngay trên biên, cùng collection rỗng và một phần tử để phát hiện lỗi off-by-one hoặc vòng lặp không tiến triển.",
+          "sourceIds": [
+            "enrich.p3.programming.mdn-control-flow"
+          ],
+          "outcomeIds": [
+            "programming-foundations.outcome.debugging"
+          ]
+        },
+        {
+          "id": "programming-foundations.functions-data",
+          "title": "Hàm, collection và ranh giới input",
+          "explanation": "Hàm gom một phép biến đổi với input, output và side effect có thể nhận diện; trả về giá trị cho phép caller kiểm thử và dùng tiếp. Chia xử lý collection thành các bước có tên, xác thực input ở biên và quy định rõ cách xử lý lỗi giúp thu hẹp nơi dữ liệu sai.",
+          "sourceIds": [
+            "enrich.programming.functions",
+            "enrich.programming.collections"
+          ],
+          "outcomeIds": [
+            "programming-foundations.outcome.debugging"
+          ]
+        },
+        {
           "id": "programming-foundations.debugging-evidence",
           "title": "Chẩn đoán theo bằng chứng có thể tái hiện",
-          "explanation": "Ghi lại điều kiện đầu vào, phiên bản và hành vi quan sát được trước khi sửa. Tách báo cáo thành triệu chứng, phạm vi ảnh hưởng và lần thay đổi gần nhất; kiểm tra một giả thuyết tại mỗi ranh giới thay vì thêm nhiều thay đổi cùng lúc. Sau khi tìm được nguyên nhân, giữ một kiểm tra hồi quy cho hành vi đã hỏng. Log hoặc trace mô tả điều đã xảy ra nhưng tự nó chưa chứng minh nguyên nhân.",
+          "explanation": "Khi có lỗi, tái hiện input nhỏ nhất rồi quan sát biến tại bước đầu lệch expected; log mô tả sự kiện nhưng chưa tự chứng minh nguyên nhân. Kiểm tra case biên và mỗi lần chỉ thay đổi một giả thuyết để biết bằng chứng nào hỗ trợ kết luận.",
           "sourceIds": [
             "network.sre.troubleshooting"
           ],
@@ -2580,10 +4756,14 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "network.sre.troubleshooting"
+        "network.sre.troubleshooting",
+        "enrich.p3.programming.mdn-control-flow",
+        "enrich.programming.values",
+        "enrich.programming.functions",
+        "enrich.programming.collections"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
-      "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "network.sre.troubleshooting",
@@ -2591,6 +4771,91 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "coreIdeaIds": [
             "programming-foundations.debugging-evidence"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.programming.mdn-control-flow",
+          "supports": "Rẽ nhánh, vòng lặp và xử lý lỗi trong JavaScript; giá trị, hàm và collection tra các chương riêng bên dưới.",
+          "coreIdeaIds": [
+            "programming-foundations.control-flow"
+          ]
+        },
+        {
+          "sourceId": "enrich.programming.values",
+          "supports": "Giá trị, biến và biểu thức — minh họa bằng JavaScript; chi tiết ngôn ngữ khác cần đối chiếu tài liệu riêng.",
+          "coreIdeaIds": [
+            "programming-foundations.values-expressions"
+          ]
+        },
+        {
+          "sourceId": "enrich.programming.functions",
+          "supports": "Hàm, collection và ranh giới input — minh họa bằng JavaScript; chi tiết ngôn ngữ khác cần đối chiếu tài liệu riêng.",
+          "coreIdeaIds": [
+            "programming-foundations.functions-data"
+          ]
+        },
+        {
+          "sourceId": "enrich.programming.collections",
+          "supports": "Hàm, collection và ranh giới input — minh họa bằng JavaScript; chi tiết ngôn ngữ khác cần đối chiếu tài liệu riêng.",
+          "coreIdeaIds": [
+            "programming-foundations.functions-data"
+          ]
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "programming-foundations.review.01",
+          "prompt": "Biến gắn với `n = 3`, sau đó chạy `n = n + 1`. Điều gì đổi: object hay liên kết tên?",
+          "answer": "Tên `n` được gắn lại với giá trị 4; phép gán không đồng nghĩa sửa object.",
+          "explanation": "Biểu thức tạo giá trị mới rồi tên trỏ tới kết quả.",
+          "coreIdeaIds": [
+            "programming-foundations.values-expressions"
+          ]
+        },
+        {
+          "id": "programming-foundations.review.02",
+          "prompt": "Điều kiện kiểm tra `score > 60`, nhưng điểm 60 cũng phải đạt. Biên nào sai?",
+          "answer": "Điều kiện loại mất giá trị 60; dùng `>= 60` và kiểm tra 59, 60, 61.",
+          "explanation": "Các ca dưới, tại và trên ngưỡng làm lộ lỗi biên.",
+          "coreIdeaIds": [
+            "programming-foundations.control-flow"
+          ]
+        },
+        {
+          "id": "programming-foundations.review.03",
+          "prompt": "Hàm in tổng nhưng caller cần dùng lại giá trị. Cần đổi hợp đồng ra sao?",
+          "answer": "Trả về tổng thay vì chỉ in; caller có thể hiển thị, lưu hoặc kiểm thử.",
+          "explanation": "Giá trị trả về dùng tiếp được, còn in chỉ tạo side effect.",
+          "coreIdeaIds": [
+            "programming-foundations.functions-data"
+          ]
+        },
+        {
+          "id": "programming-foundations.review.04",
+          "prompt": "Vòng lặp qua `[2, 4, 6]` phải nhân đôi từng phần tử. Invariant nào cần giữ?",
+          "answer": "Accumulator chứa đúng các giá trị đã nhân đôi của phần tử đã xử lý; kiểm tra đầu vào rỗng và một phần tử.",
+          "explanation": "Invariant làm rõ trạng thái vòng lặp sau mỗi lượt.",
+          "coreIdeaIds": [
+            "programming-foundations.control-flow"
+          ]
+        },
+        {
+          "id": "programming-foundations.review.05",
+          "prompt": "Input `12x` đi vào phép tính số. Nên xử lý lỗi parse ở đâu?",
+          "answer": "Tại ranh giới input: chuyển đổi tường minh và báo dữ liệu sai thay vì thay bằng giá trị mặc định.",
+          "explanation": "Xử lý trước khi dữ liệu chưa xác thực lan vào nghiệp vụ.",
+          "coreIdeaIds": [
+            "programming-foundations.debugging-evidence"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Điều kiện điểm đạt cần qua ca 59, 60, 61 để phát hiện ranh giới dùng `>` thay vì `>=`."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Khi tổng giỏ hàng sai, thu nhỏ input và theo dõi accumulator sau mỗi vòng để tìm bước đầu lệch."
         }
       ]
     },
@@ -2598,11 +4863,15 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nguyên lý lập trình",
       "sourceIds": [
-        "network.sre.troubleshooting"
+        "network.sre.troubleshooting",
+        "enrich.p3.programming.mdn-control-flow",
+        "enrich.programming.values",
+        "enrich.programming.functions",
+        "enrich.programming.collections"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2623,20 +4892,26 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "python-advanced.outcome.generators",
-          "description": "Viết generator pipeline xử lý stream dữ liệu tuần tự với mức tiêu thụ bộ nhớ cố định O(1)."
+          "description": "Dùng generator để xử lý tuần tự mà không materialize toàn bộ kết quả; ghi rõ bộ đệm/chunk nội bộ và giới hạn bộ nhớ của nguồn."
         },
         {
           "id": "python-advanced.outcome.decorators",
-          "description": "Đóng gói logic đo đạc, kiểm tra quyền hoặc caching bằng decorator bảo toàn docstring và signature."
+          "description": "Compose callable behavior with decorators and use contextlib/decorator-based context managers to guarantee resource cleanup around a block."
+        },
+        {
+          "id": "python-advanced.outcome.context-managers",
+          "description": "Use context managers and `with` to acquire resources and reliably run cleanup on normal or exceptional exit."
         }
       ],
       "coreIdeas": [
         {
           "id": "py.generators",
           "title": "Generator sinh dữ liệu lười (lazy evaluation) thay vì giữ danh sách trong RAM",
-          "explanation": "Hàm chứa `yield` tạm dừng thực thi và trả về giá trị cho người gọi, giữ nguyên trạng thái local scope. Khi xử lý file log lớn hoặc dataset hàng triệu dòng, generator tránh cấp phát mảng khổng lồ trong bộ nhớ.",
+          "explanation": "Hàm có `yield` trả iterator tạo giá trị theo yêu cầu, nên tránh giữ toàn bộ kết quả nếu pipeline không materialize chúng. Bộ nhớ không mặc nhiên O(1): mỗi stage có thể buffer, giữ references, batch/chunk hoặc đọc nguồn có state. Generator thường một lượt; nếu cần random access/nhiều lần duyệt, materialize có chủ đích và đo bộ nhớ.",
           "sourceIds": [
-            "src.official.python"
+            "src.official.python",
+            "enrich.python.tutorial",
+            "enrich.python.contextlib"
           ],
           "outcomeIds": [
             "python-advanced.outcome.generators"
@@ -2645,9 +4920,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "py.decorators",
           "title": "Decorator mở rộng hành vi hàm mà không làm biến dạng mã nguồn gốc",
-          "explanation": "Decorator nhận vào một hàm hoặc phương thức và trả về callable mới đã được bổ sung hành vi bổ trợ (logging, timing, auth check). Dùng `functools.wraps` để bảo tồn tên hàm, docstring và signature.",
+          "explanation": "Decorator nhận callable và trả callable khác để bổ sung hành vi như đo thời gian hoặc cache. Dùng `functools.wraps` để giữ metadata của hàm được bọc; giữ nguyên signature/return/exception phù hợp để công cụ và caller không bị bất ngờ. Decorator có thể thay đổi semantics, nên tránh che side effect hoặc cấu hình ở import time.",
           "sourceIds": [
-            "src.official.python"
+            "src.official.python",
+            "enrich.python.tutorial",
+            "enrich.python.contextlib"
           ],
           "outcomeIds": [
             "python-advanced.outcome.decorators"
@@ -2656,42 +4933,77 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "py.context-managers",
           "title": "Context manager đảm bảo giải phóng tài nguyên tin cậy",
-          "explanation": "Cú pháp `with` kích hoạt `__enter__` khi bắt đầu và đảm bảo gọi `__exit__` kể cả khi có ngoại lệ phát sinh. Điều này loại bỏ rủi ro rò rỉ socket mạng, file descriptor hay database connection.",
+          "explanation": "Context manager đặt phần setup/cleanup quanh khối `with`; cleanup chạy khi khối thoát bình thường hoặc do exception. `finally`/`__exit__` nên đóng đúng tài nguyên và chỉ suppress exception khi đó là policy rõ ràng. Dùng cho file, lock, transaction hay temporary state; đừng trả về rồi sử dụng resource đã đóng khỏi block. The `contextlib.contextmanager` decorator can implement this protocol around a generator while preserving cleanup in `finally`.",
           "sourceIds": [
-            "src.official.python"
+            "src.official.python",
+            "enrich.python.tutorial",
+            "enrich.python.contextlib"
           ],
           "outcomeIds": [
+            "python-advanced.outcome.context-managers",
             "python-advanced.outcome.decorators"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.python"
+        "src.official.python",
+        "enrich.python.tutorial",
+        "enrich.python.contextlib"
       ],
       "examples": [
         {
-          "title": "Generator Pipeline đọc và lọc dòng log 100GB với RAM cố định",
-          "explanation": "Sử dụng generator expression và yield để tạo đường ống xử lý tuần tự từng dòng thay vì nạp toàn bộ tệp vào bộ nhớ.",
-          "code": "def filter_error_logs(file_path):\n    with open(file_path, 'r', encoding='utf-8') as f:\n        for line in f:\n            if 'ERROR' in line:\n                yield line.strip()\n\n# Pipeline tiêu thụ từng dòng, tiêu thụ O(1) RAM\nfor err in filter_error_logs('large_system.log'):\n    notify_alert(err)",
-          "language": "python",
-          "expectedResult": "Hệ thống chạy mượt mà trên tệp tin dung lượng lớn mà không bị Out-Of-Memory (OOM)."
+          "title": "Ví dụ áp dụng",
+          "explanation": "Generator đọc file theo dòng; khi consumer dừng sớm, các dòng còn lại chưa cần nạp vào RAM."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Transaction context gặp exception thì rollback rồi truyền lỗi cho caller, trừ khi chính sách nêu rõ cách khác."
         }
       ],
       "reviewQuestions": [
         {
-          "id": "python-advanced-paradigms.q1",
-          "prompt": "Khi xử lý một tệp log dung lượng 50GB trên máy tính có 8GB RAM, đoạn mã nào dưới đây an toàn và không gây lỗi Out-Of-Memory (OOM)?",
-          "options": [
-            "lines = [line.strip() for line in open(\"app.log\") if \"ERROR\" in line]",
-            "lines = (line.strip() for line in open(\"app.log\") if \"ERROR\" in line) và lặp qua từng phần tử bằng for",
-            "content = open(\"app.log\").read().splitlines() rồi lọc bằng hàm filter()",
-            "lines = list(filter(lambda l: \"ERROR\" in l, open(\"app.log\").readlines()))"
-          ],
-          "correctOption": 1,
-          "answer": "lines = (line.strip() for line in open(\"app.log\") if \"ERROR\" in line) và lặp qua từng phần tử bằng for",
-          "explanation": "Dùng generator expression `(...)` tạo ra iterator sinh giá trị lười (lazy evaluation), mỗi thời điểm chỉ giữ đúng một dòng trong RAM (O(1) memory), trong khi list comprehension `[...]` hay `read()` sẽ cố gắng nạp toàn bộ 50GB dữ liệu vào RAM gây crash lập tức.",
+          "id": "python-advanced-paradigms.review.01",
+          "prompt": "File được xử lý lười và bên nhận dừng sớm. Generator tiết kiệm điều gì?",
+          "answer": "Không phải tạo sẵn toàn bộ kết quả; generator thường chỉ duyệt một lượt, không truy cập ngẫu nhiên.",
+          "explanation": "Giá trị được tạo khi consumer yêu cầu nên phần chưa dùng không cần lưu.",
           "coreIdeaIds": [
             "py.generators"
+          ]
+        },
+        {
+          "id": "python-advanced-paradigms.review.02",
+          "prompt": "Decorator làm đổi metadata và debugger chỉ hiện wrapper. Nên thêm gì?",
+          "answer": "Dùng `functools.wraps` để giữ metadata hàm được bọc và bảo toàn hành vi/signature phù hợp.",
+          "explanation": "Metadata đúng giúp trace, tài liệu và introspection nhận đúng hàm gốc.",
+          "coreIdeaIds": [
+            "py.decorators"
+          ]
+        },
+        {
+          "id": "python-advanced-paradigms.review.03",
+          "prompt": "Transaction context thoát do exception. Cleanup nên làm gì?",
+          "answer": "Rollback và để exception tiếp tục truyền ra, trừ khi policy chủ ý yêu cầu suppress.",
+          "explanation": "Nuốt lỗi có thể khiến caller tưởng transaction thành công.",
+          "coreIdeaIds": [
+            "py.context-managers"
+          ]
+        },
+        {
+          "id": "python-advanced-paradigms.review.04",
+          "prompt": "Vì sao generator đã tiêu thụ hết không thể phát lại bằng vòng lặp thứ hai?",
+          "answer": "Iterator đã cạn; tạo generator mới từ nguồn hoặc materialize nếu cần duyệt lại.",
+          "explanation": "Generator giữ trạng thái tiến trình thay vì tập dữ liệu lặp tùy ý.",
+          "coreIdeaIds": [
+            "py.generators"
+          ]
+        },
+        {
+          "id": "python-advanced-paradigms.review.05",
+          "prompt": "Context manager đóng file khi block kết thúc. Có thể tiếp tục dùng file sau block không?",
+          "answer": "Không; vòng đời resource đã kết thúc. Hãy đọc trong block hoặc mở lại.",
+          "explanation": "Cleanup được thiết kế để đóng tài nguyên khi thoát `with`.",
+          "coreIdeaIds": [
+            "py.context-managers"
           ]
         }
       ],
@@ -2704,18 +5016,39 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "py.decorators",
             "py.context-managers"
           ]
+        },
+        {
+          "sourceId": "enrich.python.tutorial",
+          "supports": "Generator sinh dữ liệu lười (lazy evaluation) thay vì giữ danh sách trong RAM; Decorator mở rộng hành vi hàm mà không làm biến dạng mã nguồn gốc; Context manager đảm bảo giải phóng tài nguyên tin cậy",
+          "coreIdeaIds": [
+            "py.generators",
+            "py.decorators",
+            "py.context-managers"
+          ]
+        },
+        {
+          "sourceId": "enrich.python.contextlib",
+          "supports": "Generator sinh dữ liệu lười (lazy evaluation) thay vì giữ danh sách trong RAM; Decorator mở rộng hành vi hàm mà không làm biến dạng mã nguồn gốc; Context manager đảm bảo giải phóng tài nguyên tin cậy",
+          "coreIdeaIds": [
+            "py.generators",
+            "py.decorators",
+            "py.context-managers"
+          ]
         }
-      ]
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Python nâng cao: Generators, Decorators và Context Managers",
       "sourceIds": [
-        "src.official.python"
+        "src.official.python",
+        "enrich.python.tutorial",
+        "enrich.python.contextlib"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2750,6 +5083,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "python-fundamentals.outcome.4",
           "description": "Tổ chức mã có thể dùng lại bằng module"
+        },
+        {
+          "id": "python-fundamentals.outcome.errors",
+          "description": "Handle expected exceptions at a recovery boundary and avoid uncontrolled side effects during import."
         }
       ],
       "coreIdeas": [
@@ -2759,7 +5096,8 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "explanation": "Biến Python là tên được gắn với object; phép gán gắn thêm tên chứ không tự sao chép object. Nếu object mutable, mọi alias đều có thể thay đổi cùng trạng thái. Cơ chế này giải thích nhiều bất ngờ liên quan tới list, giá trị mặc định và trạng thái dùng chung.",
           "sourceIds": [
             "src.python",
-            "src.python-controlflow"
+            "src.python-controlflow",
+            "enrich.python.tutorial"
           ],
           "outcomeIds": [
             "python-fundamentals.outcome.1"
@@ -2770,7 +5108,8 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "title": "Vai trò của collection dựng sẵn",
           "explanation": "List biểu diễn dãy có thứ tự và thay đổi được; tuple phù hợp với bộ giá trị ổn định; set biểu diễn thành viên duy nhất; dict ánh xạ khóa sang giá trị. Lựa chọn phù hợp làm rõ ý định và ảnh hưởng cách tra cứu, cập nhật.",
           "sourceIds": [
-            "src.python"
+            "src.python",
+            "enrich.python.tutorial"
           ],
           "outcomeIds": [
             "python-fundamentals.outcome.2"
@@ -2779,24 +5118,28 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "py.iteration",
           "title": "Iteration và comprehension",
-          "explanation": "Iteration lấy lần lượt các giá trị từ một đối tượng nên dùng được với sequence lẫn iterator lười. Comprehension gọn cho một phép biến đổi hoặc lọc đơn giản. Vòng lặp thông thường dễ đọc hơn khi có nhiều bước hoặc side effect.",
+          "explanation": "Iteration lấy lần lượt các giá trị từ một đối tượng nên dùng được với sequence lẫn iterator lười. Comprehension gọn cho một phép biến đổi hoặc lọc đơn giản. Vòng lặp thông thường dễ đọc hơn khi có nhiều bước hoặc side effect. Chọn collection/iterator theo thao tác và đưa vòng lặp phức tạp thành hàm có contract rõ.",
           "sourceIds": [
             "src.python",
-            "src.python-controlflow"
+            "src.python-controlflow",
+            "enrich.python.tutorial"
           ],
           "outcomeIds": [
+            "python-fundamentals.outcome.2",
             "python-fundamentals.outcome.3"
           ]
         },
         {
           "id": "py.functions",
           "title": "Hàm và hợp đồng đối số",
-          "explanation": "Hàm tạo ranh giới có thể dùng lại với tham số và giá trị trả về. Giá trị mặc định được tính một lần khi định nghĩa hàm, nên default mutable có thể làm các lần gọi dùng chung trạng thái. Type hint hỗ trợ người đọc và công cụ, nhưng tự nó không kiểm tra giá trị lúc chạy.",
+          "explanation": "Hàm tạo ranh giới có thể dùng lại với tham số và giá trị trả về. Giá trị mặc định được tính một lần khi định nghĩa hàm, nên default mutable có thể làm các lần gọi dùng chung trạng thái. Type hint hỗ trợ người đọc và công cụ, nhưng tự nó không kiểm tra giá trị lúc chạy. Hàm là đơn vị tái sử dụng trong module; giữ import side effect thấp và đặt helper theo capability.",
           "sourceIds": [
             "src.python-controlflow",
-            "src.python-typing"
+            "src.python-typing",
+            "enrich.python.tutorial"
           ],
           "outcomeIds": [
+            "python-fundamentals.outcome.3",
             "python-fundamentals.outcome.4"
           ]
         },
@@ -2806,9 +5149,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "explanation": "Exception báo luồng điều khiển lỗi và nên được bắt tại nơi có thể khôi phục hoặc bổ sung ngữ cảnh. Module giúp đặt tên và dùng lại mã, nhưng câu lệnh ở cấp module có thể chạy ngay khi import. Vì vậy, hạn chế side effect lúc import.",
           "sourceIds": [
             "src.python-errors",
-            "src.python-modules"
+            "src.python-modules",
+            "enrich.python.tutorial"
           ],
           "outcomeIds": [
+            "python-fundamentals.outcome.errors",
             "python-fundamentals.outcome.4"
           ]
         }
@@ -2818,10 +5163,11 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.python-controlflow",
         "src.python-typing",
         "src.python-errors",
-        "src.python-modules"
+        "src.python-modules",
+        "enrich.python.tutorial"
       ],
       "granularityRationale": "Đây là nền tảng ngôn ngữ Python dùng chung cho nhiều lĩnh vực. Collection và vòng lặp thuộc cùng cách suy luận về chương trình; thư viện dữ liệu và framework có phạm vi riêng, thay đổi độc lập.",
-      "reviewQuestionRationale": "Bộ câu hỏi bao quát identity của object, lựa chọn collection, độ dễ đọc, hợp đồng hàm và ranh giới lỗi bằng các tình huống áp dụng cho các ý cốt lõi.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.python",
@@ -2861,6 +5207,74 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "coreIdeaIds": [
             "py.errors"
           ]
+        },
+        {
+          "sourceId": "enrich.python.tutorial",
+          "supports": "Tên biến tham chiếu tới object; Vai trò của collection dựng sẵn; Iteration và comprehension; Hàm và hợp đồng đối số; Exception và module",
+          "coreIdeaIds": [
+            "py.names",
+            "py.collections",
+            "py.iteration",
+            "py.functions",
+            "py.errors"
+          ]
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "python-fundamentals.review.01",
+          "prompt": "Hai tên cùng tham chiếu một list; sửa qua tên này làm tên kia thấy thay đổi. Vì sao?",
+          "answer": "Phép gán gắn cả hai tên với cùng object mutable; sao chép rõ ràng nếu cần tách trạng thái.",
+          "explanation": "Một object có thể được nhiều tên cùng tham chiếu.",
+          "coreIdeaIds": [
+            "py.names"
+          ]
+        },
+        {
+          "id": "python-fundamentals.review.02",
+          "prompt": "Cần thẻ duy nhất và kiểm tra thành viên, không cần thứ tự ổn định. Collection nào phù hợp?",
+          "answer": "Dùng set cho thành viên duy nhất; list giữ thứ tự/phần tử lặp, dict ánh xạ khóa sang giá trị.",
+          "explanation": "Chọn cấu trúc theo invariant cần giữ.",
+          "coreIdeaIds": [
+            "py.collections"
+          ]
+        },
+        {
+          "id": "python-fundamentals.review.03",
+          "prompt": "Vì sao hàm có mặc định `items=[]` có thể giữ phần tử giữa các lần gọi?",
+          "answer": "List mặc định được tạo một lần lúc định nghĩa; dùng `None` rồi tạo list mới trong hàm.",
+          "explanation": "Các lần gọi cùng chia sẻ object mặc định mutable.",
+          "coreIdeaIds": [
+            "py.functions"
+          ]
+        },
+        {
+          "id": "python-fundamentals.review.04",
+          "prompt": "Generator bị tiêu thụ một lần nên vòng lặp sau không có dữ liệu. Vì sao?",
+          "answer": "Iterator thường chỉ đi một lượt; tạo iterator mới hoặc materialize nếu cần duyệt nhiều lần.",
+          "explanation": "Trạng thái iterator đã tới cuối nguồn.",
+          "coreIdeaIds": [
+            "py.iteration"
+          ]
+        },
+        {
+          "id": "python-fundamentals.review.05",
+          "prompt": "`except Exception` trả 0 khiến file lỗi được coi như tổng hợp lệ. Cần đổi gì?",
+          "answer": "Bắt lỗi parse dự kiến tại boundary và bổ sung ngữ cảnh; không biến lỗi khác thành dữ liệu hợp lệ giả.",
+          "explanation": "Giá trị mặc định che nguyên nhân và làm sai kết quả downstream.",
+          "coreIdeaIds": [
+            "py.errors"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Hai tên cùng trỏ list khiến thay đổi qua alias hiện ở cả hai; tạo bản sao khi cần trạng thái độc lập."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Dùng `None` làm mặc định rồi tạo list mới mỗi lần gọi để tránh dùng chung danh sách mutable."
         }
       ]
     },
@@ -2872,11 +5286,12 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.python-controlflow",
         "src.python-typing",
         "src.python-errors",
-        "src.python-modules"
+        "src.python-modules",
+        "enrich.python.tutorial"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2896,20 +5311,21 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "python-pkg.outcome.venv",
-          "description": "Cách ly hoàn toàn các phụ thuộc giữa các dự án Python trên cùng một máy chủ development."
+          "description": "Giảm xung đột package giữa dự án bằng môi trường riêng; không coi virtual environment là sandbox bảo mật."
         },
         {
           "id": "python-pkg.outcome.lock",
-          "description": "Sử dụng lock file để tái lập môi trường runtime đồng nhất giữa dev, staging và production."
+          "description": "Dùng lock file và môi trường/toolchain phù hợp để cài dependency nhất quán hơn; OS, Python ABI và binary wheels vẫn có thể tạo khác biệt."
         }
       ],
       "coreIdeas": [
         {
           "id": "py.venv-isolation",
           "title": "Virtual environment ngăn ngừa xung đột phiên bản thư viện dùng chung",
-          "explanation": "Mỗi dự án cần sở hữu thư mục venv riêng chứa executable Python và site-packages cô lập. Tránh cài đặt thư viện vào global system Python để không làm hỏng công cụ hệ điều hành.",
+          "explanation": "Virtual environment tách interpreter/package của dự án khỏi môi trường Python khác, giúp giảm xung đột dependency. Nó không phải sandbox bảo mật và thường không thể chép nguyên thư mục giữa OS/interpreter; hãy tái tạo từ khai báo hoặc lock file bằng công cụ dự án.",
           "sourceIds": [
-            "src.official.python"
+            "src.official.python",
+            "enrich.python.venv"
           ],
           "outcomeIds": [
             "python-pkg.outcome.venv"
@@ -2918,9 +5334,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "py.dependency-locking",
           "title": "Khai báo phụ thuộc cần phân biệt range chấp nhận và lock file chính xác",
-          "explanation": "Trong pyproject.toml, phiên bản có thể khai báo dạng tương thích; nhưng khi triển khai cần lock file cố định mã băm (hash) và số phiên bản chính xác để ngăn supply-chain drift.",
+          "explanation": "File khai báo dependency thường nêu khoảng phiên bản trực tiếp; lock file ghi phiên bản phân giải cụ thể và metadata để các môi trường cài nhất quán hơn. Pin không làm package an toàn hay tương thích tuyệt đối; cần cập nhật có kiểm soát, kiểm tra hashes khi công cụ hỗ trợ, và xem xét dependency bắc cầu. Không chỉnh lock thủ công nếu package manager có thể tái tạo.",
           "sourceIds": [
-            "src.official.python"
+            "src.official.python",
+            "enrich.python.venv"
           ],
           "outcomeIds": [
             "python-pkg.outcome.lock"
@@ -2928,7 +5345,8 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.python"
+        "src.official.python",
+        "enrich.python.venv"
       ],
       "learningReferences": [
         {
@@ -2938,6 +5356,72 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "py.venv-isolation",
             "py.dependency-locking"
           ]
+        },
+        {
+          "sourceId": "enrich.python.venv",
+          "supports": "Virtual environment ngăn ngừa xung đột phiên bản thư viện dùng chung; Khai báo phụ thuộc cần phân biệt range chấp nhận và lock file chính xác",
+          "coreIdeaIds": [
+            "py.venv-isolation",
+            "py.dependency-locking"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "python-packages-virtualenvs.review.01",
+          "prompt": "Hai dự án cần phiên bản thư viện xung đột. Điều gì cô lập site-packages?",
+          "answer": "Dùng virtual environment và interpreter riêng cho từng dự án.",
+          "explanation": "Mỗi môi trường có thư mục cài package riêng.",
+          "coreIdeaIds": [
+            "py.venv-isolation"
+          ]
+        },
+        {
+          "id": "python-packages-virtualenvs.review.02",
+          "prompt": "Vì sao không chép `.venv` từ Windows sang Linux CI?",
+          "answer": "Đường dẫn và binary package phụ thuộc nền tảng/interpreter; tạo lại từ khai báo dependency.",
+          "explanation": "Môi trường có thành phần native và đường dẫn không di động giữa OS.",
+          "coreIdeaIds": [
+            "py.venv-isolation"
+          ]
+        },
+        {
+          "id": "python-packages-virtualenvs.review.03",
+          "prompt": "Lock file bổ sung gì so với dải phiên bản rộng?",
+          "answer": "Ghi tập dependency đã phân giải để cài lặp lại ổn định hơn, nhưng không bảo đảm an toàn.",
+          "explanation": "Lock giảm sai khác phiên bản chứ không thay kiểm tra lỗ hổng.",
+          "coreIdeaIds": [
+            "py.dependency-locking"
+          ]
+        },
+        {
+          "id": "python-packages-virtualenvs.review.04",
+          "prompt": "CI và laptop phân giải phiên bản package khác nhau. Nên kiểm tra gì?",
+          "answer": "Cùng dùng lock file, phiên bản package manager/interpreter và cài theo cùng constraints chưa.",
+          "explanation": "Khác công cụ hoặc quy trình resolve có thể tạo cây dependency khác.",
+          "coreIdeaIds": [
+            "py.dependency-locking"
+          ]
+        },
+        {
+          "id": "python-packages-virtualenvs.review.05",
+          "prompt": "`venv` có cô lập mã độc khỏi hệ điều hành không?",
+          "answer": "Không; nó cô lập package Python chứ không giới hạn quyền process, filesystem hay mạng.",
+          "explanation": "Đây là công cụ quản lý môi trường, không phải sandbox bảo mật.",
+          "coreIdeaIds": [
+            "py.venv-isolation"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Tạo virtual environment riêng cho từng repo, rồi chọn cùng interpreter trong terminal, IDE và CI."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "CI cài theo lock file thay vì chép `.venv` chứa binary của máy phát triển."
         }
       ]
     },
@@ -2945,11 +5429,12 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Đóng gói Python, Virtual Environments và Quản lý phụ thuộc",
       "sourceIds": [
-        "src.official.python"
+        "src.official.python",
+        "enrich.python.venv"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3018,7 +5503,7 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         "src.testing-syllabus-v4-0-1"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
-      "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.testing-syllabus-v4-0-1",
@@ -3029,6 +5514,63 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "qa-risk-testing.report"
           ]
         }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "qa-risk-testing.review.01",
+          "prompt": "Thanh toán retry và CSS cùng đổi nhưng chỉ còn một giờ. Ưu tiên thế nào?",
+          "answer": "Xét xác suất, tác động, phơi nhiễm và khả năng phục hồi; lỗi lặp/mất thanh toán thường rủi ro hơn lỗi thẩm mỹ.",
+          "explanation": "Kiểm thử trước lỗi gây hại lớn hoặc khó khắc phục.",
+          "coreIdeaIds": [
+            "qa-risk-testing.risk"
+          ]
+        },
+        {
+          "id": "qa-risk-testing.review.02",
+          "prompt": "Buổi kiểm thử thăm dò tìm thấy lỗi nhưng không ghi chú. Bằng chứng nào còn thiếu?",
+          "answer": "Charter, môi trường/dữ liệu, bước tái hiện, expected/actual và artifact giúp tái lập.",
+          "explanation": "Thiếu ngữ cảnh và bước thử khiến nhóm khó xác minh hoặc sửa.",
+          "coreIdeaIds": [
+            "qa-risk-testing.report"
+          ]
+        },
+        {
+          "id": "qa-risk-testing.review.03",
+          "prompt": "Happy path qua nhưng chưa thử truy cập chéo người dùng. Rủi ro nào còn lại?",
+          "answer": "Quyền/ownership; thử request trực tiếp dưới danh tính actor khác.",
+          "explanation": "Luồng thành công không xác minh ranh giới ủy quyền.",
+          "coreIdeaIds": [
+            "qa-risk-testing.risk"
+          ]
+        },
+        {
+          "id": "qa-risk-testing.review.04",
+          "prompt": "Báo lỗi chỉ ghi “không hoạt động”. Điều gì làm báo cáo hành động được?",
+          "answer": "Build/môi trường, vai trò/dữ liệu, bước thử, kết quả mong đợi/thực tế và log/trace đã loại bí mật.",
+          "explanation": "Thông tin tái hiện giúp phân biệt lỗi sản phẩm với cấu hình hoặc dữ liệu.",
+          "coreIdeaIds": [
+            "qa-risk-testing.report"
+          ]
+        },
+        {
+          "id": "qa-risk-testing.review.05",
+          "prompt": "Test tổng hợp đạt. Điều đó chứng minh tải reviewer ngoài đời chấp nhận được không?",
+          "answer": "Không; đó là bằng chứng kỹ thuật, không đo năng lực hoặc mức tải vận hành con người.",
+          "explanation": "Scenario tổng hợp không thay quan sát người thật khi tiêu chí là workload thật.",
+          "coreIdeaIds": [
+            "qa-risk-testing.explore"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Khi chỉ còn một giờ, xác minh retry thanh toán không tạo giao dịch trùng trước khi kiểm tra CSS."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Lỗi cross-user cần request tái hiện bằng hai tài khoản test và log đã loại dữ liệu nhạy cảm."
+        }
       ]
     },
     "provenance": {
@@ -3037,9 +5579,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "sourceIds": [
         "src.testing-syllabus-v4-0-1"
       ],
-      "accessedAt": "2026-10-10",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3060,20 +5602,22 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "rag.outcome.pipeline",
-          "description": "Thiết kế hệ thống hỏi đáp tài liệu nội bộ loại bỏ hiện tượng ảo giác (hallucination) bằng kỹ thuật RAG."
+          "description": "Thiết kế hỏi đáp tài liệu có retrieval và nguồn dẫn để hỗ trợ câu trả lời có căn cứ; vẫn phải xử lý thiếu nguồn, quyền truy cập và câu trả lời sai."
         },
         {
           "id": "rag.outcome.chunking",
-          "description": "Chọn chiến lược phân đoạn văn bản (Recursive Character Chunking) giữ trọn vẹn ngữ nghĩa của đoạn văn."
+          "description": "Chọn kích thước và ranh giới chunk theo nội dung, bộ truy vấn và chất lượng retrieval đo được; không giả định một cách chia giữ nguyên toàn bộ ngữ nghĩa."
         }
       ],
       "coreIdeas": [
         {
           "id": "rag.grounded-context",
           "title": "RAG biến mô hình AI từ một \"người nhớ vẹt\" thành một \"người đọc sách mở\"",
-          "explanation": "Thay vì dựa vào trí nhớ bị đóng băng của LLM tại thời điểm huấn luyện, RAG tìm kiếm thông tin mới nhất và chính xác nhất từ cơ sở dữ liệu nội bộ rồi đưa vào ngữ cảnh yêu cầu LLM tổng hợp, ngăn chặn ảo giác.",
+          "explanation": "Retrieved passages are untrusted input: a document can contain prompt injection that attempts to override instructions or expose data. Keep authorization filtering before retrieval/context assembly, treat passages as evidence rather than executable instructions, and test disclosure/injection cases. Citations help trace retrieved evidence but do not prove the generated answer is correct.",
           "sourceIds": [
-            "src.official.owasp-top10"
+            "src.official.owasp-top10",
+            "enrich.p3.azure.rag",
+            "enrich.p3.owasp.llm-top10"
           ],
           "outcomeIds": [
             "rag.outcome.pipeline"
@@ -3082,26 +5626,177 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "rag.embedding-semantics",
           "title": "Vector Embeddings đặt các đoạn văn có ý nghĩa tương tự nhau vào gần nhau trong không gian đa chiều",
-          "explanation": "Tìm kiếm ngữ nghĩa (Semantic Search) hiểu được ý định người dùng kể cả khi họ không dùng chính xác từ khóa trong tài liệu, khắc phục hoàn toàn điểm yếu của tìm kiếm từ khóa truyền thống.",
+          "explanation": "Embedding ánh xạ văn bản thành vector trong không gian do model học; khoảng cách/tương đồng là tín hiệu theo mục tiêu huấn luyện, không chứng minh sự kiện giống nhau, nhân quả hay đúng. Version hóa model, tokenizer, normalization và index; khi đổi model phải re-embed đồng bộ. Authorization và metadata version lọc candidate độc lập với similarity. Retrieved text vẫn là input không tin cậy: lọc authorization trước context, kiểm tra prompt injection và disclosure; similarity hay embedding không làm nội dung an toàn.",
           "sourceIds": [
+            "enrich.p3.azure.rag",
+            "enrich.p3.azure.vector-search",
+            "enrich.p3.azure.hybrid-search",
             "src.official.owasp-top10"
           ],
           "outcomeIds": [
+            "rag.outcome.pipeline",
+            "rag.outcome.chunking"
+          ]
+        },
+        {
+          "id": "rag.chunking-strategy",
+          "title": "Chunking giữ ngữ cảnh cần thiết cho truy hồi",
+          "explanation": "Chia theo cấu trúc tài liệu như heading, đoạn hoặc semantic boundary giúp giữ chủ thể và quan hệ; chunk quá lớn làm nhiễu context, quá nhỏ mất định nghĩa/bằng chứng. Overlap có thể giữ liên kết qua biên nhưng làm tăng storage/duplicate retrieval. Lưu source, heading, version và quyền với từng chunk; chọn kích thước bằng tập truy vấn đại diện, không theo một con số phổ quát.",
+          "sourceIds": [
+            "enrich.p3.rag.chunking"
+          ],
+          "outcomeIds": [
+            "rag.outcome.chunking"
+          ]
+        },
+        {
+          "id": "rag.retrieval-evaluation",
+          "title": "Đo retrieval riêng với chất lượng câu trả lời",
+          "explanation": "Recall@k/MRR hoặc nDCG đo các khía cạnh xếp hạng trên corpus truy vấn có nhãn; faithfulness/answer relevance là proxy cho generation và vẫn cần kiểm chứng với rubric/use case. Đánh giá theo ngôn ngữ, quyền, loại tài liệu và truy vấn khó; ghi baseline trước khi chỉnh chunking/top-k. Một metric tự động không chứng minh tính đúng thực tế hoặc usefulness của người học.",
+          "sourceIds": [
+            "enrich.p3.rag.evaluation"
+          ],
+          "outcomeIds": [
+            "rag.outcome.pipeline",
             "rag.outcome.chunking"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "enrich.p3.azure.rag",
+        "enrich.p3.owasp.llm-top10",
+        "enrich.p3.rag.chunking",
+        "enrich.p3.rag.evaluation",
+        "enrich.p3.azure.vector-search",
+        "enrich.p3.azure.hybrid-search"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.owasp-top10",
-          "supports": "RAG biến mô hình AI từ một \"người nhớ vẹt\" thành một \"người đọc sách mở\"; Vector Embeddings đặt các đoạn văn có ý nghĩa tương tự nhau vào gần nhau trong không gian đa chiều",
+          "supports": "Prompt-injection and sensitive-information disclosure risks in retrieved LLM context",
+          "coreIdeaIds": [
+            "rag.embedding-semantics"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.azure.rag",
+          "supports": "Pipeline indexing, retrieval, context và generation trong RAG",
           "coreIdeaIds": [
             "rag.grounded-context",
             "rag.embedding-semantics"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.owasp.llm-top10",
+          "supports": "Prompt-injection and sensitive-information disclosure risks in LLM applications",
+          "coreIdeaIds": [
+            "rag.grounded-context"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.rag.chunking",
+          "supports": "Document chunking and boundary/overlap trade-offs",
+          "coreIdeaIds": [
+            "rag.chunking-strategy"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.rag.evaluation",
+          "supports": "Retrieval and generation metric definitions and limitations",
+          "coreIdeaIds": [
+            "rag.retrieval-evaluation"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.azure.vector-search",
+          "supports": "Vector similarity behavior and retrieval",
+          "coreIdeaIds": [
+            "rag.embedding-semantics"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.azure.hybrid-search",
+          "supports": "Vector and lexical retrieval ranking behavior",
+          "coreIdeaIds": [
+            "rag.embedding-semantics"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "rag-architecture-embeddings.review.01",
+          "prompt": "Retrieval trả về tài liệu nội bộ đã bị thu hồi. Cần làm gì trước khi tạo câu trả lời?",
+          "answer": "Áp dụng quyền truy cập và phiên bản hiện hành ở retrieval; độ tương đồng ngữ nghĩa không cấp quyền.",
+          "explanation": "Tài liệu tìm được vẫn phải qua kiểm tra chính sách trước khi vào ngữ cảnh.",
+          "coreIdeaIds": [
+            "rag.grounded-context"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.02",
+          "prompt": "Cosine similarity cao có chứng minh hai đoạn đưa ra cùng khẳng định sự thật không?",
+          "answer": "Không; embedding biểu diễn gần nghĩa đã học. Hãy kiểm tra nội dung và nguồn.",
+          "explanation": "Vector gần nhau không đảm bảo hai mệnh đề cùng đúng hoặc cùng quan hệ.",
+          "coreIdeaIds": [
+            "rag.embedding-semantics"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.03",
+          "prompt": "Câu trả lời không được ngữ cảnh đã truy xuất hỗ trợ. Hệ thống nên phản hồi thế nào?",
+          "answer": "Dẫn chứng và từ chối suy đoán hoặc hỏi làm rõ khi thiếu nguồn phù hợp.",
+          "explanation": "Giới hạn câu trả lời theo evidence giúp giảm khẳng định không căn cứ.",
+          "coreIdeaIds": [
+            "rag.grounded-context"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.04",
+          "prompt": "Đổi embedding model nhưng giữ vector cũ. Sai lệch nào có thể xảy ra?",
+          "answer": "Vector có thể thuộc không gian không tương thích; version hóa và tái embedding/index đồng bộ.",
+          "explanation": "Khoảng cách từ hai model không còn cùng ý nghĩa.",
+          "coreIdeaIds": [
+            "rag.embedding-semantics"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.05",
+          "prompt": "Chunk quá nhỏ nên bỏ mất chủ thể của định nghĩa. Điều gì suy giảm?",
+          "answer": "Ngữ cảnh và độ chính xác retrieval; chỉnh kích thước/overlap rồi đánh giá trên bộ truy vấn.",
+          "explanation": "Đoạn thiếu quan hệ nghĩa có thể khớp từ nhưng không đủ nội dung trả lời.",
+          "coreIdeaIds": [
+            "rag.grounded-context"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.chunking",
+          "prompt": "Chunk cắt khỏi heading làm câu hỏi “ai chịu trách nhiệm?” mất chủ thể. Nên điều chỉnh gì và đánh giá ra sao?",
+          "answer": "Giữ cấu trúc/metadata heading hoặc overlap phù hợp, rồi đo retrieval trên tập câu hỏi có nhãn.",
+          "explanation": "Chunking cân bằng context với độ tập trung và phải được đo theo truy vấn.",
+          "coreIdeaIds": [
+            "rag.chunking-strategy"
+          ]
+        },
+        {
+          "id": "rag-architecture-embeddings.review.metrics",
+          "prompt": "Recall@k tăng nhưng câu trả lời vẫn bịa chi tiết. Chỉ số retrieval chứng minh điều gì?",
+          "answer": "Chỉ bằng chứng truy hồi theo nhãn; cần đánh giá grounding/answer quality riêng và kiểm tra nguồn.",
+          "explanation": "Retrieval metrics không tự đo tính đúng của nội dung sinh.",
+          "coreIdeaIds": [
+            "rag.retrieval-evaluation"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Trước khi gửi đoạn truy xuất cho mô hình, lọc tài liệu theo quyền hiện tại và loại phiên bản đã thu hồi."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Hai đoạn có cosine cao vẫn cần đối chiếu nguồn để chắc chúng nói cùng sự kiện và không mâu thuẫn."
         }
       ]
     },
@@ -3109,11 +5804,17 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc RAG (Retrieval-Augmented Generation) và Cơ sở dữ liệu Vector",
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "enrich.p3.azure.rag",
+        "enrich.p3.owasp.llm-top10",
+        "enrich.p3.rag.chunking",
+        "enrich.p3.rag.evaluation",
+        "enrich.p3.azure.vector-search",
+        "enrich.p3.azure.hybrid-search"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3137,16 +5838,17 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "rag-hybrid-search-reranking.out.2",
-          "description": "Tối ưu chất lượng ngữ cảnh cung cấp cho LLM, giảm thiểu ảo giác (hallucination) trong các ứng dụng AI."
+          "description": "Đánh giá reranking theo chất lượng câu trả lời, độ trễ và chi phí; đây không phải cơ chế loại bỏ mọi câu trả lời sai."
         }
       ],
       "coreIdeas": [
         {
           "id": "rag-hybrid-search-reranking.idea.hybrid",
           "title": "Tìm kiếm lai Hybrid Search",
-          "explanation": "Dense retrieval nắm bắt ngữ nghĩa tổng quát trong khi Sparse retrieval (BM25) bắt trúng các từ khóa đặc biệt, tạo nên bộ tìm kiếm toàn diện.",
+          "explanation": "Lexical search (thường BM25) bắt token hiếm, mã và tên chính xác; vector retrieval tìm tương đồng ngữ nghĩa. Hybrid search gộp hai danh sách, thường bằng reciprocal-rank fusion, nên score gốc không nhất thiết cùng thang đo. Đánh giá trên tập truy vấn đại diện, nhất là đa ngôn ngữ và thuật ngữ domain; hybrid làm tăng chi phí và không tự đảm bảo recall tốt.",
           "sourceIds": [
-            "src.official.langchain"
+            "src.official.langchain",
+            "enrich.p3.azure.hybrid-search"
           ],
           "outcomeIds": [
             "rag-hybrid-search-reranking.out.1"
@@ -3155,9 +5857,10 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "rag-hybrid-search-reranking.idea.reranking",
           "title": "Tái xếp hạng với Cross-Encoder",
-          "explanation": "Cross-encoder so sánh đồng thời câu hỏi và đoạn văn để chấm điểm tương đồng chính xác hơn nhiều so với khoảng cách cosine của bi-encoder.",
+          "explanation": "Cross-encoder chấm cặp query-document sau retrieval nên có thể sắp lại top candidates với tương tác token phong phú hơn bi-encoder, nhưng thường tốn latency/compute hơn. Nó chỉ xếp hạng ứng viên đã truy xuất, không tìm lại tài liệu bị bỏ sót; chọn top-k và đo relevance, latency, cost trên truy vấn thực tế. Authorization vẫn phải áp trước khi đưa context cho model.",
           "sourceIds": [
-            "src.official.langchain"
+            "src.official.langchain",
+            "enrich.p3.cohere.rerank"
           ],
           "outcomeIds": [
             "rag-hybrid-search-reranking.out.2"
@@ -3165,30 +5868,62 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.langchain"
+        "src.official.langchain",
+        "enrich.p3.azure.hybrid-search",
+        "enrich.p3.cohere.rerank"
       ],
       "examples": [
         {
-          "title": "Kết hợp Vector Search và BM25 bằng Reciprocal Rank Fusion (RRF)",
-          "explanation": "Tính điểm tổng hợp từ thứ hạng của hai chiến lược tìm kiếm để chọn ra top tài liệu toàn diện nhất.",
-          "code": "def rrf_score(rank_dense, rank_sparse, k=60):\n    return (1.0 / (k + rank_dense)) + (1.0 / (k + rank_sparse))",
-          "language": "python",
-          "expectedResult": "Điểm số RRF cân bằng giữa kết quả tìm kiếm theo ngữ nghĩa và kết quả tìm kiếm theo từ khóa chính xác."
+          "title": "Ví dụ áp dụng",
+          "explanation": "BM25 bổ sung tìm kiếm vector khi người học nhập chính xác mã lỗi hoặc tên API hiếm."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Bật reranker khi cải thiện relevance trên bộ truy vấn đa dạng và vẫn nằm trong ngân sách latency."
         }
       ],
       "reviewQuestions": [
         {
-          "id": "rag-hybrid-search-reranking.q1",
-          "prompt": "Trong hệ thống RAG, tại sao việc chỉ sử dụng Dense Vector Search (cosine similarity trên embeddings) thường thất bại khi người dùng truy vấn mã lỗi cụ thể (ví dụ: \"ERROR_CODE_40492\")?",
-          "options": [
-            "Vì cơ sở dữ liệu Vector Database không thể lưu trữ các chuỗi ký tự chứa dấu gạch dưới",
-            "Vì mô hình embedding nén ngữ nghĩa vào không gian đa chiều, các token hiếm hoặc mã số riêng biệt có thể bị phân bố gần với các từ vựng chung, làm giảm độ chính xác từ khóa",
-            "Vì vector search chỉ hoạt động với các đoạn văn bản có độ dài trên 1000 từ",
-            "Vì cosine similarity luôn trả về giá trị âm khi so sánh các chuỗi ký tự ngắn"
-          ],
-          "correctOption": 1,
-          "answer": "Vì mô hình embedding nén ngữ nghĩa vào không gian đa chiều, các token hiếm hoặc mã số riêng biệt có thể bị phân bố gần với các từ vựng chung, làm giảm độ chính xác từ khóa.",
-          "explanation": "Dense embeddings biểu diễn ngữ nghĩa trừu tượng tốt nhưng có \"điểm mù\" lớn với các định danh chính xác, số hiệu kỹ thuật hoặc thuật ngữ hiếm. Kết hợp BM25 (sparse keyword search) trong Hybrid Search giải quyết triệt để vấn đề này.",
+          "id": "rag-hybrid-search-reranking.review.01",
+          "prompt": "Vector search bỏ sót mã lỗi chính xác. Lexical retrieval bổ sung gì?",
+          "answer": "Khớp token chính xác để bổ trợ ngữ nghĩa; kết hợp rồi đánh giá thứ hạng trên truy vấn đại diện.",
+          "explanation": "Mã hiếm thường không có quan hệ ngữ nghĩa đủ để embedding tìm chính xác.",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.hybrid"
+          ]
+        },
+        {
+          "id": "rag-hybrid-search-reranking.review.02",
+          "prompt": "Reranking tăng độ liên quan nhưng làm p95 latency gấp đôi. Bằng chứng nào quyết định phát hành?",
+          "answer": "Mức tăng chất lượng theo nhóm truy vấn so với ngân sách trễ/chi phí và fallback.",
+          "explanation": "Cải thiện cần đủ lớn để biện minh chi phí vận hành thêm.",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.reranking"
+          ]
+        },
+        {
+          "id": "rag-hybrid-search-reranking.review.03",
+          "prompt": "Điểm reranker cao có được phép truy cập tài liệu không?",
+          "answer": "Không; authorization phải lọc độc lập với điểm liên quan.",
+          "explanation": "Xếp hạng ngữ nghĩa không phải cơ chế phân quyền.",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.hybrid"
+          ]
+        },
+        {
+          "id": "rag-hybrid-search-reranking.review.04",
+          "prompt": "Tăng top-k làm context lớn hơn nhưng câu trả lời kém đi. Vì sao?",
+          "answer": "Đoạn không liên quan thêm nhiễu và tốn token; chọn k theo recall và chất lượng câu trả lời đo được.",
+          "explanation": "Thêm ngữ cảnh không đảm bảo có thêm bằng chứng hữu ích.",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.reranking"
+          ]
+        },
+        {
+          "id": "rag-hybrid-search-reranking.review.05",
+          "prompt": "Trọng số hybrid được chỉnh chỉ theo một truy vấn. Rủi ro nào còn lại?",
+          "answer": "Có thể khớp quá mức với ý định đó; đánh giá nhiều truy vấn có nhãn và ngôn ngữ.",
+          "explanation": "Một ví dụ không đại diện độ đa dạng truy vấn thực tế.",
           "coreIdeaIds": [
             "rag-hybrid-search-reranking.idea.hybrid"
           ]
@@ -3202,18 +5937,35 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "rag-hybrid-search-reranking.idea.hybrid",
             "rag-hybrid-search-reranking.idea.reranking"
           ]
+        },
+        {
+          "sourceId": "enrich.p3.azure.hybrid-search",
+          "supports": "Hybrid lexical/vector ranking and reciprocal-rank fusion",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.hybrid"
+          ]
+        },
+        {
+          "sourceId": "enrich.p3.cohere.rerank",
+          "supports": "Query-document reranking behavior and limits",
+          "coreIdeaIds": [
+            "rag-hybrid-search-reranking.idea.reranking"
+          ]
         }
-      ]
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "RAG Nâng cao: Hybrid Search & Re-ranking",
       "sourceIds": [
-        "src.official.langchain"
+        "src.official.langchain",
+        "enrich.p3.azure.hybrid-search",
+        "enrich.p3.cohere.rerank"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3256,7 +6008,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "title": "Component, props và composition",
           "explanation": "Component mô tả UI từ đầu vào. Props đi từ cha xuống con; composition cho phép cha sắp xếp nội dung mà không phụ thuộc cách cài đặt bên trong của con. Mỗi component nên có trách nhiệm và hợp đồng ổn định.",
           "sourceIds": [
-            "src.react"
+            "src.react",
+            "enrich.react.learn",
+            "enrich.react.effects"
           ],
           "outcomeIds": [
             "react-fundamentals.outcome.1"
@@ -3267,7 +6021,9 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
           "title": "State và render",
           "explanation": "State biểu diễn thông tin thay đổi theo thời gian và ảnh hưởng đầu ra. Cập nhật state lên lịch render; sửa trực tiếp object hiện có không thông báo cho React về thay đổi. Tránh lưu state có thể suy ra từ props hoặc state hiện hữu.",
           "sourceIds": [
-            "src.react"
+            "src.react",
+            "enrich.react.learn",
+            "enrich.react.effects"
           ],
           "outcomeIds": [
             "react-fundamentals.outcome.2"
@@ -3276,42 +6032,53 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "react.identity",
           "title": "Identity trong danh sách và state component",
-          "explanation": "Key giúp React gắn phần tử được render với identity qua các lần thêm, xóa và sắp xếp lại. Dùng chỉ số mảng sẽ không an toàn khi vị trí đổi, vì state có thể gắn sang nhầm phần tử logic.",
+          "explanation": "Key giúp React gắn phần tử được render với identity qua các lần thêm, xóa và sắp xếp lại. Dùng chỉ số mảng sẽ không an toàn khi vị trí đổi, vì state có thể gắn sang nhầm phần tử logic. Identity của item cũng quyết định state và effect nào được giữ khi reorder; key ổn định tránh input/subscription bị gắn sang record khác.",
           "sourceIds": [
-            "src.react"
+            "src.react",
+            "enrich.react.learn",
+            "enrich.react.effects"
           ],
           "outcomeIds": [
+            "react-fundamentals.outcome.4",
             "react-fundamentals.outcome.3"
           ]
         },
         {
           "id": "react.effects",
           "title": "Event và effect",
-          "explanation": "Handler phản hồi một hành động cụ thể của người dùng; effect đồng bộ component đã render với hệ thống ngoài như subscription hoặc API trình duyệt. Effect cần dependency rõ và cleanup khi quá trình đồng bộ có vòng đời.",
+          "explanation": "Effect đồng bộ component với hệ thống bên ngoài sau render: ví dụ subscribe, browser API hoặc request có cleanup. Không dùng effect để tính giá trị từ props/state hoặc xử lý event người dùng; derive trong render hoặc làm trong handler để tránh render thừa và state lệch. Khai báo dependency đúng và dọn subscription/request khi dependency đổi hoặc component unmount. Khi key làm component unmount vì identity đổi, cleanup effect cần giải phóng subscription/timer cũ trước lần mount mới.",
           "sourceIds": [
-            "src.react"
+            "src.react",
+            "enrich.react.learn",
+            "enrich.react.effects"
           ],
           "outcomeIds": [
+            "react-fundamentals.outcome.3",
             "react-fundamentals.outcome.4"
           ]
         },
         {
           "id": "react.forms",
           "title": "State điều khiển tương tác",
-          "explanation": "Component tương tác cần một nguồn chuẩn cho giá trị hiện tại và các chuyển đổi. Field được điều khiển lấy giá trị hiển thị từ state rồi báo thay đổi qua event; nhờ đó validation và UI phụ thuộc trở nên rõ ràng.",
+          "explanation": "Component tương tác cần một nguồn chuẩn cho giá trị hiện tại và các chuyển đổi. Field được điều khiển lấy giá trị hiển thị từ state rồi báo thay đổi qua event; nhờ đó validation và UI phụ thuộc trở nên rõ ràng. Với field động trong danh sách, key ổn định giữ input state đúng field khi thêm, xóa hoặc reorder.",
           "sourceIds": [
-            "src.react"
+            "src.react",
+            "enrich.react.learn",
+            "enrich.react.effects"
           ],
           "outcomeIds": [
+            "react-fundamentals.outcome.2",
             "react-fundamentals.outcome.4"
           ]
         }
       ],
       "sourceIds": [
-        "src.react"
+        "src.react",
+        "enrich.react.learn",
+        "enrich.react.effects"
       ],
       "granularityRationale": "Component, state, identity và đồng bộ tạo thành một gói React nhập môn nhất quán. Routing và thư viện dữ liệu là lựa chọn độc lập; Hook được giải thích trong từng khái niệm thay vì tách thành node.",
-      "reviewQuestionRationale": "Bộ câu hỏi bao quát hợp đồng component, tính đúng đắn của state, identity trong danh sách và ranh giới side effect; các ý này dùng lại được hơn việc học thuộc API.",
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.react",
@@ -3323,6 +6090,85 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
             "react.effects",
             "react.forms"
           ]
+        },
+        {
+          "sourceId": "enrich.react.learn",
+          "supports": "Component, props và composition; State và render; Identity trong danh sách và state component; Event và effect; State điều khiển tương tác",
+          "coreIdeaIds": [
+            "react.components",
+            "react.state",
+            "react.identity",
+            "react.effects",
+            "react.forms"
+          ]
+        },
+        {
+          "sourceId": "enrich.react.effects",
+          "supports": "Component, props và composition; State và render; Identity trong danh sách và state component; Event và effect; State điều khiển tương tác",
+          "coreIdeaIds": [
+            "react.components",
+            "react.state",
+            "react.identity",
+            "react.effects",
+            "react.forms"
+          ]
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "react-fundamentals.review.01",
+          "prompt": "Danh sách đổi thứ tự nhưng dùng index làm key; ô nhập đã sửa chuyển sang hàng khác. Vì sao?",
+          "answer": "React gắn state theo key/vị trí; dùng ID ổn định để identity theo đúng phần tử.",
+          "explanation": "Khi thứ tự đổi, index không còn nhận diện cùng thực thể.",
+          "coreIdeaIds": [
+            "react.identity"
+          ]
+        },
+        {
+          "id": "react-fundamentals.review.02",
+          "prompt": "Setter state chạy nhưng biến cục bộ vẫn mang giá trị cũ. Vì sao?",
+          "answer": "State là snapshot của lần render hiện tại; cập nhật xuất hiện ở lần render kế tiếp.",
+          "explanation": "Setter lên lịch render chứ không đổi biến trong closure đang chạy.",
+          "coreIdeaIds": [
+            "react.state"
+          ]
+        },
+        {
+          "id": "react-fundamentals.review.03",
+          "prompt": "Effect chép props vào state sau mỗi render. Cách nào tránh bản sao cũ đơn giản hơn?",
+          "answer": "Tính giá trị từ props lúc render, trừ khi cần đồng bộ hệ thống bên ngoài.",
+          "explanation": "State dẫn xuất trùng dữ liệu tạo thêm nguồn sự thật và dễ lệch.",
+          "coreIdeaIds": [
+            "react.state"
+          ]
+        },
+        {
+          "id": "react-fundamentals.review.04",
+          "prompt": "Component gửi request ngay trong lúc render. Vì sao không an toàn?",
+          "answer": "Render có thể chạy lại hoặc bị hủy; side effect nên nằm trong event handler, effect hoặc cơ chế tải dữ liệu phù hợp.",
+          "explanation": "Render cần lặp lại được mà không sinh tác dụng phụ ngoài ý muốn.",
+          "coreIdeaIds": [
+            "react.effects"
+          ]
+        },
+        {
+          "id": "react-fundamentals.review.05",
+          "prompt": "Hai component con cùng sửa giá trị lựa chọn. State nên đặt ở đâu?",
+          "answer": "Ở component cha gần nhất dùng chung, truyền giá trị xuống và callback cập nhật.",
+          "explanation": "Một nguồn state chung giữ hai control nhất quán.",
+          "coreIdeaIds": [
+            "react.forms"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Danh sách có thể sắp xếp dùng ID bản ghi làm key để ô nhập giữ đúng state của dòng."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Giá trị dẫn xuất tính lúc render; effect chỉ đồng bộ hệ thống ngoài như subscription hoặc browser API."
         }
       ]
     },
@@ -3330,11 +6176,13 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nền tảng React",
       "sourceIds": [
-        "src.react"
+        "src.react",
+        "enrich.react.learn",
+        "enrich.react.effects"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3358,16 +6206,18 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         },
         {
           "id": "react-native-navigation-storage.out.2",
-          "description": "Duy trì trạng thái làm việc ngoại tuyến (offline-first) với bộ nhớ cục bộ hiệu năng cao."
+          "description": "Lưu bền vững trạng thái ứng dụng cần thiết qua lần khởi động lại; phân biệt local persistence với đồng bộ ngoại tuyến và xử lý xung đột khi reconnect."
         }
       ],
       "coreIdeas": [
         {
           "id": "react-native-navigation-storage.idea.navigation",
           "title": "Kiến trúc điều hướng ứng dụng di động",
-          "explanation": "React Navigation ánh xạ trực tiếp các chuyển động màn hình với các thành phần gốc của hệ điều hành, đem lại cảm giác mượt mà 60fps.",
+          "explanation": "Thư viện điều hướng quản lý stack/route, tham số và chuyển màn hình; cách hiển thị phụ thuộc navigator, nền tảng và thư viện native liên quan. Deep link cần kiểm tra route, tải tài nguyên, quyền truy cập và trạng thái không còn tồn tại thay vì giả định ID luôn hợp lệ. Kiểm thử riêng Back, khôi phục state và hành vi theo nền tảng.",
           "sourceIds": [
-            "src.official.react-native"
+            "src.official.react-native",
+            "enrich.mobile.navigation.nesting",
+            "enrich.mobile.navigation.linking"
           ],
           "outcomeIds": [
             "react-native-navigation-storage.out.1"
@@ -3376,9 +6226,22 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         {
           "id": "react-native-navigation-storage.idea.storage",
           "title": "Lưu trữ cục bộ tốc độ cao MMKV",
-          "explanation": "MMKV truy cập trực tiếp bộ nhớ thông qua cơ chế mmap, nhanh hơn gấp nhiều lần so với AsyncStorage dựa trên serialize JSON truyền thống.",
+          "explanation": "Lưu trữ cục bộ có thể giữ thiết lập hoặc bản nháp qua lần chạy, nhưng lựa chọn phụ thuộc độ nhạy dữ liệu, kích thước và yêu cầu mã hóa. MMKV là lựa chọn lưu khóa-giá trị đồng bộ dựa trên mmap; tốc độ thực tế tùy workload và thiết bị, không nên suy ra một tỷ lệ nhanh hơn phổ quát. Token xác thực cần kho bảo mật của nền tảng.",
           "sourceIds": [
-            "src.official.react-native"
+            "src.official.react-native",
+            "enrich.mobile.mmkv"
+          ],
+          "outcomeIds": [
+            "react-native-navigation-storage.out.2"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.idea.sync-conflicts",
+          "title": "Local persistence và đồng bộ ngoại tuyến là hai việc riêng",
+          "explanation": "MMKV lưu dữ liệu trên thiết bị; nó không tự đồng bộ với server hay giải quyết chỉnh sửa đồng thời. Để cho phép sửa ngoại tuyến, lưu bản nháp và hàng đợi thao tác có ID bền vững, giữ phiên bản dữ liệu gốc và hiển thị rõ pending/synced/conflict. Khi có mạng, gửi lại có giới hạn với idempotency key nếu API hỗ trợ; API có thể dùng ETag/If-Match để từ chối ghi trên phiên bản đã cũ. Conflict cần chính sách theo miền: yêu cầu người dùng chọn/merge, hoặc last-write-wins chỉ khi chấp nhận mất chỉnh sửa. Không tự retry ghi đè dữ liệu server; kiểm lại quyền và dữ liệu đã xóa khi reconnect.",
+          "sourceIds": [
+            "network.rfc9110",
+            "backend.aws.idempotent-apis"
           ],
           "outcomeIds": [
             "react-native-navigation-storage.out.2"
@@ -3386,16 +6249,123 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.react-native"
+        "src.official.react-native",
+        "enrich.mobile.navigation.nesting",
+        "enrich.mobile.navigation.linking",
+        "enrich.mobile.mmkv",
+        "network.rfc9110",
+        "backend.aws.idempotent-apis"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.react-native",
-          "supports": "Kiến trúc điều hướng ứng dụng di động; Lưu trữ cục bộ tốc độ cao MMKV",
+          "supports": "Ngữ cảnh ứng dụng và môi trường React Native; chi tiết navigator/đọc ghi MMKV tra tài liệu riêng của các thư viện bên dưới.",
           "coreIdeaIds": [
             "react-native-navigation-storage.idea.navigation",
             "react-native-navigation-storage.idea.storage"
           ]
+        },
+        {
+          "sourceId": "enrich.mobile.navigation.nesting",
+          "supports": "Tổ chức navigator lồng nhau, tham số và cấu hình deep link; kiểm quyền tài nguyên vẫn thuộc backend.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.navigation"
+          ]
+        },
+        {
+          "sourceId": "enrich.mobile.navigation.linking",
+          "supports": "Tổ chức navigator lồng nhau, tham số và cấu hình deep link; kiểm quyền tài nguyên vẫn thuộc backend.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.navigation"
+          ]
+        },
+        {
+          "sourceId": "enrich.mobile.mmkv",
+          "supports": "MMKV persistence đồng bộ, cấu hình và giới hạn theo phiên bản; không áp dụng lời hứa tốc độ chung của marketing.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.storage"
+          ]
+        },
+        {
+          "sourceId": "network.rfc9110",
+          "supports": "Conditional request, ETag và If-Match cho optimistic concurrency; client/domain tự quyết định chính sách conflict.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.sync-conflicts"
+          ]
+        },
+        {
+          "sourceId": "backend.aws.idempotent-apis",
+          "supports": "Idempotency khi retry thao tác ghi; không phải thư viện đồng bộ hoặc chính sách giải quyết xung đột.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.sync-conflicts"
+          ]
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi đặt item vào bối cảnh triển khai, yêu cầu chọn quyết định, chẩn đoán, cân nhắc trade-off và xác minh giới hạn; đáp án liên kết tới core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "react-native-navigation-storage.review.01",
+          "prompt": "Deep link chứa ID bài học đã bị xóa. Screen cần xử lý ra sao?",
+          "answer": "Xác thực và tải tài nguyên, rồi hiển thị trạng thái không còn tồn tại cùng đường phục hồi.",
+          "explanation": "Route có ID không chứng minh tài nguyên còn tồn tại hoặc actor có quyền.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.navigation"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.review.02",
+          "prompt": "Process ứng dụng bị kết thúc khi biểu mẫu đang mở. Navigation state có đủ phục hồi bản nháp không?",
+          "answer": "Không nhất thiết; lưu bản nháp riêng và xác thực lại khi khôi phục.",
+          "explanation": "Navigation state mô tả route, không bảo đảm dữ liệu form đã lưu bền vững.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.storage"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.review.03",
+          "prompt": "Refresh token xác thực nên lưu ở đâu?",
+          "answer": "Trong vùng lưu trữ bảo mật nền tảng cung cấp, không phải preferences thường không mã hóa.",
+          "explanation": "Token có thể cấp lại quyền truy cập nên phải bảo vệ như credential.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.storage"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.review.04",
+          "prompt": "Cử chỉ Back đóng cả modal lồng và route. Cần kiểm tra hồi quy nào?",
+          "answer": "Hành vi stack theo nền tảng, focus, phục hồi state và dọn tài nguyên.",
+          "explanation": "Back gesture có thể khác nút Back và làm lộ lỗi điều hướng.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.navigation"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.review.05",
+          "prompt": "Có nên giữ mọi field của mọi screen mãi trong global store không?",
+          "answer": "Không; giới hạn state theo route/use case và chỉ lưu phần cần sống qua điều hướng hoặc khởi động lại.",
+          "explanation": "State toàn cục kéo dài vòng đời và giữ dữ liệu không còn cần.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.storage"
+          ]
+        },
+        {
+          "id": "react-native-navigation-storage.review.sync-conflict",
+          "prompt": "Hai thiết bị sửa cùng bản nháp ngoại tuyến. Khi reconnect có nên ghi đè theo request đến sau không?",
+          "answer": "Chỉ khi policy chấp nhận mất chỉnh sửa. Gửi phiên bản gốc/If-Match để phát hiện conflict rồi merge hoặc yêu cầu lựa chọn.",
+          "explanation": "Local storage không giải quyết concurrency trên server; idempotency ngăn lặp cùng thao tác nhưng không ngăn hai thao tác khác nhau ghi đè nhau.",
+          "coreIdeaIds": [
+            "react-native-navigation-storage.idea.sync-conflicts"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Ví dụ áp dụng",
+          "explanation": "Deep link mở bài học đã xóa cần báo trạng thái không tồn tại và đưa người học về danh sách phù hợp."
+        },
+        {
+          "title": "Trade-off cần cân nhắc",
+          "explanation": "Bản nháp lưu riêng với navigation state; refresh token đặt trong secure storage của hệ điều hành."
         }
       ]
     },
@@ -3403,11 +6373,16 @@ export const CANDIDATE_ITEMS_PART3:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "React Native: Điều hướng Màn hình & Lưu trữ Cục bộ",
       "sourceIds": [
-        "src.official.react-native"
+        "src.official.react-native",
+        "enrich.mobile.navigation.nesting",
+        "enrich.mobile.navigation.linking",
+        "enrich.mobile.mmkv",
+        "network.rfc9110",
+        "backend.aws.idempotent-apis"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   }
 ];

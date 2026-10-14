@@ -3,7 +3,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
   {
     "id": "angular-architecture-signals",
     "title": "Kiến trúc Angular hiện đại: Standalone Components và Signals",
-    "summary": "Xây dựng ứng dụng Angular hiện đại không cần NgModules, sử dụng Standalone Components và hệ thống reactivity Signals.",
+    "summary": "Tổ chức ứng dụng Angular bằng Standalone Components, Signals, computed state và control flow tích hợp.",
     "content": {
       "scope": "Angular v17+, Standalone Components, Signals (signal, computed, effect), Control flow mới (@if, @for).",
       "inScope": [
@@ -18,7 +18,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "angular-signals.outcome.signals",
-          "description": "Quản lý trạng thái component phản ứng tức thì không cần kích hoạt Zone.js bừa bãi."
+          "description": "Quản lý component state bằng Signals, computed và control flow tích hợp để cập nhật, dẫn xuất và hiển thị trạng thái reactive rõ ràng."
         },
         {
           "id": "angular-signals.outcome.standalone",
@@ -28,10 +28,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "angular.signals",
-          "title": "Signals mang lại cơ chế theo dõi thay đổi hạt mịn (fine-grained reactivity)",
-          "explanation": "Signal thông báo chính xác vị trí template cần cập nhật khi giá trị thay đổi, mở đường cho Angular hoạt động zoneless mà không cần quét toàn bộ cây component.",
+          "title": "Signals theo dõi giá trị reactive; computed dành cho trạng thái dẫn xuất",
+          "explanation": "Signal là giá trị reactive được theo dõi khi đọc trong template hoặc derivation; computed chỉ đọc và tính lại khi dependency đã đọc đổi. Effect dành cho đồng bộ với API imperative như storage/logging, không phải cách mặc định để sao chép state. Ví dụ: `total = computed(() => items().reduce(...))`; effect chỉ ghi snapshot ra localStorage. Trade-off: computed giữ một nguồn sự thật, còn effect cần cleanup và quản lý thứ tự.",
           "sourceIds": [
-            "src.official.angular"
+            "src.official.angular",
+            "enrich.p1.angular.signals"
           ],
           "outcomeIds": [
             "angular-signals.outcome.signals"
@@ -39,26 +40,116 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "angular.standalone-revolution",
-          "title": "Standalone Components loại bỏ sự cồng kềnh của NgModule",
-          "explanation": "Mỗi component tự khai báo trực tiếp các dependency mà nó cần trong mảng imports, giúp mã nguồn dễ hiểu, giảm thiểu bundle size và hỗ trợ tree-shaking tốt hơn.",
+          "title": "Standalone Components khai báo dependencies tại component/route",
+          "explanation": "Standalone component khai báo template dependencies qua imports và có thể tham gia lazy-loaded routes mà không cần NgModule làm đơn vị gom bắt buộc. Dependency gần nơi dùng giúp cấu trúc rõ; bundle size/tree-shaking vẫn phụ thuộc import graph và build config. Trade-off: cấu hình cục bộ minh bạch hơn nhưng danh sách imports cần tổ chức hợp lý.",
           "sourceIds": [
-            "src.official.angular"
+            "src.official.angular",
+            "enrich.p1.angular.standalone"
           ],
           "outcomeIds": [
             "angular-signals.outcome.standalone"
           ]
+        },
+        {
+          "id": "angular-architecture-signals.idea.control",
+          "title": "Control flow giữ template rõ và DOM identity ổn định",
+          "explanation": "@if chọn nhánh hiển thị theo biểu thức; @for lặp collection và cần track dựa trên identity ổn định như item.id. Dùng index để track danh sách có reorder có thể khiến DOM/state gắn sai phần tử. computed phục vụ dữ liệu dẫn xuất trước khi render, tránh chạy phép tính đắt trong template mỗi lần kiểm tra. Empty state nên dùng @empty để người học thấy rõ chưa có dữ liệu, không nhầm với loading.",
+          "sourceIds": [
+            "enrich.p1.angular.control"
+          ],
+          "outcomeIds": [
+            "angular-signals.outcome.signals"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.angular"
+        "src.official.angular",
+        "enrich.p1.angular.signals",
+        "enrich.p1.angular.standalone",
+        "enrich.p1.angular.control"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.angular",
-          "supports": "Signals mang lại cơ chế theo dõi thay đổi hạt mịn (fine-grained reactivity); Standalone Components loại bỏ sự cồng kềnh của NgModule",
+          "supports": "Signals theo dõi giá trị reactive; computed dành cho trạng thái dẫn xuất; Standalone Components khai báo dependencies tại component/route",
           "coreIdeaIds": [
             "angular.signals",
             "angular.standalone-revolution"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.angular.signals",
+          "supports": "Signals theo dõi giá trị reactive; computed dành cho trạng thái dẫn xuất",
+          "coreIdeaIds": [
+            "angular.signals"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.angular.standalone",
+          "supports": "Standalone Components khai báo dependencies tại component/route",
+          "coreIdeaIds": [
+            "angular.standalone-revolution"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.angular.control",
+          "supports": "Control flow giữ template rõ và DOM identity ổn định",
+          "coreIdeaIds": [
+            "angular-architecture-signals.idea.control"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Một cart dùng `signal` làm nguồn state, `computed` tính subtotal/discount; template đọc signal nên Angular theo dõi dependency. Effect chỉ ghi theme đã chọn ra localStorage, không copy subtotal sang signal thứ hai."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "angular-architecture-signals.review.1",
+          "prompt": "Khi `items` đổi, `computed` total cập nhật nhờ cơ chế nào?",
+          "answer": "`computed` ghi nhận signal được đọc trong derivation và tính lại khi dependency đó đổi.",
+          "explanation": "Giá trị dẫn xuất giữ một nguồn sự thật, không cần effect sao chép state.",
+          "coreIdeaIds": [
+            "angular.signals"
+          ]
+        },
+        {
+          "id": "angular-architecture-signals.review.2",
+          "prompt": "Một nhánh `computed` không đọc `discount` có bị cập nhật khi discount đổi không?",
+          "answer": "Không trong lượt derivation đó; dependencies được theo dõi theo các signal thực sự đã đọc.",
+          "explanation": "Điều kiện có thể làm tập dependencies đổi ở lần chạy sau.",
+          "coreIdeaIds": [
+            "angular.signals"
+          ]
+        },
+        {
+          "id": "angular-architecture-signals.review.3",
+          "prompt": "Khi nào effect phù hợp hơn computed?",
+          "answer": "Khi cần đồng bộ state sang API imperative như localStorage hoặc thư viện chart.",
+          "explanation": "Effect phục vụ side effect; dùng nó để sao chép derived state tạo nguồn sự thật kép.",
+          "coreIdeaIds": [
+            "angular.signals"
+          ]
+        },
+        {
+          "id": "angular-architecture-signals.review.4",
+          "prompt": "Standalone component tìm directive/component phụ thuộc ở đâu?",
+          "answer": "Trong imports được khai báo trực tiếp hoặc qua cấu hình ứng dụng/route phù hợp.",
+          "explanation": "Khai báo cục bộ làm dependency nhìn thấy được; standalone tự nó không bảo đảm bundle nhỏ.",
+          "coreIdeaIds": [
+            "angular.standalone-revolution"
+          ]
+        },
+        {
+          "id": "angular-architecture-signals.review.5",
+          "prompt": "Điều gì cần thêm trước khi gọi một ứng dụng là zoneless?",
+          "answer": "Cấu hình zoneless cùng các API/update paths tương thích và kiểm thử hành vi change detection.",
+          "explanation": "Signals giúp thông báo phụ thuộc nhưng không làm mọi code ngoài framework tự quan sát được.",
+          "coreIdeaIds": [
+            "angular.signals"
           ]
         }
       ]
@@ -67,11 +158,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc Angular hiện đại: Standalone Components và Signals",
       "sourceIds": [
-        "src.official.angular"
+        "src.official.angular",
+        "enrich.p1.angular.signals",
+        "enrich.p1.angular.standalone",
+        "enrich.p1.angular.control"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -102,7 +196,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "angular-rxjs-services.idea.rxjs",
           "title": "Luồng dữ liệu phản ứng với RxJS",
-          "explanation": "RxJS xem mọi sự kiện từ click, timer đến HTTP response như một dòng chảy dữ liệu có thể kết hợp, lọc và chuyển đổi linh hoạt.",
+          "explanation": "Observable biểu diễn một chuỗi giá trị/sự kiện có thể compose bằng operators; operator phải chọn theo semantics: `switchMap` thay subscription trước, `concatMap` tuần tự xếp việc, `mergeMap` cho concurrency. Ví dụ: search dùng switchMap để không hiện kết quả cũ. Trade-off: concurrency/ordering khác nhau và unsubscribe không luôn hủy server-side work.",
           "sourceIds": [
             "src.official.angular"
           ],
@@ -113,9 +207,20 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "angular-rxjs-services.idea.interceptors",
           "title": "Cơ chế đánh chặn HTTP Interceptors",
-          "explanation": "Cho phép kiểm tra và biến đổi mọi request/response toàn cục, lý tưởng để thực hiện refresh token tự động và xử lý lỗi mạng.",
+          "explanation": "HttpInterceptor xử lý request/response tại một boundary dùng chung như auth header, correlation metadata và lỗi transport. Nó không nên tự áp retry/refresh cho mọi request: write có thể lặp side effect, refresh có thể tạo vòng lặp. Ví dụ: bỏ qua auth endpoint và chỉ refresh một lần theo policy. Trade-off: cross-cutting behavior tập trung nhưng logic ẩn có thể làm caller khó hiểu.",
           "sourceIds": [
             "src.official.angular"
+          ],
+          "outcomeIds": [
+            "angular-rxjs-services.out.2"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.idea.di",
+          "title": "DI xác định nơi tạo và chia sẻ service",
+          "explanation": "Injector phân giải dependency theo cây injector. Service providedIn root thường được chia sẻ trong root injector; provider ở component tạo phạm vi gắn với instance component và có thể shadow provider phía trên. Dùng injection token cho dependency không có class phù hợp và giới hạn state dùng chung. DI giúp thay implementation khi test, nhưng singleton chứa state của từng màn hình/phiên dễ gây rò state; quan sát scope thật trước khi quyết định reset service.",
+          "sourceIds": [
+            "enrich.p1.angular.di"
           ],
           "outcomeIds": [
             "angular-rxjs-services.out.2"
@@ -123,7 +228,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.angular"
+        "src.official.angular",
+        "enrich.p1.angular.di"
       ],
       "learningReferences": [
         {
@@ -133,6 +239,76 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "angular-rxjs-services.idea.rxjs",
             "angular-rxjs-services.idea.interceptors"
           ]
+        },
+        {
+          "sourceId": "enrich.p1.angular.di",
+          "supports": "DI xác định nơi tạo và chia sẻ service",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.di"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Search input dùng debounce rồi `switchMap` tới HttpClient; request cũ không còn cập nhật UI. Interceptor thêm auth header có điều kiện và giữ lỗi để view hiển thị retry."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "angular-rxjs-services.review.1",
+          "prompt": "Tìm kiếm gõ nhanh nên dùng operator nào để bỏ subscription truy vấn cũ?",
+          "answer": "`switchMap`; request phía client cũ không còn phát kết quả vào stream hiện tại.",
+          "explanation": "Hủy subscription không chứng minh server đã dừng side effect.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.rxjs"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.review.2",
+          "prompt": "`catchError` đặt trong `switchMap` giữ điều gì còn sống?",
+          "answer": "Stream ngoài nhận query tiếp theo sau lỗi của một HTTP request.",
+          "explanation": "Đặt ngoài có thể kết thúc toàn bộ stream nguồn sau lỗi.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.rxjs"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.review.3",
+          "prompt": "Vì sao subscribe hai lần vào HTTP Observable có thể gọi API hai lần?",
+          "answer": "HTTP Observable thường lạnh; mỗi subscription bắt đầu một request riêng.",
+          "explanation": "Share/cache kết quả chỉ khi semantics và lifecycle của dữ liệu cho phép.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.rxjs"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.review.4",
+          "prompt": "Interceptor nên làm gì khi API trả lỗi 401?",
+          "answer": "Áp chính sách xác thực tập trung, tránh vòng refresh lặp và truyền lỗi cuối cho caller.",
+          "explanation": "Không retry mù write; nhiều request đồng thời cần xử lý refresh an toàn.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.interceptors"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.review.5",
+          "prompt": "State tạm của một màn hình có nên ở root singleton service?",
+          "answer": "Chỉ khi thật sự cần dùng chung; state route/component riêng nên có lifetime hẹp.",
+          "explanation": "Singleton state tồn tại qua navigation và có thể làm rò dữ liệu giữa phiên nếu không reset.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.di"
+          ]
+        },
+        {
+          "id": "angular-rxjs-services.review.di",
+          "prompt": "Vì sao hai component nhận cùng một service root có thể thấy state của nhau?",
+          "answer": "Chúng phân giải cùng instance trong root injector.",
+          "explanation": "Nếu state phải độc lập theo component, đặt provider ở scope phù hợp; không tạo singleton rồi reset tùy tiện.",
+          "coreIdeaIds": [
+            "angular-rxjs-services.idea.di"
+          ]
         }
       ]
     },
@@ -140,11 +316,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Angular RxJS, Dependency Injection & HTTP Services",
       "sourceIds": [
-        "src.official.angular"
+        "src.official.angular",
+        "enrich.p1.angular.di"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -165,7 +342,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "ansible.outcome.playbook",
-          "description": "Viết Playbook tự động hóa việc triển khai máy chủ web Nginx từ trạng thái trắng tinh chỉ trong một bước."
+          "description": "Viết inventory và playbook cài/cấu hình Nginx trên host Ubuntu đã chuẩn bị quyền truy cập; kiểm tra chạy lặp."
         },
         {
           "id": "ansible.outcome.idempotent",
@@ -176,7 +353,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "ansible.agentless",
           "title": "Ansible hoạt động theo mô hình không cần agent (Agentless) qua SSH chuẩn",
-          "explanation": "Bạn không cần cài đặt bất kỳ tiến trình nền nào lên các máy chủ đích. Ansible chỉ cần Python và kết nối SSH để đẩy các module tạm thời lên thực thi rồi tự động dọn sạch.",
+          "explanation": "Ansible thường quản lý Unix qua SSH mà không cần daemon quản lý thường trực; vẫn cần credential, quyền, kết nối và prerequisite của target/module. Windows thường dùng WinRM. Trade-off: ít agent cần vận hành nhưng control node và quyền quản trị là ranh giới quan trọng. Execution phụ thuộc control node duy trì kết nối và target cho phép module thực thi; máy chủ giới hạn Python/module có thể cần cách tiếp cận khác. Không nhầm “không cài agent” với “không cần chuẩn bị host”.",
           "sourceIds": [
             "src.official.ansible"
           ],
@@ -186,25 +363,118 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "ansible.idempotency-principle",
-          "title": "Idempotency đảm bảo việc chạy lại playbook không làm hỏng trạng thái đang hoạt động",
-          "explanation": "Nếu gói phần mềm đã được cài hoặc tệp cấu hình đã trùng khớp, Ansible sẽ báo trạng thái \"OK\" (xanh lá cây) và bỏ qua, chỉ báo \"CHANGED\" (màu vàng) khi thực sự có sửa đổi.",
+          "title": "Idempotency giúp task hội tụ khi chạy lặp",
+          "explanation": "Idempotency nghĩa chạy lặp với cùng trạng thái mong muốn đưa hệ thống về cùng kết quả; task imperative như command/shell không tự biết khi nào nên bỏ qua. Dùng module khai báo trạng thái hoặc điều kiện creates/removes. Trade-off: trạng thái rõ giúp chạy lại an toàn nhưng custom command cần logic và kiểm thử. Module command thực thi argument không qua shell, còn shell dùng shell semantics như pipe/redirection nên tăng bề mặt injection. Chỉ chọn shell khi thực sự cần và quote/validate input; ưu tiên module khai báo cho thao tác có module phù hợp.",
           "sourceIds": [
-            "src.official.ansible"
+            "src.official.ansible",
+            "enrich.p1.ansible.modules",
+            "enrich.p1.ansible.command"
           ],
           "outcomeIds": [
             "ansible.outcome.idempotent"
           ]
+        },
+        {
+          "id": "ansible-playbooks-tasks.idea.playbook",
+          "title": "Inventory, play, task và handler phối hợp cấu hình",
+          "explanation": "Inventory mô tả host/group và biến; play chọn hosts, quyền become và danh sách task chạy theo thứ tự. Module package/template/systemd khai báo trạng thái mong muốn. Task template chỉ notify handler khi có thay đổi; handler thường chạy cuối play, tránh restart mỗi task. --check dự đoán thay đổi với module hỗ trợ và --diff giúp review, nhưng không chứng minh mọi task an toàn. Kiểm tra trên nhóm host nhỏ và chạy lại để quan sát changed=0 khi cấu hình đã hội tụ.",
+          "sourceIds": [
+            "enrich.p1.ansible.playbook"
+          ],
+          "outcomeIds": [
+            "ansible.outcome.playbook"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.ansible"
+        "src.official.ansible",
+        "enrich.p1.ansible.modules",
+        "enrich.p1.ansible.command",
+        "enrich.p1.ansible.playbook"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.ansible",
-          "supports": "Ansible hoạt động theo mô hình không cần agent (Agentless) qua SSH chuẩn; Idempotency đảm bảo việc chạy lại playbook không làm hỏng trạng thái đang hoạt động",
+          "supports": "Ansible hoạt động theo mô hình không cần agent (Agentless) qua SSH chuẩn; Idempotency giúp task hội tụ khi chạy lặp",
           "coreIdeaIds": [
             "ansible.agentless",
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ansible.modules",
+          "supports": "Idempotency giúp task hội tụ khi chạy lặp",
+          "coreIdeaIds": [
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ansible.command",
+          "supports": "Idempotency giúp task hội tụ khi chạy lặp",
+          "coreIdeaIds": [
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ansible.playbook",
+          "supports": "Inventory, play, task và handler phối hợp cấu hình",
+          "coreIdeaIds": [
+            "ansible-playbooks-tasks.idea.playbook"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Cài Nginx và reload khi cấu hình thay đổi",
+          "explanation": "Inventory có group web và host đã có SSH/Python. File nginx.conf.j2 tồn tại trong thư mục templates; kiểm tra config trước khi rollout và chạy lại playbook để quan sát task nào changed.",
+          "code": "- name: Configure web servers\n  hosts: web\n  become: true\n  tasks:\n    - name: Install nginx\n      ansible.builtin.apt:\n        name: nginx\n        state: present\n        update_cache: true\n    - name: Apply nginx config\n      ansible.builtin.template:\n        src: nginx.conf.j2\n        dest: /etc/nginx/nginx.conf\n        validate: \"nginx -t -c %s\"\n      notify: Reload nginx\n    - name: Start service\n      ansible.builtin.systemd_service:\n        name: nginx\n        enabled: true\n        state: started\n  handlers:\n    - name: Reload nginx\n      ansible.builtin.systemd_service:\n        name: nginx\n        state: reloaded",
+          "language": "yaml"
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "ansible-playbooks-tasks.review.1",
+          "prompt": "Task dùng `command: useradd` có tự biết user đã tồn tại không?",
+          "answer": "Không; module command không diễn đạt trạng thái tài khoản mong muốn.",
+          "explanation": "Dùng module `user` để Ansible quyết định khi nào cần đổi.",
+          "coreIdeaIds": [
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "id": "ansible-playbooks-tasks.review.2",
+          "prompt": "Playbook chạy lần đầu báo changed có trái idempotency không?",
+          "answer": "Không; lần đầu hội tụ có thể thay đổi máy, lần sau cùng trạng thái mong muốn thì không.",
+          "explanation": "Idempotency nói kết quả lặp ổn định chứ không nói lần chạy đầu no-op.",
+          "coreIdeaIds": [
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "id": "ansible-playbooks-tasks.review.3",
+          "prompt": "Module `shell` khác `command` ở điểm thiết yếu nào?",
+          "answer": "`shell` diễn giải pipe/redirect và syntax shell; `command` chạy executable không qua shell.",
+          "explanation": "Ưu tiên command/module chuyên dụng để giảm quoting và injection risk.",
+          "coreIdeaIds": [
+            "ansible.idempotency-principle"
+          ]
+        },
+        {
+          "id": "ansible-playbooks-tasks.review.4",
+          "prompt": "“Agentless” loại bỏ những prerequisite nào?",
+          "answer": "Không loại bỏ SSH/WinRM, credential, quyền truy cập hay dependency của module trên target.",
+          "explanation": "Không cần daemon thường trực khác với không cần môi trường quản trị.",
+          "coreIdeaIds": [
+            "ansible.agentless"
+          ]
+        },
+        {
+          "id": "ansible-playbooks-tasks.review.5",
+          "prompt": "Lệnh `creates` giúp command task như thế nào?",
+          "answer": "Bỏ qua command khi file marker đã tồn tại.",
+          "explanation": "Marker chỉ đúng nếu nó phản ánh trạng thái mong muốn, không phải chỉ có lần chạy trước.",
+          "coreIdeaIds": [
             "ansible.idempotency-principle"
           ]
         }
@@ -214,11 +484,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Tự động hóa cấu hình máy chủ với Ansible Playbooks",
       "sourceIds": [
-        "src.official.ansible"
+        "src.official.ansible",
+        "enrich.p1.ansible.modules",
+        "enrich.p1.ansible.command",
+        "enrich.p1.ansible.playbook"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -249,9 +522,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "ansible-roles-vault.idea.roles",
           "title": "Mô-đun hóa với Ansible Roles",
-          "explanation": "Roles nhóm các biến, tác vụ, trình xử lý và mẫu tệp thành một đơn vị logic hoàn chỉnh, giúp dễ dàng chia sẻ và bảo trì.",
+          "explanation": "Role gom task, handler, template, file, defaults/vars và metadata theo trách nhiệm có thể tái sử dụng. Defaults thường là điểm cấu hình caller dễ override; dependency/precedence cần được giới hạn và tài liệu hóa. Ví dụ: role webserver dùng chung trên staging/prod với biến tách theo inventory. Trade-off: cấu trúc module hóa tốt nhưng abstraction quá tổng quát làm khó hiểu luồng thực thi.",
           "sourceIds": [
-            "src.official.ansible"
+            "src.official.ansible",
+            "enrich.p1.ansible.roles"
           ],
           "outcomeIds": [
             "ansible-roles-vault.out.1"
@@ -259,10 +533,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "ansible-roles-vault.idea.vault",
-          "title": "Mã hóa bí mật an toàn với Vault",
-          "explanation": "Ansible Vault mã hóa các tệp biến bằng thuật toán AES, cho phép lưu trữ mật khẩu an toàn trong hệ thống quản lý phiên bản Git.",
+          "title": "Ansible Vault mã hóa các giá trị bí mật khi lưu",
+          "explanation": "Vault mã hóa file/biến được chọn khi lưu; runtime cần key/password để giải mã. Nó không bảo vệ secret plaintext khỏi log, process, runner hay người biết key. Trade-off: giảm lộ plaintext trong repository nhưng key rotation và quyền runtime vẫn cần. Password/key phải tách khỏi repository ciphertext; khi đã giải mã, bảo vệ file permissions, process environment, callback output và logs vẫn quan trọng. Mã hóa lưu trữ không tự thu hồi secret đã bị sao chép.",
           "sourceIds": [
-            "src.official.ansible"
+            "src.official.ansible",
+            "enrich.p1.ansible.vault"
           ],
           "outcomeIds": [
             "ansible-roles-vault.out.2"
@@ -270,14 +545,84 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.ansible"
+        "src.official.ansible",
+        "enrich.p1.ansible.roles",
+        "enrich.p1.ansible.vault"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.ansible",
-          "supports": "Mô-đun hóa với Ansible Roles; Mã hóa bí mật an toàn với Vault",
+          "supports": "Mô-đun hóa với Ansible Roles; Ansible Vault mã hóa các giá trị bí mật khi lưu",
           "coreIdeaIds": [
             "ansible-roles-vault.idea.roles",
+            "ansible-roles-vault.idea.vault"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ansible.roles",
+          "supports": "Mô-đun hóa với Ansible Roles",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.roles"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ansible.vault",
+          "supports": "Ansible Vault mã hóa các giá trị bí mật khi lưu",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.vault"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Role webserver khai báo defaults, tasks, template và handler restart khi config đổi; credential environment nằm trong Vault ciphertext với key cấp riêng lúc chạy."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "ansible-roles-vault.review.1",
+          "prompt": "Role nên chứa phần nào để restart chỉ xảy ra sau cấu hình đổi?",
+          "answer": "Task cấu hình notify handler restart; handler chỉ chạy khi được notify.",
+          "explanation": "Điều này tránh restart khi task no-op.",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.roles"
+          ]
+        },
+        {
+          "id": "ansible-roles-vault.review.2",
+          "prompt": "Vì sao defaults của role thường phù hợp cấu hình có thể override?",
+          "answer": "Defaults có precedence thấp hơn, cho phép inventory/caller cung cấp giá trị theo môi trường.",
+          "explanation": "Vars precedence cao dễ làm role khó tùy chỉnh.",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.roles"
+          ]
+        },
+        {
+          "id": "ansible-roles-vault.review.3",
+          "prompt": "Vault mã hóa secret trước khi commit bảo vệ được điều gì?",
+          "answer": "Nội dung ciphertext trong repository nếu key giải mã được giữ riêng.",
+          "explanation": "Nó không bảo vệ secret sau giải mã trên runner hoặc khỏi log.",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.vault"
+          ]
+        },
+        {
+          "id": "ansible-roles-vault.review.4",
+          "prompt": "Vì sao cần rotate Vault password khi repository ciphertext vẫn không đổi?",
+          "answer": "Người có ciphertext và password bị lộ có thể giải mã dữ liệu; đổi key giới hạn khả năng dùng credential cũ theo quy trình.",
+          "explanation": "Xóa plaintext khỏi Git không thu hồi bản sao đã lấy.",
+          "coreIdeaIds": [
+            "ansible-roles-vault.idea.vault"
+          ]
+        },
+        {
+          "id": "ansible-roles-vault.review.5",
+          "prompt": "Role defaults và Vault giải quyết cùng một vấn đề không?",
+          "answer": "Không; defaults là cấu hình có thể override, Vault mã hóa giá trị nhạy cảm đã chọn.",
+          "explanation": "Phân biệt precedence cấu hình với bảo mật lưu trữ.",
+          "coreIdeaIds": [
             "ansible-roles-vault.idea.vault"
           ]
         }
@@ -287,17 +632,19 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Ansible Roles & Bảo mật Bí mật với Ansible Vault",
       "sourceIds": [
-        "src.official.ansible"
+        "src.official.ansible",
+        "enrich.p1.ansible.roles",
+        "enrich.p1.ansible.vault"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
     "id": "api-contract-testing",
     "title": "Kiểm thử hợp đồng API với Consumer-Driven Contract Testing (Pact)",
-    "summary": "Đảm bảo tính tương thích giữa dịch vụ Frontend (Consumer) và Backend Microservices (Provider) mà không cần dựng toàn bộ môi trường tích hợp.",
+    "summary": "Kiểm thử consumer-provider interactions bằng Consumer-Driven Contract Testing mà không cần dựng toàn bộ môi trường tích hợp cho mỗi lượt.",
     "content": {
       "scope": "Contract Testing, Consumer-Driven Contracts, Pact framework, Provider verification, Breaking change detection.",
       "inScope": [
@@ -316,14 +663,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "pact.outcome.independent-deploy",
-          "description": "Tự tin triển khai độc lập từng microservice mà không lo làm hỏng các dịch vụ đang phụ thuộc vào nó."
+          "description": "Dùng kết quả provider verification và compatibility gate để giảm rủi ro triển khai độc lập; giữ integration checks cho wiring thật."
         }
       ],
       "coreIdeas": [
         {
           "id": "pact.consumer-driven",
           "title": "Consumer định nghĩa chính xác những trường dữ liệu mà nó thực sự sử dụng",
-          "explanation": "Thay vì kiểm tra toàn bộ dữ liệu trả về, Consumer chỉ ghi lại các trường nó cần vào hợp đồng. Provider chỉ cần cam kết cung cấp đúng những trường đó, cho phép Provider tự do thêm trường mới mà không sợ làm sập hệ thống.",
+          "explanation": "Consumer-driven contract mô tả interaction và phần response consumer dựa vào; provider verification kiểm tra provider đáp ứng interaction đó. Thêm field có thể tương thích khi consumer/parser chấp nhận unknown fields, nhưng không phải bảo đảm mọi client chịu được. Contract chỉ bảo vệ case đã mô tả và matcher đã chọn; regex quá rộng hoặc mock khác producer thật có thể che lỗi. Dùng provider state rõ và compatibility policy theo các phiên bản còn được triển khai, bổ sung integration check cho auth/network/wiring.",
           "sourceIds": [
             "src.official.pact"
           ],
@@ -333,8 +680,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "pact.fast-integration-feedback",
-          "title": "Contract testing mang lại sự an tâm của kiểm thử tích hợp với tốc độ của unit test",
-          "explanation": "Không cần dựng một môi trường staging phức tạp với hàng chục container cùng chạy. Cả Consumer và Provider đều có thể kiểm tra chéo hợp đồng độc lập trong vài giây.",
+          "title": "Provider verification kiểm tra interaction đã mô tả",
+          "explanation": "Consumer test gọi mock được tạo từ contract, còn provider verification chạy các interaction với provider thật và trạng thái dữ liệu có kiểm soát. Broker lưu kết quả theo phiên bản giúp kiểm tra khả năng triển khai cùng các phiên bản consumer/provider còn sử dụng. Contract test cho feedback nhanh và tìm thay đổi không tương thích, nhưng không bao phủ wiring mạng, auth thực tế, hiệu năng hoặc mọi tình huống nghiệp vụ; giữ integration/E2E cho các ranh giới đó.",
           "sourceIds": [
             "src.official.pact"
           ],
@@ -349,10 +696,64 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "src.official.pact",
-          "supports": "Consumer định nghĩa chính xác những trường dữ liệu mà nó thực sự sử dụng; Contract testing mang lại sự an tâm của kiểm thử tích hợp với tốc độ của unit test",
+          "supports": "Consumer định nghĩa chính xác những trường dữ liệu mà nó thực sự sử dụng; Provider verification kiểm tra interaction đã mô tả",
           "coreIdeaIds": [
             "pact.consumer-driven",
             "pact.fast-integration-feedback"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Consumer ghi fields thực dùng, provider verify interaction đó. Contract pass kiểm tương thích boundary nhưng không thay test auth, network hay database."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "api-contract-testing.review.1",
+          "prompt": "Consumer-driven contract ghi cái gì thay vì chép toàn bộ API schema?",
+          "answer": "Request/response interaction và phần dữ liệu consumer thực sự phụ thuộc.",
+          "explanation": "Contract hẹp nêu rõ compatibility surface nhưng có thể bỏ sót nhu cầu chưa ghi.",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.2",
+          "prompt": "Provider verification xanh chứng minh gì?",
+          "answer": "Provider hiện tại thỏa các interactions được ghi trong contract đó.",
+          "explanation": "Không chứng minh production wiring, auth hoặc mọi consumer behavior.",
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.3",
+          "prompt": "Consumer không quan tâm field `internalNote`; nên contract bắt buộc nó?",
+          "answer": "Không; contract nên nêu điều consumer dùng, tránh coupling không cần thiết.",
+          "explanation": "Assertions rộng gây breaking false positive khi provider thêm dữ liệu không liên quan.",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.4",
+          "prompt": "Khi nào cần integration test ngoài contract test?",
+          "answer": "Khi cần xác minh wiring thật như auth, network, persistence hoặc transaction qua nhiều thành phần.",
+          "explanation": "Contract kiểm boundary tương thích nhanh, integration kiểm tích hợp cụ thể.",
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.5",
+          "prompt": "API thêm field optional có luôn backward-compatible không?",
+          "answer": "Không tuyệt đối; consumer parser hoặc schema policy có thể từ chối field lạ.",
+          "explanation": "Compatibility tùy contract/matcher và cách client deserialize.",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
           ]
         }
       ]
@@ -363,9 +764,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "src.official.pact"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -390,16 +791,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "owasp.outcome.injection",
-          "description": "Loại bỏ hoàn toàn lỗ hổng Injection bằng cách tham số hóa tất cả các truy vấn cơ sở dữ liệu và lệnh hệ điều hành."
+          "description": "Giảm injection và SSRF bằng query tham số hóa, allowlist identifier, output encoding đúng ngữ cảnh, tránh shell input không tin cậy và giới hạn đích mạng do server truy cập."
         }
       ],
       "coreIdeas": [
         {
           "id": "owasp.access-control-first",
-          "title": "Lỗi kiểm soát truy cập (Broken Access Control) là lỗ hổng nguy hiểm và phổ biến nhất",
-          "explanation": "Không bao giờ tin tưởng client gửi ID lên là có quyền truy cập. Luôn truy vấn dữ liệu kèm theo điều kiện xác thực của người dùng hiện tại (ví dụ `WHERE id = :id AND user_id = :current_user_id`).",
+          "title": "Kiểm tra quyền tại ranh giới actor, object và hành động",
+          "explanation": "Broken Access Control xảy ra khi actor thực hiện thao tác ngoài quyền được cấp; BOLA/IDOR là trường hợp kiểm tra quyền trên object bị thiếu. Token hợp lệ không chứng minh quyền trên ID do client gửi. Resolve resource trong phạm vi owner/tenant hoặc kiểm tra policy cho từng read/write; ví dụ WHERE id = :id AND owner_id = :actor khi đúng mô hình ownership. Vai trò Admin/Instructor còn cần phạm vi và thao tác được phép, không chỉ kiểm tra một role string. Test đổi actor với cùng ID trên cả list, detail, update và export.",
           "sourceIds": [
-            "src.official.owasp-top10"
+            "src.official.owasp-top10",
+            "backend.owasp.authorization"
           ],
           "outcomeIds": [
             "owasp.outcome.idor"
@@ -408,9 +810,22 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "owasp.input-never-trusted",
           "title": "Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
-          "explanation": "Mọi chuỗi văn bản từ form, URL query, header hay cookie đều phải được xác thực cấu trúc ở cửa vào và mã hóa ngữ cảnh (HTML encode, SQL parameterize, URL encode) ở điểm xuất ra.",
+          "explanation": "Validate kiểu, độ dài, enum và định dạng ở boundary giúp dữ liệu phù hợp contract, nhưng không thay xử lý an toàn ở điểm sử dụng. SQL parameterization giữ dữ liệu tách cú pháp; tên bảng/cột thường không bind được nên dùng allowlist. Với XSS, encode theo ngữ cảnh HTML/attribute/URL, dùng textContent cho text và sanitizer phù hợp khi cho phép HTML. Không dùng URL encode thay HTML escaping hoặc nối input vào shell. CSP là lớp phòng thủ bổ sung, không thay việc sửa sink.",
           "sourceIds": [
-            "src.official.owasp-top10"
+            "src.official.owasp-top10",
+            "enrich.p1.owasp.sqli",
+            "enrich.p1.owasp.xss"
+          ],
+          "outcomeIds": [
+            "owasp.outcome.injection"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.idea.ssrf-config",
+          "title": "SSRF và cấu hình sai mở ranh giới ngoài ý muốn",
+          "explanation": "SSRF khiến server truy cập đích do attacker chi phối, có thể chạm metadata cloud hoặc dịch vụ nội bộ. Nếu chỉ cần gọi một số partner, allowlist scheme/host/port, kiểm tra địa chỉ phân giải và từng redirect, kết hợp egress policy; URL trông hợp lệ không chứng minh đích an toàn. Security misconfiguration gồm debug endpoint công khai, quyền mặc định rộng, storage public và secret trong lỗi. Tắt tính năng không dùng, cập nhật dependency và review cấu hình triển khai; WAF không thay ownership hay xử lý sink đúng.",
+          "sourceIds": [
+            "enrich.p1.owasp.ssrf"
           ],
           "outcomeIds": [
             "owasp.outcome.injection"
@@ -418,14 +833,118 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "backend.owasp.authorization",
+        "enrich.p1.owasp.sqli",
+        "enrich.p1.owasp.xss",
+        "enrich.p1.owasp.ssrf"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.owasp-top10",
-          "supports": "Lỗi kiểm soát truy cập (Broken Access Control) là lỗ hổng nguy hiểm và phổ biến nhất; Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
+          "supports": "Kiểm tra quyền tại ranh giới actor, object và hành động; Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
           "coreIdeaIds": [
             "owasp.access-control-first",
+            "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "sourceId": "backend.owasp.authorization",
+          "supports": "Kiểm tra quyền tại ranh giới actor, object và hành động",
+          "coreIdeaIds": [
+            "owasp.access-control-first"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.owasp.sqli",
+          "supports": "Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
+          "coreIdeaIds": [
+            "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.owasp.xss",
+          "supports": "Dữ liệu người dùng gửi lên luôn là nguồn nguy cơ tiềm ẩn",
+          "coreIdeaIds": [
+            "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.owasp.ssrf",
+          "supports": "SSRF và cấu hình sai mở ranh giới ngoài ý muốn",
+          "coreIdeaIds": [
+            "appsec-owasp-top10.idea.ssrf-config"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "User A sửa `/documents/12` thành `/documents/13` thuộc user B. Server-side query kiểm tra ownership/tenant trước read/update và test xác nhận đổi actor bị từ chối."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "appsec-owasp-top10.review.1",
+          "prompt": "Người dùng đổi object ID trong URL nhưng giữ JWT hợp lệ; kiểm soát nào chặn IDOR?",
+          "answer": "Authorization phía server trên resource đã resolve, gồm owner/tenant và action.",
+          "explanation": "Authentication hợp lệ không trao quyền cho mọi object.",
+          "coreIdeaIds": [
+            "owasp.access-control-first"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.2",
+          "prompt": "Vì sao kiểm tra ID ở UI không chặn truy cập ngang?",
+          "answer": "Caller có thể gọi endpoint trực tiếp hoặc sửa request.",
+          "explanation": "Mỗi server-side operation phải enforce policy.",
+          "coreIdeaIds": [
+            "owasp.access-control-first"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.3",
+          "prompt": "Parameterized SQL và HTML output encoding khác nhau thế nào?",
+          "answer": "Parameterization tách value khỏi SQL syntax; output encoding làm value an toàn trong context HTML.",
+          "explanation": "Biện pháp phải khớp sink; validate input không thay chúng.",
+          "coreIdeaIds": [
+            "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.4",
+          "prompt": "Input đã qua client validation thì server cần làm gì?",
+          "answer": "Validate cấu trúc, range, size và policy lại ở trust boundary server.",
+          "explanation": "Client có thể bị bỏ qua hoàn toàn.",
+          "coreIdeaIds": [
+            "owasp.input-never-trusted"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.5",
+          "prompt": "Khi thử authorization theo owner, test matrix tối thiểu nên đổi gì?",
+          "answer": "Giữ resource ID, đổi actor/tenant và thử read lẫn write/delete.",
+          "explanation": "Covers object-level permission, không chỉ route-level role.",
+          "coreIdeaIds": [
+            "owasp.access-control-first"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.ssrf",
+          "prompt": "API tải ảnh từ URL bất kỳ có rủi ro gì dù chỉ trả về ảnh?",
+          "answer": "Server có thể bị dùng truy cập mạng nội bộ hoặc metadata cloud qua SSRF.",
+          "explanation": "Kiểm soát destination và redirect, giới hạn response/timeout và mạng egress; kiểm tra phần mở rộng .png không đủ.",
+          "coreIdeaIds": [
+            "appsec-owasp-top10.idea.ssrf-config"
+          ]
+        },
+        {
+          "id": "appsec-owasp-top10.review.xss",
+          "prompt": "Dùng SQL parameterization có ngăn XSS khi hiển thị bình luận không?",
+          "answer": "Không; parameterization bảo vệ SQL sink, còn XSS cần output encoding hoặc sanitization đúng ngữ cảnh.",
+          "explanation": "Cùng dữ liệu đi qua nhiều sink cần biện pháp riêng ở từng nơi sử dụng.",
+          "coreIdeaIds": [
             "owasp.input-never-trusted"
           ]
         }
@@ -435,11 +954,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Bảo mật Ứng dụng Web theo tiêu chuẩn OWASP Top 10",
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "backend.owasp.authorization",
+        "enrich.p1.owasp.sqli",
+        "enrich.p1.owasp.xss",
+        "enrich.p1.owasp.ssrf"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -464,16 +987,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "aspnet-arch.outcome.lifecycles",
-          "description": "Chọn đúng vòng đời dịch vụ (Transient, Scoped, Singleton) để tránh rò rỉ tài nguyên (captive dependencies)."
+          "description": "Cấu hình dịch vụ và options qua DI, chọn đúng vòng đời (Transient, Scoped, Singleton) để tránh captive dependencies và quản lý cấu hình nhất quán."
         }
       ],
       "coreIdeas": [
         {
           "id": "aspnet.middleware-pipeline",
-          "title": "Middleware pipeline trong ASP.NET Core hoạt động theo mô hình hai chiều (Russian Doll)",
-          "explanation": "Request đi qua từng middleware theo thứ tự khai báo, chạm tới endpoint handler, sau đó response quay ngược lại qua các middleware đó theo thứ tự đảo ngược. Thứ tự đăng ký middleware là cực kỳ quan trọng.",
+          "title": "Middleware xử lý request theo thứ tự pipeline",
+          "explanation": "Middleware bao quanh pipeline: request đi theo thứ tự đăng ký, response trở lại ngược thứ tự. Authentication cần thiết lập principal trước authorization; thứ tự sai đổi semantics. Trade-off: pipeline composable nhưng mỗi middleware phải có vị trí và hành vi short-circuit rõ. Middleware short-circuit có thể không gọi next delegate; exception/auth/routing middleware vì vậy ảnh hưởng phạm vi xử lý của lớp sau. Đọc thứ tự thật trong Program.cs, không suy ra chỉ từ tên middleware.",
           "sourceIds": [
-            "src.official.aspnet-core"
+            "src.official.aspnet-core",
+            "enrich.p1.aspnet.middleware",
+            "enrich.p1.aspnet.middleware-scoped"
           ],
           "outcomeIds": [
             "aspnet-arch.outcome.middleware"
@@ -482,9 +1007,33 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "aspnet.service-lifetimes",
           "title": "Hiểu rõ vòng đời: Transient tạo mới mỗi lần, Scoped tạo một lần mỗi request, Singleton một lần duy nhất",
-          "explanation": "Tuyệt đối không tiêm một Scoped service (như DbContext) vào một Singleton service vì nó sẽ bị giữ lại vĩnh viễn, dẫn đến lỗi xung đột dữ liệu đa luồng.",
+          "explanation": "Transient tạo khi resolve, scoped tồn tại trong scope (thường một request), singleton tồn tại suốt container. Singleton không nên giữ scoped state; middleware thường sống application-wide nên nhận scoped service ở InvokeAsync. Trade-off: lifetime dài giảm khởi tạo nhưng làm concurrency và state sharing quan trọng hơn.",
           "sourceIds": [
-            "src.official.aspnet-core"
+            "src.official.aspnet-core",
+            "enrich.p1.aspnet.middleware-scoped",
+            "enrich.p1.dotnet.di-lifetimes"
+          ],
+          "outcomeIds": [
+            "aspnet-arch.outcome.lifecycles"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.idea.api-style",
+          "title": "Controller và Minimal API cùng đi qua HTTP pipeline",
+          "explanation": "Controller tổ chức endpoint bằng class/action và convention, phù hợp khi cần các tính năng MVC/filter có sẵn. Minimal API khai báo route handler trực tiếp và dùng endpoint filter/DI; hữu ích cho API gọn. Cả hai cần validate input, authorize resource, trả status/response contract ổn định và xử lý exception. Chọn theo nhu cầu tổ chức/test, không suy Minimal API luôn thiếu cấu trúc hoặc controller tự an toàn hơn.",
+          "sourceIds": [
+            "enrich.p1.aspnet.apis"
+          ],
+          "outcomeIds": [
+            "aspnet-arch.outcome.middleware"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.idea.options",
+          "title": "Options binding giữ cấu hình có kiểu và được validate",
+          "explanation": "ASP.NET Core ghép configuration provider như JSON/environment/command line theo thứ tự ưu tiên, nên giá trị cuối không chỉ do appsettings.json quyết định. Bind section vào options class và validate required/range; ValidateOnStart giúp fail sớm thay vì lỗi khi dùng. IOptions phù hợp cấu hình ổn định, IOptionsSnapshot có scope cho lần request và IOptionsMonitor hỗ trợ theo dõi thay đổi theo cơ chế provider. Không giả định mọi provider tự reload hoặc mọi config được đổi runtime an toàn. Secret lấy từ nơi được kiểm soát, không commit cùng JSON.",
+          "sourceIds": [
+            "enrich.p1.aspnet.options"
           ],
           "outcomeIds": [
             "aspnet-arch.outcome.lifecycles"
@@ -492,15 +1041,119 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.aspnet-core"
+        "src.official.aspnet-core",
+        "enrich.p1.aspnet.middleware",
+        "enrich.p1.aspnet.middleware-scoped",
+        "enrich.p1.dotnet.di-lifetimes",
+        "enrich.p1.aspnet.apis",
+        "enrich.p1.aspnet.options"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.aspnet-core",
-          "supports": "Middleware pipeline trong ASP.NET Core hoạt động theo mô hình hai chiều (Russian Doll); Hiểu rõ vòng đời: Transient tạo mới mỗi lần, Scoped tạo một lần mỗi request, Singleton một lần duy nhất",
+          "supports": "Middleware xử lý request theo thứ tự pipeline; Hiểu rõ vòng đời: Transient tạo mới mỗi lần, Scoped tạo một lần mỗi request, Singleton một lần duy nhất",
           "coreIdeaIds": [
             "aspnet.middleware-pipeline",
             "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aspnet.middleware",
+          "supports": "Middleware xử lý request theo thứ tự pipeline",
+          "coreIdeaIds": [
+            "aspnet.middleware-pipeline"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aspnet.middleware-scoped",
+          "supports": "Middleware xử lý request theo thứ tự pipeline; Hiểu rõ vòng đời: Transient tạo mới mỗi lần, Scoped tạo một lần mỗi request, Singleton một lần duy nhất",
+          "coreIdeaIds": [
+            "aspnet.middleware-pipeline",
+            "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.dotnet.di-lifetimes",
+          "supports": "Hiểu rõ vòng đời: Transient tạo mới mỗi lần, Scoped tạo một lần mỗi request, Singleton một lần duy nhất",
+          "coreIdeaIds": [
+            "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aspnet.apis",
+          "supports": "Controller và Minimal API cùng đi qua HTTP pipeline",
+          "coreIdeaIds": [
+            "aspnet-core-architecture.idea.api-style"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aspnet.options",
+          "supports": "Options binding giữ cấu hình có kiểu và được validate",
+          "coreIdeaIds": [
+            "aspnet-core-architecture.idea.options"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Đặt routing, authentication rồi authorization theo pipeline contract; DbContext scoped được resolve cho request thay vì giữ trong middleware sống lâu."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "aspnet-core-architecture.review.1",
+          "prompt": "Nếu `UseAuthorization` chạy trước `UseAuthentication`, policy thiếu thông tin nào?",
+          "answer": "Authenticated principal/claims được authentication middleware thiết lập.",
+          "explanation": "Pipeline order làm thay đổi request semantics.",
+          "coreIdeaIds": [
+            "aspnet.middleware-pipeline"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.review.2",
+          "prompt": "Middleware instance sống lâu muốn dùng scoped DbContext nên inject ở đâu?",
+          "answer": "Tham số `InvokeAsync`, để DI resolve trong request scope.",
+          "explanation": "Constructor có thể giữ scoped instance qua nhiều request.",
+          "coreIdeaIds": [
+            "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.review.3",
+          "prompt": "Singleton service ghi user hiện tại vào field có thể gây lỗi gì?",
+          "answer": "Concurrent requests có thể đọc/ghi chéo user state.",
+          "explanation": "Singleton cần thread-safe và không giữ request-specific data.",
+          "coreIdeaIds": [
+            "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.review.4",
+          "prompt": "Transient và scoped có khác nhau khi được inject nhiều lần trong request?",
+          "answer": "Transient có thể tạo instance mới mỗi resolve; scoped dùng chung trong cùng scope.",
+          "explanation": "Lifetime ảnh hưởng state và unit-of-work behavior.",
+          "coreIdeaIds": [
+            "aspnet.service-lifetimes"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.review.5",
+          "prompt": "`UseAuthentication` có tự khóa endpoint chưa được phép không?",
+          "answer": "Không; authorization middleware/policy phải áp quyền.",
+          "explanation": "Authentication nhận diện, authorization quyết định access.",
+          "coreIdeaIds": [
+            "aspnet.middleware-pipeline"
+          ]
+        },
+        {
+          "id": "aspnet-core-architecture.review.options",
+          "prompt": "Config JSON có giá trị đúng nhưng ứng dụng dùng giá trị khác; kiểm tra gì?",
+          "answer": "Thứ tự provider và override từ environment/command line cùng section binding.",
+          "explanation": "ValidateOnStart phát hiện thiếu/sai định dạng, không quyết định thay bạn giá trị nghiệp vụ đúng.",
+          "coreIdeaIds": [
+            "aspnet-core-architecture.idea.options"
           ]
         }
       ]
@@ -509,11 +1162,16 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc ASP.NET Core: Middleware Pipeline và Dependency Injection",
       "sourceIds": [
-        "src.official.aspnet-core"
+        "src.official.aspnet-core",
+        "enrich.p1.aspnet.middleware",
+        "enrich.p1.aspnet.middleware-scoped",
+        "enrich.p1.dotnet.di-lifetimes",
+        "enrich.p1.aspnet.apis",
+        "enrich.p1.aspnet.options"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -534,47 +1192,167 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "efcore.outcome.migrations",
-          "description": "Tự động hóa việc đồng bộ cấu trúc cơ sở dữ liệu giữa code và database thông qua Migrations."
+          "description": "Quản lý trạng thái persistence của EF Core: theo dõi thay đổi entity để ghi dữ liệu và đồng bộ cấu trúc cơ sở dữ liệu bằng Migrations."
         },
         {
           "id": "efcore.outcome.performance",
-          "description": "Tăng tốc các truy vấn đọc dữ liệu bằng cách tắt cơ chế Change Tracker thông qua AsNoTracking()."
+          "description": "Chọn tracking hoặc AsNoTracking theo nhu cầu cập nhật và đo ảnh hưởng lên query, allocation và identity resolution."
         }
       ],
       "coreIdeas": [
         {
           "id": "ef.change-tracker",
           "title": "Change Tracker theo dõi trạng thái các thực thể để tự động sinh câu lệnh UPDATE",
-          "explanation": "Khi bạn đọc một entity ra khỏi DbContext, EF Core lưu lại bản sao của nó. Khi gọi `SaveChanges()`, nó so sánh sự khác biệt để sinh câu lệnh SQL tối thiểu. Với truy vấn chỉ đọc, dùng `AsNoTracking()` để tiết kiệm bộ nhớ.",
+          "explanation": "EF Core theo dõi identity và thay đổi entity tracking để SaveChanges ghi cập nhật; truy vấn chỉ đọc có thể dùng AsNoTracking để giảm bookkeeping. Không giả định tracker luôn giữ một bản sao đầy đủ mỗi entity. Trade-off: tracking tiện cho unit of work nhưng tiêu tốn bộ nhớ và không phù hợp mọi query.",
           "sourceIds": [
-            "src.official.aspnet-core"
+            "src.official.aspnet-core",
+            "enrich.p1.efcore.tracking"
+          ],
+          "outcomeIds": [
+            "efcore.outcome.migrations",
+            "efcore.outcome.performance"
+          ]
+        },
+        {
+          "id": "ef.eager-loading",
+          "title": "Nạp quan hệ theo nhu cầu, đo N+1 và cartesian explosion",
+          "explanation": "Include nạp navigation cùng truy vấn theo provider/configuration; nhiều collection JOIN có thể nhân hàng và lặp dữ liệu parent. Projection chọn đúng cột giảm dữ liệu truyền; split query giảm cartesian explosion nhưng tăng roundtrip và cần hiểu tính nhất quán giữa query. Lazy loading trong loop dễ tạo N+1. Đo generated SQL, rows và query count trước khi thêm Include hoặc tắt tracking.",
+          "sourceIds": [
+            "src.official.aspnet-core",
+            "enrich.p1.efcore.efficient-queries"
+          ],
+          "outcomeIds": [
+            "efcore.outcome.performance"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.idea.migrations",
+          "title": "Migration là thay đổi schema cần review",
+          "explanation": "DbContext biểu diễn phiên làm việc với database, DbSet là điểm truy vấn entity; context không thread-safe và không nên dùng chung giữa request. Migration so sánh model với snapshot để sinh thay đổi schema; vẫn phải đọc SQL, kiểm tra backfill/index/lock và backup trước khi áp dụng. Rename bị hiểu là drop/add có thể mất dữ liệu nếu không sửa migration. Dùng quy trình deploy tương thích khi app phiên bản cũ và mới cùng chạy; không mặc định chạy migration lúc startup trên mọi replica.",
+          "sourceIds": [
+            "enrich.p1.ef.migrations"
           ],
           "outcomeIds": [
             "efcore.outcome.migrations"
           ]
         },
         {
-          "id": "ef.eager-loading",
-          "title": "Include() thực hiện JOIN bảng tại tầng SQL để nạp dữ liệu liên quan",
-          "explanation": "Tránh tình trạng lazy loading ngầm làm phát sinh hàng trăm truy vấn nhỏ đến database. Luôn chỉ định rõ ràng các bảng liên quan cần nạp bằng `Include()` và `ThenInclude()`.",
+          "id": "aspnet-efcore-data.idea.mapping",
+          "title": "Convention, annotation và Fluent API cấu hình model",
+          "explanation": "EF suy model từ convention rồi cho cấu hình qua data annotation và Fluent API trong OnModelCreating; cấu hình explicit có thể override convention. Khai báo key, required, length, relationship và delete behavior theo nghiệp vụ, không mặc định mọi navigation quyết định đúng cardinality. Model configuration ảnh hưởng migration/SQL theo provider; compile đúng không chứng minh database đang có constraint. Tách IEntityTypeConfiguration theo entity khi model lớn, review generated migration và test integrity trên database đích.",
           "sourceIds": [
-            "src.official.aspnet-core"
+            "enrich.p1.ef.model"
           ],
           "outcomeIds": [
-            "efcore.outcome.performance"
+            "efcore.outcome.migrations"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.aspnet-core"
+        "src.official.aspnet-core",
+        "enrich.p1.efcore.tracking",
+        "enrich.p1.efcore.efficient-queries",
+        "enrich.p1.ef.migrations",
+        "enrich.p1.ef.model"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.aspnet-core",
-          "supports": "Change Tracker theo dõi trạng thái các thực thể để tự động sinh câu lệnh UPDATE; Include() thực hiện JOIN bảng tại tầng SQL để nạp dữ liệu liên quan",
+          "supports": "Change Tracker theo dõi trạng thái các thực thể để tự động sinh câu lệnh UPDATE; Nạp quan hệ theo nhu cầu, đo N+1 và cartesian explosion",
           "coreIdeaIds": [
             "ef.change-tracker",
             "ef.eager-loading"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.efcore.tracking",
+          "supports": "Change Tracker theo dõi trạng thái các thực thể để tự động sinh câu lệnh UPDATE",
+          "coreIdeaIds": [
+            "ef.change-tracker"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.efcore.efficient-queries",
+          "supports": "Nạp quan hệ theo nhu cầu, đo N+1 và cartesian explosion",
+          "coreIdeaIds": [
+            "ef.eager-loading"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ef.migrations",
+          "supports": "Migration là thay đổi schema cần review",
+          "coreIdeaIds": [
+            "aspnet-efcore-data.idea.migrations"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.ef.model",
+          "supports": "Convention, annotation và Fluent API cấu hình model",
+          "coreIdeaIds": [
+            "aspnet-efcore-data.idea.mapping"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Danh sách chỉ đọc dùng projection/no-tracking; endpoint cập nhật dùng tracking unit of work. Kiểm SQL để phát hiện N+1 hoặc nhiều Include gây cartesian expansion."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "aspnet-efcore-data.review.1",
+          "prompt": "Entity tracking query được sửa rồi SaveChanges thì EF dùng thông tin nào?",
+          "answer": "Change tracker nhận biết entity state/property changes để tạo persistence operations.",
+          "explanation": "Tracker là unit-of-work mechanism, không phải database constraint.",
+          "coreIdeaIds": [
+            "ef.change-tracker"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.review.2",
+          "prompt": "Một report chỉ đọc hàng nghìn row nên bật tracking không?",
+          "answer": "Thường dùng AsNoTracking/projection nếu không cần update entities qua context.",
+          "explanation": "Giảm bookkeeping; không dùng no-tracking nếu kỳ vọng SaveChanges tự phát hiện sửa.",
+          "coreIdeaIds": [
+            "ef.change-tracker"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.review.3",
+          "prompt": "Hai collection Include trong một query có thể gây gì?",
+          "answer": "Cartesian expansion làm tăng số hàng trả về và dữ liệu lặp.",
+          "explanation": "Projection hoặc split query có trade-off roundtrips cần đo.",
+          "coreIdeaIds": [
+            "ef.eager-loading"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.review.4",
+          "prompt": "Cách phát hiện N+1 đáng tin hơn là đo gì?",
+          "answer": "SQL/query count và roundtrips trên workload đại diện.",
+          "explanation": "Code nhìn như một LINQ query vẫn có thể phát nhiều query do lazy loading.",
+          "coreIdeaIds": [
+            "ef.eager-loading"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.review.5",
+          "prompt": "Có thể chia sẻ một DbContext qua hai task đồng thời không?",
+          "answer": "Không; DbContext không thread-safe.",
+          "explanation": "Mỗi operation độc lập cần context/scope riêng.",
+          "coreIdeaIds": [
+            "ef.change-tracker"
+          ]
+        },
+        {
+          "id": "aspnet-efcore-data.review.model",
+          "prompt": "Khai báo required trong model có tự làm mọi database hiện có từ chối NULL ngay không?",
+          "answer": "Không; schema hiện tại cần migration/constraint tương ứng được áp dụng.",
+          "explanation": "Đọc model và schema thật, kiểm tra backfill dữ liệu cũ trước khi thêm NOT NULL.",
+          "coreIdeaIds": [
+            "aspnet-efcore-data.idea.mapping"
           ]
         }
       ]
@@ -583,11 +1361,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Truy cập cơ sở dữ liệu với Entity Framework Core",
       "sourceIds": [
-        "src.official.aspnet-core"
+        "src.official.aspnet-core",
+        "enrich.p1.efcore.tracking",
+        "enrich.p1.efcore.efficient-queries",
+        "enrich.p1.ef.migrations",
+        "enrich.p1.ef.model"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -612,16 +1394,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "aws-core.outcome.compute",
-          "description": "Lựa chọn đúng giải pháp tính toán giữa EC2, Container (ECS) và Serverless (Lambda) theo đặc thù tải."
+          "description": "Chọn giữa EC2, ECS, Lambda và RDS theo đặc thù tải; phân biệt năng lực compute với availability, replica và backup do dịch vụ dữ liệu quản lý."
         }
       ],
       "coreIdeas": [
         {
           "id": "aws.s3-object-storage",
-          "title": "Amazon S3 cung cấp độ bền dữ liệu 99.999999999% (11 số 9)",
-          "explanation": "S3 không phải là hệ thống tệp tin ổ đĩa thông thường mà là kho lưu trữ đối tượng (Object Storage) qua API HTTP, tự động sao lưu dữ liệu qua ít nhất 3 Availability Zones độc lập.",
+          "title": "S3 cung cấp object storage qua API",
+          "explanation": "S3 lưu object theo key và metadata qua API, không có đầy đủ semantics filesystem. Durability/cost/access phụ thuộc region, storage class và cấu hình; versioning/backup vẫn là quyết định riêng. Trade-off: lưu object mở rộng tốt nhưng app cần quản lý lifecycle và quyền. Object key có thể chứa slash như prefix nhưng API không cung cấp mọi thao tác atomic của filesystem. Access policy, lifecycle và version retention ảnh hưởng chi phí/khả năng khôi phục; chọn storage class theo access pattern.",
           "sourceIds": [
-            "src.official.aws"
+            "src.official.aws",
+            "enrich.p1.aws.s3"
           ],
           "outcomeIds": [
             "aws-core.outcome.s3"
@@ -629,10 +1412,34 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "aws.serverless-lambda",
-          "title": "AWS Lambda chỉ tính tiền theo số mili-giây hàm thực sự chạy",
-          "explanation": "Bạn không phải trả bất kỳ chi phí nào khi hệ thống không có người dùng. Khi có sự kiện kích hoạt (upload tệp lên S3, gọi API), AWS sẽ tự động cấp phát tài nguyên và thực thi hàm trong tích tắc.",
+          "title": "Lambda thực thi handler theo event trong giới hạn dịch vụ",
+          "explanation": "Lambda xử lý event/request trong giới hạn dịch vụ; chi phí phụ thuộc invocation, thời lượng, memory và dịch vụ liên quan, không mặc nhiên thấp hơn compute chạy liên tục. Trade-off: giảm quản trị server nhưng cold start, timeout, concurrency và event retry ảnh hưởng thiết kế. Request retry có thể phát lại event nên handler cần idempotent output. Execution timeout và concurrency cap phải khớp worst-case latency; cold start, network/database connection và downstream quota vẫn tác động p99.",
           "sourceIds": [
-            "src.official.aws"
+            "src.official.aws",
+            "enrich.p1.aws.lambda"
+          ],
+          "outcomeIds": [
+            "aws-core.outcome.compute"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.idea.compute",
+          "title": "EC2, ECS và Lambda chia trách nhiệm vận hành khác nhau",
+          "explanation": "EC2 cho quyền kiểm soát hệ điều hành, instance và AMI, phù hợp workload dài hoặc cần runtime đặc thù; người dùng quản lý patch/capacity. EBS là block storage gắn theo giới hạn AZ, không phải S3. ECS quản lý task/service container trên EC2 hoặc Fargate; Fargate giảm quản trị host nhưng vẫn cần image, network, IAM và quota. Lambda hợp event/ngắn trong giới hạn runtime; tránh chọn chỉ vì nhãn serverless. So sánh throughput, p99, cold start, thời lượng và chi phí ở tải thực, kể cả datastore và egress.",
+          "sourceIds": [
+            "enrich.p1.aws.ec2",
+            "enrich.p1.aws.ecs"
+          ],
+          "outcomeIds": [
+            "aws-core.outcome.compute"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.idea.rds",
+          "title": "RDS: failover, replica đọc và backup giải quyết việc khác nhau",
+          "explanation": "RDS quản lý nhiều công việc vận hành database nhưng app vẫn chịu schema, query, capacity và quyền truy cập. Multi-AZ DB instance có standby cho failover, không dùng standby đó để chia tải đọc; Multi-AZ DB cluster có kiến trúc khác và standby có thể phục vụ đọc. Read replica thường phục vụ scale đọc với độ trễ replication; không mặc định read-after-write nhất quán. Backup/PITR giúp khôi phục sai dữ liệu; failover không cứu thao tác DELETE hợp lệ bị nhầm.",
+          "sourceIds": [
+            "enrich.p1.aws.rds"
           ],
           "outcomeIds": [
             "aws-core.outcome.compute"
@@ -640,15 +1447,127 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.aws"
+        "src.official.aws",
+        "enrich.p1.aws.s3",
+        "enrich.p1.aws.lambda",
+        "enrich.p1.aws.ec2",
+        "enrich.p1.aws.ecs",
+        "enrich.p1.aws.rds"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.aws",
-          "supports": "Amazon S3 cung cấp độ bền dữ liệu 99.999999999% (11 số 9); AWS Lambda chỉ tính tiền theo số mili-giây hàm thực sự chạy",
+          "supports": "S3 cung cấp object storage qua API; Lambda thực thi handler theo event trong giới hạn dịch vụ",
           "coreIdeaIds": [
             "aws.s3-object-storage",
             "aws.serverless-lambda"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.s3",
+          "supports": "S3 cung cấp object storage qua API",
+          "coreIdeaIds": [
+            "aws.s3-object-storage"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.lambda",
+          "supports": "Lambda thực thi handler theo event trong giới hạn dịch vụ",
+          "coreIdeaIds": [
+            "aws.serverless-lambda"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.ec2",
+          "supports": "EC2, ECS và Lambda chia trách nhiệm vận hành khác nhau",
+          "coreIdeaIds": [
+            "aws-compute-storage.idea.compute"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.ecs",
+          "supports": "EC2, ECS và Lambda chia trách nhiệm vận hành khác nhau",
+          "coreIdeaIds": [
+            "aws-compute-storage.idea.compute"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.rds",
+          "supports": "RDS: failover, replica đọc và backup giải quyết việc khác nhau",
+          "coreIdeaIds": [
+            "aws-compute-storage.idea.rds"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Object upload kích hoạt handler idempotent; role chỉ đọc prefix input và ghi prefix output. Theo dõi retry, timeout và chi phí invocation."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "aws-compute-storage.review.1",
+          "prompt": "S3 key `photos/a.jpg` có phải thư mục filesystem thật không?",
+          "answer": "Không; đó là object key, slash thường là quy ước prefix trong cách hiển thị.",
+          "explanation": "API object có semantics riêng so với rename/move file trên filesystem.",
+          "coreIdeaIds": [
+            "aws.s3-object-storage"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.2",
+          "prompt": "Upload event đến hai lần thì Lambda resize cần gì?",
+          "answer": "Idempotent output key hoặc deduplication để duplicate event không làm sai side effect.",
+          "explanation": "Event-driven retries/duplicates phải được tính vào thiết kế.",
+          "coreIdeaIds": [
+            "aws.serverless-lambda"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.3",
+          "prompt": "Khi nào Lambda có thể tốn hơn compute liên tục?",
+          "answer": "Khi invocation/duration/resource hoặc ancillary costs cao so với workload steady-state.",
+          "explanation": "So sánh cost theo workload và operational constraints.",
+          "coreIdeaIds": [
+            "aws.serverless-lambda"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.4",
+          "prompt": "Versioning object có thay được backup/restore test?",
+          "answer": "Không; versioning giúp giữ versions nhưng policy, deletion, account compromise và restore process vẫn quan trọng.",
+          "explanation": "Thực hành khôi phục chứng minh khả năng phục hồi.",
+          "coreIdeaIds": [
+            "aws.s3-object-storage"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.5",
+          "prompt": "Pre-signed URL là quyền truy cập nào?",
+          "answer": "Bearer URL cấp quyền giới hạn theo request/expiry; ai có URL có thể dùng trong thời gian hiệu lực.",
+          "explanation": "Không log/phơi URL và chọn expiry hẹp.",
+          "coreIdeaIds": [
+            "aws.s3-object-storage"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.rds",
+          "prompt": "Multi-AZ có thay thế backup và read replica không?",
+          "answer": "Không. Availability/failover, khả năng scale đọc và khôi phục dữ liệu là các mục tiêu khác nhau.",
+          "explanation": "Kiểm tra loại deployment, replication lag và bài thử restore theo yêu cầu ứng dụng.",
+          "coreIdeaIds": [
+            "aws-compute-storage.idea.rds"
+          ]
+        },
+        {
+          "id": "aws-compute-storage.review.compute",
+          "prompt": "Khi nào EC2 hợp lý hơn Lambda?",
+          "answer": "Khi cần quyền kiểm soát OS/runtime hoặc công việc dài và tải ổn định vượt tính phù hợp của function runtime.",
+          "explanation": "Đo tổng chi phí và vận hành thay vì mặc định serverless luôn rẻ hơn.",
+          "coreIdeaIds": [
+            "aws-compute-storage.idea.compute"
           ]
         }
       ]
@@ -657,11 +1576,16 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Các dịch vụ cốt lõi AWS: EC2, S3, RDS và Lambda",
       "sourceIds": [
-        "src.official.aws"
+        "src.official.aws",
+        "enrich.p1.aws.s3",
+        "enrich.p1.aws.lambda",
+        "enrich.p1.aws.ec2",
+        "enrich.p1.aws.ecs",
+        "enrich.p1.aws.rds"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -692,10 +1616,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "aws.vpc-isolation",
-          "title": "VPC cung cấp một trung tâm dữ liệu ảo hoàn toàn biệt lập trên đám mây",
-          "explanation": "Đặt máy chủ backend và cơ sở dữ liệu vào Private Subnet không có IP công khai. Chúng chỉ có thể ra Internet để cập nhật bản vá thông qua NAT Gateway và không bao giờ bị quét từ bên ngoài.",
+          "title": "VPC tạo ranh giới mạng cần cấu hình route và policy",
+          "explanation": "VPC giới hạn đường mạng qua route, security groups, ACL, endpoints và load balancer; nó không thay authorization/IAM. Private subnet tự nó không chứng minh mọi đường truy cập đã đóng. Trade-off: segmentation giảm exposure nhưng cần kiểm tra cả ingress lẫn egress. Route table quyết định path; security group/stateful rules và network ACL giới hạn traffic theo semantics khác nhau. Review cả inbound lẫn outbound, public IP và service endpoint; “private subnet” chỉ là một phần topology.",
           "sourceIds": [
-            "src.official.aws"
+            "src.official.aws",
+            "enrich.p1.aws.vpc"
           ],
           "outcomeIds": [
             "aws-net.outcome.vpc"
@@ -703,10 +1628,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "aws.iam-roles-temporary",
-          "title": "Sử dụng IAM Roles với thông tin đăng nhập tạm thời thay vì lưu Access Key cứng",
-          "explanation": "Gán IAM Role trực tiếp cho máy chủ EC2 hoặc container. AWS Security Token Service (STS) sẽ tự động luân chuyển (rotate) credential ngắn hạn, loại bỏ rủi ro lộ khóa trên GitHub.",
+          "title": "IAM role cấp credential tạm thời theo policy",
+          "explanation": "Role cung cấp credential tạm thời cho workload thay vì khóa dài hạn trong code. Credential tạm thời vẫn cần policy tối thiểu và trust relationship đúng; bị đánh cắp trong thời hạn còn hiệu lực vẫn có thể bị lạm dụng. Trade-off: segmentation giảm network exposure nhưng route, endpoint, SG và IAM cần vận hành cùng nhau; mạng private không thay authorization.",
           "sourceIds": [
-            "src.official.aws"
+            "src.official.aws",
+            "enrich.p1.aws.iam-roles"
           ],
           "outcomeIds": [
             "aws-net.outcome.iam"
@@ -714,14 +1640,84 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.aws"
+        "src.official.aws",
+        "enrich.p1.aws.vpc",
+        "enrich.p1.aws.iam-roles"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.aws",
-          "supports": "VPC cung cấp một trung tâm dữ liệu ảo hoàn toàn biệt lập trên đám mây; Sử dụng IAM Roles với thông tin đăng nhập tạm thời thay vì lưu Access Key cứng",
+          "supports": "VPC tạo ranh giới mạng cần cấu hình route và policy; IAM role cấp credential tạm thời theo policy",
           "coreIdeaIds": [
             "aws.vpc-isolation",
+            "aws.iam-roles-temporary"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.vpc",
+          "supports": "VPC tạo ranh giới mạng cần cấu hình route và policy",
+          "coreIdeaIds": [
+            "aws.vpc-isolation"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.aws.iam-roles",
+          "supports": "IAM role cấp credential tạm thời theo policy",
+          "coreIdeaIds": [
+            "aws.iam-roles-temporary"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Load balancer công khai gửi traffic tới app subnet; DB chỉ nhận từ app security group. Workload dùng role thay static access key."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "aws-networking-vpc.review.1",
+          "prompt": "Private subnet có tự cho app gọi S3 mà không ra Internet không?",
+          "answer": "Không; cần route/gateway endpoint hoặc network path phù hợp và policy cho phép.",
+          "explanation": "Tên subnet không tạo connectivity hay authorization.",
+          "coreIdeaIds": [
+            "aws.vpc-isolation"
+          ]
+        },
+        {
+          "id": "aws-networking-vpc.review.2",
+          "prompt": "Security group cho app-to-DB nên tham chiếu gì?",
+          "answer": "Cho phép port DB từ security group của app thay vì mở CIDR rộng tùy tiện.",
+          "explanation": "Segmentation thu nhỏ nguồn traffic được phép.",
+          "coreIdeaIds": [
+            "aws.vpc-isolation"
+          ]
+        },
+        {
+          "id": "aws-networking-vpc.review.3",
+          "prompt": "NAT Gateway có mở inbound DB từ Internet không?",
+          "answer": "Không; NAT chủ yếu cung cấp outbound path initiated từ private subnet.",
+          "explanation": "Inbound/public exposure phụ thuộc route/public addressing/security controls khác.",
+          "coreIdeaIds": [
+            "aws.vpc-isolation"
+          ]
+        },
+        {
+          "id": "aws-networking-vpc.review.4",
+          "prompt": "IAM role giảm rủi ro access key dài hạn bằng cách nào?",
+          "answer": "Credential tạm thời được cấp theo role thay vì nhúng long-lived secret trong app.",
+          "explanation": "Policy vẫn phải theo least privilege; token bị đánh cắp còn dùng được trong hạn.",
+          "coreIdeaIds": [
+            "aws.iam-roles-temporary"
+          ]
+        },
+        {
+          "id": "aws-networking-vpc.review.5",
+          "prompt": "VPC private có thay quyền IAM không?",
+          "answer": "Không; network reachability và identity authorization là hai lớp khác nhau.",
+          "explanation": "Request đi tới service vẫn cần được xác thực/ủy quyền.",
+          "coreIdeaIds": [
             "aws.iam-roles-temporary"
           ]
         }
@@ -731,11 +1727,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Mạng đám mây và Bảo mật AWS: VPC, Subnets, Security Groups và IAM",
       "sourceIds": [
-        "src.official.aws"
+        "src.official.aws",
+        "enrich.p1.aws.vpc",
+        "enrich.p1.aws.iam-roles"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -810,11 +1808,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "backend-api-security.safe-denial",
-          "title": "Lỗi từ chối cần rõ với client và kín với người ngoài",
+          "title": "Denial phản hồi rõ cho caller mà không lộ chi tiết nhạy cảm",
           "explanation": "Giữ phân biệt unauthenticated với forbidden theo hợp đồng API nhưng không trả stack trace, credential, câu query hoặc dữ liệu của owner khác. Ghi sự kiện bảo mật ở phía server với request identity đã làm sạch và quyền đọc phù hợp; không ghi raw token hoặc session ID.",
           "sourceIds": [
             "backend.owasp.rest-security",
-            "backend.owasp.logging"
+            "backend.owasp.logging",
+            "enrich.http.semantics"
           ],
           "outcomeIds": [
             "backend-api-security.outcome.safe-errors"
@@ -826,7 +1825,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "backend.owasp.rest-security",
         "backend.owasp.session-management",
         "backend.mdn.cookies",
-        "backend.owasp.logging"
+        "backend.owasp.logging",
+        "enrich.http.semantics"
       ],
       "learningReferences": [
         {
@@ -839,7 +1839,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.owasp.rest-security",
-          "supports": "Xác thực cho biết actor là ai, authorization quyết định actor được làm gì; Lỗi từ chối cần rõ với client và kín với người ngoài",
+          "supports": "Xác thực cho biết actor là ai, authorization quyết định actor được làm gì; Denial phản hồi rõ cho caller mà không lộ chi tiết nhạy cảm",
           "coreIdeaIds": [
             "backend-api-security.identity-vs-permission",
             "backend-api-security.safe-denial"
@@ -861,9 +1861,70 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.owasp.logging",
-          "supports": "Lỗi từ chối cần rõ với client và kín với người ngoài",
+          "supports": "Denial phản hồi rõ cho caller mà không lộ chi tiết nhạy cảm",
           "coreIdeaIds": [
             "backend-api-security.safe-denial"
+          ]
+        },
+        {
+          "sourceId": "enrich.http.semantics",
+          "supports": "Denial phản hồi rõ cho caller mà không lộ chi tiết nhạy cảm",
+          "coreIdeaIds": [
+            "backend-api-security.safe-denial"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Một endpoint tài liệu cần cả identity lẫn ownership",
+          "explanation": "Sau khi nhận actor đã xác thực, query tài liệu trong phạm vi owner/tenant. Actor A gọi GET /documents/{idB} phải bị từ chối dù JWT hợp lệ. Cookie HttpOnly hạn chế đọc token bằng JavaScript nhưng XSS vẫn có thể gửi request với session, nên ownership và output encoding vẫn cần."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "backend-api-security.review.1",
+          "prompt": "JWT/session hợp lệ nhưng user không sở hữu document; kết quả nào đúng?",
+          "answer": "Service từ chối theo resource policy sau khi xác thực actor và resolve document.",
+          "explanation": "Identity không đồng nghĩa quyền sở hữu.",
+          "coreIdeaIds": [
+            "backend-api-security.resource-ownership"
+          ]
+        },
+        {
+          "id": "backend-api-security.review.2",
+          "prompt": "`HttpOnly` giải quyết điều gì và không giải quyết điều gì?",
+          "answer": "Ngăn JavaScript đọc cookie; không tự ngăn CSRF hoặc bảo đảm authorization.",
+          "explanation": "Secure/SameSite/CSRF control xử lý khía cạnh khác nhau.",
+          "coreIdeaIds": [
+            "backend-api-security.session-cookie"
+          ]
+        },
+        {
+          "id": "backend-api-security.review.3",
+          "prompt": "Vì sao `SameSite` không thay authorization?",
+          "answer": "Nó điều chỉnh khi browser gửi cookie cross-site, không quyết định actor được đọc resource nào.",
+          "explanation": "Server vẫn kiểm quyền từng resource/action.",
+          "coreIdeaIds": [
+            "backend-api-security.session-cookie"
+          ]
+        },
+        {
+          "id": "backend-api-security.review.4",
+          "prompt": "Khi nào 403 có thể làm lộ resource existence?",
+          "answer": "Nếu response khác biệt xác nhận object tồn tại với actor trái phép.",
+          "explanation": "API có thể dùng denial đồng nhất tùy threat model mà vẫn giữ contract rõ.",
+          "coreIdeaIds": [
+            "backend-api-security.safe-denial"
+          ]
+        },
+        {
+          "id": "backend-api-security.review.5",
+          "prompt": "Protected service có nên tin `x-user-id` client gửi trực tiếp?",
+          "answer": "Chỉ tin identity header do trusted gateway inject trên đường được bảo vệ; chặn caller tự giả mạo/bypass gateway.",
+          "explanation": "Boundary trust cần enforce ở network/service.",
+          "coreIdeaIds": [
+            "backend-api-security.identity-vs-permission"
           ]
         }
       ]
@@ -876,11 +1937,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "backend.owasp.rest-security",
         "backend.owasp.session-management",
         "backend.mdn.cookies",
-        "backend.owasp.logging"
+        "backend.owasp.logging",
+        "enrich.http.semantics"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -943,7 +2005,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "backend-background-work.idempotent-effects",
-          "title": "Deduplicate ở ranh giới side effect",
+          "title": "Idempotent effect xử lý redelivery an toàn ở boundary nghiệp vụ",
           "explanation": "Nếu worker commit thay đổi rồi chết trước ack, broker có thể giao lại cùng message. Lưu event/request ID và kết quả xử lý cùng transaction nghiệp vụ giúp lần lặp nhận biết tác động đã hoàn thành; nếu side effect nằm ở hệ thống khác, cần một protocol idempotency tương ứng. Đây là cách làm hiệu ứng có thể lặp an toàn, không phải cam kết delivery exactly-once.",
           "sourceIds": [
             "backend.rabbitmq.confirms.4_3",
@@ -993,7 +2055,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.rabbitmq.confirms.4_3",
-          "supports": "Publisher confirm và consumer ack là hai xác nhận khác nhau; Deduplicate ở ranh giới side effect",
+          "supports": "Publisher confirm và consumer ack là hai xác nhận khác nhau; Idempotent effect xử lý redelivery an toàn ở boundary nghiệp vụ",
           "coreIdeaIds": [
             "backend-background-work.publisher-consumer-ack",
             "backend-background-work.idempotent-effects"
@@ -1001,7 +2063,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.aws.idempotent-apis",
-          "supports": "Deduplicate ở ranh giới side effect",
+          "supports": "Idempotent effect xử lý redelivery an toàn ở boundary nghiệp vụ",
           "coreIdeaIds": [
             "backend-background-work.idempotent-effects"
           ]
@@ -1027,6 +2089,60 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "backend-background-work.bounded-retry"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Worker commit event ID cùng thay đổi nghiệp vụ trước khi ack. Crash sau commit có thể gây redelivery; unique event ID giúp lần giao lại không áp dụng side effect lần hai."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "backend-background-work.review.1",
+          "prompt": "HTTP 202 cho biết job đã hoàn thành chưa?",
+          "answer": "Không nhất thiết; thường chỉ xác nhận tiếp nhận và cần job status/result riêng.",
+          "explanation": "Queue tách acceptance khỏi execution.",
+          "coreIdeaIds": [
+            "backend-background-work.queue-boundary"
+          ]
+        },
+        {
+          "id": "backend-background-work.review.2",
+          "prompt": "Publisher confirm xác nhận consumer đã xử lý message không?",
+          "answer": "Không; nó xác nhận publish theo broker semantics. Consumer ack là tín hiệu riêng.",
+          "explanation": "Hai ranh giới có failure windows khác nhau.",
+          "coreIdeaIds": [
+            "backend-background-work.publisher-consumer-ack"
+          ]
+        },
+        {
+          "id": "backend-background-work.review.3",
+          "prompt": "Worker commit DB rồi crash trước ack thì có thể xảy ra gì?",
+          "answer": "Broker có thể redeliver; consumer cần idempotent effect/deduplication.",
+          "explanation": "Không nên claim exactly-once delivery.",
+          "coreIdeaIds": [
+            "backend-background-work.idempotent-effects"
+          ]
+        },
+        {
+          "id": "backend-background-work.review.4",
+          "prompt": "Lỗi permission tạm thời nên được retry vô hạn không?",
+          "answer": "Không; retry cần phân loại lỗi, giới hạn attempts/time và owner xử lý lỗi vĩnh viễn.",
+          "explanation": "Retry storm tăng tải khi dependency đã yếu.",
+          "coreIdeaIds": [
+            "backend-background-work.bounded-retry"
+          ]
+        },
+        {
+          "id": "backend-background-work.review.5",
+          "prompt": "Message vào dead-letter queue cần ai làm gì?",
+          "answer": "Owner phân loại, theo dõi, sửa nguyên nhân rồi replay có kiểm soát hoặc kết thúc theo policy.",
+          "explanation": "DLQ không tự sửa hoặc làm message an toàn.",
+          "coreIdeaIds": [
+            "backend-background-work.bounded-retry"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -1041,9 +2157,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "backend.aws.timeouts-retries",
         "backend.rabbitmq.dlx.4_3"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1089,7 +2205,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "backend-cache-consistency.invalidation",
-          "title": "TTL và invalidate đặt giới hạn khác nhau cho dữ liệu stale",
+          "title": "TTL và invalidation tạo freshness trade-off khác nhau",
           "explanation": "TTL giới hạn thời gian một bản cache được giữ, nhưng không đảm bảo cập nhật xuất hiện ngay sau commit. Invalidate sau khi nguồn chính commit tránh xóa key quá sớm để request khác nạp lại giá trị cũ; nếu cập nhật cache trước commit, rollback có thể làm cache sai. Hãy ghi rõ consistency cần cho từng dữ liệu thay vì chọn TTL tùy tiện.",
           "sourceIds": [
             "backend.azure.cache-aside"
@@ -1118,7 +2234,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "backend.azure.cache-aside",
-          "supports": "Cache-aside nạp dữ liệu theo nhu cầu; TTL và invalidate đặt giới hạn khác nhau cho dữ liệu stale; Fallback từ cache phải giới hạn tải lên nguồn chính",
+          "supports": "Cache-aside nạp dữ liệu theo nhu cầu; TTL và invalidation tạo freshness trade-off khác nhau; Fallback từ cache phải giới hạn tải lên nguồn chính",
           "coreIdeaIds": [
             "backend-cache-consistency.cache-aside",
             "backend-cache-consistency.invalidation",
@@ -1132,6 +2248,60 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "backend-cache-consistency.cache-fallback"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Sau khi DB commit cập nhật hồ sơ, phát invalidation có thể retry. Khi cache unavailable, giới hạn concurrency tới DB và chỉ stale-read dữ liệu được nghiệp vụ cho phép."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "backend-cache-consistency.review.1",
+          "prompt": "Cache miss trong cache-aside lấy dữ liệu từ đâu?",
+          "answer": "Source of truth, rồi cache bản đọc được theo policy.",
+          "explanation": "Cache là bản sao có thể thiếu/stale.",
+          "coreIdeaIds": [
+            "backend-cache-consistency.cache-aside"
+          ]
+        },
+        {
+          "id": "backend-cache-consistency.review.2",
+          "prompt": "TTL 5 phút có bảo đảm người dùng thấy write trong 5 phút không?",
+          "answer": "Không; timing, invalidation failure và serving policy ảnh hưởng freshness thực tế.",
+          "explanation": "TTL là expiry policy, không phải strong consistency guarantee.",
+          "coreIdeaIds": [
+            "backend-cache-consistency.invalidation"
+          ]
+        },
+        {
+          "id": "backend-cache-consistency.review.3",
+          "prompt": "Tại sao invalidate trước DB commit có race?",
+          "answer": "Request khác có thể nạp giá trị cũ từ DB vào cache trước khi write commit.",
+          "explanation": "Thường commit source trước rồi invalidate bền vững.",
+          "coreIdeaIds": [
+            "backend-cache-consistency.invalidation"
+          ]
+        },
+        {
+          "id": "backend-cache-consistency.review.4",
+          "prompt": "Cache outage có thể làm DB quá tải bằng cách nào?",
+          "answer": "Mọi cache miss dồn về nguồn chính, tạo cache stampede hoặc pool saturation.",
+          "explanation": "Giới hạn concurrency, stale fallback có điều kiện hoặc fail fast.",
+          "coreIdeaIds": [
+            "backend-cache-consistency.cache-fallback"
+          ]
+        },
+        {
+          "id": "backend-cache-consistency.review.5",
+          "prompt": "Có nên dùng stale cache để kiểm tra quyền?",
+          "answer": "Không nếu quyền đã thay đổi cần có hiệu lực ngay; policy phải dùng nguồn authority phù hợp.",
+          "explanation": "Freshness requirement phụ thuộc hậu quả nghiệp vụ.",
+          "coreIdeaIds": [
+            "backend-cache-consistency.cache-fallback"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -1141,9 +2311,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "backend.azure.cache-aside",
         "backend.sre.monitoring"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1182,7 +2352,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "backend-distributed-failures.deadline",
-          "title": "Timeout chỉ giới hạn việc chờ, không hủy side effect đã tới server",
+          "title": "Deadline giới hạn thời gian chờ nhưng không rollback remote work",
           "explanation": "Client có thể hết giờ trong khi server vẫn đang chạy hoặc đã commit. Đặt deadline end-to-end rồi truyền ngân sách còn lại xuống dependency, dành thời gian cho trả response và cleanup. Với một write có kết quả chưa rõ, kiểm tra trạng thái hoặc dùng idempotency key trước khi retry; không kết luận “chưa chạy” chỉ vì caller thấy timeout.",
           "sourceIds": [
             "backend.aws.timeouts-retries",
@@ -1194,7 +2364,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "backend-distributed-failures.partial-failure",
-          "title": "Retry lồng nhau có thể khuếch đại outage",
+          "title": "Phân loại retry và overload để tránh khuếch đại lỗi",
           "explanation": "Khi mỗi tầng tự retry, một request ban đầu có thể tạo nhiều lần gọi và chiếm thêm thread/connection ở dependency đang yếu. Chọn nơi sở hữu retry, phân loại lỗi, giới hạn attempts và backoff/jitter; load shedding hoặc circuit breaker có thể giảm áp lực nhưng không tự sửa trạng thái nghiệp vụ. Một partial failure cần đường phục hồi và idempotency cho side effect không rõ kết quả.",
           "sourceIds": [
             "backend.azure.retry",
@@ -1244,7 +2414,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "backend.aws.timeouts-retries",
-          "supports": "Timeout chỉ giới hạn việc chờ, không hủy side effect đã tới server; Retry lồng nhau có thể khuếch đại outage",
+          "supports": "Deadline giới hạn thời gian chờ nhưng không rollback remote work; Phân loại retry và overload để tránh khuếch đại lỗi",
           "coreIdeaIds": [
             "backend-distributed-failures.deadline",
             "backend-distributed-failures.partial-failure"
@@ -1252,28 +2422,28 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.aws.idempotent-apis",
-          "supports": "Timeout chỉ giới hạn việc chờ, không hủy side effect đã tới server",
+          "supports": "Deadline giới hạn thời gian chờ nhưng không rollback remote work",
           "coreIdeaIds": [
             "backend-distributed-failures.deadline"
           ]
         },
         {
           "sourceId": "backend.azure.retry",
-          "supports": "Retry lồng nhau có thể khuếch đại outage",
+          "supports": "Phân loại retry và overload để tránh khuếch đại lỗi",
           "coreIdeaIds": [
             "backend-distributed-failures.partial-failure"
           ]
         },
         {
           "sourceId": "backend.sre.cascading-failures",
-          "supports": "Retry lồng nhau có thể khuếch đại outage",
+          "supports": "Phân loại retry và overload để tránh khuếch đại lỗi",
           "coreIdeaIds": [
             "backend-distributed-failures.partial-failure"
           ]
         },
         {
           "sourceId": "backend.sre.overload",
-          "supports": "Retry lồng nhau có thể khuếch đại outage",
+          "supports": "Phân loại retry và overload để tránh khuếch đại lỗi",
           "coreIdeaIds": [
             "backend-distributed-failures.partial-failure"
           ]
@@ -1300,6 +2470,60 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "backend-distributed-failures.telemetry"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Write timeout tạo kết quả chưa rõ. Caller tra operation ID hoặc retry cùng idempotency key; timeout không chứng minh server đã hủy side effect."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "backend-distributed-failures.review.1",
+          "prompt": "Caller timeout có chứng minh write chưa commit không?",
+          "answer": "Không; server có thể vẫn chạy hoặc đã commit trước khi response mất.",
+          "explanation": "Dùng operation status/idempotency thay vì retry mù.",
+          "coreIdeaIds": [
+            "backend-distributed-failures.deadline"
+          ]
+        },
+        {
+          "id": "backend-distributed-failures.review.2",
+          "prompt": "Hai tầng retry ba lần mỗi tầng có thể tạo bao nhiêu calls?",
+          "answer": "Có thể tạo tới 9 downstream attempts cho một request nếu retry lồng nhau độc lập.",
+          "explanation": "Retry cần một owner và tổng deadline/attempt budget.",
+          "coreIdeaIds": [
+            "backend-distributed-failures.partial-failure"
+          ]
+        },
+        {
+          "id": "backend-distributed-failures.review.3",
+          "prompt": "Metric, log, trace: dùng cái nào để tìm một hop chậm?",
+          "answer": "Metrics phát hiện xu hướng; trace nối spans/hop; logs bổ sung sự kiện cụ thể.",
+          "explanation": "Correlation context cần truyền và không chứa secret/PII.",
+          "coreIdeaIds": [
+            "backend-distributed-failures.telemetry"
+          ]
+        },
+        {
+          "id": "backend-distributed-failures.review.4",
+          "prompt": "Average latency thấp nhưng p99 cao gợi ý điều gì?",
+          "answer": "Một phần request có tail latency lớn bị average che khuất.",
+          "explanation": "Đối chiếu throughput, errors và saturation cùng thời gian.",
+          "coreIdeaIds": [
+            "backend-distributed-failures.performance"
+          ]
+        },
+        {
+          "id": "backend-distributed-failures.review.5",
+          "prompt": "Circuit breaker có thể thay idempotency không?",
+          "answer": "Không; nó hạn chế calls tới dependency nhưng không làm side effect lặp an toàn.",
+          "explanation": "Failure containment và correctness là hai concerns.",
+          "coreIdeaIds": [
+            "backend-distributed-failures.partial-failure"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -1315,9 +2539,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "backend.sre.monitoring",
         "backend.owasp.logging"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Wave A source-backed core",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1327,7 +2551,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "content": {
       "scope": "Cấu hình Bash nghiêm ngặt (set -euo pipefail), Parameter expansions, Trap signals, Process substitution, Logging có cấu trúc.",
       "inScope": [
-        "Áp dụng các cờ an toàn set -euo pipefail để dừng script ngay khi có lỗi phát sinh",
+        "Chọn cờ kiểm tra lỗi và xử lý ngoại lệ/exit status tường minh theo từng lệnh",
         "Bắt tín hiệu hệ thống (SIGINT, SIGTERM, EXIT) với trap để dọn dẹp tệp tạm thời an toàn",
         "Khai thác parameter expansion (${var:-default}, ${var//pattern/replace}) tránh gọi lệnh ngoài không cần thiết"
       ],
@@ -1337,18 +2561,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "bash-advanced-automation.out.1",
-          "description": "Viết kịch bản shell tự động hóa tin cậy, không bị lỗi âm thầm và có khả năng tự phục hồi khi gián đoạn."
+          "description": "Viết automation có kiểm tra input, exit status, cleanup và log; nêu trường hợp cần can thiệp sau gián đoạn."
         },
         {
           "id": "bash-advanced-automation.out.2",
-          "description": "Tối ưu hóa hiệu năng kịch bản shell thông qua các tính năng tích hợp sẵn của Bash."
+          "description": "Viết Bash automation hiệu quả và an toàn bằng cách quản lý signal, trap, cleanup và các tính năng shell tích hợp mà không tạo xử lý nền dư thừa."
         }
       ],
       "coreIdeas": [
         {
           "id": "bash-advanced-automation.idea.defensive",
           "title": "Lập trình phòng thủ với Bash",
-          "explanation": "Mặc định Bash sẽ tiếp tục chạy dù lệnh trước thất bại; thiết lập môi trường nghiêm ngặt giúp bảo vệ hệ thống khỏi các hành vi phá hủy ngoài ý muốn.",
+          "explanation": "Bash automation cần validate input, quote expansion, xử lý exit status và ghi log đủ để phân biệt lỗi nguồn với lỗi xử lý. `${v:-default}` dùng default khi unset hoặc rỗng; `${v-default}` chỉ khi unset, còn `${v:?message}` báo đầu vào bắt buộc bị thiếu. `${v//pattern/replacement}` thay chuỗi theo pattern Bash, không phải regex. Subshell `( ... )` có môi trường biến riêng; process substitution `<(command)` đưa output qua đường file-like khi consumer hỗ trợ. Các biến đổi này giảm subprocess nhưng có semantics cần test; không dùng eval với input không tin cậy.",
           "sourceIds": [
             "src.official.bash"
           ],
@@ -1359,7 +2583,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "bash-advanced-automation.idea.trap",
           "title": "Thu dọn tài nguyên với lệnh Trap",
-          "explanation": "Trap đảm bảo các tệp khóa và thư mục tạm thời luôn được xóa sạch khi kịch bản kết thúc, kể cả khi bị người dùng nhấn Ctrl+C ngắt đột ngột.",
+          "explanation": "`trap cleanup EXIT` đăng ký cleanup khi shell thoát theo đường xử lý được; SIGKILL hoặc mất điện không thể trap. Tạo temporary path riêng cho lần chạy, quote path và cleanup idempotent ngay cả khi lỗi xảy ra trước khi tạo file. Nếu xử lý INT/TERM riêng, chọn exit status và tránh vô tình tiếp tục công việc sau tín hiệu. Giữ status gốc trước khi chạy log/cleanup để không che lỗi. Trap giảm tài nguyên sót, không phải đảm bảo phục hồi; tài nguyên ngoài shell có thể cần lease/TTL hoặc runbook.",
           "sourceIds": [
             "src.official.bash"
           ],
@@ -1380,6 +2604,60 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "bash-advanced-automation.idea.trap"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Script tạo temp directory có path xác định, cài trap cleanup, validate mọi biến trước lệnh destructive và kiểm signal handling; SIGKILL vẫn cần cleanup bên ngoài."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "bash-advanced-automation.review.1",
+          "prompt": "`set -e` có dừng script với mọi nonzero status không?",
+          "answer": "Không; hành vi có ngoại lệ trong điều kiện, `&&`/`||` và một số ngữ cảnh.",
+          "explanation": "Kiểm tra status tường minh cho lệnh nguy hiểm.",
+          "coreIdeaIds": [
+            "bash-advanced-automation.idea.defensive"
+          ]
+        },
+        {
+          "id": "bash-advanced-automation.review.2",
+          "prompt": "`trap EXIT` có chạy sau SIGKILL không?",
+          "answer": "Không; SIGKILL không thể bị shell bắt.",
+          "explanation": "Cleanup trap là best-effort cho đường thoát xử lý được.",
+          "coreIdeaIds": [
+            "bash-advanced-automation.idea.trap"
+          ]
+        },
+        {
+          "id": "bash-advanced-automation.review.3",
+          "prompt": "Vì sao cleanup handler cần an toàn khi file chưa tồn tại?",
+          "answer": "Trap có thể chạy sau lỗi trước bước tạo file.",
+          "explanation": "Cleanup idempotent tránh lỗi thứ cấp và xóa nhầm.",
+          "coreIdeaIds": [
+            "bash-advanced-automation.idea.trap"
+          ]
+        },
+        {
+          "id": "bash-advanced-automation.review.4",
+          "prompt": "`${v:-default}` khác `${v-default}` thế nào?",
+          "answer": "Dạng `:-` dùng default khi unset hoặc rỗng; dạng `-` chỉ khi unset.",
+          "explanation": "Chọn đúng semantics cho optional variable.",
+          "coreIdeaIds": [
+            "bash-advanced-automation.idea.defensive"
+          ]
+        },
+        {
+          "id": "bash-advanced-automation.review.5",
+          "prompt": "`set -euo pipefail` có bảo vệ `rm -rf \"$path\"` khỏi path rỗng không?",
+          "answer": "Không; phải validate path và giới hạn phạm vi trước thao tác destructive.",
+          "explanation": "Strict mode không thay input safety.",
+          "coreIdeaIds": [
+            "bash-advanced-automation.idea.defensive"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -1388,9 +2666,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "src.official.bash"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1411,7 +2689,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "bash.outcome.strict-mode",
-          "description": "Luôn bắt đầu kịch bản Bash với `set -euo pipefail` để kịch bản dừng ngay lập tức khi gặp lỗi thay vì tiếp tục chạy gây thảm họa."
+          "description": "Chọn set -u, pipefail và set -e có chủ đích; kiểm tra exit status và xử lý rõ những lỗi dự kiến."
         },
         {
           "id": "bash.outcome.automation",
@@ -1421,8 +2699,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "bash.strict-mode-safety",
-          "title": "`set -euo pipefail` biến Bash từ một công cụ mong manh thành một ngôn ngữ kịch bản an toàn",
-          "explanation": "`-e` dừng script nếu có lệnh lỗi, `-u` báo lỗi nếu dùng biến chưa khai báo, `-o pipefail` đảm bảo lỗi ở bất kỳ bước nào trong đường ống pipeline đều không bị che giấu.",
+          "title": "Cờ kiểm tra lỗi hỗ trợ automation khi hiểu đúng ngoại lệ",
+          "explanation": "Bash phù hợp ghép công cụ hệ thống, xử lý file và triển khai automation nhỏ; dữ liệu phức tạp thường dễ quản lý hơn bằng ngôn ngữ có kiểu/cấu trúc rõ. `set -u` báo biến chưa gán, `pipefail` làm pipeline phản ánh lỗi trong các lệnh thành phần, còn `set -e` có nhiều ngoại lệ trong if, &&, ||, subshell và command substitution. Không xem các cờ này là exception handling. Quote `\"$path\"`, dùng array cho danh sách argument, kiểm tra điều kiện đầu vào và viết nhánh xử lý exit status mong đợi; không phân tích output ls để lấy tên file.",
           "sourceIds": [
             "src.official.bash"
           ],
@@ -1432,8 +2710,19 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "bash.exit-codes",
-          "title": "Mọi lệnh trên Linux đều trả về một mã số nguyên từ 0 đến 255 biểu thị kết quả",
-          "explanation": "Giá trị `0` đại diện cho thành công, bất kỳ giá trị nào khác `0` đều là lỗi. Kiểm tra `$?` hoặc dùng toán tử `&&` và `||` để kiểm soát luồng thực thi thông minh.",
+          "title": "Exit status và ranh giới argument điều khiển automation",
+          "explanation": "Exit status quan sát bởi shell là số 0–255; 0 thường thành công, nonzero có ý nghĩa do command quy định. Với grep, không tìm thấy có thể là nhánh bình thường, khác lỗi đọc file. `$?` bị thay sau command kế tiếp nên lưu ngay khi cần; `if command; then ... else ... fi` diễn đạt nhánh rõ. Hàm nhận positional parameters và dùng `\"$@\"` để forward từng argument nguyên vẹn, kể cả space; unquoted expansion có thể word-split/glob. Return status cho kết quả thực, không chỉ in lỗi rồi trả 0.",
+          "sourceIds": [
+            "src.official.bash"
+          ],
+          "outcomeIds": [
+            "bash.outcome.automation"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.idea.flow",
+          "title": "Biến, loop và function ghép công cụ với ranh giới rõ",
+          "explanation": "Shebang chọn interpreter khi chạy file trực tiếp, không có hiệu lực nếu caller chạy bằng shell khác. Assignment không có khoảng trắng quanh dấu bằng; command substitution lấy stdout và bỏ newline cuối, không phải nơi lưu binary. if/while xét exit status của command, còn [[ ]] là cú pháp Bash cần quote/hiểu pattern phù hợp. Loop qua array bằng `for p in \"${paths[@]}\"` giữ argument có space; function dùng local cho biến không muốn lan ra caller. Dùng log stderr cho chẩn đoán, stdout cho dữ liệu để pipeline compose được.",
           "sourceIds": [
             "src.official.bash"
           ],
@@ -1448,9 +2737,66 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "src.official.bash",
-          "supports": "`set -euo pipefail` biến Bash từ một công cụ mong manh thành một ngôn ngữ kịch bản an toàn; Mọi lệnh trên Linux đều trả về một mã số nguyên từ 0 đến 255 biểu thị kết quả",
+          "supports": "Cờ kiểm tra lỗi hỗ trợ automation khi hiểu đúng ngoại lệ; Exit status và ranh giới argument điều khiển automation",
           "coreIdeaIds": [
             "bash.strict-mode-safety",
+            "bash.exit-codes",
+            "bash-scripting-core.idea.flow"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Duyệt argument có khoảng trắng và kiểm tra file",
+          "explanation": "Mỗi argument được giữ nguyên; file không tồn tại tạo lỗi rõ và dừng. Script không dùng output ls để phân tích path.",
+          "code": "#!/usr/bin/env bash\nset -u\nfor path in \"$@\"; do\n  if [[ ! -f \"$path\" ]]; then\n    printf \"Không phải file: %s\\n\" \"$path\" >&2\n    exit 1\n  fi\n  wc -l -- \"$path\" || exit 1\ndone",
+          "language": "bash"
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "bash-scripting-core.review.1",
+          "prompt": "`pipefail` thay đổi status của `false | true` ra sao?",
+          "answer": "Pipeline báo thất bại vì lệnh trước đó thất bại thay vì chỉ lấy status `true` cuối.",
+          "explanation": "Giúp không che lỗi producer.",
+          "coreIdeaIds": [
+            "bash.strict-mode-safety"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.2",
+          "prompt": "Có thể coi mọi nonzero exit code là lỗi giống nhau không?",
+          "answer": "Không; mỗi command định nghĩa status riêng, ví dụ grep không match có thể là kết quả thường gặp.",
+          "explanation": "Caller cần hiểu command contract.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.3",
+          "prompt": "`\"$@\"` bảo toàn điều gì khi forward arguments?",
+          "answer": "Từng argument riêng biệt, kể cả giá trị có space.",
+          "explanation": "Unquoted expansion có thể split và glob.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.4",
+          "prompt": "`set -u` giúp phát hiện gì?",
+          "answer": "Tham chiếu biến chưa được gán trong nhiều ngữ cảnh.",
+          "explanation": "Không xác thực rằng giá trị đã gán là hợp lệ.",
+          "coreIdeaIds": [
+            "bash.strict-mode-safety"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.5",
+          "prompt": "Khi command failure là nhánh dự kiến, nên viết thế nào?",
+          "answer": "Dùng `if command; then ... else ... fi` và xử lý status rõ ràng.",
+          "explanation": "Tránh dựa mù quáng vào errexit.",
+          "coreIdeaIds": [
             "bash.exit-codes"
           ]
         }
@@ -1462,9 +2808,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "src.official.bash"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1487,16 +2833,27 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "cicd-fundamentals.outcome.secrets",
-          "description": "Cấp credential cho job tối thiểu cần thiết, không đưa secret vào log, artifact, image hoặc pull request không tin cậy."
+          "description": "Phân biệt CI, delivery và deployment; thiết kế quality gate, promotion cùng một artifact và rollout/rollback có kiểm chứng; cấp credential tối thiểu cho job và giữ secret khỏi log, artifact, image hay pull request không tin cậy."
         }
       ],
       "coreIdeas": [
         {
           "id": "cicd.secrets.boundary",
-          "title": "Secret thuộc ranh giới job, không thuộc source",
-          "explanation": "Chỉ cung cấp secret ở bước cần dùng, giới hạn token theo repository/environment và tránh in giá trị dù lệnh thất bại. Pull request từ fork là nguồn input không tin cậy; không cấp credential có quyền ghi vào job chạy mã của họ. Khi có nghi ngờ lộ secret, thu hồi và phát hành lại thay vì chỉ xóa log.",
+          "title": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
+          "explanation": "Chỉ cung cấp secret ở bước cần dùng, giới hạn token theo repository/environment và tránh in giá trị dù lệnh thất bại. Pull request từ fork là nguồn input không tin cậy; không cấp credential có quyền ghi vào job chạy mã của họ. Khi có nghi ngờ lộ secret, thu hồi và phát hành lại thay vì chỉ xóa log. Trade-off: credential hẹp giới hạn blast radius nhưng pipeline cần nhiều boundary/approval hơn; masking log không thay access controls.",
           "sourceIds": [
             "backend.github-actions.secrets"
+          ],
+          "outcomeIds": [
+            "cicd-fundamentals.outcome.secrets"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.idea.pipeline",
+          "title": "CI, delivery và deployment có điểm dừng khác nhau",
+          "explanation": "Continuous integration đưa thay đổi nhỏ vào nhánh chung thường xuyên, chạy build/test tự động để phát hiện lỗi tích hợp sớm. Continuous delivery giữ artifact sẵn phát hành nhưng quyết định rollout có thể cần phê duyệt; continuous deployment tự đưa thay đổi qua gate lên production. Một workflow có trigger, job, runner và artifact; promote cùng artifact đã kiểm chứng qua môi trường để tránh build khác nhau. Gate bảo vệ contract/security/quality theo risk; rollout cần health check và cách khôi phục. Rollback binary không tự đảo migration dữ liệu, nên thiết kế thay đổi schema tương thích.",
+          "sourceIds": [
+            "enrich.p1.cicd.workflow"
           ],
           "outcomeIds": [
             "cicd-fundamentals.outcome.secrets"
@@ -1504,16 +2861,86 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "backend.github-actions.secrets"
+        "backend.github-actions.secrets",
+        "enrich.p1.cicd.workflow"
       ],
       "granularityRationale": "Xác minh build, promotion artifact, an toàn release và trust pipeline tạo thành năng lực delivery thống nhất qua nhiều stack. YAML vendor và điều khiển orchestrator thuộc phần tham khảo riêng.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra giới hạn bằng chứng, provenance artifact, phục hồi và trust boundary—các yếu tố định nghĩa delivery an toàn.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "backend.github-actions.secrets",
-          "supports": "Secret thuộc ranh giới job, không thuộc source",
+          "supports": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
           "coreIdeaIds": [
             "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.cicd.workflow",
+          "supports": "CI, delivery và deployment có điểm dừng khác nhau",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Pull request từ fork chạy lint/test không có deployment secret. Sau merge protected branch, job release nhận token ngắn hạn với quyền tối thiểu."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "cicd-fundamentals.review.1",
+          "prompt": "Pull request từ fork có nên được cấp production deploy token?",
+          "answer": "Không; code chưa tin cậy có thể đọc/exfiltrate credential.",
+          "explanation": "Tách test không secret khỏi deploy sau merge được bảo vệ.",
+          "coreIdeaIds": [
+            "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.2",
+          "prompt": "Vì sao nên promote cùng một artifact từ staging lên production?",
+          "answer": "Để production chạy đúng binary/image đã được kiểm chứng, thay vì build lại với input có thể khác.",
+          "explanation": "Gắn artifact với commit/digest và config môi trường riêng; cache dependency không phải artifact phát hành.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.3",
+          "prompt": "CI xanh có đủ chứng minh rollout production sẽ thành công không?",
+          "answer": "Không; test chỉ bao phủ các điều kiện đã kiểm tra và môi trường production còn có capacity/config/dependency riêng.",
+          "explanation": "Dùng gate phù hợp, rollout dần và quan sát health để dừng/khôi phục khi cần.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.4",
+          "prompt": "Sau khi secret bị commit rồi xóa khỏi head, cần hành động gì?",
+          "answer": "Revoke/rotate credential, kiểm tra audit/use và xử lý bản lưu lịch sử phù hợp.",
+          "explanation": "Git history và clone có thể giữ giá trị cũ.",
+          "coreIdeaIds": [
+            "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.5",
+          "prompt": "Rollback phiên bản ứng dụng có tự đảo migration database không?",
+          "answer": "Không. Migration thay đổi dữ liệu/schema có thể không đảo được chỉ bằng binary cũ.",
+          "explanation": "Dùng schema tương thích, rollout có giai đoạn và kế hoạch phục hồi dữ liệu đã kiểm chứng.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.delivery",
+          "prompt": "Continuous delivery có bắt buộc tự deploy mọi commit lên production không?",
+          "answer": "Không; artifact sẵn phát hành vẫn có thể cần phê duyệt.",
+          "explanation": "Continuous deployment tự rollout sau gate; tên CI/CD không đủ mô tả policy.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
           ]
         }
       ]
@@ -1522,11 +2949,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nền tảng CI/CD",
       "sourceIds": [
-        "backend.github-actions.secrets"
+        "backend.github-actions.secrets",
+        "enrich.p1.cicd.workflow"
       ],
-      "accessedAt": "2026-10-10",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1547,7 +2975,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "cicd.outcome.pipeline",
-          "description": "Thiết kế quy trình CI tự động chặn merge nếu có bất kỳ bài test nào bị lỗi hoặc code style không đạt chuẩn."
+          "description": "Thiết kế pipeline CI chặn merge khi test hoặc style thất bại, đồng thời bảo vệ secrets bằng cách tránh ghi lộ và giới hạn quyền truy cập của job."
         },
         {
           "id": "cicd.outcome.caching",
@@ -1557,10 +2985,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "cicd.fast-feedback",
-          "title": "Mục tiêu số một của CI là cung cấp phản hồi nhanh nhất có thể cho lập trình viên",
-          "explanation": "Nếu pipeline mất 30 phút để chạy, lập trình viên sẽ mất tập trung. Cần chia nhỏ các bài test nhanh chạy trước, chạy song song các job độc lập và tận dụng bộ đệm (cache) triệt để.",
+          "title": "CI nên sắp xếp checks để lỗi rẻ được phát hiện sớm",
+          "explanation": "Sắp xếp kiểm tra rẻ và độc lập sớm, chạy song song khi tài nguyên/quan hệ cho phép để giảm feedback time. Đo wall-clock và độ ổn định thay vì giả định job nào cũng nên chạy song song. Ví dụ: lint/unit trước integration/build. Trade-off: phản hồi nhanh nhưng parallelism tăng cost và cạnh tranh runner.",
           "sourceIds": [
-            "backend.github-actions.cache"
+            "backend.github-actions.cache",
+            "enrich.p1.cicd.workflow"
           ],
           "outcomeIds": [
             "cicd.outcome.pipeline"
@@ -1568,8 +2997,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cicd.secret-hygiene",
-          "title": "Tuyệt đối không bao giờ hardcode credentials hay in token ra màn hình log",
-          "explanation": "Luôn nạp thông tin nhạy cảm qua Secret Store của hệ thống CI và hạn chế tối đa quyền hạn của các token tự động sinh ra trong quá trình chạy.",
+          "title": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
+          "explanation": "Credential CI chỉ được cấp cho job cần dùng, với quyền và thời hạn tối thiểu. Secret store giữ giá trị ngoài source; masking giúp giảm lộ trong log nhưng shell tracing, giá trị biến đổi, artifact hoặc cache vẫn có thể làm lộ. Không chạy code từ pull request không tin cậy trong job có secret hoặc runner đặc quyền. Ưu tiên credential ngắn hạn qua federation khi nền tảng hỗ trợ; kiểm soát người đọc log và quyền runner. Khi secret bị lộ, revoke/rotate và điều tra sử dụng; xóa dòng Git không thu hồi credential.",
           "sourceIds": [
             "backend.github-actions.secrets"
           ],
@@ -1579,8 +3008,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cicd.dependency-cache",
-          "title": "Cache dependency phải có identity và fallback",
-          "explanation": "Ví dụ key gồm runner OS và hash lockfile giúp tránh dùng cache của bộ dependency khác. Cache hit khôi phục path đã lưu; cache miss vẫn phải cài dependency và job thành công mới tạo cache mới. restore-keys có thể khớp cache cũ nên luôn chạy bước install để đối chiếu lockfile. Cache khác artifact phát hành, không lưu token hoặc credential trong path được cache. Đo thời gian download/install trước và sau; lợi ích phụ thuộc hit rate và chi phí khôi phục.",
+          "title": "Cache dependency cần key theo inputs và fallback cài đặt xác định",
+          "explanation": "Ví dụ key gồm runner OS và hash lockfile giúp tránh dùng cache của bộ dependency khác. Cache hit khôi phục path đã lưu; cache miss vẫn phải cài dependency và job thành công mới tạo cache mới. restore-keys có thể khớp cache cũ nên luôn chạy bước install để đối chiếu lockfile. Cache khác artifact phát hành, không lưu token hoặc credential trong path được cache. Đo thời gian download/install trước và sau; lợi ích phụ thuộc hit rate và chi phí khôi phục. Trade-off: cache giảm thời gian download khi hit nhưng tốn storage và có thể restore stale bytes; install vẫn phải xác minh lockfile.",
           "sourceIds": [
             "backend.github-actions.cache"
           ],
@@ -1591,12 +3020,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "sourceIds": [
         "backend.github-actions.cache",
-        "backend.github-actions.secrets"
+        "backend.github-actions.secrets",
+        "enrich.p1.cicd.workflow"
       ],
       "learningReferences": [
         {
           "sourceId": "backend.github-actions.cache",
-          "supports": "Mục tiêu số một của CI là cung cấp phản hồi nhanh nhất có thể cho lập trình viên; Cache dependency phải có identity và fallback",
+          "supports": "CI nên sắp xếp checks để lỗi rẻ được phát hiện sớm; Cache dependency cần key theo inputs và fallback cài đặt xác định",
           "coreIdeaIds": [
             "cicd.fast-feedback",
             "cicd.dependency-cache"
@@ -1604,7 +3034,68 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "backend.github-actions.secrets",
-          "supports": "Tuyệt đối không bao giờ hardcode credentials hay in token ra màn hình log",
+          "supports": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
+          "coreIdeaIds": [
+            "cicd.secret-hygiene"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.cicd.workflow",
+          "supports": "CI nên sắp xếp checks để lỗi rẻ được phát hiện sớm",
+          "coreIdeaIds": [
+            "cicd.fast-feedback"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Cache khớp OS và hash lockfile; job vẫn cài dependency theo lockfile. Cache miss chỉ làm pipeline chậm, không đổi dependency được chọn."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "cicd-pipeline-design.review.1",
+          "prompt": "Cache hit có cho phép bỏ `npm ci` không?",
+          "answer": "Không; bước install xác định theo lockfile vẫn cần chạy.",
+          "explanation": "Cache chỉ tối ưu bytes được khôi phục.",
+          "coreIdeaIds": [
+            "cicd.dependency-cache"
+          ]
+        },
+        {
+          "id": "cicd-pipeline-design.review.2",
+          "prompt": "Cache key vì sao thường gồm hash lockfile?",
+          "answer": "Để thay dependency set tạo cache namespace khác.",
+          "explanation": "Restore prefix cũ vẫn cần install/validate.",
+          "coreIdeaIds": [
+            "cicd.dependency-cache"
+          ]
+        },
+        {
+          "id": "cicd-pipeline-design.review.3",
+          "prompt": "Artifact phát hành khác cache ở mục đích nào?",
+          "answer": "Artifact là output được chuyển giao/lưu theo version; cache là vật liệu tái tạo để tăng tốc.",
+          "explanation": "Không dựa cache làm provenance của release.",
+          "coreIdeaIds": [
+            "cicd.dependency-cache"
+          ]
+        },
+        {
+          "id": "cicd-pipeline-design.review.4",
+          "prompt": "Vì sao đặt lint/test nhanh trước gate nặng?",
+          "answer": "Feedback sớm loại lỗi rẻ trước khi tốn thời gian/compute cho bước khác.",
+          "explanation": "Song song quá mức có thể tăng rate limit/chi phí.",
+          "coreIdeaIds": [
+            "cicd.fast-feedback"
+          ]
+        },
+        {
+          "id": "cicd-pipeline-design.review.5",
+          "prompt": "Cache dependency có nên chứa token registry?",
+          "answer": "Không; credential không nên nằm trong dữ liệu cache có thể restore ở job khác.",
+          "explanation": "Phân tách credential access khỏi cache artifact.",
           "coreIdeaIds": [
             "cicd.secret-hygiene"
           ]
@@ -1616,11 +3107,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "topic": "Thiết kế Quy trình CI/CD Hiện đại: GitHub Actions và GitLab CI",
       "sourceIds": [
         "backend.github-actions.cache",
-        "backend.github-actions.secrets"
+        "backend.github-actions.secrets",
+        "enrich.p1.cicd.workflow"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1661,7 +3153,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "cloud.models",
           "title": "Mô hình dịch vụ và trách nhiệm chung",
-          "explanation": "IaaS, PaaS và SaaS phân chia mức quản lý giữa khách hàng với nhà cung cấp theo các lớp khác nhau. Dịch vụ managed chuyển giao một số công việc nhưng không xóa trách nhiệm cấu hình quyền, dữ liệu và cách dùng an toàn.",
+          "explanation": "IaaS cung cấp hạ tầng như VM/network: khách hàng quản lý OS, patch và application. PaaS quản lý thêm runtime/nền tảng triển khai, khách hàng giữ trách nhiệm code/config/data. SaaS cung cấp ứng dụng hoàn chỉnh, nhưng khách hàng vẫn quản lý tài khoản, quyền và dữ liệu được đưa vào. Phân loại chỉ là điểm bắt đầu: đọc shared responsibility của dịch vụ cụ thể. Ví dụ database managed giảm việc patch host, không tự sửa query sai hay bucket export public. Managed giảm công việc vận hành nhưng tăng phụ thuộc API, quota và policy của provider; đánh giá yêu cầu portable/recovery trước lựa chọn.",
           "sourceIds": [
             "src.aws_well"
           ],
@@ -1682,7 +3174,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cloud.elasticity",
-          "title": "Elasticity và giới hạn tài nguyên",
+          "title": "Elasticity điều chỉnh capacity theo tín hiệu và giới hạn",
           "explanation": "Autoscaling điều chỉnh số tài nguyên theo tín hiệu, nhưng cần giới hạn, quota và kiểm soát chi phí. Tăng instance không giải quyết được dependency nghẽn hoặc dữ liệu chia sẻ bị giới hạn; cấu hình scale cần đo theo tải và đặc tính hệ thống.",
           "sourceIds": [
             "src.aws_well"
@@ -1693,8 +3185,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cloud.resilience",
-          "title": "Availability, failure domain và phục hồi",
-          "explanation": "Resilience chuẩn bị cho lỗi thành phần hoặc vùng bằng dự phòng, phát hiện, chuyển đổi và khôi phục đã kiểm thử. RPO mô tả lượng dữ liệu có thể mất; RTO mô tả thời gian mục tiêu để khôi phục. Backup chưa được phục hồi thử thì chưa có bằng chứng phục hồi.",
+          "title": "Resilience cần kế hoạch phát hiện và khôi phục đã kiểm thử",
+          "explanation": "Resilience là khả năng chịu và khôi phục sau lỗi bằng dự phòng, phát hiện và recovery đã thử. Availability Zone giúp tách failure domain trong một region, còn nhiều region thêm chi phí và bài toán replication/routing; không tự cấu hình chỉ vì có tài nguyên ở hai nơi. RPO là khoảng mất dữ liệu tối đa mục tiêu (ví dụ 15 phút), RTO là thời gian khôi phục mục tiêu (ví dụ 1 giờ). Replication giúp availability nhưng có thể sao chép cả dữ liệu bị xóa nhầm. Backup chỉ hữu ích nếu restore được với key/quyền/dependency sẵn có; thực hành recovery để đo thời gian và kiểm tra dữ liệu.",
           "sourceIds": [
             "src.aws_well",
             "src.perf"
@@ -1720,11 +3212,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.perf"
       ],
       "granularityRationale": "Dịch vụ cloud, trách nhiệm, identity, resilience và chi phí tạo nền tảng trung lập được nhiều vai trò sử dụng. Danh mục sản phẩm và landing zone chi tiết có phạm vi riêng.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra đánh đổi và ranh giới trách nhiệm, không yêu cầu nhớ tên sản phẩm của nhà cung cấp.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.aws_well",
-          "supports": "Mô hình dịch vụ và trách nhiệm chung; Identity và mức phơi lộ mạng; Elasticity và giới hạn tài nguyên; Availability, failure domain và phục hồi; Chi phí là thuộc tính vận hành",
+          "supports": "Mô hình dịch vụ và trách nhiệm chung; Identity và mức phơi lộ mạng; Elasticity điều chỉnh capacity theo tín hiệu và giới hạn; Resilience cần kế hoạch phát hiện và khôi phục đã kiểm thử; Chi phí là thuộc tính vận hành",
           "coreIdeaIds": [
             "cloud.models",
             "cloud.identity",
@@ -1735,9 +3227,62 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "src.perf",
-          "supports": "Availability, failure domain và phục hồi",
+          "supports": "Resilience cần kế hoạch phát hiện và khôi phục đã kiểm thử",
           "coreIdeaIds": [
             "cloud.resilience"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Workload dùng identity riêng, autoscaling có quota và theo dõi backlog/latency/chi phí. Backup được restore thử để kiểm chứng RPO/RTO."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "cloud-fundamentals.review.1",
+          "prompt": "Managed database có làm khách hàng hết trách nhiệm bảo mật dữ liệu không?",
+          "answer": "Không; quyền, dữ liệu, cấu hình và cách kết nối vẫn thuộc shared responsibility.",
+          "explanation": "Phần trách nhiệm cụ thể thay đổi theo dịch vụ.",
+          "coreIdeaIds": [
+            "cloud.models"
+          ]
+        },
+        {
+          "id": "cloud-fundamentals.review.2",
+          "prompt": "Autoscaling xử lý được DB connection cap không?",
+          "answer": "Không nhất thiết; thêm app instance có thể làm tăng connections và quá tải dependency.",
+          "explanation": "Scale cần quota, backpressure và capacity planning.",
+          "coreIdeaIds": [
+            "cloud.elasticity"
+          ]
+        },
+        {
+          "id": "cloud-fundamentals.review.3",
+          "prompt": "Replication có thay backup được không?",
+          "answer": "Không; lỗi/xóa có thể replicate sang bản sao.",
+          "explanation": "Backup restore test xác nhận khả năng phục hồi dữ liệu.",
+          "coreIdeaIds": [
+            "cloud.resilience"
+          ]
+        },
+        {
+          "id": "cloud-fundamentals.review.4",
+          "prompt": "RPO mô tả gì khác RTO?",
+          "answer": "RPO là lượng dữ liệu/time loss chấp nhận; RTO là thời gian phục hồi mục tiêu.",
+          "explanation": "Cần kiểm bằng restore/recovery exercise.",
+          "coreIdeaIds": [
+            "cloud.resilience"
+          ]
+        },
+        {
+          "id": "cloud-fundamentals.review.5",
+          "prompt": "So sánh cloud cost theo giá instance có đủ không?",
+          "answer": "Không; tính theo đơn vị công việc gồm egress, storage, requests, idle capacity và vận hành.",
+          "explanation": "Workload và failure costs ảnh hưởng lựa chọn.",
+          "coreIdeaIds": [
+            "cloud.cost"
           ]
         }
       ]
@@ -1749,9 +3294,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.aws_well",
         "src.perf"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1776,14 +3321,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cpp-memory.outcome.smart-pointers",
-          "description": "Thay thế hoàn toàn con trỏ thô bằng con trỏ thông minh hiện đại để ngăn rò rỉ bộ nhớ."
+          "description": "Dùng unique_ptr/shared_ptr cho ownership cần quản lý và reference/raw pointer cho quan hệ không sở hữu có vòng đời rõ."
         }
       ],
       "coreIdeas": [
         {
           "id": "cpp.raii",
           "title": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng",
-          "explanation": "Trong C++, destructor được gọi tự động khi biến stack ra khỏi phạm vi kể cả khi ném exception. Khởi tạo tài nguyên trong constructor và giải phóng trong destructor giúp code chống rò rỉ an toàn.",
+          "explanation": "Trong C++, destructor được gọi tự động khi biến stack ra khỏi phạm vi kể cả khi ném exception. Khởi tạo tài nguyên trong constructor và giải phóng trong destructor giúp code chống rò rỉ an toàn. Trade-off: RAII diễn đạt ownership/cleanup tốt, còn shared ownership thêm refcount cost và có thể tạo cycles.",
           "sourceIds": [
             "src.official.cpp"
           ],
@@ -1793,8 +3338,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cpp.smart-pointers",
-          "title": "Con trỏ thông minh thể hiện ngữ nghĩa sở hữu rõ ràng",
-          "explanation": "`std::unique_ptr` không cho phép copy, thể hiện quyền sở hữu duy nhất với zero overhead. `std::shared_ptr` sử dụng control block đếm tham chiếu khi nhiều đối tượng cùng chia sẻ dữ liệu.",
+          "title": "Smart pointers biểu đạt ownership và vòng đời tài nguyên",
+          "explanation": "`unique_ptr` biểu thị ownership duy nhất; `shared_ptr` giữ lifetime chia sẻ qua control block/reference count và `weak_ptr` biểu thị quan sát không sở hữu. Không hứa shared_ptr “zero overhead”; nó có allocation/counting cost và có thể tạo cycle. Ví dụ: tree parent owns children, back-reference yếu. Trade-off: ownership tự động nhưng model sai vẫn gây retention/dangling through raw refs.",
           "sourceIds": [
             "src.official.cpp"
           ],
@@ -1808,41 +3353,68 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Quản lý tài nguyên an toàn ngoại lệ với std::unique_ptr và RAII",
-          "explanation": "Bộ nhớ heap được tự động giải phóng ngay khi con trỏ ra khỏi phạm vi hàm, kể cả khi có ngoại lệ ném ra.",
-          "code": "void process_transaction() {\n    auto connection = std::make_unique<DbConnection>(\"prod_db\");\n    connection->execute(\"UPDATE accounts SET balance = balance - 100\");\n    // Nếu ném exception tại đây, connection destructor vẫn tự động dọn dẹp vùng nhớ\n}",
-          "language": "cpp",
-          "expectedResult": "Không bị rò rỉ tài nguyên (resource leak) khi có exception xảy ra."
+          "title": "Tình huống áp dụng",
+          "explanation": "`std::unique_ptr<FILE, deleter>` hoặc wrapper RAII giữ ownership file; destructor đóng file khi scope kết thúc kể cả khi hàm ném exception."
         }
       ],
       "reviewQuestions": [
         {
-          "id": "cpp-memory-management.q1",
-          "prompt": "Sự khác biệt căn bản về chi phí hiệu năng (overhead) giữa `std::unique_ptr` và `std::shared_ptr` trong C++ là gì?",
-          "options": [
-            "`std::unique_ptr` có chi phí kích thước và thời gian bằng đúng con trỏ thô (zero-overhead), trong khi `std::shared_ptr` đòi hỏi thêm một Control Block trên heap và các thao tác nguyên tử (atomic operations) để đếm tham chiếu",
-            "`std::unique_ptr` chậm hơn vì phải duyệt qua bảng con trỏ toàn cục để kiểm tra tính duy nhất",
-            "Cả hai con trỏ đều có chi phí runtime giống nhau vì cùng dựa trên Garbage Collector",
-            "`std::shared_ptr` nhẹ hơn vì các con trỏ cùng chia sẻ một địa chỉ trên stack mà không cần cấp phát heap"
-          ],
-          "correctOption": 0,
-          "answer": "`std::unique_ptr` có chi phí kích thước và thời gian bằng đúng con trỏ thô (zero-overhead), trong khi `std::shared_ptr` đòi hỏi thêm một Control Block trên heap và các thao tác nguyên tử (atomic operations) để đếm tham chiếu.",
-          "explanation": "`std::unique_ptr` chỉ lưu giữ duy nhất địa chỉ con trỏ thô, việc move quyền sở hữu là thao tác gán con trỏ đơn giản không tốn thêm byte nhớ nào. `std::shared_ptr` buộc phải tạo Control Block chứa strong reference count, weak reference count và custom deleter, mỗi lần copy/destroy đều thực hiện atomic increment/decrement gây overhead đáng kể.",
+          "id": "cpp-memory-management.review.1",
+          "prompt": "`lock_guard` áp dụng RAII thế nào?",
+          "answer": "Constructor khóa mutex, destructor tự nhả khi scope kết thúc.",
+          "explanation": "Giữ cleanup đúng kể cả khi exception thoát scope.",
+          "coreIdeaIds": [
+            "cpp.raii"
+          ]
+        },
+        {
+          "id": "cpp-memory-management.review.2",
+          "prompt": "Khi nào chọn unique_ptr thay shared_ptr?",
+          "answer": "Khi object có một owner rõ ràng; chuyển ownership bằng move nếu cần.",
+          "explanation": "Tránh shared ownership không cần thiết.",
           "coreIdeaIds": [
             "cpp.smart-pointers"
+          ]
+        },
+        {
+          "id": "cpp-memory-management.review.3",
+          "prompt": "`shared_ptr` cycle gây vấn đề gì?",
+          "answer": "Hai object giữ strong references lẫn nhau khiến reference count không về 0.",
+          "explanation": "Dùng weak_ptr cho cạnh non-owning.",
+          "coreIdeaIds": [
+            "cpp.smart-pointers"
+          ]
+        },
+        {
+          "id": "cpp-memory-management.review.4",
+          "prompt": "Raw pointer có biểu thị ownership mặc định không?",
+          "answer": "Không; thường là non-owning access theo API convention.",
+          "explanation": "Lifetime owner phải vượt lifetime borrower.",
+          "coreIdeaIds": [
+            "cpp.raii"
+          ]
+        },
+        {
+          "id": "cpp-memory-management.review.5",
+          "prompt": "Destructor ném exception trong stack unwinding có thể gây gì?",
+          "answer": "Có thể terminate nếu exception thoát khi một exception khác đang unwind.",
+          "explanation": "Destructor cleanup nên không ném.",
+          "coreIdeaIds": [
+            "cpp.raii"
           ]
         }
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.cpp",
-          "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Con trỏ thông minh thể hiện ngữ nghĩa sở hữu rõ ràng",
+          "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Smart pointers biểu đạt ownership và vòng đời tài nguyên",
           "coreIdeaIds": [
             "cpp.raii",
             "cpp.smart-pointers"
           ]
         }
-      ]
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
@@ -1850,9 +3422,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "src.official.cpp"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1873,7 +3445,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "cpp-modern.outcome.move",
-          "description": "Áp dụng move semantics để chuyển giao tài nguyên không tốn chi phí sao chép sâu (deep copy)."
+          "description": "Vận dụng move khi type hỗ trợ chuyển ownership, phân biệt với copy/copy elision và kiểm tra moved-from contract."
         },
         {
           "id": "cpp-modern.outcome.stl",
@@ -1883,10 +3455,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "cpp.move-semantics",
-          "title": "Move semantics chuyển giao quyền sở hữu con trỏ thay vì nhân bản dữ liệu",
-          "explanation": "Với các đối tượng lớn như vector hay string, `std::move` ép kiểu sang rvalue reference, cho phép move constructor \"đánh cắp\" con trỏ bên trong đối tượng tạm thời, đạt hiệu năng vượt trội.",
+          "title": "Move semantics cho phép type chuyển giao resource khi phù hợp",
+          "explanation": "std::move chuyển biểu thức sang rvalue reference để overload phù hợp có thể nhận ownership; bản thân nó không di chuyển byte hoặc tài nguyên. Với unique_ptr/vector, move thường chuyển quyền sở hữu buffer; type vẫn có thể copy nếu không có move constructor phù hợp. Đối tượng moved-from của thư viện chuẩn còn hợp lệ nhưng thường có trạng thái không xác định cụ thể; không giả định giá trị cũ vẫn còn. Tránh std::move vào biến local trong return khi có thể ngăn copy elision; thiết kế Rule of Zero bằng các thành viên tự quản lý tài nguyên trước khi viết Rule of Five.",
           "sourceIds": [
-            "src.official.cpp"
+            "src.official.cpp",
+            "enrich.p1.cpp.move"
           ],
           "outcomeIds": [
             "cpp-modern.outcome.move"
@@ -1895,7 +3468,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "cpp.rule-of-five",
           "title": "Quy tắc số 5 định hình hành vi sao chép và di chuyển của class",
-          "explanation": "Nếu một class tự định nghĩa destructor để dọn dẹp tài nguyên, nó phải định nghĩa hoặc xóa cả 5 phương thức: Destructor, Copy Constructor, Copy Assignment, Move Constructor, Move Assignment.",
+          "explanation": "Khi class trực tiếp sở hữu resource và tự định nghĩa một special member (destructor/copy/move constructor hoặc assignment), cần xét tất cả hành vi copy/move còn lại; khai báo destructor có thể ngăn compiler sinh move mặc định. Không nhất thiết phải viết thủ công đủ năm nếu members đã quản lý resource đúng. Rule of Zero ưu tiên vector/string/unique_ptr để compiler sinh lifecycle phù hợp. Nếu copy là vô nghĩa, delete copy; move phải chuyển ownership và để nguồn ở trạng thái có thể hủy an toàn. Đảm bảo exception safety khi cấp phát rồi cập nhật state.",
+          "sourceIds": [
+            "src.official.cpp"
+          ],
+          "outcomeIds": [
+            "cpp-modern.outcome.stl"
+          ]
+        },
+        {
+          "id": "cpp-modern-features.idea.containers-lambdas",
+          "title": "Container và lambda cần lựa chọn theo access pattern và lifetime",
+          "explanation": "vector giữ phần tử liên tiếp, tra index O(1), thêm cuối amortized O(1), chèn giữa O(n); reallocation có thể vô hiệu pointer/reference/iterator. map có key theo thứ tự và lookup O(log n); unordered_map lookup trung bình O(1) nhưng worst-case O(n), đổi lại không có thứ tự ổn định và rehash ảnh hưởng iterator. Lambda capture by value giữ bản sao, by reference phụ thuộc vòng đời biến bên ngoài; callback lưu lâu có thể dangling. Dùng algorithm như find_if/sort để diễn đạt ý định; parallel execution policy chỉ phù hợp khi side effect và iterator đáp ứng contract.",
           "sourceIds": [
             "src.official.cpp"
           ],
@@ -1905,15 +3489,78 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.cpp"
+        "src.official.cpp",
+        "enrich.p1.cpp.move"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.cpp",
-          "supports": "Move semantics chuyển giao quyền sở hữu con trỏ thay vì nhân bản dữ liệu; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class",
+          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class; Container và lambda cần lựa chọn theo access pattern và lifetime",
           "coreIdeaIds": [
             "cpp.move-semantics",
+            "cpp.rule-of-five",
+            "cpp-modern-features.idea.containers-lambdas"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.cpp.move",
+          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp",
+          "coreIdeaIds": [
+            "cpp.move-semantics"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Function trả vector lớn bằng move-enabled return; callback lưu lâu không capture biến stack bằng reference nếu lifetime chưa được bảo đảm."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "cpp-modern-features.review.1",
+          "prompt": "`std::move(v)` có tự di chuyển phần tử không?",
+          "answer": "Không; cast sang rvalue để overload move có thể được chọn.",
+          "explanation": "Type có thể copy hoặc không có move operation.",
+          "coreIdeaIds": [
+            "cpp.move-semantics"
+          ]
+        },
+        {
+          "id": "cpp-modern-features.review.2",
+          "prompt": "Có thể giả định moved-from string rỗng không?",
+          "answer": "Không nên nếu type/API không bảo đảm trạng thái đó.",
+          "explanation": "Object thường vẫn hợp lệ nhưng value phụ thuộc contract.",
+          "coreIdeaIds": [
+            "cpp.move-semantics"
+          ]
+        },
+        {
+          "id": "cpp-modern-features.review.3",
+          "prompt": "Rule of Zero khuyến nghị điều gì?",
+          "answer": "Để member RAII quản lý resource và tránh tự viết special member functions.",
+          "explanation": "Giảm double-free/exception-safety bugs.",
+          "coreIdeaIds": [
             "cpp.rule-of-five"
+          ]
+        },
+        {
+          "id": "cpp-modern-features.review.4",
+          "prompt": "Vector reallocation làm invalidated điều gì?",
+          "answer": "Có thể invalidated pointers/references/iterators tới elements.",
+          "explanation": "Reserve có thể giảm reallocations nhưng không là guarantee lifetime vô hạn.",
+          "coreIdeaIds": [
+            "cpp-modern-features.idea.containers-lambdas"
+          ]
+        },
+        {
+          "id": "cpp-modern-features.review.5",
+          "prompt": "Lambda callback lưu lâu hơn local variable thì capture nào nguy hiểm?",
+          "answer": "Capture by reference có thể dangling.",
+          "explanation": "Capture by value hoặc ownership/lifetime rõ ràng.",
+          "coreIdeaIds": [
+            "cpp-modern-features.idea.containers-lambdas"
           ]
         }
       ]
@@ -1922,11 +3569,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Tính năng C++ hiện đại: Move Semantics, Lambda và STL",
       "sourceIds": [
-        "src.official.cpp"
+        "src.official.cpp",
+        "enrich.p1.cpp.move"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -1936,7 +3584,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "content": {
       "scope": "Symmetric encryption (AES-256), Asymmetric encryption (RSA, ECC), Cryptographic hash functions, Salts, HMAC, Digital Signatures, PKI, Certificates.",
       "inScope": [
-        "Phân biệt mã hóa đối xứng (nhanh, khóa chung) và bất đối xứng (an toàn, cặp khóa công khai/bí mật)",
+        "Phân biệt vai trò shared key và cặp public/private key trong encryption, key agreement và digital signature",
         "Lưu trữ mật khẩu an toàn với hàm băm chậm có Salt (Argon2, bcrypt)",
         "Bảo vệ tính toàn vẹn thông điệp với HMAC",
         "Cơ chế hoạt động của chứng chỉ số SSL/TLS và Certificate Authority (CA)"
@@ -1957,9 +3605,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "crypto.never-roll-your-own",
-          "title": "Tuyệt đối không bao giờ tự chế thuật toán mã hóa của riêng bạn",
-          "explanation": "Luôn sử dụng các thư viện chuẩn mực đã qua hàng thập kỷ kiểm thử và đánh giá bảo mật quốc tế (như OpenSSL, libsodium). Việc tự viết mã hóa gần như chắc chắn sẽ để lại các lỗ hổng chí mạng.",
+          "title": "Dùng primitive và protocol mật mã chuẩn qua thư viện được duy trì",
+          "explanation": "Mật mã bảo vệ confidentiality, integrity hoặc authenticity theo primitive/protocol và cách quản lý khóa. Dùng thư viện được duy trì và protocol chuẩn; không tự ghép thuật toán vì từng primitive đúng vẫn có thể tạo hệ thống sai. Encryption không tự đảm bảo integrity: ưu tiên authenticated encryption như AES-GCM với nonce không lặp cho cùng khóa, tạo nonce/key bằng CSPRNG và hiểu giới hạn thư viện. Key phải tách khỏi ciphertext, hạn chế quyền, có rotation và recovery; mất key có thể khiến dữ liệu không đọc lại được.",
           "sourceIds": [
+            "enrich.p1.owasp.crypto",
             "src.official.nist-cybersecurity"
           ],
           "outcomeIds": [
@@ -1968,10 +3617,23 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "crypto.hash-vs-encrypt",
-          "title": "Hàm băm là đường một chiều không thể đảo ngược; Mã hóa là hai chiều có thể giải mã được",
-          "explanation": "Mật khẩu phải được băm (hashing) bằng các thuật toán có độ trễ tính toán cố ý để chống tấn công brute-force phần cứng. Dữ liệu nhạy cảm cần đọc lại (như số thẻ) mới dùng mã hóa (encryption).",
+          "title": "Hash và encryption phục vụ mục tiêu khác nhau",
+          "explanation": "Hash tạo digest một chiều, encryption có thể giải mã với key. Hash thường như SHA-256 nhanh và không phù hợp lưu password trực tiếp; dùng password KDF như Argon2id, salt riêng và work factor đo được. Salt không phải secret, giúp cùng password không cho cùng hash và giảm precomputed attack; pepper là secret riêng nếu dùng. HMAC thêm key vào cơ chế xác thực thông điệp, khác hash không key; không dùng nối key + message rồi hash như một thay thế tự chế.",
           "sourceIds": [
+            "enrich.p1.owasp.passwords",
             "src.official.nist-cybersecurity"
+          ],
+          "outcomeIds": [
+            "crypto.outcome.asymmetric"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.idea.keys",
+          "title": "Khóa đối xứng, bất đối xứng, chữ ký và PKI",
+          "explanation": "Mã hóa đối xứng dùng shared secret và hiệu quả cho dữ liệu lớn. RSA/ECC là họ kỹ thuật bất đối xứng dùng cặp public/private key; từng scheme phục vụ ký hoặc trao đổi/thiết lập khóa, không mặc định ECC tự mã hóa dữ liệu. Hybrid protocol dùng bất đối xứng thiết lập key rồi đối xứng bảo vệ dữ liệu. Chữ ký tạo bằng private key và xác minh bằng public key, không giấu plaintext; HMAC dùng shared secret nên cả hai bên có thể tạo MAC. Certificate gắn public key với danh tính qua issuer: cần kiểm tra trust chain, thời hạn, hostname và policy/revocation phù hợp; HTTPS không chỉ kiểm chữ ký hợp lệ.",
+          "sourceIds": [
+            "enrich.p1.crypto.signatures",
+            "enrich.p1.crypto.certificates"
           ],
           "outcomeIds": [
             "crypto.outcome.asymmetric"
@@ -1979,15 +3641,119 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
+        "enrich.p1.owasp.crypto",
+        "enrich.p1.owasp.passwords",
+        "enrich.p1.crypto.signatures",
+        "enrich.p1.crypto.certificates",
         "src.official.nist-cybersecurity"
       ],
       "learningReferences": [
         {
+          "sourceId": "enrich.p1.owasp.crypto",
+          "supports": "Dùng primitive và protocol mật mã chuẩn qua thư viện được duy trì",
+          "coreIdeaIds": [
+            "crypto.never-roll-your-own"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.owasp.passwords",
+          "supports": "Hash và encryption phục vụ mục tiêu khác nhau",
+          "coreIdeaIds": [
+            "crypto.hash-vs-encrypt"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.crypto.signatures",
+          "supports": "Khóa đối xứng, bất đối xứng, chữ ký và PKI",
+          "coreIdeaIds": [
+            "cryptography-foundations.idea.keys"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.crypto.certificates",
+          "supports": "Khóa đối xứng, bất đối xứng, chữ ký và PKI",
+          "coreIdeaIds": [
+            "cryptography-foundations.idea.keys"
+          ]
+        },
+        {
           "sourceId": "src.official.nist-cybersecurity",
-          "supports": "Tuyệt đối không bao giờ tự chế thuật toán mã hóa của riêng bạn; Hàm băm là đường một chiều không thể đảo ngược; Mã hóa là hai chiều có thể giải mã được",
+          "supports": "Bối cảnh quản trị rủi ro bảo mật và kiểm soát vòng đời; không phải đặc tả thuật toán mật mã",
           "coreIdeaIds": [
             "crypto.never-roll-your-own",
             "crypto.hash-vs-encrypt"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Signup lưu encoded password hash có salt; access token/key không ghi log. Trường cần phục hồi mã hóa authenticated bằng key từ secret manager."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "cryptography-foundations.review.1",
+          "prompt": "Password verify có cần giải mã hash đã lưu không?",
+          "answer": "Không; verify candidate bằng password-hashing library đối chiếu encoded hash.",
+          "explanation": "Hash mật khẩu không có key giải mã.",
+          "coreIdeaIds": [
+            "crypto.hash-vs-encrypt"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.2",
+          "prompt": "Vì sao dùng password hashing chậm thay SHA-256 trực tiếp?",
+          "answer": "Chi phí mỗi guess cao hơn cho attacker, kèm salt tránh rainbow-table reuse.",
+          "explanation": "Chọn chuẩn tunable theo runtime/security target.",
+          "coreIdeaIds": [
+            "crypto.hash-vs-encrypt"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.3",
+          "prompt": "Encryption không có authentication có thể thiếu điều gì?",
+          "answer": "Integrity/authenticity; ciphertext có thể bị sửa mà không bị phát hiện tùy scheme.",
+          "explanation": "Dùng authenticated encryption chuẩn.",
+          "coreIdeaIds": [
+            "crypto.never-roll-your-own"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.4",
+          "prompt": "Digital signature che giấu nội dung không?",
+          "answer": "Không; nó xác thực chữ ký/integrity theo public key, không mã hóa nội dung.",
+          "explanation": "Confidentiality cần encryption riêng.",
+          "coreIdeaIds": [
+            "cryptography-foundations.idea.keys"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.5",
+          "prompt": "Lộ key có thể làm hỏng bảo mật dù cipher mạnh không?",
+          "answer": "Có; attacker dùng key để giải mã hoặc giả mạo theo quyền key.",
+          "explanation": "Key storage, rotation và access control thuộc thiết kế mật mã.",
+          "coreIdeaIds": [
+            "crypto.never-roll-your-own"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.hmac",
+          "prompt": "Vì sao HMAC không chứng minh cho bên thứ ba ai trong hai bên đã gửi message?",
+          "answer": "Cả hai bên biết shared key nên đều có thể tạo MAC hợp lệ.",
+          "explanation": "Chữ ký bất đối xứng có vai trò tạo/xác minh khác nhau; bằng chứng pháp lý còn cần quản trị danh tính và khóa.",
+          "coreIdeaIds": [
+            "cryptography-foundations.idea.keys"
+          ]
+        },
+        {
+          "id": "cryptography-foundations.review.nonce",
+          "prompt": "AES-GCM dùng cùng nonce với cùng key hai lần có an toàn không?",
+          "answer": "Không; nonce reuse phá các bảo đảm bảo mật của scheme.",
+          "explanation": "Dùng API/protocol chuẩn quản lý nonce, không tự chọn một hằng số để đơn giản hóa.",
+          "coreIdeaIds": [
+            "crypto.never-roll-your-own"
           ]
         }
       ]
@@ -1996,11 +3762,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nền tảng Mật mã học: Mã hóa Đối xứng, Bất đối xứng, Băm và Chữ ký số",
       "sourceIds": [
+        "enrich.p1.owasp.crypto",
+        "enrich.p1.owasp.passwords",
+        "enrich.p1.crypto.signatures",
+        "enrich.p1.crypto.certificates",
         "src.official.nist-cybersecurity"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2021,20 +3791,21 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "csharp-async.outcome.nonblocking",
-          "description": "Viết phương thức async giải phóng thread pool worker trong khi chờ đợi I/O mạng hoặc database."
+          "description": "Viết phương thức async chờ I/O qua API bất đồng bộ mà không chặn caller; phân biệt công việc CPU với I/O."
         },
         {
           "id": "csharp-async.outcome.cancellation",
-          "description": "Lồng ghép CancellationToken vào mọi API bất đồng bộ để chấm dứt tác vụ khi client timeout."
+          "description": "Truyền CancellationToken qua những API hỗ trợ hủy và xử lý riêng kết quả cancellation, không suy ra side effect đã rollback."
         }
       ],
       "coreIdeas": [
         {
           "id": "cs.async-state-machine",
-          "title": "Trình biên dịch C# biên dịch phương thức async thành một state machine",
-          "explanation": "Khi gặp từ khóa `await`, phương thức nhả thread hiện tại về lại thread pool và đăng ký continuation callback khi Task hoàn tất, tối ưu hóa triệt để số lượng thread trong hệ thống.",
+          "title": "`await` tạm dừng continuation khi tác vụ chưa xong",
+          "explanation": "Task biểu diễn kết quả hoặc sự hoàn tất của công việc; nó không đồng nghĩa một thread mới. Khi Task chưa xong, await lưu trạng thái/continuation của phương thức và trả quyền điều khiển về caller; khi Task đã xong có thể tiếp tục ngay. I/O hỗ trợ bất đồng bộ không cần giữ thread chặn trong lúc chờ, còn tính toán CPU vẫn cần tài nguyên CPU. Continuation chịu scheduler và SynchronizationContext; .Result/.Wait trên luồng UI có thể gây deadlock. Task.WhenAll hữu ích cho I/O độc lập nhưng cần giới hạn concurrency khi downstream có quota. ValueTask chỉ nên dùng khi đo được lợi ích, do có quy tắc sử dụng phức tạp hơn Task.",
           "sourceIds": [
-            "src.official.csharp"
+            "src.official.csharp",
+            "enrich.p1.csharp.async"
           ],
           "outcomeIds": [
             "csharp-async.outcome.nonblocking"
@@ -2043,25 +3814,124 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "cs.cancellation-token",
           "title": "CancellationToken cung cấp cơ chế hủy tác vụ hợp tác (cooperative cancellation)",
-          "explanation": "Tác vụ định kỳ kiểm tra `token.ThrowIfCancellationRequested()` để dừng xử lý ngay khi nhận yêu cầu hủy, tránh lãng phí tài nguyên CPU và kết nối database.",
+          "explanation": "CancellationToken là tín hiệu cooperative; API nhận token có thể ngừng chờ/operation ở điểm hỗ trợ, nhưng side effect đã commit không tự rollback. Propagate token tới I/O có thể hủy; không bắt buộc truyền token vào mọi API bất kể semantics. Ví dụ: truyền request-aborted tới read query. Trade-off: giải phóng tài nguyên khi caller rời đi nhưng cần xử lý canceled outcome riêng.",
           "sourceIds": [
-            "src.official.csharp"
+            "src.official.csharp",
+            "enrich.p1.csharp.cancellation"
           ],
           "outcomeIds": [
             "csharp-async.outcome.cancellation"
           ]
+        },
+        {
+          "id": "csharp-async-threading.idea.context",
+          "title": "ConfigureAwait điều khiển capture context cho continuation",
+          "explanation": "ConfigureAwait(false) yêu cầu await không cố tiếp tục trên SynchronizationContext/TaskScheduler đã capture theo semantics awaiter. Hữu ích trong library không cần UI context, nhưng không tạo thread mới, không đảm bảo continuation luôn ở thread khác và không sửa mọi deadlock. ASP.NET Core thường không có SynchronizationContext như UI, nên không áp blanket chỉ vì lời khuyên dành cho UI/classic ASP.NET. Nếu phải cập nhật UI sau await, chuyển về dispatcher theo API framework; không dùng ConfigureAwait(false) rồi truy cập UI tùy ý.",
+          "sourceIds": [
+            "enrich.p1.csharp.configureawait"
+          ],
+          "outcomeIds": [
+            "csharp-async.outcome.nonblocking"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.csharp"
+        "src.official.csharp",
+        "enrich.p1.csharp.async",
+        "enrich.p1.csharp.cancellation",
+        "enrich.p1.csharp.configureawait"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.csharp",
-          "supports": "Trình biên dịch C# biên dịch phương thức async thành một state machine; CancellationToken cung cấp cơ chế hủy tác vụ hợp tác (cooperative cancellation)",
+          "supports": "`await` tạm dừng continuation khi tác vụ chưa xong; CancellationToken cung cấp cơ chế hủy tác vụ hợp tác (cooperative cancellation)",
           "coreIdeaIds": [
             "cs.async-state-machine",
             "cs.cancellation-token"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.async",
+          "supports": "`await` tạm dừng continuation khi tác vụ chưa xong",
+          "coreIdeaIds": [
+            "cs.async-state-machine"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.cancellation",
+          "supports": "CancellationToken cung cấp cơ chế hủy tác vụ hợp tác (cooperative cancellation)",
+          "coreIdeaIds": [
+            "cs.cancellation-token"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.configureawait",
+          "supports": "ConfigureAwait điều khiển capture context cho continuation",
+          "coreIdeaIds": [
+            "csharp-async-threading.idea.context"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Endpoint bắt đầu hai read-only HTTP requests độc lập, chờ cả hai bằng `Task.WhenAll`, truyền cancellation token và giới hạn concurrency khi input nhiều."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "csharp-async-threading.review.1",
+          "prompt": "`await` trên I/O chưa hoàn tất có nhất thiết tạo thread không?",
+          "answer": "Không; method ghi continuation và nhả caller thread trong lúc chờ.",
+          "explanation": "Async không đồng nghĩa parallel.",
+          "coreIdeaIds": [
+            "cs.async-state-machine"
+          ]
+        },
+        {
+          "id": "csharp-async-threading.review.2",
+          "prompt": "Hai await tuần tự có thực hiện đồng thời không?",
+          "answer": "Không; call thứ hai bắt đầu sau khi await thứ nhất hoàn tất.",
+          "explanation": "Khởi tạo tasks độc lập rồi WhenAll nếu concurrency có chủ đích.",
+          "coreIdeaIds": [
+            "cs.async-state-machine"
+          ]
+        },
+        {
+          "id": "csharp-async-threading.review.3",
+          "prompt": "CancellationToken có rollback side effect đã commit không?",
+          "answer": "Không; token là request hợp tác, side effect đã xảy ra cần recovery/idempotency riêng.",
+          "explanation": "Propagate token tới cancellable operations.",
+          "coreIdeaIds": [
+            "cs.cancellation-token"
+          ]
+        },
+        {
+          "id": "csharp-async-threading.review.4",
+          "prompt": "Danh sách rất lớn dùng Task.WhenAll không giới hạn có rủi ro gì?",
+          "answer": "Tạo quá nhiều concurrent requests, sockets hoặc rate-limit pressure.",
+          "explanation": "Giới hạn concurrency theo dependency capacity.",
+          "coreIdeaIds": [
+            "cs.async-state-machine"
+          ]
+        },
+        {
+          "id": "csharp-async-threading.review.5",
+          "prompt": "`.Result` trong request path có thể gây gì?",
+          "answer": "Thread blocking/starvation và tùy context có thể deadlock.",
+          "explanation": "Giữ async xuyên suốt call chain.",
+          "coreIdeaIds": [
+            "cs.async-state-machine"
+          ]
+        },
+        {
+          "id": "csharp-async-threading.review.configureawait",
+          "prompt": "ConfigureAwait(false) có bắt buộc tạo thread mới để chạy continuation không?",
+          "answer": "Không; nó thay policy capture context, không phải yêu cầu tạo thread.",
+          "explanation": "Nếu task đã hoàn tất, await có thể tiếp tục đồng bộ; vẫn giữ quy tắc truy cập UI và tránh blocking .Result.",
+          "coreIdeaIds": [
+            "csharp-async-threading.idea.context"
           ]
         }
       ]
@@ -2070,11 +3940,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Bất đồng bộ trong C#: Async/Await và Task-based Asynchronous Pattern (TAP)",
       "sourceIds": [
-        "src.official.csharp"
+        "src.official.csharp",
+        "enrich.p1.csharp.async",
+        "enrich.p1.csharp.cancellation",
+        "enrich.p1.csharp.configureawait"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2099,16 +3972,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "csharp-basics.outcome.records",
-          "description": "Tạo immutable data transfer objects (DTO) bằng cú pháp record cô đọng."
+          "description": "Tạo DTO bằng record và giải thích giới hạn của init-only, shallow copy và value equality."
         }
       ],
       "coreIdeas": [
         {
           "id": "cs.linq-declarative",
           "title": "LINQ chuyển đổi thao tác vòng lặp mệnh lệnh sang truy vấn khai báo",
-          "explanation": "LINQ cung cấp cú pháp thống nhất cho việc lọc, sắp xếp và biến đổi dữ liệu trên Collections, SQL hay XML. Cơ chế deferred execution giúp câu truy vấn chỉ thực thi khi dữ liệu được lặp qua.",
+          "explanation": "LINQ cung cấp cú pháp thống nhất cho việc lọc, sắp xếp và biến đổi dữ liệu trên Collections, SQL hay XML. Cơ chế deferred execution giúp câu truy vấn chỉ thực thi khi dữ liệu được lặp qua. Trade-off: LINQ biểu đạt query gọn nhưng deferred execution/translation có thể làm thời điểm và nơi chạy khó thấy; kiểm generated SQL/materialization boundary.",
           "sourceIds": [
-            "src.official.csharp"
+            "src.official.csharp",
+            "enrich.p1.csharp.linq"
           ],
           "outcomeIds": [
             "csharp-basics.outcome.linq"
@@ -2116,26 +3990,125 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cs.records-immutability",
-          "title": "Record trong C# cung cấp ngữ nghĩa so sánh theo giá trị và tính bất biến",
-          "explanation": "Record tự động sinh các phương thức Equals, GetHashCode so sánh theo từng trường dữ liệu thay vì theo địa chỉ con trỏ, rất lý tưởng cho các thông điệp sự kiện và DTO.",
+          "title": "Record hỗ trợ value equality nhưng không bảo đảm deep immutability",
+          "explanation": "Record sinh value equality và cú pháp with để tạo bản sao với thay đổi một số thành viên. Record class là reference type, record struct là value type; không mặc định mọi record là immutable. Thuộc tính init chỉ hạn chế gán sau khởi tạo, còn List hoặc object lồng bên trong có thể thay đổi. with tạo shallow copy nên hai bản sao vẫn có thể chia sẻ list; equality của list thường theo identity, không tự so sánh từng phần tử. Dùng record cho value/DTO khi semantics phù hợp, chọn collection bất biến nếu cần trạng thái bất biến xuyên suốt.",
           "sourceIds": [
-            "src.official.csharp"
+            "src.official.csharp",
+            "enrich.p1.csharp.records"
           ],
           "outcomeIds": [
             "csharp-basics.outcome.records"
           ]
+        },
+        {
+          "id": "csharp-language-fundamentals.idea.types",
+          "title": "Value type, reference type và nullability",
+          "explanation": "Gán struct/int thường sao chép giá trị; gán class sao chép reference nên hai biến có thể trỏ cùng object. Đây là semantics của kiểu, không phải quy tắc đơn giản mọi value type ở stack và mọi reference ở heap. Nullable reference types giúp compiler cảnh báo đường có thể null, không tự validate JSON hoặc ngăn null ở runtime. Interface biểu đạt contract và generic giữ thông tin kiểu để tái sử dụng có kiểm tra; boxing value type thành object có thể tạo allocation.",
+          "sourceIds": [
+            "enrich.p1.csharp.types"
+          ],
+          "outcomeIds": [
+            "csharp-basics.outcome.linq"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.csharp"
+        "src.official.csharp",
+        "enrich.p1.csharp.linq",
+        "enrich.p1.csharp.records",
+        "enrich.p1.csharp.types"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.csharp",
-          "supports": "LINQ chuyển đổi thao tác vòng lặp mệnh lệnh sang truy vấn khai báo; Record trong C# cung cấp ngữ nghĩa so sánh theo giá trị và tính bất biến",
+          "supports": "LINQ chuyển đổi thao tác vòng lặp mệnh lệnh sang truy vấn khai báo; Record hỗ trợ value equality nhưng không bảo đảm deep immutability",
           "coreIdeaIds": [
             "cs.linq-declarative",
             "cs.records-immutability"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.linq",
+          "supports": "LINQ chuyển đổi thao tác vòng lặp mệnh lệnh sang truy vấn khai báo",
+          "coreIdeaIds": [
+            "cs.linq-declarative"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.records",
+          "supports": "Record hỗ trợ value equality nhưng không bảo đảm deep immutability",
+          "coreIdeaIds": [
+            "cs.records-immutability"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.csharp.types",
+          "supports": "Value type, reference type và nullability",
+          "coreIdeaIds": [
+            "csharp-language-fundamentals.idea.types"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "EF query project các cột cần thiết trước `ToListAsync`; record DTO mang giá trị trả về. Materialize một lần để tránh enumerate lại query."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "csharp-language-fundamentals.review.1",
+          "prompt": "LINQ query deferred bị thực thi khi nào?",
+          "answer": "Thường khi enumerate/materialize; ToList/Count có thể thực thi ngay.",
+          "explanation": "Enumerate nhiều lần có thể chạy source query nhiều lần.",
+          "coreIdeaIds": [
+            "cs.linq-declarative"
+          ]
+        },
+        {
+          "id": "csharp-language-fundamentals.review.2",
+          "prompt": "`IQueryable` khác `IEnumerable` khi query EF ra sao?",
+          "answer": "IQueryable giữ expression để provider dịch; IEnumerable chạy operators trên dữ liệu ở process.",
+          "explanation": "Materialize quá sớm kéo nhiều dữ liệu về client.",
+          "coreIdeaIds": [
+            "cs.linq-declarative"
+          ]
+        },
+        {
+          "id": "csharp-language-fundamentals.review.3",
+          "prompt": "Record chứa mutable list có làm toàn object immutable không?",
+          "answer": "Không; list vẫn có thể mutate dù property không gán lại.",
+          "explanation": "Value equality/copy không tự deep-freeze references.",
+          "coreIdeaIds": [
+            "cs.records-immutability"
+          ]
+        },
+        {
+          "id": "csharp-language-fundamentals.review.4",
+          "prompt": "Vì sao entity identity không luôn nên dùng record value equality?",
+          "answer": "Hai entity có cùng fields vẫn có thể là hai identity khác nhau theo domain.",
+          "explanation": "Chọn equality semantics theo model.",
+          "coreIdeaIds": [
+            "cs.records-immutability"
+          ]
+        },
+        {
+          "id": "csharp-language-fundamentals.review.5",
+          "prompt": "Query LINQ bị lỗi translation thường lộ ở thời điểm nào?",
+          "answer": "Khi provider execute/materialize query.",
+          "explanation": "Boundary execution cần error handling/measurement.",
+          "coreIdeaIds": [
+            "cs.linq-declarative"
+          ]
+        },
+        {
+          "id": "csharp-language-fundamentals.review.types",
+          "prompt": "Gán biến class cho biến khác có tạo object độc lập không?",
+          "answer": "Không; hai biến thường giữ reference tới cùng object.",
+          "explanation": "Muốn snapshot độc lập cần copy có chủ đích; copy nông vẫn chia sẻ object lồng nhau.",
+          "coreIdeaIds": [
+            "csharp-language-fundamentals.idea.types"
           ]
         }
       ]
@@ -2144,11 +4117,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nền tảng ngôn ngữ C#: Kiểu dữ liệu, Hướng đối tượng và LINQ",
       "sourceIds": [
-        "src.official.csharp"
+        "src.official.csharp",
+        "enrich.p1.csharp.linq",
+        "enrich.p1.csharp.records",
+        "enrich.p1.csharp.types"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2180,9 +4156,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css.box-model",
           "title": "box-sizing: border-box giúp kích thước phần tử bao gồm cả padding và border",
-          "explanation": "Đặt border-box toàn cục giúp việc tính toán chiều rộng, chiều cao trở nên trực quan, không bị vỡ layout khi thêm viền hoặc khoảng đệm.",
+          "explanation": "Box model gồm content, padding, border và margin. Với content-box, width áp cho content; border-box tính padding/border vào width, còn margin vẫn nằm ngoài. Reset thường dùng `*, *::before, *::after { box-sizing: border-box; }`. width 200px với padding 20px và border 1px mỗi bên để lại 158px content khi dùng border-box. Quy tắc này giúp tính kích thước, không giải quyết mọi overflow: intrinsic min-size của flex/grid, ảnh lớn và chuỗi không ngắt vẫn cần max-width, min-width: 0 hoặc wrap phù hợp.",
           "sourceIds": [
-            "src.official.css"
+            "src.official.css",
+            "enrich.p1.css.box-sizing"
           ],
           "outcomeIds": [
             "css-layouts.outcome.flexbox"
@@ -2191,9 +4168,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css.flex-vs-grid",
           "title": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
-          "explanation": "Dùng Flexbox khi muốn sắp xếp nội dung theo dòng hoặc theo cột độc lập. Dùng Grid khi muốn các phần tử căn chỉnh thẳng hàng theo cả hàng ngang và cột dọc đồng thời.",
+          "explanation": "Dùng Flexbox khi muốn sắp xếp nội dung theo dòng hoặc theo cột độc lập. Dùng Grid khi muốn các phần tử căn chỉnh thẳng hàng theo cả hàng ngang và cột dọc đồng thời. Trade-off: Grid kiểm soát hai chiều còn Flexbox theo một trục; box sizing không loại bỏ intrinsic min-size hay overflow.",
           "sourceIds": [
-            "src.official.css"
+            "src.official.css",
+            "enrich.p1.css.flexbox",
+            "enrich.p1.css.grid"
           ],
           "outcomeIds": [
             "css-layouts.outcome.grid"
@@ -2201,7 +4180,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.css"
+        "src.official.css",
+        "enrich.p1.css.box-sizing",
+        "enrich.p1.css.flexbox",
+        "enrich.p1.css.grid"
       ],
       "learningReferences": [
         {
@@ -2211,6 +4193,81 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "css.box-model",
             "css.flex-vs-grid"
           ]
+        },
+        {
+          "sourceId": "enrich.p1.css.box-sizing",
+          "supports": "box-sizing: border-box giúp kích thước phần tử bao gồm cả padding và border",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.css.flexbox",
+          "supports": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.css.grid",
+          "supports": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Toolbar dùng Flexbox theo hàng; product cards dùng Grid tracks căn cột. `box-sizing: border-box` giúp width card gồm padding/border nhưng vẫn kiểm min-size/overflow."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "css-modern-layouts.review.1",
+          "prompt": "Một toolbar theo một trục thường dùng Flexbox vì sao?",
+          "answer": "Flexbox phân phối items trên một main axis và căn cross axis.",
+          "explanation": "Nội dung quyết định chiều dài item linh hoạt.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.2",
+          "prompt": "Grid hợp với gallery cần track thẳng hàng ra sao?",
+          "answer": "Grid định nghĩa tracks theo cả hàng và cột.",
+          "explanation": "Dùng khi quan hệ hai chiều quan trọng hơn flow một trục.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.3",
+          "prompt": "`border-box` có bao gồm margin trong width không?",
+          "answer": "Không; padding/border nằm trong declared width, margin vẫn ở ngoài.",
+          "explanation": "Box sizing dễ tính hơn nhưng spacing còn cần quản lý.",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.4",
+          "prompt": "Flex item bị tràn dù có `flex-shrink` thì thử gì?",
+          "answer": "Kiểm tra min-width/min-height mặc định theo content; `min-width: 0` có thể cho phép co.",
+          "explanation": "Giải pháp phụ thuộc trục layout và overflow mong muốn.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.5",
+          "prompt": "Grid auto-fit collapse điều gì so với auto-fill?",
+          "answer": "Auto-fit có thể collapse empty tracks để item hiện có giãn; auto-fill giữ track slots.",
+          "explanation": "Chọn theo phân phối khoảng trống cuối hàng.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
         }
       ]
     },
@@ -2218,17 +4275,20 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Bố cục CSS hiện đại: Flexbox, Grid và Box Model",
       "sourceIds": [
-        "src.official.css"
+        "src.official.css",
+        "enrich.p1.css.box-sizing",
+        "enrich.p1.css.flexbox",
+        "enrich.p1.css.grid"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
     "id": "css-responsive-media",
     "title": "Thiết kế Web thích ứng: Media Queries, CSS Variables và Viewport Units",
-    "summary": "Tạo giao diện tương thích mọi kích thước màn hình điện thoại, tablet, desktop bằng media queries và biến CSS.",
+    "summary": "Thiết kế bố cục có khả năng thích ứng theo viewport và theme bằng media queries, CSS custom properties và viewport-aware sizing.",
     "content": {
       "scope": "Responsive Web Design, Mobile-first approach, Media queries, CSS Custom Properties (Variables), clamp().",
       "inScope": [
@@ -2243,7 +4303,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "css-responsive.outcome.mobile-first",
-          "description": "Viết CSS theo hướng Mobile-first giúp tối ưu dung lượng và trải nghiệm trên thiết bị di động."
+          "description": "Viết CSS mobile-first và chọn breakpoint theo nội dung; kiểm tra responsive, zoom và overflow thực tế."
         },
         {
           "id": "css-responsive.outcome.variables",
@@ -2254,7 +4314,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css.mobile-first",
           "title": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ",
-          "explanation": "Viết CSS mặc định cho di động, sau đó dùng `@media (min-width: ...)` để mở rộng giao diện khi màn hình lớn hơn. Cách này giúp code gọn hơn và tăng tốc độ tải trên mạng 3G/4G.",
+          "explanation": "Viết base style hẹp rồi mở rộng khi nội dung cần thêm không gian; breakpoint không gắn cứng với tên thiết bị. Base style không tự làm tải nhanh nếu asset/font/JS không được tối ưu. Ví dụ: card một cột thành grid khi chiều rộng đo được đủ. Trade-off: progressive layout linh hoạt nhưng cần kiểm intermediate widths và zoom.",
           "sourceIds": [
             "src.official.css"
           ],
@@ -2264,26 +4324,99 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "css.variables-theming",
-          "title": "CSS Variables cho phép thay đổi theme trong thời gian chạy",
-          "explanation": "Định nghĩa biến màu sắc ở `:root`, sau đó ghi đè biến đó ở `[data-theme=\"dark\"]`. Toàn bộ giao diện sẽ chuyển đổi tức thì mà không cần nạp lại file CSS mới.",
+          "title": "CSS custom properties hỗ trợ token theme tại runtime",
+          "explanation": "CSS custom property cascade theo element và đổi runtime theo selector/theme; thay biến không tải lại stylesheet nhưng browser vẫn style/repaint phần bị ảnh hưởng. Scope token semantic, fallback và contrast cho mọi state. Trade-off: theme runtime dễ phối hợp nhưng cascade/inheritance có thể tạo override khó theo dõi.",
           "sourceIds": [
             "src.official.css"
           ],
           "outcomeIds": [
             "css-responsive.outcome.variables"
           ]
+        },
+        {
+          "id": "css-responsive-media.idea.fluid",
+          "title": "Media query và kích thước linh hoạt theo nội dung",
+          "explanation": "Media query dùng điều kiện như min-width để thay layout khi nội dung không còn vừa; breakpoint không cần trùng tên mẫu điện thoại. Dùng `font-size: clamp(1rem, 0.9rem + 0.5vw, 1.4rem)` để giới hạn cỡ chữ fluid, nhưng vẫn kiểm tra zoom và tiếng Việt dài. Grid `minmax(0, 1fr)` hoặc flex child min-width:0 xử lý intrinsic overflow khi phù hợp. Test ở khoảng giữa breakpoint, nội dung dài và 200% zoom; mobile-first không tự giảm bundle JavaScript.",
+          "sourceIds": [
+            "enrich.p1.css.clamp"
+          ],
+          "outcomeIds": [
+            "css-responsive.outcome.mobile-first"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.css"
+        "src.official.css",
+        "enrich.p1.css.clamp"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.css",
-          "supports": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ; CSS Variables cho phép thay đổi theme trong thời gian chạy",
+          "supports": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ; CSS custom properties hỗ trợ token theme tại runtime",
           "coreIdeaIds": [
             "css.mobile-first",
             "css.variables-theming"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.css.clamp",
+          "supports": "Media query và kích thước linh hoạt theo nội dung",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.fluid"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Base style hiển thị một cột ở viewport hẹp; grid đổi cột khi nội dung đủ rộng. Theme đổi semantic custom properties, còn contrast và focus states được kiểm riêng."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "css-responsive-media.review.1",
+          "prompt": "Mobile-first breakpoint thường mở rộng bằng `min-width` vì sao?",
+          "answer": "Base layout phục vụ hẹp rồi thêm khả năng khi đủ không gian.",
+          "explanation": "Breakpoint theo nội dung, không theo device label.",
+          "coreIdeaIds": [
+            "css.mobile-first"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.2",
+          "prompt": "`100vh` có thể sai trên mobile khi nào?",
+          "answer": "Browser chrome động làm vùng hiển thị thay đổi theo scroll.",
+          "explanation": "Kiểm dynamic viewport unit/fallback trong browser target.",
+          "coreIdeaIds": [
+            "css.mobile-first"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.3",
+          "prompt": "CSS custom property đổi theme lúc nào?",
+          "answer": "Runtime theo cascade/inheritance và selector.",
+          "explanation": "Sass variable được resolve trong compile.",
+          "coreIdeaIds": [
+            "css.variables-theming"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.4",
+          "prompt": "Theme dark cần kiểm ngoài background/text gì?",
+          "answer": "Contrast, focus/error/disabled states, form controls và assets.",
+          "explanation": "Token semantic giúp đổi toàn hệ thống nhất quán.",
+          "coreIdeaIds": [
+            "css.variables-theming"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.5",
+          "prompt": "Breakpoint nên chọn dựa trên điều gì?",
+          "answer": "Điểm mà content/layout không còn hoạt động tốt.",
+          "explanation": "Test intermediate widths và zoom/text scaling.",
+          "coreIdeaIds": [
+            "css.mobile-first"
           ]
         }
       ]
@@ -2292,11 +4425,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Thiết kế Web thích ứng: Media Queries, CSS Variables và Viewport Units",
       "sourceIds": [
-        "src.official.css"
+        "src.official.css",
+        "enrich.p1.css.clamp"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2327,8 +4461,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "sec.defense-in-depth",
-          "title": "Phòng thủ theo chiều sâu không bao giờ đặt cược sự an toàn vào một lớp bảo vệ duy nhất",
-          "explanation": "Nếu tường lửa bị vượt qua, lớp xác thực phải chặn lại. Nếu xác thực bị lừa, lớp phân quyền phải giới hạn thiệt hại. Nếu dữ liệu bị đánh cắp, lớp mã hóa phải ngăn kẻ tấn công đọc được nội dung.",
+          "title": "Defense in depth phối hợp lớp kiểm soát độc lập",
+          "explanation": "Defense in depth phối hợp các lớp ngăn chặn, phát hiện và giới hạn thiệt hại: hardening host, authentication, object authorization, phân đoạn mạng, mã hóa và backup. Các lớp không nên cùng phụ thuộc một credential hoặc một cấu hình sai duy nhất. Mã hóa at rest không ngăn attacker dùng ứng dụng đã chiếm quyền để đọc plaintext. Kiểm tra đường bypass và khả năng phục hồi; số lượng lớp hoặc công cụ không tự chứng minh mức bảo vệ.",
           "sourceIds": [
             "src.official.nist-cybersecurity"
           ],
@@ -2338,10 +4472,22 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "sec.stride-framework",
-          "title": "STRIDE phân loại mọi cuộc tấn công vào 6 nhóm nguy cơ kinh điển",
-          "explanation": "Spoofing (Giả mạo), Tampering (Sửa đổi dữ liệu), Repudiation (Chối bỏ trách nhiệm), Information Disclosure (Lộ thông tin), Denial of Service (Từ chối dịch vụ), Elevation of Privilege (Leo thang đặc quyền).",
+          "title": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
+          "explanation": "STRIDE gợi ý sáu nhóm threat: Spoofing (giả mạo), Tampering (sửa đổi), Repudiation (chối bỏ), Information Disclosure (lộ dữ liệu), Denial of Service (cạn tài nguyên) và Elevation of Privilege (leo quyền). Vẽ actor, data flow, asset và trust boundary rồi hỏi threat ở từng chỗ; ví dụ webhook cần xác thực sender, chống sửa payload và duplicate/replay. Framework giúp không bỏ sót góc nhìn, không thay đánh giá likelihood/impact và kiểm chứng control.",
           "sourceIds": [
-            "src.official.nist-cybersecurity"
+            "src.official.nist-cybersecurity",
+            "enrich.p1.security.stride"
+          ],
+          "outcomeIds": [
+            "sec-core.outcome.zero-trust"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.idea.cia-zero-trust",
+          "title": "CIA, attack surface và Zero Trust định hướng quyết định",
+          "explanation": "CIA gồm confidentiality (người không có quyền không đọc được), integrity (không thay đổi trái phép) và availability (dịch vụ sẵn dùng theo nhu cầu). Các mục tiêu có trade-off, như kiểm tra chặt nhưng làm tăng latency. Attack surface gồm endpoint, credential, dependency và đường vận hành có thể bị tác động; giảm phần không cần thiết trước khi thêm công cụ. Zero Trust không tin chỉ vì request ở LAN: policy đánh giá identity, thiết bị và resource, cấp quyền nhỏ và có thời hạn. Không đồng nghĩa hỏi mật khẩu mỗi packet hoặc mua một sản phẩm duy nhất.",
+          "sourceIds": [
+            "enrich.p1.security.zerotrust"
           ],
           "outcomeIds": [
             "sec-core.outcome.zero-trust"
@@ -2349,15 +4495,94 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.nist-cybersecurity"
+        "src.official.nist-cybersecurity",
+        "enrich.p1.security.stride",
+        "enrich.p1.security.zerotrust"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.nist-cybersecurity",
-          "supports": "Phòng thủ theo chiều sâu không bao giờ đặt cược sự an toàn vào một lớp bảo vệ duy nhất; STRIDE phân loại mọi cuộc tấn công vào 6 nhóm nguy cơ kinh điển",
+          "supports": "Defense in depth phối hợp lớp kiểm soát độc lập; STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
           "coreIdeaIds": [
             "sec.defense-in-depth",
             "sec.stride-framework"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.security.stride",
+          "supports": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
+          "coreIdeaIds": [
+            "sec.stride-framework"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.security.zerotrust",
+          "supports": "CIA, attack surface và Zero Trust định hướng quyết định",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Vẽ browser → API → database data flow. Tại API trust boundary, dùng STRIDE tìm spoofing/IDOR, tampering/input, disclosure và DoS; gán mitigation cùng owner."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "cybersecurity-core.review.1",
+          "prompt": "STRIDE giúp analyst làm gì với một data flow?",
+          "answer": "Đặt câu hỏi theo sáu nhóm threat tại component và trust boundary.",
+          "explanation": "Nó không tự xếp risk hay chứng minh threat model đầy đủ.",
+          "coreIdeaIds": [
+            "sec.stride-framework"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.2",
+          "prompt": "Authentication và authorization thuộc lớp nào trong threat analysis?",
+          "answer": "Chúng xử lý identity/access; threat model còn xét tampering, disclosure, DoS và các threat khác.",
+          "explanation": "Không đồng nhất identity proof với permission.",
+          "coreIdeaIds": [
+            "sec.stride-framework"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.3",
+          "prompt": "Nhiều control có tạo defense in depth nếu tất cả dùng cùng một credential?",
+          "answer": "Không chắc; lỗi credential chung có thể bypass nhiều lớp cùng lúc.",
+          "explanation": "Control cần failure independence và test.",
+          "coreIdeaIds": [
+            "sec.defense-in-depth"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.4",
+          "prompt": "CIA availability khác confidentiality ra sao?",
+          "answer": "Availability là khả năng truy cập đúng lúc; confidentiality ngăn disclosure trái phép.",
+          "explanation": "Một DoS có thể hỏng availability mà không lộ dữ liệu.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.5",
+          "prompt": "Threat model cũ cần cập nhật khi nào?",
+          "answer": "Khi asset, trust boundary, data flow hoặc capability thay đổi đáng kể.",
+          "explanation": "Gắn threat với owner/mitigation có thể kiểm thử.",
+          "coreIdeaIds": [
+            "sec.stride-framework"
+          ]
+        },
+        {
+          "id": "cybersecurity-core.review.cia",
+          "prompt": "Backup tốt chủ yếu hỗ trợ mục tiêu nào trong CIA?",
+          "answer": "Availability và phục hồi integrity sau lỗi; nó không tự giữ confidentiality.",
+          "explanation": "Backup vẫn cần encryption, quyền và bài thử restore; bản sao công khai có thể tạo data leak.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
           ]
         }
       ]
@@ -2366,11 +4591,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nguyên lý An toàn Thông tin: Tam giác CIA, Mô hình Đe dọa và Phòng thủ Chiều sâu",
       "sourceIds": [
-        "src.official.nist-cybersecurity"
+        "src.official.nist-cybersecurity",
+        "enrich.p1.security.stride",
+        "enrich.p1.security.zerotrust"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2411,7 +4638,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "de.flow",
           "title": "Các bước pipeline và data contract",
-          "explanation": "Pipeline đưa dữ liệu qua ingestion, biến đổi và xuất bản. Contract nêu schema, ý nghĩa, đơn vị, key và freshness để consumer hiểu cách dùng. Kiểm tra ở producer boundary giúp phát hiện sai lệch trước khi lan qua các bước sau.",
+          "explanation": "Pipeline chuyển dữ liệu từ nguồn qua ingestion, transform tới dataset consumer dùng được. ETL biến đổi trước khi nạp nơi đích; ELT nạp rồi biến đổi bằng compute của nơi đích, hữu ích khi muốn giữ raw cho tái xử lý. Contract ghi schema, đơn vị, key, timezone, owner và freshness, không chỉ kiểu cột. Chọn nơi lưu theo cách dùng: object storage phù hợp raw/file lớn, warehouse thuận query phân tích, database ứng dụng phục vụ transaction. Không dùng một store cho mọi access pattern. Giữ ranh giới source-of-truth và lineage khi copy dữ liệu; quyền/retention phải đi theo dữ liệu qua từng tầng.",
           "sourceIds": [
             "src.learn.de-ingestion",
             "postgresql.18.constraints"
@@ -2423,7 +4650,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "de.batchstream",
           "title": "Đánh đổi giữa batch và stream",
-          "explanation": "Batch gom dữ liệu theo cửa sổ rồi xử lý; streaming xử lý liên tục để giảm độ trễ nhưng tăng độ phức tạp về ordering, state và vận hành. Chọn theo thời hạn dữ liệu cần có, chi phí và khả năng phục hồi thay vì chọn công nghệ theo xu hướng.",
+          "explanation": "Batch gom một tập hữu hạn theo lịch/cửa sổ rồi xử lý, dễ replay và tiết kiệm khi báo cáo chỉ cần mỗi ngày. Stream xử lý nguồn liên tục để giảm độ trễ, đổi lại cần state, checkpoint, event time và late/out-of-order handling. Processing time là lúc hệ thống xử lý; event time là lúc sự kiện phát sinh, nên tổng hợp theo ngày nghiệp vụ phải có policy cho event đến trễ. Không mặc định mọi sự kiện đến đúng thứ tự. Chọn theo freshness thật sự cần, chi phí và năng lực recovery; micro-batch là lựa chọn trung gian, không cần ép mọi pipeline thành streaming.",
           "sourceIds": [
             "src.learn.de-batchstream"
           ],
@@ -2474,7 +4701,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.perf"
       ],
       "granularityRationale": "Contract pipeline, kiểu xử lý, quality, replay và vận hành tạo năng lực thống nhất dùng trong vai trò dữ liệu và AI. Operator và công cụ vendor là tài liệu hoặc resource, không phải Unit.",
-      "reviewQuestionRationale": "Câu hỏi đánh giá suy luận về grain, độ tin cậy và freshness thay vì học cú pháp công cụ.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.learn.de-ingestion",
@@ -2518,6 +4745,59 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "de.operations"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Báo cáo doanh thu theo ngày",
+          "explanation": "Nạp orders theo cửa sổ ngày ở timezone nghiệp vụ, giữ raw và transform version. Loại duplicate theo order_id, quarantine amount/currency không hợp lệ, rồi publish partition thay thế nguyên tử khi completeness/freshness đạt policy. Replay ngày cũ phải tạo cùng output với cùng input/version, không append thêm doanh thu."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "data-engineering-fundamentals.review.1",
+          "prompt": "Contract `amount` cần thêm metadata gì để consumer hiểu?",
+          "answer": "Đơn vị/currency, semantic definition, nullability, range và key/freshness phù hợp.",
+          "explanation": "Tên cột không định nghĩa business meaning.",
+          "coreIdeaIds": [
+            "de.flow"
+          ]
+        },
+        {
+          "id": "data-engineering-fundamentals.review.2",
+          "prompt": "Vì sao chọn stream thay batch có thể tăng rủi ro vận hành?",
+          "answer": "Ordering/late events/state/replay liên tục làm complexity cao hơn.",
+          "explanation": "Chọn theo freshness SLA thực sự cần.",
+          "coreIdeaIds": [
+            "de.batchstream"
+          ]
+        },
+        {
+          "id": "data-engineering-fundamentals.review.3",
+          "prompt": "Freshness check pass chứng minh uniqueness không?",
+          "answer": "Không; đó là invariant khác và cần check riêng.",
+          "explanation": "Mỗi quality rule chỉ chứng minh predicate nó thực hiện.",
+          "coreIdeaIds": [
+            "de.quality"
+          ]
+        },
+        {
+          "id": "data-engineering-fundamentals.review.4",
+          "prompt": "Backfill cùng input nhưng đổi transform version có thể cho gì?",
+          "answer": "Output khác; cần provenance version và quy tắc thay thế/correction.",
+          "explanation": "Replay identity phải gồm logic/range thích hợp.",
+          "coreIdeaIds": [
+            "de.replay"
+          ]
+        },
+        {
+          "id": "data-engineering-fundamentals.review.5",
+          "prompt": "Orchestrator báo task success có đủ để công bố dataset?",
+          "answer": "Không; output cần validation/freshness/lineage theo contract.",
+          "explanation": "Process exit code không chứng minh nội dung đúng.",
+          "coreIdeaIds": [
+            "de.operations"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -2531,9 +4811,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.learn.de-airflow",
         "src.perf"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2563,10 +4843,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "data-lakehouse-architecture.idea.acid",
-          "title": "Giao dịch ACID trên lưu trữ đối tượng",
-          "explanation": "Bằng cách bổ sung lớp quản lý metadata nhật ký giao dịch, định dạng bảng mở đem lại khả năng đọc/ghi đồng thời an toàn cho Parquet files.",
+          "title": "Table protocol quản lý snapshot/transaction trên data files",
+          "explanation": "Lakehouse bổ sung table metadata/protocol trên data files ở object storage để engine đọc snapshot nhất quán và commit thay đổi có kiểm soát. Delta dùng transaction log; Iceberg quản lý metadata/snapshot và data files qua catalog/commit phù hợp. Chỉ cùng đọc Parquet không đảm bảo ACID: mọi writer phải tuân protocol và engine/version tương thích. Concurrent write có thể conflict và cần retry hợp lệ. Table format khác query engine; chọn catalog, quyền và compaction theo workload, không giả định chi phí luôn thấp hơn warehouse.",
           "sourceIds": [
-            "src.official.spark"
+            "src.official.spark",
+            "enrich.p1.lakehouse.delta",
+            "enrich.p1.lakehouse.iceberg"
           ],
           "outcomeIds": [
             "data-lakehouse-architecture.out.1"
@@ -2574,26 +4856,128 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-lakehouse-architecture.idea.medallion",
-          "title": "Kiến trúc phân tầng Medallion",
-          "explanation": "Dữ liệu được làm sạch dần dần qua các tầng: Bronze (raw dữ liệu thô), Silver (làm sạch và chuẩn hóa), Gold (tổng hợp cho kinh doanh).",
+          "title": "Medallion là pattern phân tầng dữ liệu theo mục đích xử lý",
+          "explanation": "Medallion phân tầng Bronze lưu dữ liệu nguồn, Silver làm sạch/chuẩn hóa và Gold phục vụ chỉ số/use case. Tên tầng không tạo quality gate: mỗi bước cần contract schema, owner, freshness, lineage và kiểm tra chất lượng. Giữ raw giúp replay nhưng cần retention và quyền. Tránh tạo ba bản sao chỉ vì tên pattern; có thể dùng ít tầng khi dữ liệu nhỏ hoặc chi phí/latency không phù hợp.",
           "sourceIds": [
-            "src.official.spark"
+            "src.official.spark",
+            "enrich.p1.lakehouse.medallion"
           ],
           "outcomeIds": [
             "data-lakehouse-architecture.out.2"
           ]
+        },
+        {
+          "id": "data-lakehouse-architecture.idea.evolution",
+          "title": "Schema evolution và time travel cần policy retention",
+          "explanation": "Schema enforcement từ chối write không khớp contract; evolution cho phép thay đổi có chủ đích với engine/protocol hỗ trợ. Iceberg dùng field IDs để theo dõi identity qua rename, còn Delta cần cấu hình/tính năng tương ứng; không mặc định mọi thay đổi kiểu đều an toàn. Time travel đọc snapshot theo version/time, hữu ích debug và tái lập kết quả. Snapshot metadata còn nhưng file đã vacuum/expire thì có thể không đọc được; đặt retention theo nhu cầu recovery và chi phí, không coi time travel là backup độc lập.",
+          "sourceIds": [
+            "enrich.p1.lakehouse.delta",
+            "enrich.p1.lakehouse.iceberg"
+          ],
+          "outcomeIds": [
+            "data-lakehouse-architecture.out.1"
+          ]
         }
       ],
       "sourceIds": [
-        "src.official.spark"
+        "src.official.spark",
+        "enrich.p1.lakehouse.delta",
+        "enrich.p1.lakehouse.iceberg",
+        "enrich.p1.lakehouse.medallion"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.spark",
-          "supports": "Giao dịch ACID trên lưu trữ đối tượng; Kiến trúc phân tầng Medallion",
+          "supports": "Table protocol quản lý snapshot/transaction trên data files; Medallion là pattern phân tầng dữ liệu theo mục đích xử lý",
           "coreIdeaIds": [
             "data-lakehouse-architecture.idea.acid",
             "data-lakehouse-architecture.idea.medallion"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.lakehouse.delta",
+          "supports": "Table protocol quản lý snapshot/transaction trên data files; Schema evolution và time travel cần policy retention",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.acid",
+            "data-lakehouse-architecture.idea.evolution"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.lakehouse.iceberg",
+          "supports": "Table protocol quản lý snapshot/transaction trên data files; Schema evolution và time travel cần policy retention",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.acid",
+            "data-lakehouse-architecture.idea.evolution"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.lakehouse.medallion",
+          "supports": "Medallion là pattern phân tầng dữ liệu theo mục đích xử lý",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.medallion"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Bronze giữ ingest provenance, Silver chuẩn hóa key/schema, Gold phục vụ query tổng hợp; table protocol/công cụ cụ thể quản lý snapshot/commit thay vì giả định Parquet tự có ACID."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "data-lakehouse-architecture.review.1",
+          "prompt": "Parquet tự bảo đảm ACID concurrent writes không?",
+          "answer": "Không; Parquet là file format, table protocol/catalog/engine cung cấp transaction semantics.",
+          "explanation": "Kiểm capability version cụ thể.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.acid"
+          ]
+        },
+        {
+          "id": "data-lakehouse-architecture.review.2",
+          "prompt": "Bronze/Silver/Gold có phải ba bản copy bắt buộc?",
+          "answer": "Không; Medallion là pattern, layer chỉ nên có khi phục vụ transformation boundary có ý nghĩa.",
+          "explanation": "Không copy để tuân một nhãn máy móc.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.medallion"
+          ]
+        },
+        {
+          "id": "data-lakehouse-architecture.review.3",
+          "prompt": "Hai writer cùng commit có behavior do đâu quyết định?",
+          "answer": "Table protocol/catalog/engine conflict detection và transaction implementation.",
+          "explanation": "Object storage đơn lẻ không định nghĩa table concurrency.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.acid"
+          ]
+        },
+        {
+          "id": "data-lakehouse-architecture.review.4",
+          "prompt": "Silver layer nên lưu gì khác raw Bronze?",
+          "answer": "Thường dữ liệu đã validate/chuẩn hóa theo domain; contract cụ thể của hệ thống quyết định.",
+          "explanation": "Giữ lineage để truy về source.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.medallion"
+          ]
+        },
+        {
+          "id": "data-lakehouse-architecture.review.5",
+          "prompt": "Lakehouse tự động thay mọi data warehouse không?",
+          "answer": "Không; cần đánh giá workload, governance, concurrency, query performance và operations.",
+          "explanation": "Tính mở không đồng nghĩa mọi feature tương đương.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.acid"
+          ]
+        },
+        {
+          "id": "data-lakehouse-architecture.review.retention",
+          "prompt": "Vì sao time travel có thể thất bại dù nhớ version cần đọc?",
+          "answer": "File dữ liệu hoặc metadata phục vụ snapshot có thể đã bị xóa theo retention.",
+          "explanation": "Kiểm tra vacuum/snapshot expiration và lưu backup độc lập theo yêu cầu recovery.",
+          "coreIdeaIds": [
+            "data-lakehouse-architecture.idea.evolution"
           ]
         }
       ]
@@ -2602,11 +4986,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiến trúc Data Lakehouse: Delta Lake & Apache Iceberg",
       "sourceIds": [
-        "src.official.spark"
+        "src.official.spark",
+        "enrich.p1.lakehouse.delta",
+        "enrich.p1.lakehouse.iceberg",
+        "enrich.p1.lakehouse.medallion"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2659,7 +5046,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dm.relationships",
           "title": "Cardinality và tính toàn vẹn",
-          "explanation": "Quan hệ biểu đạt bản ghi nào có thể liên kết và số lượng ra sao. Trong quan hệ một-nhiều, foreign key thường nằm ở phía nhiều; quan hệ nhiều-nhiều cần cấu trúc liên kết khi bản thân quan hệ có thuộc tính hoặc cần constraint.",
+          "explanation": "Cardinality mô tả một-một, một-nhiều hay nhiều-nhiều và optionality cho biết liên kết có thể thiếu không. Foreign key ở phía nhiều bảo vệ tham chiếu, nhưng không tự giới hạn một-một nếu thiếu UNIQUE; NOT NULL dùng khi quan hệ bắt buộc. Quan hệ nhiều-nhiều cần bảng liên kết, thường có UNIQUE trên cặp key; nếu quan hệ có thuộc tính như enrolled_at thì nó có dữ kiện riêng. Xác định hành vi delete/reassign từ nghiệp vụ trước CASCADE, vì xóa parent có thể xóa dữ liệu còn phải giữ. Kiểm tra query grain khi JOIN để không nhân số đo.",
           "sourceIds": [
             "postgresql.18.constraints"
           ],
@@ -2670,7 +5057,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dm.normalization",
           "title": "Normalization và anomaly",
-          "explanation": "Normalization tách các dữ kiện theo dependency để giảm cập nhật lặp và mâu thuẫn. Lưu địa chỉ phòng ban trên từng hàng nhân viên tạo anomaly khi địa chỉ đổi. Chuẩn hóa hỗ trợ integrity nhưng vẫn cần xét nhu cầu truy vấn và quyền sở hữu dữ kiện.",
+          "explanation": "Normalization sắp dữ kiện theo functional dependency để giảm insert/update/delete anomaly. 1NF tránh nhóm lặp và biểu đạt giá trị theo mô hình cột; 2NF loại phụ thuộc chỉ vào một phần khóa ghép; 3NF loại phụ thuộc bắc cầu giữa các thuộc tính không khóa. Ví dụ lưu địa chỉ phòng ban trên mọi nhân viên buộc cập nhật nhiều hàng và có thể giữ hai địa chỉ mâu thuẫn; tách Department rồi tham chiếu khóa. Chuẩn hóa hỗ trợ integrity, không phải càng nhiều bảng càng tốt. Denormalize chỉ theo access pattern đo được và xác định owner/cơ chế đồng bộ của bản sao.",
           "sourceIds": [
             "database.microsoft.normalization"
           ],
@@ -2708,7 +5095,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "database.azure.data-modeling"
       ],
       "granularityRationale": "Mô hình hóa là năng lực thiết kế có thể tái sử dụng, khác với việc viết cú pháp SQL. Lộ trình từ identity và cardinality tới integrity cùng đánh đổi có mục tiêu thống nhất cho ứng dụng và phân tích.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra quyết định mô hình hóa và chi phí của lựa chọn thay thế, không kiểm tra thuộc lòng tên các dạng chuẩn hóa.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "postgresql.18.constraints",
@@ -2735,6 +5122,59 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "dm.tradeoffs"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Ứng dụng validate email sớm nhưng database UNIQUE trên email chuẩn hóa vẫn ngăn hai request đồng thời tạo cùng tài khoản."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "data-modeling-fundamentals.review.1",
+          "prompt": "Email làm khóa chính có rủi ro nào?",
+          "answer": "Có thể đổi, tái sử dụng hoặc có quy tắc chuẩn hóa phức tạp.",
+          "explanation": "Surrogate key ổn định vẫn cần unique business constraint.",
+          "coreIdeaIds": [
+            "dm.entities"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.review.2",
+          "prompt": "Many-to-many relation có thêm role và effective date thì lưu đâu?",
+          "answer": "Trên junction entity/association row.",
+          "explanation": "Quan hệ lúc đó mang dữ liệu nghiệp vụ riêng.",
+          "coreIdeaIds": [
+            "dm.relationships"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.review.3",
+          "prompt": "Lặp department address trên mọi employee gây anomaly nào?",
+          "answer": "Update cùng fact nhiều nơi dễ tạo giá trị mâu thuẫn.",
+          "explanation": "Normalization đặt fact ở một nơi có ownership rõ.",
+          "coreIdeaIds": [
+            "dm.normalization"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.review.4",
+          "prompt": "Hai request đồng thời cùng kiểm tra “email chưa có” có thể đua ra sao?",
+          "answer": "Cả hai qua application check rồi cùng insert; DB UNIQUE constraint là final guard.",
+          "explanation": "Validation sớm không thay constraint.",
+          "coreIdeaIds": [
+            "dm.constraints"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.review.5",
+          "prompt": "Denormalize trước khi đo query có thể gây gì?",
+          "answer": "Tạo consistency/backfill cost mà không có lợi ích performance chứng minh.",
+          "explanation": "Profile workload trước và xác định owner của duplicate.",
+          "coreIdeaIds": [
+            "dm.tradeoffs"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -2745,9 +5185,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "database.microsoft.normalization",
         "database.azure.data-modeling"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2820,7 +5260,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "postgresql.18.constraints"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
-      "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.airflow",
@@ -2840,6 +5280,59 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "data-pipeline-quality.replay"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Một freshness rule kiểm tra partition ngày D trước deadline; rule riêng kiểm schema, uniqueness và tham chiếu để tránh đánh đồng chất lượng với độ mới."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "data-pipeline-quality.review.1",
+          "prompt": "Dataset mới nhất có thể vẫn thiếu dữ liệu không?",
+          "answer": "Có; freshness không chứng minh completeness.",
+          "explanation": "Tách freshness và completeness checks.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.review.2",
+          "prompt": "Schema không đổi nhưng cột amount đổi USD sang cents là loại thay đổi gì?",
+          "answer": "Semantic breaking change dù type/schema giữ nguyên.",
+          "explanation": "Contract cần đơn vị và nghĩa nghiệp vụ.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.contract"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.review.3",
+          "prompt": "Backfill cần khóa logic nào để replay tái lập được?",
+          "answer": "Partition/date range và transformation version cùng output replacement semantics.",
+          "explanation": "Giới hạn writes và audit run.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.review.4",
+          "prompt": "Retry append-only job không idempotent có thể tạo gì?",
+          "answer": "Duplicate records/output khi cùng range chạy lại.",
+          "explanation": "Dùng stable key/upsert hoặc atomic partition replacement.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.review.5",
+          "prompt": "Orphan foreign keys luôn là lỗi không?",
+          "answer": "Tùy late-arriving dimension và contract; cần định nghĩa orphan policy rõ.",
+          "explanation": "Check predicate phải phản ánh nghiệp vụ.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -2849,9 +5342,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.airflow",
         "postgresql.18.constraints"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2872,20 +5365,21 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "data-wh.outcome.star-schema",
-          "description": "Xây dựng mô hình Star Schema chuẩn hóa cho bài toán phân tích doanh thu và hành vi khách hàng."
+          "description": "Thiết kế Star Schema theo grain và phân biệt với Snowflake; kiểm tra JOIN không nhân số đo."
         },
         {
           "id": "data-wh.outcome.scd2",
-          "description": "Áp dụng SCD Type 2 để theo dõi chính xác lịch sử thay đổi địa chỉ hoặc phân hạng của khách hàng theo thời gian."
+          "description": "Biểu diễn lịch sử dimension bằng SCD Type 2 với thời gian hiệu lực; phân biệt lịch sử nghiệp vụ này với transaction snapshot và time travel của Lakehouse."
         }
       ],
       "coreIdeas": [
         {
           "id": "dw.dimensional-modeling",
           "title": "Mô hình hóa thứ nguyên tách biệt số đo kinh doanh khỏi các góc nhìn ngữ cảnh",
-          "explanation": "Bảng Fact nằm ở trung tâm chứa các khóa ngoại trỏ tới các bảng Dimension xung quanh tạo thành hình ngôi sao (Star Schema). Cấu trúc này giúp các công cụ phân tích BI sinh câu lệnh SQL đơn giản, dễ hiểu và cho tốc độ tính toán tổng hợp cực nhanh.",
+          "explanation": "Warehouse tổ chức dữ liệu phân tích để query nhất quán theo grain. Fact lưu sự kiện/số đo, dimension lưu ngữ cảnh như khách hàng/sản phẩm/thời gian. Grain phải định nghĩa trước khóa: một hàng order khác một hàng order line; JOIN sai grain gây cộng trùng doanh thu. Star có dimension ít chuẩn hóa và JOIN đơn giản; snowflake chuẩn hóa dimension thành nhiều bảng, giảm lặp nhưng tăng JOIN/độ khó. Measures có thể additive, semi-additive (balance không cộng qua thời gian) hoặc non-additive (tỷ lệ); xác định cách tổng hợp thay vì SUM mọi số.",
           "sourceIds": [
-            "src.official.spark"
+            "src.official.spark",
+            "enrich.p1.warehouse.star"
           ],
           "outcomeIds": [
             "data-wh.outcome.star-schema"
@@ -2894,9 +5388,21 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dw.lakehouse-open-formats",
           "title": "Data Lakehouse kết hợp tính linh hoạt của Lake với độ tin cậy ACID của Warehouse",
-          "explanation": "Bằng cách sử dụng các định dạng tệp có cột nén cao như Parquet kèm tầng siêu dữ liệu (metadata layer), Lakehouse cho phép đọc ghi dữ liệu lớn có bảo đảm giao dịch ACID mà không cần sao chép dữ liệu sang một hệ thống đắt tiền khác.",
+          "explanation": "Parquet là columnar format; transaction/snapshot do table protocol, catalog và engine phối hợp cung cấp. Lakehouse có thể giảm một số bản sao nhưng không tự thay thế mọi warehouse. Trade-off: mở và linh hoạt hơn nhưng compaction, permissions, concurrency và compatibility cần vận hành.",
           "sourceIds": [
-            "src.official.spark"
+            "src.official.spark",
+            "enrich.p1.lakehouse.delta"
+          ],
+          "outcomeIds": [
+            "data-wh.outcome.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.idea.scd2",
+          "title": "SCD Type 2 lưu lịch sử dimension theo khoảng hiệu lực",
+          "explanation": "Type 1 ghi đè giá trị cũ khi chỉ cần trạng thái hiện tại. Type 2 tạo hàng mới với surrogate key, business key, valid_from/valid_to và cờ current khi thuộc tính cần lưu lịch sử thay đổi. Fact phải nối phiên bản dimension đúng thời điểm sự kiện, không luôn nối row hiện tại; dùng khoảng nửa mở [from,to) để tránh trùng biên. Late-arriving data cần chính sách tạo dimension tạm hoặc bổ sung lại khóa; kiểm tra không có hai khoảng hiệu lực chồng nhau cho cùng business key. History tăng dung lượng và phức tạp, chỉ áp cho thuộc tính cần phân tích quá khứ.",
+          "sourceIds": [
+            "enrich.p1.warehouse.scd"
           ],
           "outcomeIds": [
             "data-wh.outcome.scd2"
@@ -2904,15 +5410,110 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.spark"
+        "src.official.spark",
+        "enrich.p1.warehouse.star",
+        "enrich.p1.warehouse.scd",
+        "enrich.p1.lakehouse.delta"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.spark",
-          "supports": "Mô hình hóa thứ nguyên tách biệt số đo kinh doanh khỏi các góc nhìn ngữ cảnh; Data Lakehouse kết hợp tính linh hoạt của Lake với độ tin cậy ACID của Warehouse",
+          "supports": "Bối cảnh engine phân tán Apache Spark và Spark SQL để truy vấn dữ liệu; quy tắc dimensional modeling và ACID của table format được hỗ trợ bởi các nguồn chuyên biệt khác",
           "coreIdeaIds": [
-            "dw.dimensional-modeling",
             "dw.lakehouse-open-formats"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.warehouse.star",
+          "supports": "Mô hình hóa thứ nguyên tách biệt số đo kinh doanh khỏi các góc nhìn ngữ cảnh",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.warehouse.scd",
+          "supports": "SCD Type 2 lưu lịch sử dimension theo khoảng hiệu lực",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.lakehouse.delta",
+          "supports": "Data Lakehouse kết hợp tính linh hoạt của Lake với độ tin cậy ACID của Warehouse",
+          "coreIdeaIds": [
+            "dw.lakehouse-open-formats"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "Fact row đại diện một dòng order; khi khách đổi phân khúc, dimension tạo phiên bản SCD2 mới còn fact cũ trỏ phiên bản có hiệu lực tại thời điểm giao dịch."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "data-warehousing-modeling.review.1",
+          "prompt": "Fact grain phải trả lời câu hỏi nào?",
+          "answer": "Một row biểu diễn event/observation nào.",
+          "explanation": "Measures/dimensions phải phù hợp cùng grain.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.2",
+          "prompt": "Measure tổng order và số dòng order đặt ở grain nào?",
+          "answer": "Không nên trộn header-level và line-level measures nếu chưa định nghĩa grain/join behavior.",
+          "explanation": "Nếu join lẫn grain có thể double-count.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.3",
+          "prompt": "SCD2 làm gì khi phân khúc customer đổi?",
+          "answer": "Đóng hiệu lực version cũ và thêm row version mới với date range/current indicator.",
+          "explanation": "Fact lịch sử join đúng surrogate key theo thời điểm.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.4",
+          "prompt": "Star schema luôn chạy nhanh nhất không?",
+          "answer": "Không; giảm joins và dễ dùng BI nhưng hiệu năng tùy engine, data shape, workload.",
+          "explanation": "So với snowflake bằng query representative.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.5",
+          "prompt": "Fact cũ nên join dimension version hiện tại hay thời điểm fact?",
+          "answer": "Theo yêu cầu historical reporting thường join dimension version có hiệu lực tại thời điểm fact.",
+          "explanation": "Current-state report là query khác, cần nêu semantics.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.scd",
+          "prompt": "Khách hàng đổi vùng tháng 5; doanh thu tháng 3 nên gắn vùng nào?",
+          "answer": "Vùng của phiên bản dimension có hiệu lực tháng 3.",
+          "explanation": "Nối row current sẽ viết lại ý nghĩa lịch sử; Type 2 giữ surrogate key và khoảng hiệu lực.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.review.grain",
+          "prompt": "Join order total với order lines rồi SUM total có thể sai thế nào?",
+          "answer": "Tổng đơn hàng bị lặp một lần cho mỗi dòng hàng.",
+          "explanation": "Đưa measure về đúng grain hoặc aggregate line trước khi join; DISTINCT không luôn sửa đúng.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
           ]
         }
       ]
@@ -2921,11 +5522,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Mô hình hóa Kho dữ liệu: Star Schema, Snowflake Schema và Data Lakehouse",
       "sourceIds": [
-        "src.official.spark"
+        "src.official.spark",
+        "enrich.p1.warehouse.star",
+        "enrich.p1.warehouse.scd",
+        "enrich.p1.lakehouse.delta"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -2966,7 +5570,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dl.network",
           "title": "Biểu diễn bằng các layer",
-          "explanation": "Neural network biến đổi input qua các layer có parameter và activation. Phi tuyến cho phép mô hình biểu diễn quan hệ phức tạp hơn phép biến đổi tuyến tính đơn thuần. Độ sâu và kích thước cần dựa trên dữ liệu, mục tiêu và bằng chứng validation.",
+          "explanation": "Neural network ghép layer để biến input thành output; layer tuyến tính tính z = Wx + b, activation phi tuyến như ReLU tạo khả năng biểu diễn quan hệ phi tuyến. Nếu chỉ ghép layer tuyến tính mà không activation, kết quả vẫn là một phép biến đổi tuyến tính. Parameters được học từ data, hyperparameters như số layer/channels do thiết kế/chọn bằng validation. Phù hợp dữ liệu nhiều và cấu trúc phức tạp, nhưng tăng compute và khó giải thích; thử baseline đơn giản trước. Kiểm tra shape/dtype và chuẩn hóa dữ liệu theo training pipeline, không giả định model tự sửa input sai.",
           "sourceIds": [
             "src.learn.dl-mlp"
           ],
@@ -2977,7 +5581,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dl.loss",
           "title": "Loss và mục tiêu",
-          "explanation": "Loss lượng hóa sai khác theo mục tiêu huấn luyện; lựa chọn hàm loss ảnh hưởng gradient và hành vi tối ưu. Loss thấp không nhất thiết đồng nghĩa quyết định production tốt nếu mục tiêu, dữ liệu hoặc metric không khớp.",
+          "explanation": "Loss định lượng sai khác giữa prediction và target để optimizer có tín hiệu cập nhật: MSE thường dùng cho regression, cross-entropy cho classification theo giả thiết output/target đúng. Loss cần khả vi theo parameters trên đường tối ưu; metric nghiệp vụ có thể không khả vi và dùng để đánh giá riêng. Loss giảm không chứng minh model hữu ích nếu labels sai, class imbalance hoặc mục tiêu không khớp chi phí lỗi. Đặt preprocessing/output activation đúng theo API loss, vì một số loss nhận logits và tự thực hiện phép biến đổi ổn định số; không áp sigmoid/softmax hai lần.",
           "sourceIds": [
             "src.pytorch"
           ],
@@ -2988,7 +5592,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dl.gradients",
           "title": "Gradient và vòng tối ưu",
-          "explanation": "Forward pass tính dự đoán và loss; backpropagation tính gradient của loss theo parameter bằng quy tắc chain rule. Optimizer dùng gradient để cập nhật parameter. Theo dõi loss, gradient và trạng thái dữ liệu giúp phát hiện lỗi vòng huấn luyện.",
+          "explanation": "Forward pass tính prediction rồi loss; backpropagation dùng chain rule để tính gradient theo parameters, optimizer dùng gradient cập nhật trọng số. Trong PyTorch, autograd theo dõi phép toán khi graph cần gradient; cần reset/zero gradient theo bước vì gradient thường tích lũy. Vanishing/exploding gradient làm học khó; kiểm tra data scale, initialization, activation và loss trước khi dùng clipping. Gradient không phải độ quan trọng nghiệp vụ của feature. eval mode và tắt gradient là hai quyết định khác: eval đổi hành vi dropout/batchnorm, no_grad giảm tracking khi inference.",
           "sourceIds": [
             "src.pytorch"
           ],
@@ -2999,7 +5603,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dl.generalize",
           "title": "Generalization và regularization",
-          "explanation": "Mô hình nhiều tham số có thể ghi nhớ train thay vì học mẫu dùng chung. Validation độc lập, regularization, data augmentation hoặc early stopping có thể giúp giảm overfit. Tập test không được dùng để chọn checkpoint hay kỹ thuật.",
+          "explanation": "Train loss giảm không chứng minh tổng quát hóa. Tách train/validation/test, dùng validation để chọn checkpoint, giữ test độc lập cho đánh giá cuối; regularization/augmentation/early stopping là lựa chọn cần đo. Ví dụ: theo dõi gap train-validation. Trade-off: validation hỗ trợ tuning nhưng lặp tuning có thể overfit chính validation.",
           "sourceIds": [
             "src.learn.dl-generalization"
           ],
@@ -3025,7 +5629,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.learn.dl-generalization"
       ],
       "granularityRationale": "Biểu diễn, mục tiêu, tối ưu bằng gradient, generalization và compute tạo thành gói thống nhất về huấn luyện neural network. Họ kiến trúc và hệ phân tán chỉ thành gói chuyên sâu khi có phạm vi riêng.",
-      "reviewQuestionRationale": "Câu hỏi kiểm tra quan hệ nhân quả trong hành vi huấn luyện và ranh giới đánh giá, không hỏi thuộc lòng phương thức framework.",
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "src.learn.dl-mlp",
@@ -3050,6 +5654,59 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "dl.generalize"
           ]
         }
+      ],
+      "examples": [
+        {
+          "title": "Phân loại ảnh: kiểm tra trước khi tăng số layer",
+          "explanation": "Tách train/validation/test theo nguồn thu thập để tránh gần-trùng. So loss train/validation cùng metric theo lớp; nếu train tốt nhưng validation kém, kiểm leakage, data augmentation và regularization. Dùng eval mode khi đánh giá, không tối ưu hyperparameter trên test; giữ baseline để biết compute thêm có tạo giá trị."
+        }
+      ],
+      "reviewQuestions": [
+        {
+          "id": "deep-learning-fundamentals.review.1",
+          "prompt": "Backpropagation và optimizer có cùng nhiệm vụ không?",
+          "answer": "Backprop tính gradients; optimizer dùng gradients để cập nhật parameters.",
+          "explanation": "Tách lỗi gradient khỏi update rule.",
+          "coreIdeaIds": [
+            "dl.gradients"
+          ]
+        },
+        {
+          "id": "deep-learning-fundamentals.review.2",
+          "prompt": "Training loss giảm còn validation loss tăng gợi ý gì?",
+          "answer": "Overfitting hoặc phân phối train/validation khác nhau; cần điều tra.",
+          "explanation": "Không quyết model bằng train loss riêng.",
+          "coreIdeaIds": [
+            "dl.generalize"
+          ]
+        },
+        {
+          "id": "deep-learning-fundamentals.review.3",
+          "prompt": "Vì sao không dùng test set để chọn checkpoint?",
+          "answer": "Repeated selection leaks test information làm đánh giá cuối optimistic.",
+          "explanation": "Dùng validation cho selection, test giữ độc lập.",
+          "coreIdeaIds": [
+            "dl.generalize"
+          ]
+        },
+        {
+          "id": "deep-learning-fundamentals.review.4",
+          "prompt": "Learning rate quá lớn có dấu hiệu nào?",
+          "answer": "Loss dao động/tăng/diverge có thể xuất hiện.",
+          "explanation": "Data/implementation lỗi cũng có thể gây tương tự; chẩn đoán thêm.",
+          "coreIdeaIds": [
+            "dl.compute"
+          ]
+        },
+        {
+          "id": "deep-learning-fundamentals.review.5",
+          "prompt": "Batch size lớn có thể đổi điều gì ngoài memory use?",
+          "answer": "Gradient noise, throughput, optimization/generalization behavior và learning-rate needs.",
+          "explanation": "Cân bằng theo validation evidence.",
+          "coreIdeaIds": [
+            "dl.compute"
+          ]
+        }
       ]
     },
     "provenance": {
@@ -3060,9 +5717,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.pytorch",
         "src.learn.dl-generalization"
       ],
-      "accessedAt": "2026-10-09",
-      "sourceRevision": "NexEdu authored corpus",
-      "editorId": "nexedu.editor"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
@@ -3083,20 +5740,21 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "outcomes": [
         {
           "id": "devsecops.outcome.sca",
-          "description": "Tự động chặn đứng quá trình build khi phát hiện một thư viện npm/maven/pip có lỗ hổng CVE mức độ Critical."
+          "description": "Thiết lập SCA gate theo severity và policy, có triage/ngoại lệ được quản lý thay vì suy CVE đồng nghĩa exploit."
         },
         {
           "id": "devsecops.outcome.secret-leak",
-          "description": "Cài đặt pre-commit hook để ngăn chặn lập trình viên vô tình đẩy khóa bí mật lên repository công khai."
+          "description": "Dùng hook và CI để phát hiện, triage secret leak và dependency advisory; revoke/rotate credential đã lộ và xử lý lỗ hổng theo severity cùng policy."
         }
       ],
       "coreIdeas": [
         {
           "id": "devsecops.shift-left",
-          "title": "Sửa một lỗ hổng bảo mật khi đang gõ code rẻ hơn gấp trăm lần khi hệ thống đã bị hack trên production",
-          "explanation": "Tích hợp các công cụ quét tự động ngay trong IDE và Pull Request pipeline để lập trình viên nhận được phản hồi bảo mật tức thì trước khi mã nguồn được merge.",
+          "title": "Tự động hóa security checks tạo feedback sớm",
+          "explanation": "Shift-left đưa kiểm tra bảo mật sớm vào development/CI: SAST phân tích source, SCA đối chiếu dependency với advisory, secret scanning tìm credential. Mỗi công cụ có false positive và phần không nhìn thấy, như policy ownership ở runtime. Gate cần mức severity, khả năng khai thác, remediation owner và ngoại lệ có hạn; không chỉ thêm scanner rồi mặc định an toàn. Pre-commit hook giúp feedback sớm nhưng có thể bị bỏ qua, nên giữ kiểm tra phía CI/server.",
           "sourceIds": [
-            "src.official.owasp-top10"
+            "src.official.owasp-top10",
+            "enrich.p1.devsecops.sast"
           ],
           "outcomeIds": [
             "devsecops.outcome.sca"
@@ -3104,26 +5762,89 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "devsecops.dependency-vulnerabilities",
-          "title": "80-90% mã nguồn ứng dụng hiện đại đến từ các thư viện mã nguồn mở bên ngoài",
-          "explanation": "Bạn có thể viết mã an toàn tuyệt đối, nhưng nếu một thư viện con của bên thứ ba bị cài mã độc hoặc có lỗ hổng CVE nghiêm trọng, toàn bộ hệ thống của bạn vẫn sẽ bị kiểm soát.",
+          "title": "Dependency cần inventory, triage và update có kiểm soát",
+          "explanation": "Dependency trực tiếp/gián tiếp đưa code ngoài vào artifact; SBOM/lockfile giúp nhận diện version. SCA đối chiếu advisory đã biết, không chứng minh exploitability hoặc phát hiện mọi mã độc. Triage xem component được ship/use, reachability, exposure và fix. Trade-off: patch nhanh giảm exposure nhưng có compatibility risk cần test.",
           "sourceIds": [
             "src.official.owasp-top10"
           ],
           "outcomeIds": [
-            "devsecops.outcome.secret-leak"
+            "devsecops.outcome.secret-leak",
+            "devsecops.outcome.sca"
           ]
         }
       ],
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "enrich.p1.devsecops.sast"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.owasp-top10",
-          "supports": "Sửa một lỗ hổng bảo mật khi đang gõ code rẻ hơn gấp trăm lần khi hệ thống đã bị hack trên production; 80-90% mã nguồn ứng dụng hiện đại đến từ các thư viện mã nguồn mở bên ngoài",
+          "supports": "Tự động hóa security checks tạo feedback sớm; Dependency cần inventory, triage và update có kiểm soát",
           "coreIdeaIds": [
             "devsecops.shift-left",
             "devsecops.dependency-vulnerabilities"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.devsecops.sast",
+          "supports": "Tự động hóa security checks tạo feedback sớm",
+          "coreIdeaIds": [
+            "devsecops.shift-left"
+          ]
+        }
+      ],
+      "examples": [
+        {
+          "title": "Tình huống áp dụng",
+          "explanation": "SCA phát hiện advisory trong dependency gián tiếp; owner xác nhận version được ship/use, nâng lockfile, chạy regression và ghi exception có hạn nếu chưa sửa được."
+        }
+      ],
+      "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
+      "reviewQuestions": [
+        {
+          "id": "devsecops-pipeline.review.1",
+          "prompt": "SAST khác DAST ở input nào?",
+          "answer": "SAST phân tích source/artifacts không cần chạy app; DAST gửi request tới app đang chạy.",
+          "explanation": "Chúng phủ các lớp khác nhau.",
+          "coreIdeaIds": [
+            "devsecops.shift-left"
+          ]
+        },
+        {
+          "id": "devsecops-pipeline.review.2",
+          "prompt": "SCA phát hiện CVE critical có luôn chứng minh app exploitable?",
+          "answer": "Không; cần xem affected version, usage/reachability, exposure và fix availability.",
+          "explanation": "Severity là tín hiệu cần triage.",
+          "coreIdeaIds": [
+            "devsecops.dependency-vulnerabilities"
+          ]
+        },
+        {
+          "id": "devsecops-pipeline.review.3",
+          "prompt": "Secret scanner pre-commit bỏ sót credential encoded thì lớp nào còn lại?",
+          "answer": "Remote/CI scanning, secret store controls, least privilege và rotation/monitoring.",
+          "explanation": "Không một scanner nào bảo đảm phát hiện mọi secret.",
+          "coreIdeaIds": [
+            "devsecops.shift-left"
+          ]
+        },
+        {
+          "id": "devsecops-pipeline.review.4",
+          "prompt": "“80-90% code là dependency bên ngoài” có nên dùng làm fact phổ quát?",
+          "answer": "Không nếu không nêu nghiên cứu/phạm vi/phương pháp; tỷ lệ phụ thuộc ecosystem và cách tính.",
+          "explanation": "Cần inventory/SBOM cụ thể để mô tả dependency của dự án.",
+          "coreIdeaIds": [
+            "devsecops.dependency-vulnerabilities"
+          ]
+        },
+        {
+          "id": "devsecops-pipeline.review.5",
+          "prompt": "Sửa lỗi sớm có nghĩa bỏ runtime security monitoring không?",
+          "answer": "Không; shift-left bổ sung feedback sớm, runtime controls/phát hiện vẫn cần.",
+          "explanation": "Không có cơ sở để hứa một hệ số tiết kiệm chung như “gấp trăm lần”.",
+          "coreIdeaIds": [
+            "devsecops.shift-left"
           ]
         }
       ]
@@ -3132,11 +5853,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Tích hợp Bảo mật vào CI/CD: SAST, DAST, SCA và Quản lý Secret",
       "sourceIds": [
-        "src.official.owasp-top10"
+        "src.official.owasp-top10",
+        "enrich.p1.devsecops.sast"
       ],
-      "accessedAt": "2026-10-11",
-      "sourceRevision": "Data Agent corpus 2026-10-11",
-      "editorId": "nexedu.catalog-agent"
+      "accessedAt": "2026-10-14",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "editorId": "nexedu.knowledge-enrichment"
     }
   }
 ];

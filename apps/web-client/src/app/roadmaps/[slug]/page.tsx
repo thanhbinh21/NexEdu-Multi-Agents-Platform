@@ -56,7 +56,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
               <Button asChild variant="outline" className="self-start md:self-auto shrink-0 shadow-2xs font-semibold">
                 <Link prefetch={false} href={`/my-roadmaps/new?source=${encodeURIComponent(roadmap.id)}`}>
                   <CopyPlus className="size-4 mr-1.5" aria-hidden="true" />
-                  Tùy chỉnh roadmap này
+                  Chọn theo học
                 </Link>
               </Button>
             </div>

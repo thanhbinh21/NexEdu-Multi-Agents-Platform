@@ -123,34 +123,44 @@ export default function CertificatesPage() {
                 badge={`${receivedCerts.length}`}
               />
               <div className="grid gap-5 md:grid-cols-2">
-                {receivedCerts.map((item) => (
-                  <Card key={item.id} className="glass-panel rounded-2xl border-white/70 p-6 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
-                    <CardContent className="space-y-4 p-0">
-                      <div className="flex items-start gap-4">
-                        <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 shadow-inner">
-                          <Award className="size-6" />
+                {receivedCerts.map((item) => {
+                  const courseTitle = item.course?.title || item.courseTitle || 'Khóa học hoàn thành';
+                  const courseHref = item.course?.slug
+                    ? `/courses/${item.course.slug}`
+                    : (item.courseId || item.course?.id)
+                    ? `/learn/${item.courseId || item.course.id}`
+                    : '/dashboard/courses';
+                  const recipient = item.recipientName || user?.name || 'Học viên';
+
+                  return (
+                    <Card key={item.id} className="glass-panel rounded-2xl border-white/70 p-6 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
+                      <CardContent className="space-y-4 p-0">
+                        <div className="flex items-start gap-4">
+                          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 shadow-inner">
+                            <Award className="size-6" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Chứng chỉ hoàn thành</p>
+                            <h3 className="mt-1 line-clamp-2 font-bold leading-tight text-foreground">{courseTitle}</h3>
+                            <p className="mt-1 text-xs font-medium text-muted-foreground">Cấp cho: <span className="font-bold text-foreground">{recipient}</span></p>
+                            <p className="mt-0.5 text-xs font-medium text-muted-foreground">Hoàn thành: {new Date(item.completedAt).toLocaleDateString('vi-VN')}</p>
+                            <p className="mt-0.5 text-[11px] font-semibold text-amber-700">Mã: {item.certificateNumber}</p>
+                          </div>
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Chứng chỉ hoàn thành</p>
-                          <h3 className="mt-1 line-clamp-2 font-bold leading-tight text-foreground">{item.course.title}</h3>
-                          <p className="mt-1 text-xs font-medium text-muted-foreground">Cấp cho: <span className="font-bold text-foreground">{user?.name}</span></p>
-                          <p className="mt-0.5 text-xs font-medium text-muted-foreground">Hoàn thành: {new Date(item.completedAt).toLocaleDateString('vi-VN')}</p>
-                          <p className="mt-0.5 text-[11px] font-semibold text-amber-700">Mã: {item.certificateNumber}</p>
+                        <div className="flex gap-2 border-t border-white/60 pt-3">
+                          <Button asChild variant="outline" className="flex-1 gap-2 rounded-xl font-bold bg-white/70">
+                            <Link href={`/certificates/${encodeURIComponent(item.certificateNumber)}`}>
+                              <Award className="size-4" /> Xem chứng chỉ
+                            </Link>
+                          </Button>
+                          <Button asChild variant="ghost" className="flex-1 rounded-xl font-bold">
+                            <Link href={courseHref}>Xem khóa học</Link>
+                          </Button>
                         </div>
-                      </div>
-                      <div className="flex gap-2 border-t border-white/60 pt-3">
-                        <Button asChild variant="outline" className="flex-1 gap-2 rounded-xl font-bold bg-white/70">
-                          <Link href={`/certificates/${encodeURIComponent(item.certificateNumber)}`}>
-                            <Award className="size-4" /> Xem chứng chỉ
-                          </Link>
-                        </Button>
-                        <Button asChild variant="ghost" className="flex-1 rounded-xl font-bold">
-                          <Link href={`/courses/${item.course.slug}`}>Xem khóa học</Link>
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
               </div>
             </section>
           )}

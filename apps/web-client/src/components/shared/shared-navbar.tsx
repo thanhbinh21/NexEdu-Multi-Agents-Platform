@@ -59,6 +59,7 @@ export function SharedNavbar() {
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mounted = useHydrated();
 
@@ -78,8 +79,8 @@ export function SharedNavbar() {
   const accountLinks = useMemo(() => {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
-      { label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
-      { label: 'Hồ sơ & cài đặt', href: '/settings', icon: Settings },
+      { label: 'Lộ trình của tôi', href: isLearner ? '/dashboard/my-roadmaps' : '/my-roadmaps', icon: Route },
+      { label: 'Hồ sơ & cài đặt', href: '/profile', icon: Settings },
     ];
     if (isLearner) {
       links.splice(1, 0, { label: 'Khóa học của tôi', href: '/dashboard/courses', icon: BookOpen });
@@ -149,7 +150,7 @@ export function SharedNavbar() {
                 </Link>
               </Button>
               <NotificationBell />
-              <Popover>
+              <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" className="h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70" aria-label="Mở menu tài khoản">
                     {user.avatar ? (
@@ -164,33 +165,41 @@ export function SharedNavbar() {
                     <span className="max-w-36 truncate text-sm font-semibold">{user.name}</span>
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 rounded-xl p-2">
-                  <div className="px-2 py-2">
-                    <p className="truncate text-sm font-semibold">{user.name}</p>
+                <PopoverContent align="end" className="w-72 rounded-2xl p-2 border-white/60 shadow-glass backdrop-blur-xl">
+                  <div className="px-3 py-2.5">
+                    <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
                     <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-                    <p className="mt-2 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
+                    <p className="mt-1.5 inline-flex rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
                       {roleLabel(user.role)}
                     </p>
                   </div>
-                  <div className="my-1 h-px bg-border/70" />
+                  <div className="my-1 h-px bg-border/60" />
                   <div className="space-y-1">
                     {accountLinks.map((item) => (
-                      <Button key={item.href} asChild variant="ghost" className="h-9 w-full justify-start gap-2 rounded-lg px-2 font-medium">
-                        <Link href={item.href}>
-                          <item.icon className="size-4" />
+                      <Button
+                        key={item.href}
+                        asChild
+                        variant="ghost"
+                        className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-foreground/80 hover:bg-primary/10 hover:text-primary transition-colors"
+                      >
+                        <Link href={item.href} onClick={() => setPopoverOpen(false)}>
+                          <item.icon className="size-4 shrink-0 text-muted-foreground" />
                           {item.label}
                         </Link>
                       </Button>
                     ))}
                   </div>
-                  <div className="my-1 h-px bg-border/70" />
+                  <div className="my-1 h-px bg-border/60" />
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-9 w-full justify-start gap-2 rounded-lg px-2 font-medium text-red-600 hover:bg-red-50 hover:text-red-700"
-                    onClick={handleLogout}
+                    className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+                    onClick={async () => {
+                      setPopoverOpen(false);
+                      await handleLogout();
+                    }}
                   >
-                    <LogOut className="size-4" />
+                    <LogOut className="size-4 shrink-0" />
                     Đăng xuất
                   </Button>
                 </PopoverContent>
@@ -245,10 +254,29 @@ export function SharedNavbar() {
           <div className="mt-4 grid gap-2">
             {showRoleAware ? (
               <>
+                <div className="flex items-center gap-3 rounded-2xl border border-white/60 bg-white/60 p-3 shadow-xs">
+                  {user.avatar ? (
+                    <span className="relative size-10 shrink-0 overflow-hidden rounded-full border border-primary/20 bg-primary/10">
+                      <Image src={user.avatar} alt={user.name || 'Ảnh đại diện'} width={40} height={40} unoptimized className="size-full object-cover" />
+                    </span>
+                  ) : (
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-sm font-bold text-primary">
+                      {user.name?.charAt(0) || 'U'}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                    <p className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                      {roleLabel(user.role)}
+                    </p>
+                  </div>
+                </div>
+                <div className="my-1 h-px bg-border/40" />
                 {accountLinks.map((item) => (
-                  <Button key={item.href} asChild variant="outline" className="w-full justify-start gap-2 rounded-xl bg-white/70 font-semibold">
+                  <Button key={item.href} asChild variant="outline" className="w-full justify-start gap-2.5 rounded-xl bg-white/70 font-semibold hover:bg-white hover:text-primary transition-colors">
                     <Link href={item.href} onClick={closeMobileMenu}>
-                      <item.icon className="size-4" />
+                      <item.icon className="size-4 shrink-0" />
                       {item.label}
                     </Link>
                   </Button>
@@ -256,7 +284,7 @@ export function SharedNavbar() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="w-full gap-2 text-red-600"
+                  className="w-full gap-2 rounded-xl text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold transition-colors"
                   onClick={async () => {
                     closeMobileMenu();
                     await handleLogout();

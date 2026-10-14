@@ -803,7 +803,10 @@ export class LearningController {
 
       const result = certificates.map((c) => ({
         ...c,
-        course: courseDetails[c.courseId] || { id: c.courseId },
+        course: courseDetails[c.courseId] || {
+          id: c.courseId,
+          title: c.courseTitle || 'Khóa học hoàn thành',
+        },
       }));
 
       const response: ApiResponse<typeof result> = {
