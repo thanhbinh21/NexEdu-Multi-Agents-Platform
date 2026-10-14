@@ -58,8 +58,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Học tập',
     items: [
-      { id: 'roadmaps', label: 'Khám phá lộ trình', description: 'Sơ đồ tri thức & kỹ năng', href: '/dashboard/roadmaps', icon: Compass },
-      { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Tiếp tục và sắp xếp lộ trình đã lưu', href: '/dashboard/my-roadmaps', icon: Route },
+      { id: 'roadmaps', label: 'Khám phá lộ trình', description: 'Sơ đồ tri thức & kỹ năng', href: '/roadmaps', icon: Compass },
+      { id: 'my-roadmaps', label: 'Lộ trình của tôi', description: 'Học và ôn tập lộ trình đã lưu', href: '/my-roadmaps', icon: Route },
     ],
   },
   {
@@ -79,10 +79,10 @@ function isActivePath(pathname: string, href: string) {
   if (href === '/dashboard') {
     return pathname === '/dashboard' || pathname === '/dashboard/overview';
   }
-  if (href === '/dashboard/roadmaps') {
+  if (href === '/roadmaps') {
     return pathname === '/dashboard/roadmaps' || pathname.startsWith('/dashboard/roadmaps/') || pathname === '/roadmaps' || pathname.startsWith('/roadmaps/');
   }
-  if (href === '/dashboard/my-roadmaps') {
+  if (href === '/my-roadmaps') {
     return pathname === '/dashboard/my-roadmaps' || pathname.startsWith('/dashboard/my-roadmaps/') || pathname === '/my-roadmaps' || pathname.startsWith('/my-roadmaps/');
   }
   return pathname === href || pathname.startsWith(`${href}/`);

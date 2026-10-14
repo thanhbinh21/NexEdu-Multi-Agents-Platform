@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   Card,
@@ -30,6 +31,7 @@ import {
   type NotificationType,
 } from '@/app/actions/notification';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { resolveNotificationTarget } from '@/lib/notification-target';
 import {
   acquireNotificationMutation,
   isCurrentNotificationRequest,
@@ -107,6 +109,7 @@ function relativeTime(iso: string): string {
 
 export function NotificationsPanel() {
   const ownerId = useAppSelector((state) => state.auth.user?.id);
+  const role = useAppSelector((state) => state.auth.user?.role);
   const [items, setItems] = useState<NotificationDto[] | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -335,16 +338,12 @@ export function NotificationsPanel() {
               const unread = !n.readAt;
               return (
                 <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => unread && void handleMarkOne(n.id)}
-                    disabled={!unread || markingAll || markingIds.length > 0}
-                    className={`w-full text-left rounded-xl border p-4 transition-all ${
-                      unread
-                        ? 'border-primary/30 bg-primary/5 hover:bg-primary/10'
-                        : 'border-white/60 bg-white/40 hover:bg-white/70'
-                    }`}
-                  >
+                  <div className={`rounded-xl border p-4 ${unread ? 'border-primary/30 bg-primary/5' : 'border-white/60 bg-white/40'}`}>
+                    <Link
+                      href={resolveNotificationTarget(n, role)}
+                      aria-label={`Mở thông báo: ${n.title}`}
+                      className="block rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    >
                     <div className="flex items-start gap-3">
                       <div
                         className={`size-10 shrink-0 rounded-xl ${meta.bg} ${meta.color} flex items-center justify-center shadow-inner`}
@@ -380,7 +379,25 @@ export function NotificationsPanel() {
                         </div>
                       </div>
                     </div>
-                  </button>
+                    </Link>
+                    <div className="mt-3 flex justify-end">
+                      {unread ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleMarkOne(n.id)}
+                          disabled={markingAll || markingIds.length > 0}
+                          aria-label={`Đánh dấu thông báo đã đọc: ${n.title}`}
+                          className="min-h-10 text-xs font-semibold"
+                        >
+                          Đánh dấu đã đọc
+                        </Button>
+                      ) : (
+                        <span className="text-xs font-medium text-muted-foreground">Đã đọc</span>
+                      )}
+                    </div>
+                  </div>
                 </li>
               );
             })}

@@ -1,6 +1,6 @@
 'use client';
 
-import { LearningActivity } from '@/components/learning/learning-activity';
+import { LearningActivity } from '@/components/learning/current-learning-activity';
 import { DashboardSkeleton } from '@/components/learning/dashboard-skeleton';
 import { RoadmapContinueLearning } from '@/components/dashboard/roadmap-continue-learning';
 import { PageHeader } from '@/components/ui/page-header';
@@ -20,7 +20,7 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
         eyebrow={isActivity ? 'Học tập' : 'Tổng quan học tập'}
         title={isActivity ? 'Tiến trình & hoạt động' : `Xin chào, ${user.name}`}
         description={isActivity
-          ? 'Lịch sử lộ trình và các lượt tự luyện gần đây.'
+          ? 'Vị trí học đã lưu, cập nhật gần nhất và lịch sử học trước đây.'
           : 'Tiếp tục roadmap đang học hoặc mở lộ trình cá nhân đã lưu.'}
         variant="workspace"
       />

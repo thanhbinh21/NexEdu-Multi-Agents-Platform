@@ -1,10 +1,9 @@
-import { PersonalDraftProvider } from '@/components/roadmap/personal/personal-draft-provider';
-import { PersonalRoadmapList } from '@/components/roadmap/personal/personal-roadmap-list';
+import { redirect } from 'next/navigation';
 
-export default function DashboardMyRoadmapsPage() {
-  return (
-    <PersonalDraftProvider>
-      <PersonalRoadmapList variant="workspace" />
-    </PersonalDraftProvider>
-  );
+export default async function DashboardMyRoadmapsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(await searchParams)) {
+    for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, entry);
+  }
+  redirect(`/my-roadmaps${query.size ? `?${query}` : ''}`);
 }

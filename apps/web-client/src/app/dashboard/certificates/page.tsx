@@ -1,202 +1,193 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Award, CheckCircle2, Clock, Trophy } from 'lucide-react';
+import { Award, Clock3, ExternalLink, Trophy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
-import { EmptyState, LoadingState } from '@/components/ui/empty-state';
-import { toast } from '@/components/ui/toast';
-import { getMyCertificatesAction, type MyCertificateSummary, type MyCourseSummary } from '@/app/actions/learning';
-import { getMyEnrollmentsAction } from '@/app/actions/student';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import { getMyCertificatesAction, type MyCertificateSummary } from '@/app/actions/learning';
 import { useAppSelector } from '@/lib/redux/hooks';
+
+type CertificateListState =
+  | { ownerId: string; status: 'loading' }
+  | { ownerId: string; status: 'error'; message: string }
+  | { ownerId: string; status: 'loaded'; certificates: MyCertificateSummary[] };
+
+const certificateStatus: Record<MyCertificateSummary['status'], { label: string; classes: string }> = {
+  ISSUED: { label: 'Còn hiệu lực', classes: 'bg-emerald-100 text-emerald-800' },
+  REVOKED: { label: 'Đã thu hồi', classes: 'bg-rose-100 text-rose-800' },
+  SUPERSEDED: { label: 'Đã thay thế', classes: 'bg-slate-200 text-slate-700' },
+};
+const EMPTY_CERTIFICATES: MyCertificateSummary[] = [];
+
+function CertificateCard({ certificate }: { certificate: MyCertificateSummary }) {
+  const status = certificateStatus[certificate.status];
+  const courseTitle = certificate.course?.title || certificate.courseTitle || 'Khóa học';
+  const courseHref = certificate.course?.slug
+    ? `/courses/${certificate.course.slug}`
+    : certificate.courseId || certificate.course?.id
+      ? `/learn/${certificate.courseId || certificate.course.id}`
+      : null;
+  const date = new Date(certificate.completedAt);
+
+  return (
+    <Card className="glass-panel rounded-2xl border-white/70 shadow-sm">
+      <CardContent className="space-y-4 p-5 md:p-6">
+        <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700" aria-hidden="true">
+            <Award className="size-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="min-w-0 flex-1 font-bold leading-snug text-foreground">{courseTitle}</h3>
+              <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${status.classes}`}>{status.label}</span>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Cấp cho <span className="font-semibold text-foreground">{certificate.recipientName || 'Học viên'}</span>
+            </p>
+            <dl className="mt-3 grid gap-x-5 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2">
+              <div><dt className="inline">Hoàn thành: </dt><dd className="inline font-medium text-foreground">{Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('vi-VN')}</dd></div>
+              <div><dt className="inline">Mã chứng chỉ: </dt><dd className="inline break-all font-mono font-medium text-foreground">{certificate.certificateNumber}</dd></div>
+              {certificate.status === 'REVOKED' && certificate.revokedAt && (
+                <div><dt className="inline">Thu hồi: </dt><dd className="inline font-medium text-foreground">{new Date(certificate.revokedAt).toLocaleDateString('vi-VN')}</dd></div>
+              )}
+            </dl>
+          </div>
+        </div>
+        <div className="flex flex-col gap-2 border-t border-white/60 pt-3 sm:flex-row">
+          <Button asChild variant="outline" className="min-h-11 flex-1 gap-2 rounded-xl bg-white/70 font-bold">
+            <Link href={`/certificates/${encodeURIComponent(certificate.certificateNumber)}`}>
+              <Award className="size-4" aria-hidden="true" /> Xem chứng chỉ và trạng thái
+            </Link>
+          </Button>
+          {courseHref && (
+            <Button asChild variant="ghost" className="min-h-11 flex-1 gap-2 rounded-xl font-semibold">
+              <Link href={courseHref}>Xem khóa học <ExternalLink className="size-4" aria-hidden="true" /></Link>
+            </Button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function CertificatesPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading, user } = useAppSelector((state) => state.auth);
-  const [certificates, setCertificates] = useState<MyCertificateSummary[] | null>(null);
-  const [enrollments, setEnrollments] = useState<MyCourseSummary[] | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
+  const ownerId = user?.id ?? '';
+  const ownerIdRef = useRef(ownerId);
+  const requestGeneration = useRef(0);
+  useLayoutEffect(() => {
+    ownerIdRef.current = ownerId;
+  }, [ownerId]);
+  const [state, setState] = useState<CertificateListState | null>(null);
+
+  const load = useCallback(async (requestOwnerId: string, generation: number) => {
+    const isCurrent = () => requestGeneration.current === generation && ownerIdRef.current === requestOwnerId;
+    setState({ ownerId: requestOwnerId, status: 'loading' });
+    try {
+      const result = await getMyCertificatesAction(requestOwnerId);
+      if (!isCurrent()) return;
+      if (!result.success || !Array.isArray(result.data)) {
+        setState({ ownerId: requestOwnerId, status: 'error', message: result.message || 'Không thể tải danh sách chứng chỉ.' });
+        return;
+      }
+      setState({ ownerId: requestOwnerId, status: 'loaded', certificates: result.data });
+    } catch {
+      if (isCurrent()) setState({ ownerId: requestOwnerId, status: 'error', message: 'Chưa thể kết nối để tải chứng chỉ. Hãy thử lại.' });
+    }
+  }, []);
 
   useEffect(() => {
     if (isLoading) return;
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !ownerId) {
       router.push('/login');
       return;
     }
-    async function loadData() {
-      const [certRes, enrollRes] = await Promise.all([
-        getMyCertificatesAction(),
-        getMyEnrollmentsAction(),
-      ]);
-      if (!certRes.success) {
-        const message = certRes.message || 'Không thể tải chứng chỉ.';
-        setErrorMessage(message);
-        toast('error', 'Tải chứng chỉ thất bại', message);
-      }
-      setCertificates(certRes.success && certRes.data ? certRes.data : []);
-      setEnrollments((enrollRes.success && enrollRes.data ? enrollRes.data : []) as MyCourseSummary[]);
-    }
-    void loadData();
-  }, [isAuthenticated, isLoading, router]);
+    const generation = ++requestGeneration.current;
+    void load(ownerId, generation);
+    return () => {
+      requestGeneration.current += 1;
+    };
+  }, [isAuthenticated, isLoading, load, ownerId, router]);
 
-  const isFetching = certificates === null || enrollments === null;
-  const receivedCerts = (certificates ?? []).filter((certificate) => certificate.status === 'ISSUED');
-  const nearCompletion = useMemo(
-    () => (enrollments ?? [])
-      .filter((item): item is MyCourseSummary & { progressPercent: number; totalLessons: number; completedLessons: number } =>
-        item.accessStatus !== 'REVOKED'
-        && item.accessStatus !== 'UNAVAILABLE'
-        && item.completionOutcome !== 'REVOKED'
-        && typeof item.progressPercent === 'number'
-        && typeof item.totalLessons === 'number'
-        && typeof item.completedLessons === 'number',
-      )
-      .filter((item) => item.progressPercent >= 70 && item.progressPercent < 100)
-      .sort((a, b) => b.progressPercent - a.progressPercent),
-    [enrollments],
-  );
+  const currentState = state?.ownerId === ownerId ? state : null;
+  const certificates = currentState?.status === 'loaded' ? currentState.certificates : EMPTY_CERTIFICATES;
+  const issued = useMemo(() => certificates.filter((certificate) => certificate.status === 'ISSUED'), [certificates]);
+  const history = useMemo(() => certificates.filter((certificate) => certificate.status !== 'ISSUED'), [certificates]);
+
+  const retry = () => {
+    if (!ownerId) return;
+    const generation = ++requestGeneration.current;
+    void load(ownerId, generation);
+  };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        eyebrow="Thành tích"
         title="Chứng chỉ của tôi"
-        description="Quản lý và tải các chứng chỉ bạn đã nhận được sau khi hoàn thành toàn bộ bài học và bài kiểm tra bắt buộc của khóa học."
+        description="Chứng chỉ được cấp theo chính sách hoàn thành của từng khóa học. Tiến độ bài học riêng lẻ không xác định điều kiện cấp."
         variant="workspace"
         actions={
-          <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
+          <Button asChild variant="outline" className="min-h-11 rounded-xl bg-white/70 font-semibold">
             <Link href="/dashboard/courses">Xem khóa học của tôi</Link>
           </Button>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <MetricCard
-          label="Đã nhận"
-          value={isFetching ? '...' : receivedCerts.length.toString()}
-          hint="Chứng chỉ đã cấp"
-          icon={<Award className="size-5" />}
+          label="Còn hiệu lực"
+          value={currentState?.status === 'loaded' ? issued.length.toString() : currentState?.status === 'error' ? '—' : '…'}
+          hint="Chứng chỉ đang có hiệu lực"
+          icon={<Award className="size-5" aria-hidden="true" />}
           tone="success"
         />
         <MetricCard
-          label="Sắp đủ điều kiện"
-          value={isFetching ? '...' : nearCompletion.length.toString()}
-          hint="Tiến độ từ 70% trở lên"
-          icon={<Clock className="size-5" />}
-          tone="primary"
-        />
-        <MetricCard
-          label="Người nhận"
-          value={user?.name || '-'}
-          hint="Tên hiển thị trên chứng chỉ"
-          icon={<Trophy className="size-5" />}
+          label="Lịch sử"
+          value={currentState?.status === 'loaded' ? history.length.toString() : currentState?.status === 'error' ? '—' : '…'}
+          hint="Đã thu hồi hoặc được thay thế"
+          icon={<Clock3 className="size-5" aria-hidden="true" />}
           tone="default"
         />
       </div>
 
-      {errorMessage && (
-        <div className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-4 text-sm font-semibold text-amber-800">
-          {errorMessage}
-        </div>
-      )}
-
-      {isFetching ? (
-        <LoadingState title="Đang kiểm tra chứng chỉ..." />
-      ) : receivedCerts.length === 0 && nearCompletion.length === 0 ? (
+      {!currentState || currentState.status === 'loading' ? (
+        <LoadingState title="Đang tải chứng chỉ..." />
+      ) : currentState.status === 'error' ? (
+        <ErrorState
+          title="Không tải được chứng chỉ"
+          description={currentState.message}
+          onRetry={retry}
+          retryLabel="Thử tải lại"
+        />
+      ) : certificates.length === 0 ? (
         <EmptyState
-          icon={Award}
-          title="Chưa có chứng chỉ nào"
-          description="Bạn chưa hoàn thành khóa học nào. Hãy hoàn thành các bài học và bài kiểm tra bắt buộc để tự động nhận chứng chỉ!"
+          icon={Trophy}
+          title="Chưa có chứng chỉ"
+          description="Chứng chỉ chỉ được cấp khi hoàn tất các yêu cầu trong chính sách của khóa học có hỗ trợ chứng chỉ. Tiến độ phần trăm không xác định điều kiện cấp."
           actionLabel="Khám phá khóa học"
           actionHref="/courses"
         />
       ) : (
-        <div className="space-y-8">
-          {receivedCerts.length > 0 && (
-            <section className="space-y-4">
-              <SectionHeader
-                title="Chứng chỉ đã nhận"
-                badge={`${receivedCerts.length}`}
-              />
-              <div className="grid gap-5 md:grid-cols-2">
-                {receivedCerts.map((item) => {
-                  const courseTitle = item.course?.title || item.courseTitle || 'Khóa học hoàn thành';
-                  const courseHref = item.course?.slug
-                    ? `/courses/${item.course.slug}`
-                    : (item.courseId || item.course?.id)
-                    ? `/learn/${item.courseId || item.course.id}`
-                    : '/dashboard/courses';
-                  const recipient = item.recipientName || user?.name || 'Học viên';
-
-                  return (
-                    <Card key={item.id} className="glass-panel rounded-2xl border-white/70 p-6 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
-                      <CardContent className="space-y-4 p-0">
-                        <div className="flex items-start gap-4">
-                          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 shadow-inner">
-                            <Award className="size-6" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Chứng chỉ hoàn thành</p>
-                            <h3 className="mt-1 line-clamp-2 font-bold leading-tight text-foreground">{courseTitle}</h3>
-                            <p className="mt-1 text-xs font-medium text-muted-foreground">Cấp cho: <span className="font-bold text-foreground">{recipient}</span></p>
-                            <p className="mt-0.5 text-xs font-medium text-muted-foreground">Hoàn thành: {new Date(item.completedAt).toLocaleDateString('vi-VN')}</p>
-                            <p className="mt-0.5 text-[11px] font-semibold text-amber-700">Mã: {item.certificateNumber}</p>
-                          </div>
-                        </div>
-                        <div className="flex gap-2 border-t border-white/60 pt-3">
-                          <Button asChild variant="outline" className="flex-1 gap-2 rounded-xl font-bold bg-white/70">
-                            <Link href={`/certificates/${encodeURIComponent(item.certificateNumber)}`}>
-                              <Award className="size-4" /> Xem chứng chỉ
-                            </Link>
-                          </Button>
-                          <Button asChild variant="ghost" className="flex-1 rounded-xl font-bold">
-                            <Link href={courseHref}>Xem khóa học</Link>
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
+        <div className="space-y-7">
+          {issued.length > 0 && (
+            <section className="space-y-3" aria-label="Chứng chỉ còn hiệu lực">
+              <SectionHeader title="Chứng chỉ còn hiệu lực" badge={`${issued.length}`} />
+              <div className="grid gap-4 lg:grid-cols-2">
+                {issued.map((certificate) => <CertificateCard key={certificate.id} certificate={certificate} />)}
               </div>
             </section>
           )}
-
-          {nearCompletion.length > 0 && (
-            <section className="space-y-4">
-              <SectionHeader
-                title="Sắp đủ điều kiện"
-                description="Các khóa học có tiến độ từ 70% trở lên"
-              />
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {nearCompletion.map((item) => {
-                  const remaining = Math.max(item.totalLessons - item.completedLessons, 0);
-                  return (
-                    <Card key={item.id} className="glass-panel rounded-2xl border-white/70 p-5 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
-                      <CardContent className="space-y-3 p-0">
-                        <h3 className="line-clamp-2 font-bold leading-tight text-foreground">{item.title}</h3>
-                        <p className="text-xs text-muted-foreground">{remaining} bài còn lại để nhận chứng chỉ</p>
-                        <div className="space-y-1.5">
-                          <div className="flex justify-between text-xs font-semibold text-muted-foreground">
-                            <span>Tiến độ</span>
-                            <span className="text-primary font-bold">{item.progressPercent}%</span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
-                            <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${item.progressPercent}%` }} />
-                          </div>
-                        </div>
-                        <Button asChild className="w-full gap-2 rounded-xl font-bold shadow-xs">
-                          <Link href={`/learn/${item.id}`}>
-                            <Award className="size-4" /> Tiếp tục học
-                          </Link>
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
+          {history.length > 0 && (
+            <section className="space-y-3" aria-label="Lịch sử chứng chỉ">
+              <SectionHeader title="Lịch sử chứng chỉ" description="Giữ nguyên chứng chỉ đã thu hồi hoặc được thay thế để tra cứu trạng thái." badge={`${history.length}`} />
+              <div className="grid gap-4 lg:grid-cols-2">
+                {history.map((certificate) => <CertificateCard key={certificate.id} certificate={certificate} />)}
               </div>
             </section>
           )}

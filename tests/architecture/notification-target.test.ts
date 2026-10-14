@@ -4,6 +4,13 @@ import { resolveNotificationTarget } from '../../apps/web-client/src/lib/notific
 const ticketId = 'f8e8fa88-dcbf-4bc3-8501-0ae9aa9a4b0a';
 
 describe('notification in-app targets', () => {
+  it('opens learning for enrollment updates even when the payload includes an order ID', () => {
+    expect(resolveNotificationTarget({ type: 'ENROLLMENT_CREATED', metadata: { courseId: 'course-1', orderId: 'order-1' } }, 'STUDENT')).toBe('/learn/course-1');
+    expect(resolveNotificationTarget({ type: 'PAYMENT_SUCCESS', metadata: { courseId: 'course-1', orderId: 'order-1' } }, 'STUDENT')).toBe('/dashboard/orders');
+  });
+  it('opens the issued certificate when old metadata lacks an explicit route', () => {
+    expect(resolveNotificationTarget({ type: 'CERTIFICATE_ISSUED', metadata: { certificateNumber: 'CERT-2026-1', courseId: 'course-1' } }, 'STUDENT')).toBe('/certificates/CERT-2026-1');
+  });
   it('adapts legacy support ticket links to the existing role-specific pages', () => {
     expect(resolveNotificationTarget({ type: 'SUPPORT_CASE_UPDATED', metadata: { route: `/support/${ticketId}` } }, 'STUDENT'))
       .toBe(`/dashboard/support?ticketId=${ticketId}`);

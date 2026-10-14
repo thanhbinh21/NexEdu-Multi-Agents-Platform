@@ -29,6 +29,7 @@ import { SecurityPanel } from './panels/SecurityPanel';
 import { NotificationsPanel } from './panels/NotificationsPanel';
 import { DisplayPanel } from './panels/DisplayPanel';
 import { withReturnIntent } from '@/lib/return-intent';
+import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
 type TabId = 'personal' | 'security' | 'notifications' | 'payments' | 'display' | 'instructor-requests';
 
@@ -65,12 +66,13 @@ export function ProfileSettings() {
 
   const activeTab: TabId = useMemo(() => {
     const t = tabParam || 'personal';
+    // Legacy /profile?tab=payments links redirect to order history; never render an empty tab during navigation.
+    if (t === 'payments') return 'personal';
     if (t === 'instructor-requests' && !isAdmin) return 'personal';
     if (
       t === 'personal' ||
       t === 'security' ||
       t === 'notifications' ||
-      t === 'payments' ||
       t === 'display' ||
       t === 'instructor-requests'
     ) {
@@ -291,52 +293,19 @@ export function ProfileSettings() {
   }
 
   return (
-    <div className="glass-page relative min-h-screen overflow-hidden pb-12 text-foreground">
-      <div className="pointer-events-none absolute right-[-5%] top-[-10%] h-[50%] w-[50%] rounded-full bg-primary/10 blur-[120px]" />
-      <div className="pointer-events-none absolute bottom-[-10%] left-[-5%] h-[40%] w-[40%] rounded-full bg-blue-300/15 blur-[100px]" />
-
-      <header className="sticky top-0 z-40 border-b border-white/40 bg-white/50 shadow-sm backdrop-blur-xl">
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
-          <Link href="/dashboard" className="flex items-center gap-2">
-            <Image src="/nexedu-logo.svg" alt="Logo NEXEDU" width={40} height={40} priority />
-            <span className="text-xl font-bold tracking-tight">NEXEDU</span>
-          </Link>
-
-          <div className="flex items-center gap-4">
-            <Button
-              variant="ghost"
-              className="max-md:hidden font-semibold text-muted-foreground hover:text-primary"
-              onClick={() => router.push('/dashboard')}
-            >
-              Quay lại Dashboard
-            </Button>
-            <div className="flex size-10 cursor-default items-center justify-center rounded-full border-2 border-white bg-primary/10 text-lg font-bold text-primary shadow-sm">
-              {user.name?.charAt(0) || 'U'}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="relative z-10 mx-auto w-full max-w-7xl px-4 py-10 md:px-8">
+    <PublicPageShell withFooter={false} mainClassName="py-6 md:py-8">
+      <div className="space-y-6">
         <ScrollReveal>
-          <div className="mb-8">
-            <h1 className="text-3xl font-bold tracking-tight">Cài Đặt Tài Khoản</h1>
-            <p className="mt-1 font-medium text-muted-foreground">
-              Quản lý thông tin thanh toán, bảo mật và tùy chọn cá nhân hóa.
-              {isAdmin && ' Admin có thể duyệt đơn đăng ký Creator trong tab Quản lý đơn GV.'}
-            </p>
-            {isAdmin && (
-              <div className="mt-4">
-                <Button variant="secondary" className="font-semibold shadow-sm" onClick={() => router.push('/admin')}>
-                  Đi tới Dashboard Admin
-                </Button>
-              </div>
-            )}
-          </div>
+          <PublicPageHeader
+            title="Hồ sơ & cài đặt"
+            description={<>Quản lý thông tin tài khoản, bảo mật và thông báo.{isAdmin && ' Duyệt đơn đăng ký Creator trong mục Quản lý đơn.'}</>}
+            actions={isAdmin ? <Button variant="outline" onClick={() => router.push('/admin')}>Đi tới Admin</Button> : undefined}
+          />
         </ScrollReveal>
 
-        <div className="flex flex-col gap-8 md:flex-row">
-          <ScrollReveal delay={100} className="w-full shrink-0 space-y-2 md:w-72">
+        <div className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-6">
+          <ScrollReveal delay={100} className="w-full shrink-0 md:w-64">
+            <nav aria-label="Mục cài đặt tài khoản" className="flex gap-2 overflow-x-auto pb-2 md:flex-col md:overflow-visible md:pb-0">
             {sidebarItems.map((item) => (
               <button
                 key={item.id}
@@ -348,9 +317,10 @@ export function ProfileSettings() {
                   }
                   goToTab(item.id);
                 }}
-                className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-sm font-bold transition-all ${
+                aria-current={activeTab === item.id ? 'page' : undefined}
+                className={`flex min-h-11 min-w-fit shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 md:w-full ${
                   activeTab === item.id
-                    ? 'bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary/90'
+                    ? 'bg-primary text-white shadow-sm hover:bg-primary/90'
                     : 'text-muted-foreground hover:bg-white/60 hover:text-foreground'
                 }`}
               >
@@ -359,16 +329,17 @@ export function ProfileSettings() {
               </button>
             ))}
 
-            <div className="mt-4 border-t border-border/50 pt-6">
+            <div className="shrink-0 md:mt-2 md:border-t md:border-border/50 md:pt-3">
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-sm font-bold text-destructive transition-colors hover:bg-destructive/10"
+                className="flex min-h-11 min-w-fit items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40 md:w-full"
               >
                 <LogOut className="h-5 w-5 shrink-0" />
                 Đăng xuất tài khoản
               </button>
             </div>
+            </nav>
           </ScrollReveal>
 
           <ScrollReveal delay={150} className="min-w-0 flex-1">
@@ -379,33 +350,28 @@ export function ProfileSettings() {
                 onBackToList={backToRequestList}
               />
             ) : activeTab === 'personal' ? (
-              <Card className="glass-panel relative overflow-hidden rounded-4xl border-white/60 shadow-xl">
-                <div className="pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full bg-primary/5 blur-3xl" />
-
-                <CardHeader className="p-8 pb-4">
-                  <CardTitle className="text-2xl font-bold">Thông tin Công khai</CardTitle>
+              <Card className="glass-panel relative overflow-hidden rounded-2xl border-white/60 shadow-sm">
+                <CardHeader className="p-5 pb-3 md:p-6 md:pb-3">
+                  <CardTitle className="text-xl font-bold">Thông tin tài khoản</CardTitle>
                   <CardDescription className="text-base font-medium">
-                    Thông tin này sẽ hiển thị trên tường lớp học và cộng đồng.
+                    Thông tin định danh được quản lý bởi dịch vụ tài khoản.
                   </CardDescription>
                 </CardHeader>
 
-                <CardContent className="space-y-8 p-8 pt-4">
-                  <div className="flex items-center gap-6">
-                    <div className="group relative cursor-pointer">
+                <CardContent className="space-y-6 p-5 pt-2 md:p-6 md:pt-2">
+                  <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-5">
+                    <div className="relative">
                       <div className="relative flex size-28 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-linear-to-br from-primary to-indigo-500 text-4xl font-bold text-white shadow-xl">
                         {displayAvatarUrl ? (
                           <Image src={displayAvatarUrl} alt={user.name || 'Ảnh đại diện'} fill className="object-cover" />
                         ) : (
                           user.name?.charAt(0) || 'U'
                         )}
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                          <Camera className="h-8 w-8 text-white drop-shadow-md" />
-                        </div>
                       </div>
                     </div>
-                    <div className="space-y-2">
+                    <div className="min-w-0 space-y-2">
                       <p className="font-bold text-foreground">Ảnh đại diện</p>
-                      <div className="flex gap-3">
+                      <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"
                           variant="secondary"
@@ -413,7 +379,7 @@ export function ProfileSettings() {
                           onClick={() => avatarInputRef.current?.click()}
                           disabled={isUploadingAvatar || isDeletingAvatar}
                         >
-                          {isUploadingAvatar ? 'Đang tải...' : 'Tải ảnh lên'}
+                          {isUploadingAvatar ? <><Loader2 className="mr-2 size-4 animate-spin" />Đang tải...</> : <><Camera className="mr-2 size-4" />Tải ảnh lên</>}
                         </Button>
                         <Button type="button" variant="ghost" className="font-bold text-muted-foreground" onClick={() => void handleAvatarDelete()} disabled={!displayAvatarUrl || isUploadingAvatar || isDeletingAvatar}>
                           {isDeletingAvatar ? 'Đang xóa...' : 'Xóa'}
@@ -421,6 +387,7 @@ export function ProfileSettings() {
                         <input
                           ref={avatarInputRef}
                           type="file"
+                          aria-label="Chọn ảnh đại diện"
                           accept="image/jpeg,image/png,image/webp,image/gif"
                           className="hidden"
                           onChange={(event) => {
@@ -434,9 +401,9 @@ export function ProfileSettings() {
                     </div>
                   </div>
 
-                  <div className="grid gap-6 pt-2 md:grid-cols-2">
+                  <div className="grid gap-4 pt-1 md:grid-cols-2">
                     <div className="space-y-2 md:col-span-2">
-                      <label className="text-sm font-bold text-foreground">Vai trò</label>
+                      <p className="text-sm font-bold text-foreground">Vai trò</p>
                       <div className="flex flex-wrap items-center gap-3">
                         <span className="inline-flex rounded-full border border-primary/25 bg-primary/10 px-4 py-1.5 text-sm font-bold text-primary">
                           {roleLabelVi(user.role)}
@@ -461,27 +428,29 @@ export function ProfileSettings() {
                       {isLearner && <p className="text-sm text-muted-foreground">Duyệt hồ sơ chỉ cấp quyền đóng góp; danh tính, lịch sử học và quyền truy cập vẫn thuộc tài khoản hiện tại.</p>}
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-bold text-foreground">Họ và Tên</label>
+                      <label htmlFor="profile-name" className="text-sm font-bold text-foreground">Họ và tên</label>
                       <Input
+                        id="profile-name"
                         defaultValue={user.name}
                         readOnly
-                        aria-label="Họ và tên tài khoản"
                         className="h-12 rounded-xl border-white/80 bg-white/60 px-4 text-base font-medium shadow-sm backdrop-blur-sm focus-visible:border-primary focus-visible:ring-primary/40"
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-sm font-bold text-foreground">Email Đăng nhập</label>
+                      <label htmlFor="profile-email" className="text-sm font-bold text-foreground">Email đăng nhập</label>
                       <Input
+                        id="profile-email"
                         defaultValue={user.email}
                         readOnly
+                        type="email"
                         className="h-12 cursor-not-allowed rounded-xl border-white/80 bg-white/40 px-4 text-base font-medium text-muted-foreground shadow-sm backdrop-blur-sm focus-visible:ring-0"
                       />
                     </div>
                   </div>
                 </CardContent>
 
-                <CardFooter className="mt-6 flex flex-col items-start gap-4 rounded-b-4xl border-t border-white/50 bg-white/10 p-8 pt-5">
-                  <p className="text-sm text-muted-foreground">Họ tên và email lấy từ tài khoản xác thực và hiện chỉ đọc. Ảnh đại diện được lưu trực tiếp qua Auth owner.</p>
+                <CardFooter className="flex flex-col items-start gap-3 border-t border-white/50 bg-white/10 p-5 md:p-6">
+                  <p className="text-sm text-muted-foreground">Họ tên và email hiện chỉ đọc. Ảnh đại diện được lưu qua dịch vụ tài khoản.</p>
                   {profileMessage && <p role={profileMessage.kind === 'error' ? 'alert' : 'status'} className={profileMessage.kind === 'error' ? 'text-sm font-semibold text-destructive' : 'text-sm font-semibold text-emerald-700'}>{profileMessage.text}</p>}
                 </CardFooter>
               </Card>
@@ -489,8 +458,6 @@ export function ProfileSettings() {
               <SecurityPanel />
             ) : activeTab === 'notifications' ? (
               <NotificationsPanel />
-            ) : activeTab === 'payments' ? (
-              null
             ) : activeTab === 'display' ? (
               <DisplayPanel />
             ) : (
@@ -507,7 +474,7 @@ export function ProfileSettings() {
             )}
           </ScrollReveal>
         </div>
-      </main>
-    </div>
+      </div>
+    </PublicPageShell>
   );
 }
