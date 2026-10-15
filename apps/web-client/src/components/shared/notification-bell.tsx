@@ -3,6 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import { Bell, Check } from 'lucide-react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import {
   Popover,
@@ -23,17 +24,27 @@ import { toast } from '@/components/ui/toast';
 import { resolveNotificationTarget } from '@/lib/notification-target';
 
 export function NotificationBell() {
+  const { user } = useAppSelector((state) => state.auth);
+  return <NotificationBellForOwner key={user?.id || 'anonymous'} ownerId={user?.id} role={user?.role} />;
+}
+
+function NotificationBellForOwner({ ownerId, role }: { ownerId?: string; role?: string }) {
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busyOwnerId, setBusyOwnerId] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
-  const { user } = useAppSelector((state) => state.auth);
-  const ownerId = user?.id;
   const currentOwnerId = useRef(ownerId);
   const requestSequence = useRef(0);
-  useLayoutEffect(() => { currentOwnerId.current = ownerId; requestSequence.current += 1; }, [ownerId]);
+  const mutationSequence = useRef(0);
+  const activeMutation = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    currentOwnerId.current = ownerId;
+    requestSequence.current += 1;
+    activeMutation.current = null;
+  }, [ownerId]);
+  const busy = Boolean(ownerId && busyOwnerId === ownerId);
   const [notificationsOwnerId, setNotificationsOwnerId] = useState<string | null>(null);
   const router = useRouter();
 
@@ -88,57 +99,95 @@ export function NotificationBell() {
     }
   };
 
-  const markAsRead = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const markAsRead = async (id: string) => {
     const requestOwnerId = ownerId;
-    if (!requestOwnerId) return;
+    if (!requestOwnerId || activeMutation.current !== null) return;
+    const mutationId = ++mutationSequence.current;
+    activeMutation.current = mutationId;
     try {
-      setBusy(true);
+      setBusyOwnerId(requestOwnerId);
       const result = await markNotificationReadAction(id, requestOwnerId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
         toast('success', 'Đã đánh dấu đã đọc');
+        await fetchNotifications(requestOwnerId);
       } else {
         toast('error', 'Đánh dấu thất bại', result.message || 'Vui lòng thử lại.');
+        if (result.code >= 500 || result.code === 409) await fetchNotifications(requestOwnerId);
       }
+    } catch {
+      if (currentOwnerId.current !== requestOwnerId) return;
+      toast('error', 'Đánh dấu thất bại', 'Không xác minh được trạng thái. Đang tải lại thông báo.');
       await fetchNotifications(requestOwnerId);
     } finally {
-      setBusy(false);
+      if (currentOwnerId.current === requestOwnerId && activeMutation.current === mutationId) {
+        activeMutation.current = null;
+        setBusyOwnerId(null);
+      }
     }
   };
 
   const markAllAsRead = async () => {
     const requestOwnerId = ownerId;
-    if (!requestOwnerId) return;
+    if (!requestOwnerId || activeMutation.current !== null) return;
+    const mutationId = ++mutationSequence.current;
+    activeMutation.current = mutationId;
     try {
-      setBusy(true);
+      setBusyOwnerId(requestOwnerId);
       const result = await markAllNotificationsReadAction(requestOwnerId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success) {
         toast('success', 'Đã đánh dấu tất cả là đã đọc');
+        await fetchNotifications(requestOwnerId);
       } else {
         toast('error', 'Không thể đánh dấu tất cả', result.message || 'Vui lòng thử lại.');
+        if (result.code >= 500 || result.code === 409) await fetchNotifications(requestOwnerId);
       }
+    } catch {
+      if (currentOwnerId.current !== requestOwnerId) return;
+      toast('error', 'Không thể đánh dấu tất cả', 'Không xác minh được trạng thái. Đang tải lại thông báo.');
       await fetchNotifications(requestOwnerId);
     } finally {
-      setBusy(false);
+      if (currentOwnerId.current === requestOwnerId && activeMutation.current === mutationId) {
+        activeMutation.current = null;
+        setBusyOwnerId(null);
+      }
     }
   };
 
   const handleNotificationClick = async (notification: NotificationDto) => {
     const requestOwnerId = ownerId;
-    if (!requestOwnerId || notification.userId !== requestOwnerId) return;
-    if (!notification.readAt) {
-      const result = await markNotificationReadAction(notification.id, requestOwnerId);
-      if (currentOwnerId.current !== requestOwnerId || result.code === 401 || result.code === 403 || result.code === 409) return;
-      if (result.success) {
-        await fetchNotifications(requestOwnerId);
+    if (!requestOwnerId || notification.userId !== requestOwnerId || activeMutation.current !== null) return;
+    const needsRead = !notification.readAt;
+    const mutationId = needsRead ? ++mutationSequence.current : null;
+    if (mutationId !== null) activeMutation.current = mutationId;
+    try {
+      if (needsRead) {
+        setBusyOwnerId(requestOwnerId);
+        const result = await markNotificationReadAction(notification.id, requestOwnerId);
+        if (currentOwnerId.current !== requestOwnerId) return;
+        if (result.code === 401 || result.code === 403 || result.code === 409) {
+          toast('error', 'Không thể mở thông báo', result.message || 'Phiên đăng nhập hoặc trạng thái thông báo đã thay đổi. Hãy tải lại.');
+          return;
+        }
+        if (result.success) await fetchNotifications(requestOwnerId);
+        else toast('error', 'Không thể cập nhật thông báo', result.message || 'Thông báo vẫn chưa được xác nhận là đã đọc.');
+      }
+
+      if (currentOwnerId.current !== requestOwnerId) return;
+      setOpen(false);
+      router.push(resolveNotificationTarget(notification, role));
+    } catch {
+      if (currentOwnerId.current !== requestOwnerId) return;
+      toast('error', 'Không thể cập nhật thông báo', 'Không xác minh được trạng thái đã đọc.');
+      setOpen(false);
+      router.push(resolveNotificationTarget(notification, role));
+    } finally {
+      if (mutationId !== null && currentOwnerId.current === requestOwnerId && activeMutation.current === mutationId) {
+        activeMutation.current = null;
+        setBusyOwnerId(null);
       }
     }
-
-    if (currentOwnerId.current !== requestOwnerId) return;
-    setOpen(false);
-    router.push(resolveNotificationTarget(notification, user?.role));
   };
 
   return (
@@ -220,45 +269,38 @@ export function NotificationBell() {
           ) : (
             <div className="flex flex-col py-1">
               {ownerNotifications.map((notification) => (
-                <div
-                  key={notification.id}
-                  className={`group flex cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-slate-50 ${!notification.readAt ? 'bg-primary/5' : ''}`}
-                  onClick={() => void handleNotificationClick(notification)}
-                >
-                  <div className="mt-1 flex-shrink-0">
-                    {!notification.readAt ? (
-                      <div className="size-2 rounded-full bg-primary" />
-                    ) : (
-                      <div className="size-2 rounded-full bg-slate-200" />
-                    )}
-                  </div>
-
-                  <div className="flex flex-1 flex-col gap-0.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className={`text-sm leading-tight ${!notification.readAt ? 'font-bold text-slate-800' : 'font-semibold text-slate-600'}`}>
+                <div key={notification.id} className={`group flex items-stretch gap-2 px-2 py-1 transition-colors hover:bg-slate-50 ${!notification.readAt ? 'bg-primary/5' : ''}`}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-auto min-w-0 flex-1 justify-start rounded-lg px-2 py-2.5 text-left font-normal hover:bg-transparent focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                    onClick={() => void handleNotificationClick(notification)}
+                    disabled={busy}
+                  >
+                    <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${notification.readAt ? 'bg-slate-300' : 'bg-primary'}`} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5 whitespace-normal">
+                      <span className={`text-sm leading-tight ${!notification.readAt ? 'font-bold text-slate-800' : 'font-semibold text-slate-600'}`}>
+                        <span className="sr-only">{notification.readAt ? 'Đã đọc. ' : 'Chưa đọc. '}</span>
                         {notification.title}
-                      </p>
-                    </div>
-
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500">
-                      {notification.body}
-                    </p>
-
-                    <p className="mt-1.5 text-[10px] font-medium text-slate-400">
-                      {formatDistanceToNow(new Date(notification.createdAt), { addSuffix: true, locale: vi })}
-                    </p>
-                  </div>
-
+                      </span>
+                      <span className="line-clamp-2 text-xs leading-relaxed text-slate-500">{notification.body}</span>
+                      <span className="mt-1 text-[10px] font-medium text-slate-500">
+                        {formatDistanceToNow(new Date(notification.createdAt), { addSuffix: true, locale: vi })}
+                      </span>
+                    </span>
+                  </Button>
                   {!notification.readAt && (
                     <Button
+                      type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-6 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-primary"
-                      onClick={(e) => void markAsRead(notification.id, e)}
+                      className="size-11 shrink-0 self-center text-slate-600 opacity-100 hover:text-primary focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                      onClick={() => void markAsRead(notification.id)}
+                      aria-label={`Đánh dấu đã đọc: ${notification.title}`}
                       title="Đánh dấu đã đọc"
                       disabled={busy}
                     >
-                      <Check className="size-3.5" />
+                      <Check className="size-4" />
                     </Button>
                   )}
                 </div>
@@ -267,8 +309,15 @@ export function NotificationBell() {
           )}
         </div>
 
-        <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50 p-2">
-          <Button variant="ghost" size="sm" className="w-full text-xs font-semibold text-slate-500" onClick={() => setOpen(false)}>
+        <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50 p-2">
+          <Link
+            href="/profile?tab=notifications"
+            onClick={() => setOpen(false)}
+            className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            Xem tất cả thông báo
+          </Link>
+          <Button type="button" variant="ghost" size="sm" className="text-xs font-semibold text-slate-600" onClick={() => setOpen(false)}>
             Đóng
           </Button>
         </div>

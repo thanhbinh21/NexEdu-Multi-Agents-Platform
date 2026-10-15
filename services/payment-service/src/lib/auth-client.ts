@@ -7,6 +7,7 @@ export type CurrentAuthUser = { id: string; role: string; status: string };
 export type CurrentAuthUserResult =
   | { kind: 'FOUND'; user: CurrentAuthUser }
   | { kind: 'NOT_FOUND' }
+  | { kind: 'FORBIDDEN' }
   | { kind: 'UNAVAILABLE' };
 
 export async function fetchCurrentAuthUser(userId: string, traceId = ''): Promise<CurrentAuthUserResult> {
@@ -16,6 +17,7 @@ export async function fetchCurrentAuthUser(userId: string, traceId = ''): Promis
       headers: internalHeaders('payment-service', traceId),
     });
     if (response.status === 404) return { kind: 'NOT_FOUND' };
+    if (response.status === 403) return { kind: 'FORBIDDEN' };
     if (!response.ok) return { kind: 'UNAVAILABLE' };
 
     const body: unknown = await response.json();

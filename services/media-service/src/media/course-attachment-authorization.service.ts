@@ -9,7 +9,7 @@ type AttachmentDecision = {
 
 type CourseInfo = { id: string; instructorId: string; servingStatus: 'AVAILABLE' | 'UNAVAILABLE' };
 type LessonInfo = { id: string; courseId: string };
-type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string }> };
+type CourseVersionMediaInfo = { versions: Array<{ courseId: string; courseVersionId: string; isFree?: boolean }> };
 type EnrollmentStatus = { enrolled: boolean; courseVersionId: string | null; reason: string };
 
 const ACCOUNT_ROLES = ['learner', 'creator', 'admin'];
@@ -90,6 +90,9 @@ export class CourseAttachmentAuthorizationService {
         ? { allowed: false, status: 503, message: 'Creator authorization is unavailable' }
         : { allowed: false, status: 403, message: 'Media is not part of a published course version' };
     }
+    if (pinnedVersions.some((item) => item.isFree)) {
+      return { allowed: true };
+    }
 
     const learningServiceUrl = this.getLearningServiceUrl();
     if (!learningServiceUrl || !this.getInternalServiceSecret()) {
@@ -155,12 +158,17 @@ export class CourseAttachmentAuthorizationService {
     try {
       const response = await this.fetchJson<T>(`${courseServiceUrl}${path}`, traceId);
       if (!response.ok) {
+        const status = response.status === 404 ? 404 : response.status === 403 ? 403 : 503;
         return {
           ok: false,
           decision: {
             allowed: false,
-            status: response.status === 404 ? 404 : 503,
-            message: response.status === 404 ? 'Course or lesson not found' : 'Course authorization is unavailable',
+            status,
+            message: status === 404
+              ? 'Course or lesson not found'
+              : status === 403
+                ? 'Course authorization denied'
+                : 'Course authorization is unavailable',
           },
         };
       }
@@ -173,7 +181,7 @@ export class CourseAttachmentAuthorizationService {
           return { ok: false, decision: { allowed: false, status: 503, message: 'Course authorization data is invalid' } };
         }
       }
-      if (path.includes('/course-versions')) {
+      if (/^\/internal\/media-assets\/[^/]+\/course-versions$/.test(path)) {
         if (!isCourseVersionMediaInfo(response.data)) {
           return { ok: false, decision: { allowed: false, status: 503, message: 'Media version authorization data is invalid' } };
         }
@@ -195,6 +203,9 @@ export class CourseAttachmentAuthorizationService {
       traceId,
     );
     if (!response.ok) {
+      if (response.status === 403) {
+        return { allowed: false, status: 403, message: 'Account is not authorized; private media access is restricted' };
+      }
       if (response.status === 404) {
         return { allowed: false, status: 403, message: 'Account unavailable; private media access is restricted' };
       }
@@ -251,6 +262,127 @@ export class CourseAttachmentAuthorizationService {
     return response.data.eligible === true
       ? { allowed: true }
       : { allowed: false, status: 403, message: 'Creator preview is unavailable' };
+  }
+
+  async authorizeLessonPreview(courseVersionId: string, lessonId: string, traceId: string): Promise<
+    | { allowed: true; mediaAssetId: string | null; type: string | null; videoUrl?: string | null }
+    | { allowed: false; status: 403 | 404 | 503; message: string }
+  > {
+    const result = await this.fetchInternal<{
+      courseVersionId: string;
+      courseId: string;
+      selectorType: 'LESSON';
+      selectorId: string;
+      access: 'FREE';
+      publicationStatus: 'PUBLISHED';
+      servingStatus: 'AVAILABLE';
+      mediaAssetId: string | null;
+      mediaType: string | null;
+    }>(
+      `/internal/course-versions/${encodeURIComponent(courseVersionId)}/free-preview-proof?selectorType=LESSON&selectorId=${encodeURIComponent(lessonId)}`,
+      traceId,
+    );
+    if (!result.ok) {
+      return {
+        allowed: false,
+        status: (result.decision.status as 403 | 404 | 503) || 503,
+        message: result.decision.message || 'Lesson preview unauthorized',
+      };
+    }
+    const proof = result.data;
+    if (
+      proof.courseVersionId !== courseVersionId
+      || proof.selectorType !== 'LESSON'
+      || proof.selectorId !== lessonId
+      || proof.access !== 'FREE'
+      || proof.publicationStatus !== 'PUBLISHED'
+      || proof.servingStatus !== 'AVAILABLE'
+      || typeof proof.courseId !== 'string'
+      || proof.courseId.length === 0
+      || (proof.mediaAssetId !== null && typeof proof.mediaAssetId !== 'string')
+      || (proof.mediaAssetId === null && proof.mediaType !== null)
+      || (proof.mediaAssetId !== null && (typeof proof.mediaType !== 'string' || proof.mediaType.length === 0))
+    ) {
+      return { allowed: false, status: 503, message: 'Lesson preview authorization data is invalid' };
+    }
+    return { allowed: true, mediaAssetId: proof.mediaAssetId, type: proof.mediaType };
+  }
+
+  async getLessonPreviewCaptions(courseVersionId: string, lessonId: string, language: string, traceId: string): Promise<
+    | { ok: true; transcript: { fullText: string | null; segments: any } }
+    | { ok: false; status: 403 | 404 | 503; message: string }
+  > {
+    const result = await this.fetchInternal<{
+      courseVersionId: string;
+      lessonVersionId: string;
+      language: string;
+      fullText: string | null;
+      segments: any;
+    }>(
+      `/internal/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonId)}/free-preview-captions/${encodeURIComponent(language)}`,
+      traceId,
+    );
+    if (!result.ok) {
+      return {
+        ok: false,
+        status: (result.decision.status as 403 | 404 | 503) || 503,
+        message: result.decision.message || 'Preview captions unavailable',
+      };
+    }
+    if (
+      result.data.courseVersionId !== courseVersionId
+      || result.data.lessonVersionId !== lessonId
+      || result.data.language !== language
+      || (result.data.fullText !== null && typeof result.data.fullText !== 'string')
+      || (result.data.segments !== null && !Array.isArray(result.data.segments))
+    ) {
+      return { ok: false, status: 503, message: 'Preview captions authorization data is invalid' };
+    }
+    return { ok: true, transcript: { fullText: result.data.fullText, segments: result.data.segments } };
+  }
+
+  async authorizeResourcePreview(courseVersionId: string, resourceKey: string, traceId: string): Promise<
+    | { allowed: true; mediaAssetId: string | null; kind: string | null }
+    | { allowed: false; status: 403 | 404 | 503; message: string }
+  > {
+    const result = await this.fetchInternal<{
+      courseVersionId: string;
+      courseId: string;
+      selectorType: 'RESOURCE';
+      selectorId: string;
+      access: 'FREE';
+      publicationStatus: 'PUBLISHED';
+      servingStatus: 'AVAILABLE';
+      mediaAssetId: string | null;
+      mediaType: string | null;
+    }>(
+      `/internal/course-versions/${encodeURIComponent(courseVersionId)}/free-preview-proof?selectorType=RESOURCE&selectorId=${encodeURIComponent(resourceKey)}`,
+      traceId,
+    );
+    if (!result.ok) {
+      return {
+        allowed: false,
+        status: (result.decision.status as 403 | 404 | 503) || 503,
+        message: result.decision.message || 'Resource preview unauthorized',
+      };
+    }
+    const proof = result.data;
+    if (
+      proof.courseVersionId !== courseVersionId
+      || proof.selectorType !== 'RESOURCE'
+      || proof.selectorId !== resourceKey
+      || proof.access !== 'FREE'
+      || proof.publicationStatus !== 'PUBLISHED'
+      || proof.servingStatus !== 'AVAILABLE'
+      || typeof proof.courseId !== 'string'
+      || proof.courseId.length === 0
+      || (proof.mediaAssetId !== null && typeof proof.mediaAssetId !== 'string')
+      || (proof.mediaAssetId === null && proof.mediaType !== null)
+      || (proof.mediaAssetId !== null && (typeof proof.mediaType !== 'string' || proof.mediaType.length === 0))
+    ) {
+      return { allowed: false, status: 503, message: 'Resource preview authorization data is invalid' };
+    }
+    return { allowed: true, mediaAssetId: proof.mediaAssetId, kind: proof.mediaType };
   }
 
   private isEnrollmentStatus(value: EnrollmentStatus): boolean {

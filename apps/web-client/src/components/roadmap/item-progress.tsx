@@ -43,18 +43,165 @@ function ItemProgressContent({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:s
   if(draft.dirtyNote||draft.dirtySkip){edit.placementId=placementId;if(draft.dirtyNote)edit.note=draft.note;if(draft.dirtySkip)edit.skipped=draft.skipped;}
   if(await learner.save(edit))saved(edit);
  }
- return <section aria-label="Tiến độ Item" className="flex flex-col gap-4 border-t border-border pt-6">
- <div className="flex flex-col gap-2"><h2 className="text-h2">Tiến độ của bạn</h2><p className="text-sm leading-relaxed text-muted-foreground">Tự theo dõi việc học. Trạng thái dùng chung giữa các roadmap; bỏ qua và ghi chú chỉ thuộc vị trí này. Tiến độ không chứng minh mức độ thành thạo.</p></div>
- {learner.phase==='guest'?<Link className="inline-flex min-h-11 items-center self-start text-primary underline underline-offset-4" href={withReturnIntent('/login',returnTo)}>Đăng nhập để lưu tiến độ</Link>:learner.phase==='loading'&&!stored?<p role="status">Đang tải tiến độ…</p>:!stored?<div className="flex flex-col items-start gap-3"><p className="text-sm">Chưa tải được tiến độ. Bạn vẫn có thể đọc nội dung.</p><Button variant="outline" onClick={()=>void learner.refresh()}>Tải lại tiến độ</Button></div>:draft&&<>
- {placements.length>1&&<label className="flex flex-col gap-2" htmlFor={key+'-placement'}>Vị trí trong roadmap<select id={key+'-placement'} value={placementId} onChange={e=>{setPlacementId(e.target.value);setDraft(learner.drafts.get(e.target.value)??null);}} className="min-h-11 rounded-lg border border-border bg-background p-2">{placements.map(p=><option key={p.id} value={p.id}>{p.context}</option>)}</select></label>}
- <div className="flex flex-col gap-2"><label htmlFor={key+'-status'} className="font-medium">Tiến độ học</label><select id={key+'-status'} className="min-h-11 w-full rounded-lg border border-border bg-background p-3 font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={draft.status} disabled={learner.busy||!!learner.pendingEdit} onChange={e=>change({status:e.target.value as RoadmapProgressStatus,dirtyStatus:true})}>{Object.entries(progressLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></div>
- <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={draft.skipped} disabled={learner.busy||!!learner.pendingEdit} onChange={e=>change({skipped:e.target.checked,dirtySkip:true})}/>Bỏ qua trong roadmap này</label>
- <p className="text-sm text-muted-foreground">Bỏ qua loại chủ đề khỏi gợi ý tiếp theo; không tính là hoàn thành kiến thức cốt lõi.</p>
- <div className="flex flex-col gap-2"><label className="font-medium" htmlFor={key+'-note'}>Ghi chú riêng</label><Textarea id={key+'-note'} value={draft.note} maxLength={5000} disabled={learner.busy||!!learner.pendingEdit} onChange={e=>change({note:e.target.value,dirtyNote:true})} aria-describedby={key+'-note-help'} rows={4}/><p id={key+'-note-help'} className="text-xs text-muted-foreground">Chỉ tài khoản của bạn đọc được · {draft.note.length}/5000 ký tự</p></div>
- <div className="flex flex-wrap items-center gap-3"><Button type="button" onClick={()=>void save()} loading={learner.busy} disabled={!!learner.pendingEdit||learner.phase!=='ready'}>Lưu tiến độ</Button>{(draft.dirtyStatus||draft.dirtySkip||draft.dirtyNote)&&<span className="text-sm text-muted-foreground">Có thay đổi chưa lưu</span>}</div>
- <LearnerRecovery onSaved={saved} onDiscard={edit=>{clearDraftFields(edit);setMessage('Đã dùng bản đã lưu');}}/>
- {(learner.pendingEdit||learner.conflict)&&<details className="text-sm"><summary className="cursor-pointer font-medium">So sánh với bản đã lưu</summary><p className="mt-3">Trạng thái: {progressLabels[stored.statuses[itemId]??'NOT_STARTED']}</p><p className="mt-2 whitespace-pre-wrap break-words">Ghi chú: {stored.notes[placementId]||'Chưa có ghi chú'}</p></details>}
- </>}
- <p role="status" aria-label="Tiến độ Item" className="text-sm">{message||learner.message}</p>
- </section>;
+  return (
+    <section aria-label="Tiến độ Item" className="flex flex-col gap-4 border-t border-border/70 pt-8">
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-base font-bold tracking-tight text-foreground flex items-center gap-2">
+          <span>Tiến độ học cá nhân của bạn</span>
+        </h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Tự theo dõi tiến trình học của bạn. Trạng thái dùng chung giữa các roadmap; ghi chú được lưu an toàn riêng cho tài khoản của bạn.
+        </p>
+      </div>
+
+      {learner.phase === 'guest' ? (
+        <div className="flex flex-col gap-2 rounded-2xl border border-primary/20 bg-primary/[0.04] p-4 text-xs">
+          <p className="text-foreground/90 font-medium">Bạn đang xem với tư cách khách.</p>
+          <Link
+            className="inline-flex min-h-10 items-center font-bold text-primary underline underline-offset-4 hover:text-primary/80"
+            href={withReturnIntent('/login', returnTo)}
+          >
+            Đăng nhập để lưu tiến độ và ghi chú cá nhân →
+          </Link>
+        </div>
+      ) : learner.phase === 'loading' && !stored ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          Đang tải tiến độ…
+        </p>
+      ) : !stored ? (
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-border/80 bg-muted/20 p-4">
+          <p className="text-xs text-muted-foreground">Chưa tải được tiến độ. Bạn vẫn có thể đọc toàn bộ nội dung.</p>
+          <Button variant="outline" size="sm" onClick={() => void learner.refresh()}>
+            Tải lại tiến độ
+          </Button>
+        </div>
+      ) : (
+        draft && (
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/80 bg-card p-4 shadow-2xs">
+            {placements.length > 1 && (
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-foreground" htmlFor={key + '-placement'}>
+                <span>Vị trí trong roadmap</span>
+                <select
+                  id={key + '-placement'}
+                  value={placementId}
+                  onChange={(e) => {
+                    setPlacementId(e.target.value);
+                    setDraft(learner.drafts.get(e.target.value) ?? null);
+                  }}
+                  className="min-h-10 rounded-xl border border-border/80 bg-background px-3 py-1.5 text-xs font-normal"
+                >
+                  {placements.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.context}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor={key + '-status'} className="text-xs font-bold text-foreground">
+                Trạng thái tiến độ:
+              </label>
+              {/* Status Radio Pills / Quick Selection */}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { value: 'NOT_STARTED', label: 'Chưa học' },
+                  { value: 'IN_PROGRESS', label: 'Đang học' },
+                  { value: 'COMPLETED', label: 'Đã hoàn thành' },
+                ].map((s) => (
+                  <button
+                    key={s.value}
+                    type="button"
+                    disabled={learner.busy || Boolean(learner.pendingEdit)}
+                    onClick={() => change({ status: s.value as RoadmapProgressStatus, dirtyStatus: true })}
+                    className={`flex items-center justify-center rounded-xl border py-2 px-1 text-xs font-semibold transition-all ${
+                      draft.status === s.value
+                        ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                        : 'border-border/80 bg-background/80 text-foreground hover:bg-muted/40'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-xs text-foreground select-none">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary rounded"
+                checked={draft.skipped}
+                disabled={learner.busy || Boolean(learner.pendingEdit)}
+                onChange={(e) => change({ skipped: e.target.checked, dirtySkip: true })}
+              />
+              <span className="font-medium">Bỏ qua chủ đề này trong lộ trình hiện tại</span>
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-bold text-foreground" htmlFor={key + '-note'}>
+                Ghi chú cá nhân
+              </label>
+              <Textarea
+                id={key + '-note'}
+                value={draft.note}
+                maxLength={5000}
+                placeholder="Ghi lại kiến thức cốt lõi, thắc mắc cần tra cứu hoặc link bài tập của bạn..."
+                disabled={learner.busy || Boolean(learner.pendingEdit)}
+                onChange={(e) => change({ note: e.target.value, dirtyNote: true })}
+                aria-describedby={key + '-note-help'}
+                rows={3}
+                className="rounded-xl text-xs resize-none"
+              />
+              <p id={key + '-note-help'} className="text-[11px] text-muted-foreground">
+                Chỉ tài khoản của bạn đọc được · {draft.note.length}/5000 ký tự
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void save()}
+                loading={learner.busy}
+                disabled={Boolean(learner.pendingEdit) || learner.phase !== 'ready'}
+                className="shadow-2xs font-semibold"
+              >
+                Lưu tiến độ
+              </Button>
+              {(draft.dirtyStatus || draft.dirtySkip || draft.dirtyNote) && (
+                <span className="text-xs text-amber-800 font-medium animate-pulse">Có thay đổi chưa lưu</span>
+              )}
+            </div>
+
+            <LearnerRecovery
+              onSaved={saved}
+              onDiscard={(edit) => {
+                clearDraftFields(edit);
+                setMessage('Đã dùng bản đã lưu');
+              }}
+            />
+
+            {(learner.pendingEdit || learner.conflict) && (
+              <details className="text-xs rounded-xl border border-amber-300 bg-amber-50/50 p-3">
+                <summary className="cursor-pointer font-bold text-amber-900">So sánh với bản đã lưu</summary>
+                <p className="mt-2 text-foreground">
+                  Trạng thái: {progressLabels[stored.statuses[itemId] ?? 'NOT_STARTED']}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-foreground">
+                  Ghi chú: {stored.notes[placementId] || 'Chưa có ghi chú'}
+                </p>
+              </details>
+            )}
+          </div>
+        )
+      )}
+
+      {(message || learner.message) && (
+        <p role="status" aria-label="Tiến độ Item" className="text-xs font-semibold text-primary">
+          {message || learner.message}
+        </p>
+      )}
+    </section>
+  );
 }

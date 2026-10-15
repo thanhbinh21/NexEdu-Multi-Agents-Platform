@@ -16,7 +16,7 @@ import { bindCreatorContributionMetadata, creatorContributionDraftMetadataSchema
 import { assertAdminCreatorMaintenanceAllowed } from './contribution-maintenance.js';
 import { contributionContentIssue, contributionRelationIssue, contributionReviewIssue } from './contribution-publication.js';
 import { creatorContributionContentHash } from './contribution-review.js';
-import { lockGoalPackByKey, lockGoalPackByVersionId, lockGoalPacksByVersionIds } from './goal-pack-lock.js';
+import { lockGoalPackByVersionId, lockGoalPacksByVersionIds } from './goal-pack-lock.js';
 import { validatedPublicContributionEditorialReview } from './contribution-review.js';
 import { isDevelopmentOnlyGoalPack, isDevelopmentOnlyGoalPackKey } from './goal-pack-visibility.js';
 
@@ -142,20 +142,6 @@ const requirementSchema = z.object({
   verification: z.object({ requiresDelayedRecall: z.boolean().optional() }).optional(),
   freshnessWindowDays: z.number().int().positive().max(3650).nullable().optional(),
   definitionVersion: z.string().trim().min(1).max(120).optional(),
-});
-
-const createPackSchema = z.object({
-  key: z.string().trim().regex(/^[A-Z0-9_:-]{3,100}$/),
-  title: z.string().trim().min(3).max(200),
-  description: z.string().trim().max(4000).optional(),
-  goalId: z.enum(['FOUNDATION', 'INTERVIEW', 'TECHNOLOGY_UPDATE']),
-  version: z.number().int().min(1).optional(),
-  targetClaims: z.array(z.string().trim().min(2).max(4000)).min(1).max(100),
-  requirements: z.array(requirementSchema).max(100).default([]),
-  prerequisites: z.array(z.string().trim().min(2).max(4000)).max(50).default([]),
-  sourceReferences: z.array(sourceReferenceSchema).min(1).max(20),
-  units: z.array(unitSchema).min(1).max(100),
-  contributionMetadata: creatorContributionDraftMetadataSchema.nullable().optional(),
 });
 
 const draftPackBaseSchema = z.object({
@@ -891,138 +877,7 @@ export class GoalPackController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async createPack(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const trace = traceId(req);
-    const parsed = createPackSchema.safeParse(req.body);
-    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid goal pack');
-    const input = parsed.data;
-    const ownerId = actorId(req);
-    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
-    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace);
-    if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
-    // A Creator may prepare drafts before approval, but publishing eligibility
-    // is checked at the publish boundary. Legacy INSTRUCTOR tokens remain
-    // readable during migration and are not reclassified here.
-    if (new Set(input.units.map((unit) => unit.key)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
-    if (new Set(input.units.map((unit) => unit.order)).size !== input.units.length) return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
-    try {
-      let preparedContributionMetadata: CreatorContributionMetadata | null | undefined;
-      let packSnapshot: { ownerId: string; isFoundation: boolean; versions: Array<{ status: string; contributionMetadata: unknown }> } | null = null;
-      if (input.contributionMetadata) {
-        packSnapshot = await this.prisma.goalLearningPack.findUnique({
-          where: { key: input.key },
-          select: {
-            ownerId: true,
-            isFoundation: true,
-            versions: { orderBy: { version: 'desc' }, take: 1, select: { status: true, contributionMetadata: true } },
-          },
-        });
-        if (packSnapshot?.isFoundation) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
-        if (packSnapshot && packSnapshot.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
-        preparedContributionMetadata = await this.prepareContributionMetadata(
-          input.contributionMetadata,
-          ownerId,
-          role(req),
-          trace,
-          packSnapshot?.versions[0]?.contributionMetadata,
-        );
-        if (preparedContributionMetadata?.author.kind === 'PLATFORM' && packSnapshot && packSnapshot.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
-          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
-        }
-      }
-      const result = await this.prisma.$transaction(async (tx) => {
-        await lockGoalPackByKey(tx, input.key);
-        const existing = await tx.goalLearningPack.findUnique({ where: { key: input.key }, select: { id: true, ownerId: true, isFoundation: true } });
-        if (existing && existing.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
-        if (input.contributionMetadata && existing?.isFoundation) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
-        const latest = existing
-          ? await tx.goalLearningPackVersion.findFirst({ where: { packId: existing.id }, orderBy: { version: 'desc' }, select: { version: true, contributionMetadata: true } })
-          : null;
-        if (existing) assertAdminCreatorMaintenanceAllowed(role(req), ownerId, existing.ownerId, existing.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, latest?.contributionMetadata, input.contributionMetadata);
-        const version = input.version ?? (latest?.version ?? 0) + 1;
-        if (latest && version <= latest.version) throw new Error('PACK_VERSION_NOT_INCREMENTAL');
-        const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
-          ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, latest.contributionMetadata)
-          : input.contributionMetadata
-            ? preparedContributionMetadata ?? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace)
-            : null;
-        if (contributionMetadata?.author.kind === 'PLATFORM' && existing && existing.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
-          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
-        }
-        const pack = existing
-          ? await tx.goalLearningPack.update({ where: { id: existing.id }, data: { title: input.title, description: input.description } })
-          : await tx.goalLearningPack.create({
-            data: {
-              key: input.key,
-              title: input.title,
-              description: input.description,
-              ownerId: contributionMetadata?.author.kind === 'PLATFORM' ? PLATFORM_CONTRIBUTION_AUTHOR.id : ownerId,
-            },
-          });
-        await validateUnitCourseReferences(tx, input.units);
-        const packVersion = await tx.goalLearningPackVersion.create({
-          data: {
-            packId: pack.id,
-            version,
-            goalId: input.goalId,
-            title: input.title,
-            description: input.description,
-            targetClaims: input.targetClaims,
-            requirements: input.requirements,
-            prerequisites: input.prerequisites,
-            sourceReferences: input.sourceReferences,
-            ...(contributionMetadata ? { contributionMetadata: contributionMetadataJson(contributionMetadata) } : {}),
-            ownerId: pack.ownerId,
-            units: {
-              create: input.units.map((unit) => ({
-                key: unit.key,
-                title: unit.title,
-                order: unit.order,
-                conceptKey: unit.conceptKey,
-                summary: unit.summary,
-                mentalModel: unit.mentalModel,
-                examples: unit.examples,
-                counterexamples: unit.counterexamples,
-                misconceptions: unit.misconceptions,
-                tradeoffs: unit.tradeoffs,
-                verificationCues: unit.verificationCues,
-                prerequisiteKeys: unit.prerequisiteKeys,
-                assessmentBlueprint: unit.assessmentBlueprint,
-                workedExample: unit.workedExample ?? undefined,
-                practiceItems: unit.practiceItems,
-                studyGuide: unit.studyGuide == null ? undefined : studyGuideJson(unit.studyGuide),
-                sourceReferences: unit.sourceReferences,
-                freshnessAt: new Date(unit.freshnessAt),
-                estimatedMinutes: unit.estimatedMinutes,
-                courseId: unit.courseId ?? null,
-                courseVersionId: unit.courseVersionId ?? null,
-                lessonVersionId: unit.lessonVersionId ?? null,
-              })),
-            },
-          },
-          include: { units: { orderBy: { order: 'asc' } } },
-        });
-        return { pack, packVersion };
-      });
-      return created(res, trace, {
-        id: result.pack.id,
-        versionId: result.packVersion.id,
-        version: result.packVersion.version,
-        contributionMetadata: parseCreatorContributionMetadata(result.packVersion.contributionMetadata),
-      }, 'Goal pack draft created');
-    } catch (error) {
-      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_RIGHTS_IMMUTABLE') return fail(res, trace, 403, 'Only the Creator may change contribution rights');
-      if (error instanceof Error && error.message === 'PACK_VERSION_NOT_INCREMENTAL') return fail(res, trace, 409, 'Pack version phải tăng dần');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_IMMUTABLE') return fail(res, trace, 409, 'Contribution author snapshot is immutable for this pack revision');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_OWNER_MISMATCH') return fail(res, trace, 409, 'Platform contributions require the NexEdu platform pack owner');
-      if (error instanceof Error && (error.message === 'CONTRIBUTION_AUTHOR_UNAVAILABLE' || error.message === 'CONTRIBUTION_METADATA_INVALID')) return fail(res, trace, 503, 'Contribution author metadata is unavailable; draft was not saved');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
-      return handlePrismaError(error, res, trace, 'createGoalPack');
-    }
+    return fail(res, traceId(req), 410, 'Goal Pack creation is retired. Create canonical course content at /instructor/courses; existing versions remain available for historical delivery and maintenance.');
   }
 
   @Get('api/creator/goal-packs')
@@ -1084,121 +939,7 @@ export class GoalPackController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('CREATOR', 'ADMIN')
   async createCreatorDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const trace = traceId(req);
-    const parsed = draftPackSchema.safeParse(req.body);
-    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Invalid goal pack draft');
-    const input = parsed.data;
-    const ownerId = actorId(req);
-    if (!ownerId) return fail(res, trace, 401, 'Authentication required');
-    if (input.foundationOwned && role(req) !== 'ADMIN') return fail(res, trace, 403, 'Chỉ Admin được tạo NexEdu Foundation');
-    const mutationEligibility = await checkCreatorMutationEligibility(ownerId, role(req), trace);
-    if (!mutationEligibility.allowed) return fail(res, trace, mutationEligibility.statusCode, mutationEligibility.message);
-    try {
-      if (input.foundationOwned && input.contributionMetadata) {
-        return fail(res, trace, 400, 'Foundation drafts use the dedicated Foundation authoring route');
-      }
-      let preparedContributionMetadata: CreatorContributionMetadata | null | undefined;
-      if (input.contributionMetadata) {
-        const snapshot = await this.prisma.goalLearningPack.findUnique({
-          where: { key: input.key },
-          include: { versions: { orderBy: { version: 'desc' }, take: 1, select: { status: true, contributionMetadata: true } } },
-        });
-        const latestSnapshot = snapshot?.versions[0];
-        if (latestSnapshot?.status !== 'DRAFT') {
-          if (snapshot && snapshot.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
-          preparedContributionMetadata = await this.prepareContributionMetadata(
-            input.contributionMetadata,
-            ownerId,
-            role(req),
-            trace,
-            latestSnapshot?.contributionMetadata,
-          );
-          if (preparedContributionMetadata?.author.kind === 'PLATFORM' && snapshot && snapshot.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
-            throw new Error('CONTRIBUTION_OWNER_MISMATCH');
-          }
-        }
-      }
-      const result = await this.prisma.$transaction(async (tx) => {
-        await lockGoalPackByKey(tx, input.key);
-        const existing = await tx.goalLearningPack.findUnique({
-          where: { key: input.key },
-          include: { versions: { orderBy: { version: 'desc' }, take: 1, include: { _count: { select: { units: true } } } } },
-        });
-        if (existing && existing.ownerId !== ownerId && role(req) !== 'ADMIN') throw new Error('PACK_OWNER_MISMATCH');
-        if (existing?.isFoundation && role(req) !== 'ADMIN') throw new Error('FOUNDATION_ADMIN_ONLY');
-        if (input.foundationOwned && existing && !existing.isFoundation) throw new Error('FOUNDATION_PACK_CONFLICT');
-        const latest = existing?.versions[0];
-        if (latest?.status === 'DRAFT') return { created: false, version: latest };
-
-        if (existing) assertAdminCreatorMaintenanceAllowed(role(req), ownerId, existing.ownerId, existing.isFoundation, PLATFORM_CONTRIBUTION_AUTHOR.id, latest?.contributionMetadata, input.contributionMetadata);
-
-        if ((existing?.isFoundation || input.foundationOwned) && input.contributionMetadata) throw new Error('CONTRIBUTION_FOUNDATION_FORBIDDEN');
-        const contributionMetadata = latest?.contributionMetadata !== null && latest?.contributionMetadata !== undefined
-          ? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace, latest.contributionMetadata)
-          : input.contributionMetadata
-            ? preparedContributionMetadata ?? await this.prepareContributionMetadata(input.contributionMetadata, ownerId, role(req), trace)
-            : null;
-        if (contributionMetadata?.author.kind === 'PLATFORM' && existing && existing.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
-          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
-        }
-
-        const pack = existing || await tx.goalLearningPack.create({
-          data: {
-            key: input.key,
-            title: input.title,
-            description: input.description ?? null,
-            ownerId: input.foundationOwned || contributionMetadata?.author.kind === 'PLATFORM'
-              ? PLATFORM_CONTRIBUTION_AUTHOR.id
-              : ownerId,
-            isFoundation: input.foundationOwned ?? false,
-          },
-        });
-        if (contributionMetadata?.author.kind === 'PLATFORM' && pack.ownerId !== PLATFORM_CONTRIBUTION_AUTHOR.id) {
-          throw new Error('CONTRIBUTION_OWNER_MISMATCH');
-        }
-        await validateUnitCourseReferences(tx, input.units);
-        const version = await tx.goalLearningPackVersion.create({
-          data: {
-            packId: pack.id,
-            version: (latest?.version ?? 0) + 1,
-            goalId: input.goalId,
-            title: input.title,
-            description: input.description ?? null,
-            targetClaims: input.targetClaims,
-            requirements: input.requirements,
-            prerequisites: input.prerequisites,
-            sourceReferences: input.sourceReferences,
-            ...(contributionMetadata ? { contributionMetadata: contributionMetadataJson(contributionMetadata) } : {}),
-            changeSummary: input.changeSummary ?? null,
-            lifecycleEvents: [{ action: 'CREATED', actorId: ownerId, actorRole: role(req), reason: input.changeSummary ?? 'Draft created', occurredAt: new Date().toISOString() }],
-            ownerId: pack.ownerId,
-            units: { create: input.units.map(draftUnitData) },
-          },
-          include: { _count: { select: { units: true } } },
-        });
-        await tx.goalLearningPack.update({ where: { id: pack.id }, data: { title: input.title, description: input.description ?? null } });
-        return { created: true, version };
-      });
-      const status = result.created ? 201 : 200;
-      const message = result.created ? 'Goal pack draft created' : 'Goal pack draft already exists';
-      return status === 201 ? created(res, trace, draftVersionSummary(result.version, true), message) : ok(res, trace, draftVersionSummary(result.version, true), message);
-    } catch (error) {
-      if (error instanceof Error && error.message === 'PACK_OWNER_MISMATCH') return fail(res, trace, 403, 'Creator chỉ được chỉnh sửa pack của mình');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_MAINTENANCE_CONSENT_REQUIRED') return fail(res, trace, 403, 'Creator has not authorized Admin maintenance for this content');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_RIGHTS_IMMUTABLE') return fail(res, trace, 403, 'Only the Creator may change contribution rights');
-      if (error instanceof Error && error.message === 'FOUNDATION_ADMIN_ONLY') return fail(res, trace, 403, 'NexEdu Foundation chỉ được quản trị bởi Admin');
-      if (error instanceof Error && error.message === 'FOUNDATION_PACK_CONFLICT') return fail(res, trace, 409, 'Pack đang thuộc owner khác; tạo Foundation key riêng để bảo toàn quyền và lịch sử');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_FOUNDATION_FORBIDDEN') return fail(res, trace, 400, 'Foundation drafts do not accept Creator contribution metadata');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_KIND_FORBIDDEN') return fail(res, trace, 403, 'Only the authoring role may select this contribution author kind');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_AUTHOR_IMMUTABLE') return fail(res, trace, 409, 'Contribution author snapshot is immutable for this pack revision');
-      if (error instanceof Error && error.message === 'CONTRIBUTION_OWNER_MISMATCH') return fail(res, trace, 409, 'Platform contributions require the NexEdu platform pack owner');
-      if (error instanceof Error && (error.message === 'CONTRIBUTION_AUTHOR_UNAVAILABLE' || error.message === 'CONTRIBUTION_METADATA_INVALID')) return fail(res, trace, 503, 'Contribution author metadata is unavailable; draft was not saved');
-      if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
-      if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
-      return handlePrismaError(error, res, trace, 'createCreatorDraftGoalPack');
-    }
+    return fail(res, traceId(req), 410, 'Goal Pack drafts are retired. Create canonical course content at /instructor/courses; existing versions remain available for historical delivery and maintenance.');
   }
 
   @Put('api/creator/goal-pack-versions/:versionId')
@@ -1392,58 +1133,7 @@ export class GoalPackController {
   @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
   @Roles('ADMIN')
   async createAdminFoundationDraft(@Req() req: Request, @Res() res: Response): Promise<Response> {
-    const trace = traceId(req);
-    if (hasOwnContributionMetadata(req.body)) return fail(res, trace, 400, 'Foundation drafts do not accept contribution metadata');
-    const parsed = adminFoundationDraftSchema.safeParse(req.body);
-    if (!parsed.success) return fail(res, trace, 400, parsed.error.issues[0]?.message || 'Foundation draft không hợp lệ');
-    const input = parsed.data;
-    const adminId = actorId(req);
-    if (!adminId) return fail(res, trace, 401, 'Authentication required');
-    if (new Set(input.units.map((unit) => unit.key)).size !== input.units.length || new Set(input.units.map((unit) => unit.order)).size !== input.units.length) {
-      return fail(res, trace, 400, 'Foundation unit key và thứ tự phải duy nhất');
-    }
-    try {
-      const version = await this.prisma.$transaction(async (tx) => {
-        await lockGoalPackByKey(tx, input.key);
-        let pack = await tx.goalLearningPack.findUnique({ where: { key: input.key }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
-        if (pack && !pack.isFoundation) throw new Error('FOUNDATION_KEY_CONFLICT');
-        if (!pack) {
-          pack = await tx.goalLearningPack.create({
-            data: { key: input.key, title: input.title, description: input.description ?? null, ownerId: 'nexedu-foundation-platform', isFoundation: true },
-            include: { versions: true },
-          });
-        }
-        const latest = pack.versions[0];
-        if (latest?.status === 'DRAFT') return latest;
-        await validateUnitCourseReferences(tx, input.units);
-        return tx.goalLearningPackVersion.create({
-          data: {
-            packId: pack.id,
-            version: (latest?.version ?? 0) + 1,
-            goalId: input.goalId,
-            title: input.title,
-            description: input.description ?? null,
-            targetClaims: input.targetClaims,
-            requirements: input.requirements,
-            prerequisites: input.prerequisites,
-            sourceReferences: input.sourceReferences,
-            changeSummary: input.changeSummary,
-            internalReview: {},
-            lifecycleEvents: [{ action: 'DRAFT_CREATED', actorId: adminId, actorRole: 'ADMIN', reason: input.changeSummary, occurredAt: new Date().toISOString() }],
-            ownerId: 'nexedu-foundation-platform',
-            units: { create: input.units.map(draftUnitData) },
-          },
-        });
-      });
-      return created(res, trace, { id: version.id, packId: version.packId, version: version.version, updatedAt: version.updatedAt, status: version.status }, 'Foundation draft is ready to edit');
-    } catch (error) {
-      if (error instanceof Error && error.message === 'FOUNDATION_KEY_CONFLICT') return fail(res, trace, 409, 'Key đang thuộc nội dung không phải NexEdu Foundation');
-      if (error instanceof Error && error.message === 'DRAFT_UNIT_KEY_DUPLICATE') return fail(res, trace, 400, 'Learning unit key phải unique trong pack version');
-      if (error instanceof Error && error.message === 'DRAFT_UNIT_ORDER_DUPLICATE') return fail(res, trace, 400, 'Learning unit order phải unique trong pack version');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_NOT_FOUND') return fail(res, trace, 400, 'Learning unit tham chiếu course version không tồn tại');
-      if (error instanceof Error && error.message === 'COURSE_VERSION_MISMATCH') return fail(res, trace, 400, 'Course version không thuộc course được tham chiếu');
-      return handlePrismaError(error, res, trace, 'createAdminFoundationDraft');
-    }
+    return fail(res, traceId(req), 410, 'Foundation Pack drafts are retired. Manage canonical Roadmap content at /admin/roadmaps; existing versions remain available for historical reads and maintenance.');
   }
 
   @Put('api/admin/foundation-pack-versions/:versionId')

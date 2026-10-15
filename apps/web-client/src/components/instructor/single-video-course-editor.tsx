@@ -1,19 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, FileUp, Loader2, Plus, Save, Trash2, UploadCloud } from 'lucide-react';
+import { ArrowLeft, FileUp, Layers, LayoutList, Loader2, Plus, Save, Send, Trash2, UploadCloud } from 'lucide-react';
 import type { ContentSourceReference, CreatorContentSnapshot, CreatorResource } from '@lms/types';
 import { confirmLessonUploadAction, confirmMediaUploadAction, registerYoutubeMediaAction, requestLessonUploadAction, requestMediaUploadAction } from '@/app/actions/instructor/media';
 import { getCourseByIdAction, getCourseCurriculumAction } from '@/app/actions/instructor/courses';
 import { updateLessonAction } from '@/app/actions/instructor/curriculum';
-import { saveSingleVideoCourseDraftAction, preflightSingleVideoCourseAction, publishSingleVideoCourseAction } from '@/app/actions/creator-course';
+import {
+  saveSingleVideoCourseDraftAction,
+  preflightSingleVideoCourseAction,
+  submitCourseForReviewAction,
+  getCourseSubmissionsAction,
+  type CourseReviewSubmissionDto,
+} from '@/app/actions/creator-course';
 import type { CourseCurriculumDto, CourseDto, LessonDto } from '@/app/actions/instructor/types';
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
+import { CreatorDraftRecoveryBar } from '@/components/instructor/creator-draft-recovery';
+import { CreatorReviewPanel } from '@/components/instructor/creator-review-panel';
+import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
+import { useAppSelector } from '@/lib/redux/hooks';
 
 interface SourceDraft {
   title: string;
@@ -63,10 +73,18 @@ function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<s
 }
 
 export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
+  const actorId = useAppSelector(state => state.auth.user?.id);
+  return <SingleVideoCourseEditorPage key={`${actorId ?? 'guest'}:${courseId}`} courseId={courseId} actorId={actorId} />;
+}
+
+function SingleVideoCourseEditorPage({ courseId, actorId }: { courseId: string; actorId?: string }) {
+  const submitAttemptStorageKey = actorId ? `single-video-submit-attempt-${actorId}-${courseId}` : null;
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [submitUncertain, setSubmitUncertain] = useState(false);
+  const [workflowUnavailable, setWorkflowUnavailable] = useState(true);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadingResourceKey, setUploadingResourceKey] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -89,20 +107,52 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
   const [messageType, setMessageType] = useState<'success' | 'error'>('success');
   const [preflightFingerprint, setPreflightFingerprint] = useState('');
 
+  // R5 Creator Workflow: Tabs, Submissions & Recovery state
+  const [activeTab, setActiveTab] = useState<'editor' | 'review' | 'mapping'>('editor');
+  const [submissions, setSubmissions] = useState<CourseReviewSubmissionDto[]>([]);
+  const [activeSubmission, setActiveSubmission] = useState<CourseReviewSubmissionDto | null>(null);
+  const pendingSubmitRef = useRef<Parameters<typeof submitCourseForReviewAction>[1] | null>(null);
+  const saveCommandRef = useRef<{ payload: string; commandId: string } | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
+  const [draftConflict, setDraftConflict] = useState<{ serverRevision: number; message: string } | null>(null);
+  const [draftErrorMessage, setDraftErrorMessage] = useState<string | null>(null);
+
+  const markDirty = useCallback(() => {
+    setIsDirty(true);
+    setPreflightFingerprint('');
+    setDraftConflict(null);
+    setDraftErrorMessage(null);
+  }, []);
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
   const chapter = useMemo(() => curriculum?.chapters[0] ?? null, [curriculum]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [courseResult, curriculumResult] = await Promise.all([
+    const [courseResult, curriculumResult, submissionsResult] = await Promise.all([
       getCourseByIdAction(courseId),
       getCourseCurriculumAction(courseId),
+      getCourseSubmissionsAction(courseId),
     ]);
     if (!courseResult.success || !courseResult.data || !curriculumResult.success || !curriculumResult.data) {
-      setMessage(courseResult.message || curriculumResult.message || 'Không tải được bản nháp.');
+      setMessage([courseResult, curriculumResult].find(result => !result.success || !result.data)?.message || 'Không tải được bản nháp.');
       setMessageType('error');
       setLoading(false);
       return;
     }
+    const workflowAvailable = submissionsResult.success && Boolean(submissionsResult.data);
+    setWorkflowUnavailable(!workflowAvailable);
     const current = courseResult.data;
     const creatorContent = current.authoringDraft?.creatorContent;
     if (creatorContent?.format !== 'SINGLE_VIDEO') {
@@ -126,8 +176,43 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
     setSources(creatorContent.sources.map((source) => ({ ...source })));
     setVideoUrl(primary?.sourceType === 'YOUTUBE' ? primary.videoUrl || '' : '');
     setPreflightFingerprint('');
+    if (workflowAvailable && submissionsResult.data) {
+      setSubmissions(submissionsResult.data.submissions || []);
+      setActiveSubmission(submissionsResult.data.activeSubmission || null);
+      const activeStatus = submissionsResult.data.activeSubmission?.status;
+      if (activeStatus === 'SUBMITTED' || activeStatus === 'APPROVED') {
+        if (submitAttemptStorageKey) window.localStorage.removeItem(submitAttemptStorageKey);
+        pendingSubmitRef.current = null;
+        setSubmitUncertain(false);
+      } else if (submitAttemptStorageKey) {
+        try {
+          const attempt = JSON.parse(window.localStorage.getItem(submitAttemptStorageKey) || 'null') as Parameters<typeof submitCourseForReviewAction>[1] | null;
+          pendingSubmitRef.current = attempt;
+          setSubmitUncertain(Boolean(attempt));
+        } catch {
+          window.localStorage.removeItem(submitAttemptStorageKey);
+          pendingSubmitRef.current = null;
+          setSubmitUncertain(false);
+        }
+      }
+    } else {
+      setMessage(submissionsResult.message || 'Không tải được trạng thái workflow; nội dung đang khóa.');
+      setMessageType('error');
+      if (submitAttemptStorageKey) {
+        try {
+          const attempt = JSON.parse(window.localStorage.getItem(submitAttemptStorageKey) || 'null') as Parameters<typeof submitCourseForReviewAction>[1] | null;
+          if (attempt?.commandId) {
+            pendingSubmitRef.current = attempt;
+            setSubmitUncertain(true);
+          }
+        } catch {
+          window.localStorage.removeItem(submitAttemptStorageKey);
+        }
+      }
+    }
+    setIsDirty(false);
     setLoading(false);
-  }, [courseId, router]);
+  }, [courseId, router, submitAttemptStorageKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -202,40 +287,98 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
 
   const saveDraft = async () => {
     if (!course || !lesson) return false;
+    if (workflowUnavailable) { setStatus('error', 'Không thể lưu khi trạng thái duyệt chưa tải được. Hãy tải lại trạng thái workflow.'); return false; }
+    if (['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')) { setStatus('error', 'Bản gửi đang chờ duyệt hoặc đã được phê duyệt; không thể sửa bản nháp.'); return false; }
+    if (pendingSubmitRef.current) { setStatus('error', 'Thử lại yêu cầu gửi duyệt đang chờ xác nhận trước khi sửa bản nháp.'); return false; }
     const error = validateBasics();
     if (error) { setStatus('error', error); return false; }
     const creatorContent = buildCreatorContent();
     if (!creatorContent) return false;
     setSaving(true);
+    setDraftErrorMessage(null);
+    setDraftConflict(null);
     setPreflightFingerprint('');
-    const updated = await saveSingleVideoCourseDraftAction(course.id, {
+    const input = {
       title: title.trim(),
       description: description.trim(),
-      thumbnail: thumbnail.trim(),
+      thumbnail: thumbnail.trim() || undefined,
       price: accessMode === 'FREE' ? 0 : Number(price),
       creatorContent,
       promise: buildPromise(),
       expectedRevision: course.draftRevision ?? 0,
-    });
-    if (!updated.success || !updated.data) {
+      primaryLessonPatch: {
+        title: title.trim(),
+        isFree: accessMode === 'FREE',
+      },
+    };
+    const payload = JSON.stringify(input);
+    if (saveCommandRef.current?.payload !== payload) saveCommandRef.current = { payload, commandId: crypto.randomUUID() };
+    try {
+    const updated = await saveSingleVideoCourseDraftAction(course.id, { ...input, commandId: saveCommandRef.current.commandId });
+    if (!updated.success) {
       setSaving(false);
-      setStatus('error', updated.message || 'Không lưu được bản nháp. Tải lại để kiểm tra revision.');
+      const is409 = updated.code === 409 || updated.message?.toLowerCase().includes('revision') || updated.message?.toLowerCase().includes('conflict');
+      if (is409) {
+        setDraftConflict({
+          serverRevision: course.draftRevision ?? 0,
+          message: updated.message || 'Xung đột phiên bản: Bản nháp đã được sửa đổi ở phiên khác.',
+        });
+      } else {
+        setDraftErrorMessage(updated.message || 'Lỗi lưu bản nháp.');
+      }
+      setStatus('error', updated.message || 'Không lưu được bản nháp.');
       return false;
     }
-    const lessonUpdated = await updateLessonAction(course.id, chapter!.id, lesson.id, {
-      title: title.trim(),
-      isFree: accessMode === 'FREE',
-    });
-    setCourse(updated.data);
     setSaving(false);
-    if (!lessonUpdated.success) {
-      setStatus('error', lessonUpdated.message || 'Đã lưu thông tin nhưng chưa cập nhật tên video. Thử lưu lại.');
-      return false;
-    }
-    setStatus('success', 'Đã lưu nội dung và chính sách hỗ trợ NONE.');
+    setIsDirty(false);
+    setLastSavedAt(new Date());
+    setStatus('success', 'Đã lưu bản nháp và chính sách hỗ trợ.');
     await load();
     return true;
+    } catch {
+      setDraftErrorMessage('Kết quả lưu chưa xác nhận. Bản sửa được giữ để thử lại đúng yêu cầu.');
+      return false;
+    } finally { setSaving(false); }
   };
+
+  const readinessItems = useMemo(() => [
+    {
+      id: 'title',
+      label: 'Chủ đề hợp lệ',
+      ready: title.trim().length >= 3,
+      hint: 'Ít nhất 3 ký tự',
+    },
+    {
+      id: 'desc',
+      label: 'Tóm tắt nội dung',
+      ready: description.trim().length >= 10,
+      hint: 'Ít nhất 10 ký tự',
+    },
+    {
+      id: 'thumbnail',
+      label: 'Ảnh bìa khóa học',
+      ready: Boolean(thumbnail.trim()),
+      hint: 'Cần có URL ảnh bìa',
+    },
+    {
+      id: 'video',
+      label: 'Video chính',
+      ready: Boolean(lesson?.mediaAssetId || (accessMode === 'FREE' && lesson?.videoUrl)),
+      hint: accessMode === 'PAID' ? 'Cần video riêng tư đã tải lên' : 'Video riêng tư hoặc YouTube hợp lệ',
+    },
+    {
+      id: 'target',
+      label: 'Người xem phù hợp',
+      ready: parseLines(targetLearners).length > 0,
+      hint: 'Nêu rõ đối tượng người học',
+    },
+    {
+      id: 'usage',
+      label: 'Thời lượng hoặc cách sử dụng',
+      ready: Boolean(usageSummary.trim()),
+      hint: 'Nêu thời lượng thực tế',
+    },
+  ], [title, description, thumbnail, lesson, accessMode, targetLearners, usageSummary]);
 
   const attachUploadedVideo = async (file?: File | null) => {
     if (!course || !chapter || !lesson || !file) return;
@@ -333,44 +476,74 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
     setStatus('success', 'Đã gắn tài liệu riêng tư vào gói nội dung.');
   };
 
-  const preflightAndPublish = async () => {
-    const saved = await saveDraft();
-    if (!saved || !course) return;
+  const preflightAndSubmit = async (): Promise<boolean> => {
+    if (!course || publishing) return false;
+    if (workflowUnavailable && !pendingSubmitRef.current) {
+      setStatus('error', 'Không thể gửi khi trạng thái duyệt chưa tải được. Hãy tải lại trạng thái workflow.');
+      return false;
+    }
+    if (!actorId || !submitAttemptStorageKey) {
+      setStatus('error', 'Đang tải danh tính Creator. Hãy thử lại khi tài khoản đã sẵn sàng.');
+      return false;
+    }
     setPublishing(true);
+    try {
+    let input = pendingSubmitRef.current;
+    if (!input) {
+    const saved = await saveDraft();
+    if (!saved) return false;
     const publishInput = {
       promise: buildPromise(),
       thumbnail: thumbnail.trim(),
     };
     const readiness = await preflightSingleVideoCourseAction(course.id, publishInput);
     if (!readiness.success) {
-      setPublishing(false);
-      setStatus('error', readiness.message || 'Không kiểm tra được điều kiện xuất bản. Thử lại sau.');
-      return;
+      setStatus('error', readiness.message || 'Không kiểm tra được điều kiện gửi duyệt. Thử lại sau.');
+      return false;
     }
     if (!readiness.data?.ready) {
-      setPublishing(false);
       const blockerMessage = readiness.data?.blockers?.map(preflightBlockerMessage).filter(Boolean).join(' ');
-      setStatus('error', blockerMessage || 'Preflight chưa đạt. Kiểm tra video, bản chép lời, tài liệu và ảnh bìa trước khi xuất bản.');
-      return;
+      setStatus('error', blockerMessage || 'Preflight chưa đạt. Kiểm tra video, bản chép lời, tài liệu và ảnh bìa trước khi gửi duyệt.');
+      return false;
     }
-    if (!readiness.data.sourceFingerprint) {
-      setPublishing(false);
-      setStatus('error', 'Preflight chưa trả về dấu xác nhận nội dung. Thử kiểm tra lại bản nháp.');
-      return;
+    const fingerprint = readiness.data.sourceFingerprint || '';
+    setPreflightFingerprint(fingerprint);
+    input = {
+      expectedRevision: readiness.data.draftRevision ?? course.draftRevision ?? 0,
+      commandId: crypto.randomUUID(),
+      expectedSourceFingerprint: fingerprint,
+      publishInput: {
+        promise: buildPromise(),
+        completionMode: 'CONTENT_ONLY',
+        requiredAssessmentKeys: [],
+        outcomeMappings: [],
+        thumbnail: thumbnail.trim() || undefined,
+      },
+    };
+    pendingSubmitRef.current = input;
+    window.localStorage.setItem(submitAttemptStorageKey, JSON.stringify(input));
+    setSubmitUncertain(true);
     }
-    setPreflightFingerprint(readiness.data.sourceFingerprint);
-    const result = await publishSingleVideoCourseAction(course.id, {
-      ...publishInput,
-      expectedSourceFingerprint: readiness.data.sourceFingerprint,
-    });
-    setPublishing(false);
+    const result = await submitCourseForReviewAction(course.id, input);
     if (!result.success) {
+      if (result.code >= 400 && result.code < 500) {
+        pendingSubmitRef.current = null;
+        window.localStorage.removeItem(submitAttemptStorageKey);
+        setSubmitUncertain(false);
+      }
       setPreflightFingerprint('');
-      setStatus('error', result.message || 'Xuất bản thất bại. Kiểm tra preflight và thử lại.');
-      return;
+      setStatus('error', result.message || 'Gửi duyệt chưa được xác nhận. Thử lại cùng yêu cầu.');
+      return false;
     }
-    setStatus('success', 'Nội dung đã xuất bản theo policy tiêu thụ nội dung; không cấp chứng chỉ.');
-    router.push(`/instructor/courses/${course.id}/detail`);
+    pendingSubmitRef.current = null;
+    window.localStorage.removeItem(submitAttemptStorageKey);
+    setSubmitUncertain(false);
+    setStatus('success', 'Bản nháp đã được gửi duyệt thành công tới Ban biên tập (Admin).');
+    await load();
+    setActiveTab('review');
+    return true;
+    } catch { setStatus('error', 'Kết quả gửi duyệt chưa xác nhận. Thử lại cùng yêu cầu.'); return false; }
+    finally { setPublishing(false); }
   };
 
   const resourceKey = () => crypto.randomUUID();
@@ -396,9 +569,102 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
         <span className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">Nội dung video đơn</span>
       </div>
 
+      <CreatorDraftRecoveryBar
+        state={{
+          isDirty,
+          isSaving: saving,
+          lastSavedAt,
+          serverRevision: course.draftRevision ?? 0,
+          localRevision: course.draftRevision ?? 0,
+          conflict: draftConflict,
+          errorMessage: draftErrorMessage,
+        }}
+        onSave={() => void saveDraft()}
+        onResolveConflict={async () => {
+          if (isDirty && !window.confirm('Tải bản mới nhất sẽ thay thế các thay đổi chưa lưu. Tiếp tục?')) return;
+          await load();
+          setDraftConflict(null);
+        }}
+      />
+
+      {submitUncertain && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm text-foreground">
+          Kết quả gửi duyệt chưa được xác nhận. Thử lại sẽ giữ nguyên mã lệnh, phiên bản, fingerprint và nội dung gửi.
+          <Button type="button" variant="outline" disabled={publishing} onClick={() => void preflightAndSubmit()}>
+            {publishing && <Loader2 className="mr-2 size-4 animate-spin" />}Thử gửi lại
+          </Button>
+        </div>
+      )}
+      {workflowUnavailable && (
+        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          Chưa tải được trạng thái duyệt. Bản nháp đang khóa cho đến khi có thể tải lại workflow.
+          <Button type="button" size="sm" variant="outline" className="ml-3" onClick={() => void load()}>Thử tải lại</Button>
+        </div>
+      )}
+
+      {/* Tabs navigation */}
+      <div className="flex flex-wrap gap-2 border-b border-border/80 pb-2">
+        <Button
+          type="button"
+          variant={activeTab === 'editor' ? 'default' : 'ghost'}
+          size="sm"
+          className="rounded-xl text-xs font-bold"
+          onClick={() => setActiveTab('editor')}
+        >
+          <LayoutList className="mr-1.5 size-3.5" />
+          Biên tập nội dung
+        </Button>
+        <Button
+          type="button"
+          variant={activeTab === 'review' ? 'default' : 'ghost'}
+          size="sm"
+          className="rounded-xl text-xs font-bold"
+          onClick={() => setActiveTab('review')}
+        >
+          <FileUp className="mr-1.5 size-3.5" />
+          Kiểm duyệt & Trạng thái
+          {activeSubmission && (
+            <span className="ml-1.5 rounded-full bg-primary/20 px-1.5 py-0.5 text-[10px] text-primary">
+              {activeSubmission.status}
+            </span>
+          )}
+        </Button>
+        <Button
+          type="button"
+          variant={activeTab === 'mapping' ? 'default' : 'ghost'}
+          size="sm"
+          className="rounded-xl text-xs font-bold"
+          onClick={() => setActiveTab('mapping')}
+        >
+          <Layers className="mr-1.5 size-3.5" />
+          Liên kết Roadmap
+        </Button>
+      </div>
+
       {message && <StatusMessage type={messageType} message={message} />}
 
-      <Card className="glass-panel rounded-2xl border-white/70">
+      {activeTab === 'review' ? (
+        <CreatorReviewPanel
+          courseId={course.id}
+          courseTitle={course.title}
+          draftRevision={course.draftRevision ?? 0}
+          activeSubmission={activeSubmission}
+          submissions={submissions}
+          readinessItems={readinessItems}
+          promiseInput={buildPromise()}
+          thumbnail={thumbnail}
+          onRefresh={load}
+          onSubmit={preflightAndSubmit}
+        />
+      ) : activeTab === 'mapping' ? (
+        <CreatorItemMappingPanel
+          courseId={course.id}
+          courseTitle={course.title}
+          courseVersionId={course.activeVersionId || ''}
+        />
+      ) : (
+        <fieldset disabled={saving || publishing || submitUncertain || workflowUnavailable || uploadingVideo || Boolean(uploadingResourceKey) || ['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')} className="flex min-w-0 flex-col gap-6">
+          <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="border-b border-white/50 pb-4">
           <CardTitle className="text-base font-bold text-foreground">Chủ đề và bối cảnh</CardTitle>
           <CardDescription className="text-xs text-muted-foreground">Mô tả vấn đề nội dung giải quyết. Studio giữ một video chính trong suốt vòng đời bản nháp.</CardDescription>
@@ -406,15 +672,15 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
         <CardContent className="grid gap-4 pt-5 md:grid-cols-2">
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-title" className="text-sm font-semibold">Chủ đề *</label>
-            <Input id="single-video-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} className="rounded-xl" />
+            <Input id="single-video-title" value={title} onChange={(event) => { setTitle(event.target.value); markDirty(); }} maxLength={120} className="rounded-xl" />
           </div>
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-description" className="text-sm font-semibold">Tóm tắt nội dung *</label>
-            <textarea id="single-video-description" value={description} onChange={(event) => setDescription(event.target.value)} className="min-h-28 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" maxLength={4_000} />
+            <textarea id="single-video-description" value={description} onChange={(event) => { setDescription(event.target.value); markDirty(); }} className="min-h-28 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" maxLength={4_000} />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-thumbnail" className="text-sm font-semibold">URL ảnh bìa *</label>
-            <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => setThumbnail(event.target.value)} placeholder="https://…" className="rounded-xl" />
+            <Input id="single-video-thumbnail" type="url" value={thumbnail} onChange={(event) => { setThumbnail(event.target.value); markDirty(); }} placeholder="https://…" className="rounded-xl" />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-price" className="text-sm font-semibold">Quyền truy cập</label>
@@ -422,24 +688,25 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
               const nextMode = event.target.value as 'FREE' | 'PAID';
               setAccessMode(nextMode);
               setPrice(nextMode === 'FREE' ? '0' : price === '0' ? '' : price);
+              markDirty();
             }} className="h-10 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <option value="FREE">Miễn phí</option>
               <option value="PAID">Trả phí</option>
             </select>
-            {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Giá (VND)" className="rounded-xl" />}
+            {accessMode === 'PAID' && <Input aria-label="Giá nội dung" type="number" min={1} step={1} value={price} onChange={(event) => { setPrice(event.target.value); markDirty(); }} placeholder="Giá (VND)" className="rounded-xl" />}
             <p className="text-xs text-muted-foreground">Nội dung mới không bao gồm hỏi đáp hay hỗ trợ riêng từ Creator.</p>
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-audience" className="text-sm font-semibold">Người xem phù hợp *</label>
-            <textarea id="single-video-audience" value={targetLearners} onChange={(event) => setTargetLearners(event.target.value)} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Mỗi dòng một nhóm người xem" />
+            <textarea id="single-video-audience" value={targetLearners} onChange={(event) => { setTargetLearners(event.target.value); markDirty(); }} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Mỗi dòng một nhóm người xem" />
           </div>
           <div className="space-y-2">
             <label htmlFor="single-video-prerequisites" className="text-sm font-semibold">Điều kiện trước khi xem</label>
-            <textarea id="single-video-prerequisites" value={prerequisites} onChange={(event) => setPrerequisites(event.target.value)} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Để trống nếu không có điều kiện" />
+            <textarea id="single-video-prerequisites" value={prerequisites} onChange={(event) => { setPrerequisites(event.target.value); markDirty(); }} className="min-h-24 w-full rounded-xl border border-input bg-background/80 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" placeholder="Để trống nếu không có điều kiện" />
           </div>
           <div className="space-y-2 md:col-span-2">
             <label htmlFor="single-video-usage" className="text-sm font-semibold">Thời lượng hoặc cách sử dụng *</label>
-            <Input id="single-video-usage" value={usageSummary} onChange={(event) => setUsageSummary(event.target.value)} maxLength={2_000} placeholder="Ví dụ: video 18 phút, kèm 10 phút thực hành theo tài liệu" className="rounded-xl" />
+            <Input id="single-video-usage" value={usageSummary} onChange={(event) => { setUsageSummary(event.target.value); markDirty(); }} maxLength={2_000} placeholder="Ví dụ: video 18 phút, kèm 10 phút thực hành theo tài liệu" className="rounded-xl" />
             <p className="text-xs text-muted-foreground">Dùng số liệu và hướng dẫn đúng với nội dung bạn cung cấp.</p>
           </div>
         </CardContent>
@@ -486,7 +753,7 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
           <CardDescription>Ghi chú ngắn gắn với video. Mỗi dòng được lưu thành một mẹo riêng.</CardDescription>
         </CardHeader>
         <CardContent>
-          <textarea aria-label="Mẹo và kinh nghiệm" value={tipsText} onChange={(event) => setTipsText(event.target.value)} className="min-h-32 w-full rounded-xl border border-input bg-background p-3 text-sm" placeholder={'Ví dụ:\nKiểm tra ngân sách retry trước khi tăng số lần thử.\nĐặt giới hạn thời gian cho mỗi lần gọi.'} />
+          <textarea aria-label="Mẹo và kinh nghiệm" value={tipsText} onChange={(event) => { setTipsText(event.target.value); markDirty(); }} className="min-h-32 w-full rounded-xl border border-input bg-background p-3 text-sm" placeholder={'Ví dụ:\nKiểm tra ngân sách retry trước khi tăng số lần thử.\nĐặt giới hạn thời gian cho mỗi lần gọi.'} />
         </CardContent>
       </Card>
 
@@ -496,17 +763,17 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
             <CardTitle className="text-base font-bold text-foreground">Tài liệu và liên kết</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">Liên kết và tệp đi theo đúng version nội dung đã xuất bản.</CardDescription>
           </div>
-          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => setResources((current) => [...current, { key: resourceKey(), title: '', kind: 'LINK', uri: '' }])}><Plus className="mr-1 size-4" /> Thêm tài liệu</Button>
+          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => { setResources((current) => [...current, { key: resourceKey(), title: '', kind: 'LINK', uri: '' }]); markDirty(); }}><Plus className="mr-1 size-4" /> Thêm tài liệu</Button>
         </CardHeader>
         <CardContent className="space-y-4 pt-5">
           {resources.length === 0 && <p className="text-sm text-muted-foreground">Chưa có tài liệu bổ sung.</p>}
           {resources.map((resource, index) => (
             <div key={resource.key} className="grid gap-3 rounded-xl border border-slate-200/80 bg-white/60 p-4 md:grid-cols-[1fr_150px_auto]">
               <div className="space-y-3">
-                <Input aria-label={`Tên tài liệu ${index + 1}`} value={resource.title} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, title: event.target.value } : item))} placeholder="Tên tài liệu" className="rounded-xl" />
-                <Input aria-label={`Mô tả tài liệu ${index + 1}`} value={resource.description || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, description: event.target.value } : item))} placeholder="Mô tả ngắn (tùy chọn)" className="rounded-xl" />
+                <Input aria-label={`Tên tài liệu ${index + 1}`} value={resource.title} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key ? { ...item, title: event.target.value } : item)); markDirty(); }} placeholder="Tên tài liệu" className="rounded-xl" />
+                <Input aria-label={`Mô tả tài liệu ${index + 1}`} value={resource.description || ''} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key ? { ...item, description: event.target.value } : item)); markDirty(); }} placeholder="Mô tả ngắn (tùy chọn)" className="rounded-xl" />
                 {resource.kind === 'LINK' || (resource.kind === 'CODE' && !resource.mediaAssetId) ? (
-                  <Input aria-label={`URL tài liệu ${index + 1}`} type="url" value={resource.uri || ''} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key ? { ...item, uri: event.target.value, mediaAssetId: undefined } : item))} placeholder="https://…" className="rounded-xl" />
+                  <Input aria-label={`URL tài liệu ${index + 1}`} type="url" value={resource.uri || ''} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key ? { ...item, uri: event.target.value, mediaAssetId: undefined } : item)); markDirty(); }} placeholder="https://…" className="rounded-xl" />
                 ) : (
                   <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-primary hover:underline">
@@ -517,12 +784,12 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
                   </div>
                 )}
               </div>
-              <select aria-label={`Loại tài liệu ${index + 1}`} value={resource.kind} onChange={(event) => setResources((current) => current.map((item) => item.key === resource.key
+              <select aria-label={`Loại tài liệu ${index + 1}`} value={resource.kind} onChange={(event) => { setResources((current) => current.map((item) => item.key === resource.key
                 ? { ...item, kind: event.target.value as CreatorResource['kind'], uri: event.target.value === 'LINK' ? item.uri : undefined }
-                : item))} className="h-10 rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                : item)); markDirty(); }} className="h-10 rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="LINK">Liên kết</option><option value="FILE">Tệp</option><option value="CODE">Mã nguồn</option>
               </select>
-              <Button type="button" size="icon" variant="ghost" aria-label={`Xóa tài liệu ${index + 1}`} onClick={() => setResources((current) => current.filter((item) => item.key !== resource.key))}><Trash2 className="size-4 text-destructive" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label={`Xóa tài liệu ${index + 1}`} onClick={() => { setResources((current) => current.filter((item) => item.key !== resource.key)); markDirty(); }}><Trash2 className="size-4 text-destructive" /></Button>
             </div>
           ))}
         </CardContent>
@@ -531,18 +798,18 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
       <Card className="glass-panel rounded-2xl border-white/70">
         <CardHeader className="flex flex-row items-start justify-between gap-4 border-b border-white/50 pb-4">
           <div><CardTitle className="text-base font-bold text-foreground">Nguồn tham khảo</CardTitle><CardDescription className="text-xs text-muted-foreground">Ghi tên tác giả/đơn vị và phiên bản hoặc vị trí cụ thể khi có.</CardDescription></div>
-          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => setSources((current) => [...current, sourceKey()])}><Plus className="mr-1 size-4" /> Thêm nguồn</Button>
+          <Button type="button" variant="outline" size="sm" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => { setSources((current) => [...current, sourceKey()]); markDirty(); }}><Plus className="mr-1 size-4" /> Thêm nguồn</Button>
         </CardHeader>
         <CardContent className="space-y-4 pt-5">
           {sources.length === 0 && <p className="text-sm text-muted-foreground">Chưa khai báo nguồn tham khảo.</p>}
           {sources.map((source, index) => (
             <div key={`${index}-${source.uri}`} className="grid gap-3 rounded-xl border border-slate-200/80 bg-white/60 p-4 md:grid-cols-2">
-              <Input aria-label={`Tên nguồn ${index + 1}`} value={source.title} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} placeholder="Tên bài viết hoặc tài liệu" className="rounded-xl" />
-              <Input aria-label={`URL nguồn ${index + 1}`} type="url" value={source.uri} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, uri: event.target.value } : item))} placeholder="https://…" className="rounded-xl" />
-              <Input aria-label={`Chủ sở hữu nguồn ${index + 1}`} value={source.owner || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, owner: event.target.value } : item))} placeholder="Tác giả hoặc đơn vị sở hữu" className="rounded-xl" />
-              <Input aria-label={`Phiên bản nguồn ${index + 1}`} value={source.version || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, version: event.target.value } : item))} placeholder="Phiên bản / ngày phát hành" className="rounded-xl" />
-              <Input aria-label={`Vị trí nguồn ${index + 1}`} value={source.locator || ''} onChange={(event) => setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, locator: event.target.value } : item))} placeholder="Chương, mục hoặc vị trí" className="rounded-xl" />
-              <div className="flex justify-end"><Button type="button" size="icon" variant="ghost" aria-label={`Xóa nguồn ${index + 1}`} onClick={() => setSources((current) => current.filter((_item, itemIndex) => itemIndex !== index))}><Trash2 className="size-4 text-destructive" /></Button></div>
+              <Input aria-label={`Tên nguồn ${index + 1}`} value={source.title} onChange={(event) => { setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item)); markDirty(); }} placeholder="Tên bài viết hoặc tài liệu" className="rounded-xl" />
+              <Input aria-label={`URL nguồn ${index + 1}`} type="url" value={source.uri} onChange={(event) => { setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, uri: event.target.value } : item)); markDirty(); }} placeholder="https://…" className="rounded-xl" />
+              <Input aria-label={`Chủ sở hữu nguồn ${index + 1}`} value={source.owner || ''} onChange={(event) => { setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, owner: event.target.value } : item)); markDirty(); }} placeholder="Tác giả hoặc đơn vị sở hữu" className="rounded-xl" />
+              <Input aria-label={`Phiên bản nguồn ${index + 1}`} value={source.version || ''} onChange={(event) => { setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, version: event.target.value } : item)); markDirty(); }} placeholder="Phiên bản / ngày phát hành" className="rounded-xl" />
+              <Input aria-label={`Vị trí nguồn ${index + 1}`} value={source.locator || ''} onChange={(event) => { setSources((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, locator: event.target.value } : item)); markDirty(); }} placeholder="Chương, mục hoặc vị trí" className="rounded-xl" />
+              <div className="flex justify-end"><Button type="button" size="icon" variant="ghost" aria-label={`Xóa nguồn ${index + 1}`} onClick={() => { setSources((current) => current.filter((_item, itemIndex) => itemIndex !== index)); markDirty(); }}><Trash2 className="size-4 text-destructive" /></Button></div>
             </div>
           ))}
         </CardContent>
@@ -570,11 +837,14 @@ export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
 
       <div className="flex flex-wrap justify-end gap-3 pt-2">
         <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => void saveDraft()} disabled={saving || publishing}><Save className="mr-2 size-4" />{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</Button>
-        <Button type="button" className="rounded-xl font-bold shadow-xs" onClick={() => void preflightAndPublish()} disabled={saving || publishing || uploadingVideo || Boolean(uploadingResourceKey)}>
+        <Button type="button" className="rounded-xl font-bold shadow-xs" onClick={() => void preflightAndSubmit()} disabled={saving || publishing || uploadingVideo || Boolean(uploadingResourceKey)}>
           {(publishing || saving) && <Loader2 className="mr-2 size-4 animate-spin" />}
-          Kiểm tra và xuất bản
+          <Send className="mr-2 size-4" />
+          Kiểm tra và gửi duyệt
         </Button>
       </div>
+        </fieldset>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { AdminGuard, readHeaderValue } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import type { Request } from 'express';
 import { ReconciliationCommandError, ReconciliationService } from './reconciliation.service.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 type ResolveBody = {
   action?: unknown;
@@ -10,7 +11,7 @@ type ResolveBody = {
 };
 
 @Controller('api/admin/reconciliation')
-@UseGuards(AdminGuard)
+@UseGuards(AdminGuard, ActiveAccountGuard)
 export class ReconciliationController {
   constructor(private readonly reconciliation: ReconciliationService) {}
 

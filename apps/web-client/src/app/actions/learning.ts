@@ -1,6 +1,6 @@
 'use server';
 
-import type { CatalogSelectionInput, CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
+import type { CatalogSelectionSnapshot, ContentSourceReference, CreatorContentSnapshot, LearningPathCatalogDto, PersonalPathItem, PersonalPathSnapshot, SavePersonalPathInput, PublicContributionEditorialReview, CreatorContributionMetadata, StudyGuide } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/api-client';
 
 const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
@@ -109,6 +109,9 @@ export interface MyCertificateSummary {
   revokedAt?: string | null;
   issuedAt: string;
   completedAt: string;
+  courseId?: string;
+  courseTitle?: string | null;
+  recipientName?: string | null;
   template: {
     id: string;
     name: string;
@@ -116,9 +119,9 @@ export interface MyCertificateSummary {
   } | null;
   course: {
     id: string;
-    title: string;
-    slug: string;
-    level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+    title?: string;
+    slug?: string;
+    level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | string;
   };
 }
 
@@ -756,43 +759,6 @@ export async function getCurrentGoalPlanAction(expectedUserId?: string) {
   return callApi<GoalPlanDto | null>(
     `${LEARNING_API_PREFIX}/goal-plans/current`,
     { method: 'GET' },
-    true,
-    undefined,
-    expectedUserId,
-  );
-}
-
-type LegacyGoalPlanSaveInput = Pick<GoalPlanDto, 'goalId' | 'timeframe' | 'experience'>
-  & Partial<Pick<GoalPlanDto, 'topicKey' | 'targetOutcome' | 'weeklyBudgetMinutes' | 'implementationObstacle' | 'implementationAction' | 'pathVersionId' | 'packVersionId'>>
-  & { expectedActivePlanId?: string | null; idempotencyKey?: string };
-
-type CatalogGoalPlanSaveInput = {
-  catalogSelection: CatalogSelectionInput;
-  timeframe?: GoalPlanDto['timeframe'];
-  experience?: GoalPlanDto['experience'];
-  targetOutcome?: string;
-  weeklyBudgetMinutes?: number;
-  implementationObstacle?: string;
-  implementationAction?: string;
-  expectedActivePlanId: string | null;
-  idempotencyKey: string;
-};
-
-export type GoalPlanSaveInput = LegacyGoalPlanSaveInput | CatalogGoalPlanSaveInput;
-
-export async function saveGoalPlanAction(input: GoalPlanSaveInput, expectedUserId?: string) {
-  const { implementationObstacle, implementationAction, ...planInput } = input;
-  return callApi<GoalPlanDto>(
-    `${LEARNING_API_PREFIX}/goal-plans`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        ...planInput,
-        ...(implementationObstacle && implementationAction
-          ? { implementationIntention: { obstacle: implementationObstacle, action: implementationAction } }
-          : {}),
-      }),
-    },
     true,
     undefined,
     expectedUserId,

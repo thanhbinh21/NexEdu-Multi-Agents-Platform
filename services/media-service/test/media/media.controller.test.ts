@@ -978,4 +978,143 @@ describe('MediaController', () => {
       expect(prismaMock.mediaAsset.delete).not.toHaveBeenCalled();
     });
   });
+
+  describe('Public Preview Delivery (C09)', () => {
+    it('authorizes and streams free lesson video preview for guests', async () => {
+      const lessonId = 'lesson-version-1';
+      const req: any = {
+        params: { courseVersionId: 'course-version-1', lessonId },
+        headers: { 'x-trace-id': 'trace-preview-1' },
+        get: () => undefined,
+        method: 'GET',
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        setHeader: vi.fn(),
+        locals: {},
+      };
+      courseAuthorizationMock.authorizeLessonPreview = vi.fn().mockResolvedValue({
+        allowed: true,
+        mediaAssetId: 'media-asset-1',
+        type: 'VIDEO',
+      });
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-asset-1',
+        type: 'VIDEO',
+        status: 'UPLOADED',
+        storageKey: 'cloudinary/video/authenticated/nexedu-private/media-asset-1',
+        size: 19,
+        mimeType: 'video/mp4',
+        accessClass: 'COURSE_CONTENT',
+      });
+
+      await mediaController.getPublicLessonPreview(req, res);
+
+      expect(courseAuthorizationMock.authorizeLessonPreview).toHaveBeenCalledWith('course-version-1', lessonId, 'trace-preview-1');
+      expect(storageProviderMock.getPrivateFile).toHaveBeenCalledWith(
+        'cloudinary/video/authenticated/nexedu-private/media-asset-1',
+        undefined,
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'video/mp4');
+    });
+
+    it('denies lesson preview when not free or not published', async () => {
+      const req: any = {
+        params: { courseVersionId: 'course-version-1', lessonId: 'lesson-paid' },
+        headers: { 'x-trace-id': 'trace-preview-denied' },
+        get: () => undefined,
+        method: 'GET',
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        setHeader: vi.fn(),
+        locals: {},
+      };
+      courseAuthorizationMock.authorizeLessonPreview = vi.fn().mockResolvedValue({
+        allowed: false,
+        status: 403,
+        message: 'Lesson preview is not available',
+      });
+
+      await mediaController.getPublicLessonPreview(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(storageProviderMock.getPrivateFile).not.toHaveBeenCalled();
+    });
+
+    it('serves WebVTT captions for preview lessons', async () => {
+      const req: any = {
+        params: { courseVersionId: 'course-version-1', lessonId: 'lesson-version-1', language: 'vi' },
+        headers: { 'x-trace-id': 'trace-vtt-1' },
+        method: 'GET',
+      };
+      const jsonMock = vi.fn();
+      const sendMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ send: sendMock, json: jsonMock }),
+        setHeader: vi.fn(),
+        locals: {},
+      };
+      courseAuthorizationMock.getLessonPreviewCaptions = vi.fn().mockResolvedValue({
+        ok: true,
+        transcript: {
+          segments: [
+            { start: 1.5, end: 4.2, text: 'Xin chào các bạn' },
+            { start: 4.5, end: 7.0, text: 'Hôm nay chúng ta học React' },
+          ],
+          fullText: 'Xin chào các bạn. Hôm nay chúng ta học React.',
+        },
+      });
+
+      await mediaController.getPublicLessonPreviewCaptions(req, res);
+
+      expect(courseAuthorizationMock.getLessonPreviewCaptions).toHaveBeenCalledWith('course-version-1', 'lesson-version-1', 'vi', 'trace-vtt-1');
+      expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/vtt; charset=utf-8');
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(sendMock).toHaveBeenCalledWith(expect.stringContaining('WEBVTT'));
+      expect(sendMock).toHaveBeenCalledWith(expect.stringContaining('Xin chào các bạn'));
+    });
+
+    it('authorizes and streams free resource preview', async () => {
+      const req: any = {
+        params: { courseVersionId: 'course-version-1', key: 'slide-deck-1' },
+        headers: { 'x-trace-id': 'trace-resource-1' },
+        get: () => undefined,
+        method: 'GET',
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        setHeader: vi.fn(),
+        locals: {},
+      };
+      courseAuthorizationMock.authorizeResourcePreview = vi.fn().mockResolvedValue({
+        allowed: true,
+        mediaAssetId: 'media-resource-1',
+        kind: 'DOCUMENT',
+        title: 'Slides',
+      });
+      prismaMock.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-resource-1',
+        type: 'DOCUMENT',
+        status: 'UPLOADED',
+        storageKey: 'cloudinary/raw/authenticated/nexedu-private/media-resource-1',
+        size: 19,
+        mimeType: 'application/pdf',
+        accessClass: 'COURSE_CONTENT',
+      });
+
+      await mediaController.getPublicResourcePreview(req, res);
+
+      expect(courseAuthorizationMock.authorizeResourcePreview).toHaveBeenCalledWith('course-version-1', 'slide-deck-1', 'trace-resource-1');
+      expect(storageProviderMock.getPrivateFile).toHaveBeenCalledWith(
+        'cloudinary/raw/authenticated/nexedu-private/media-resource-1',
+        undefined,
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+  });
 });

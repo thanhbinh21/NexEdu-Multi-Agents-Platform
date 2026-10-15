@@ -9,7 +9,7 @@ import { getPublicLearningPathAction, type GoalPlanDto } from '@/app/actions/lea
 import { GoalOnboarding } from '@/components/learning/goal-onboarding';
 import { Button } from '@/components/ui/button';
 import { PublicPageShell } from '@/components/shared/public-page';
-import { normalizeReturnIntent, withReturnIntent } from '@/lib/return-intent';
+import { normalizeReturnIntent } from '@/lib/return-intent';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { buildLearningUnitHref } from '@/lib/goal-journey';
 import { catalogCourseHref, catalogPathHref, catalogUnitHref, formatCatalogCoursePrice, learningPathCoverageLabel, matchesCatalogPlanContext } from '@/lib/learning-path-catalog-ui';
@@ -137,17 +137,9 @@ export function LearningPathCatalogDetail({ pathKey, requestedVersion, returnTo 
           userId={userId}
           returnTo={withCatalogReturn(origin, selectionContext)}
           onPlanChange={captureActivePlan}
-          initialCatalogSelection={{
-            catalogVersionId: version.id,
-            mode: selectionContext.mode,
-            ...(selectionContext.topicKey ? { topicKey: selectionContext.topicKey } : {}),
-            ...(selectionContext.roleKey ? { roleKey: selectionContext.roleKey } : {}),
-            ...(selectionContext.focus ? { focus: selectionContext.focus } : {}),
-            ...(selectionContext.focusModuleKey ? { focusModuleKey: selectionContext.focusModuleKey } : {}),
-          }}
         /> : isCurrent && version.sections.some((section) => section.modules.some((module) => module.canStart)) ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/[0.04] p-5">
-          <div><p className="font-semibold text-slate-900">Lưu và tiếp tục lộ trình này</p><p className="mt-1 text-sm text-slate-600">Đăng nhập để lưu lựa chọn và tự luyện theo đúng phiên bản.</p></div>
-          <Button asChild><Link href={withReturnIntent('/login', pathHref)}>Đăng nhập để lưu</Link></Button>
+          <div><p className="font-semibold text-slate-900">Roadmap và lộ trình cá nhân</p><p className="mt-1 text-sm text-slate-600">Khám phá roadmap chuẩn hoặc quản lý lộ trình cá nhân của bạn.</p></div>
+          <Button asChild><Link href="/roadmaps">Khám phá roadmap</Link></Button>
         </div> : null}
 
         <section aria-labelledby="catalog-sections-title" className="space-y-5">

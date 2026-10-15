@@ -1,7 +1,19 @@
 ﻿import crypto from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { cacheGet, cacheInvalidate } from '@lms/cache';
-import { emptyRoadmapDataset, validateRoadmapDataset, publicRoadmapDataset, type RoadmapDataset, type RoadmapAdminState, type RoadmapCatalogSnapshot, type RoadmapDetailView, type RoadmapItemView } from '@lms/types';
+import {
+  emptyRoadmapDataset,
+  validateRoadmapDataset,
+  publicRoadmapDataset,
+  type RoadmapDataset,
+  type RoadmapAdminState,
+  type RoadmapCatalogSnapshot,
+  type RoadmapDetailView,
+  type RoadmapItemView,
+  type RoadmapSource,
+  type RoadmapResource,
+  type RoadmapItemResourceMapping,
+} from '@lms/types';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { KnowledgeResourceMappingService } from '../knowledge/resource-mapping.service.js';
 export class RoadmapError extends Error { constructor(readonly code:string, readonly statusCode:number, message:string){super(message);} }
@@ -33,6 +45,170 @@ export class RoadmapService {
   private parse(raw:unknown):RoadmapDataset {const errors=validateRoadmapDataset(raw);if(errors.length)throw new RoadmapError('INVALID_DATASET',400,errors.slice(0,15).join('; '));return structuredClone(raw) as RoadmapDataset;}
   private view(state:any):RoadmapAdminState{return {revision:state.revision,status:state.status,reviewedBy:state.reviewedBy,reviewNote:state.reviewNote,editedBy:state.editedBy as string[],dataset:state.draftDataset as RoadmapDataset};}
   async getAdminState():Promise<RoadmapAdminState>{return this.view(await this.state(this.prisma));}
+  async getCatalogRevision(): Promise<number> {
+    const s = await this.state(this.prisma);
+    return s.revision;
+  }
+  async getDraftDataset(): Promise<RoadmapDataset> {
+    const s = await this.state(this.prisma);
+    return structuredClone(s.draftDataset as RoadmapDataset);
+  }
+
+  async materializeApprovedMapping(
+    tx: any,
+    expectedCatalogRevision: number,
+    adminId: string,
+    materialization: {
+      source: RoadmapSource;
+      resource: RoadmapResource;
+      itemResourceMapping: RoadmapItemResourceMapping;
+    },
+  ): Promise<{ newCatalogRevision: number }> {
+    const currentState = await tx.roadmapCatalogState.findUnique({
+      where: { id: 'canonical' },
+      select: { revision: true, draftDataset: true, editedBy: true },
+    });
+    const currentRevision = currentState?.revision ?? 0;
+    if (currentRevision !== expectedCatalogRevision) {
+      throw new RoadmapError(
+        'REVISION_CONFLICT',
+        409,
+        `Catalog revision mismatch: current ${currentRevision}, expected ${expectedCatalogRevision}`,
+      );
+    }
+
+    const dataset = structuredClone((currentState?.draftDataset ?? emptyRoadmapDataset()) as RoadmapDataset);
+
+    // 1. Source
+    const existingSourceIndex = dataset.sources.findIndex((s) => s.id === materialization.source.id);
+    if (existingSourceIndex >= 0) {
+      dataset.sources[existingSourceIndex] = materialization.source;
+    } else {
+      dataset.sources.push(materialization.source);
+    }
+
+    // 2. Resource
+    const existingResourceIndex = dataset.resources.findIndex((r) => r.id === materialization.resource.id);
+    if (existingResourceIndex >= 0) {
+      dataset.resources[existingResourceIndex] = materialization.resource;
+    } else {
+      dataset.resources.push(materialization.resource);
+    }
+
+    // 3. ItemResourceMapping
+    const existingMappingIndex = dataset.itemResourceMappings.findIndex(
+      (m) =>
+        m.itemId === materialization.itemResourceMapping.itemId &&
+        m.resourceId === materialization.itemResourceMapping.resourceId,
+    );
+    if (existingMappingIndex >= 0) {
+      dataset.itemResourceMappings[existingMappingIndex] = materialization.itemResourceMapping;
+    } else {
+      dataset.itemResourceMappings.push(materialization.itemResourceMapping);
+    }
+
+    // Validate dataset integrity
+    const errors = validateRoadmapDataset(dataset);
+    if (errors.length > 0) {
+      throw new RoadmapError('INVALID_DATASET', 400, `Materialized dataset invalid: ${errors.join('; ')}`);
+    }
+
+    const currentEditors = Array.isArray(currentState?.editedBy) ? (currentState.editedBy as string[]) : [];
+    const nextEditors = currentEditors.includes(adminId) ? currentEditors : [...currentEditors, adminId];
+
+    const updated = await tx.roadmapCatalogState.update({
+      where: { id: 'canonical' },
+      data: {
+        draftDataset: dataset as any,
+        revision: { increment: 1 },
+        status: 'DRAFT',
+        reviewedBy: null,
+        reviewNote: null,
+        reviewedHash: null,
+        editedBy: nextEditors,
+      },
+      select: { revision: true },
+    });
+
+    return { newCatalogRevision: updated.revision };
+  }
+
+  async unmaterializeMapping(
+    tx: any,
+    expectedCatalogRevision: number,
+    actorId: string,
+    unmaterialization: {
+      itemId: string;
+      resourceId: string;
+    },
+  ): Promise<{ newCatalogRevision: number }> {
+    const currentState = await tx.roadmapCatalogState.findUnique({
+      where: { id: 'canonical' },
+      select: { revision: true, draftDataset: true, editedBy: true },
+    });
+    const currentRevision = currentState?.revision ?? 0;
+    if (currentRevision !== expectedCatalogRevision) {
+      throw new RoadmapError(
+        'REVISION_CONFLICT',
+        409,
+        `Catalog revision mismatch: current ${currentRevision}, expected ${expectedCatalogRevision}`,
+      );
+    }
+
+    const dataset = structuredClone((currentState?.draftDataset ?? emptyRoadmapDataset()) as RoadmapDataset);
+
+    // 1. Remove ItemResourceMapping
+    const beforeCount = dataset.itemResourceMappings.length;
+    dataset.itemResourceMappings = dataset.itemResourceMappings.filter(
+      (m) => !(m.itemId === unmaterialization.itemId && m.resourceId === unmaterialization.resourceId),
+    );
+
+    if (dataset.itemResourceMappings.length === beforeCount) {
+      return { newCatalogRevision: currentRevision };
+    }
+
+    // 2. Prune Resource if no other ItemResourceMapping references it
+    const resourceStillUsed = dataset.itemResourceMappings.some((m) => m.resourceId === unmaterialization.resourceId);
+    let prunedSourceId: string | null = null;
+    if (!resourceStillUsed) {
+      const removedResource = dataset.resources.find((r) => r.id === unmaterialization.resourceId);
+      if (removedResource) {
+        prunedSourceId = removedResource.sourceId;
+        dataset.resources = dataset.resources.filter((r) => r.id !== unmaterialization.resourceId);
+      }
+    }
+
+    // 3. Prune Source if no other Resource, item content source, or provenance references it
+    if (prunedSourceId) {
+      const sourceInResources = dataset.resources.some((r) => r.sourceId === prunedSourceId);
+      const sourceInItems = dataset.items.some(
+        (i) =>
+          i.content.sourceIds.includes(prunedSourceId!) || i.provenance.sourceIds.includes(prunedSourceId!),
+      );
+      if (!sourceInResources && !sourceInItems) {
+        dataset.sources = dataset.sources.filter((s) => s.id !== prunedSourceId);
+      }
+    }
+
+    const currentEditors = Array.isArray(currentState?.editedBy) ? (currentState.editedBy as string[]) : [];
+    const nextEditors = currentEditors.includes(actorId) ? currentEditors : [...currentEditors, actorId];
+
+    const updated = await tx.roadmapCatalogState.update({
+      where: { id: 'canonical' },
+      data: {
+        draftDataset: dataset as any,
+        revision: { increment: 1 },
+        status: 'DRAFT',
+        reviewedBy: null,
+        reviewNote: null,
+        reviewedHash: null,
+        editedBy: nextEditors,
+      },
+      select: { revision: true },
+    });
+
+    return { newCatalogRevision: updated.revision };
+  }
   private async write<T>(expectedRevision:number,operation:(tx:any,state:any)=>Promise<T>):Promise<T>{
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new RoadmapError('INVALID_REVISION',400,'Invalid draft revision');
     try{return await this.prisma.$transaction(async tx=>{const state=await this.state(tx);if(state.revision!==expectedRevision)throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp đã thay đổi; giữ bản sửa và tải lại để đối chiếu');return operation(tx,state);},{isolationLevel:'Serializable',maxWait:10000,timeout:30000});}

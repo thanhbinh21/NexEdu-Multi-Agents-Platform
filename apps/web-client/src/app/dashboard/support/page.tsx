@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
+import { CheckCircle2, Clock3, Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -168,6 +168,14 @@ export default function DashboardSupportPage() {
     if (version === loadVersion.current && currentOwnerId.current === requestOwnerId && currentTicketQuery.current === requestTicketQuery) setLoading(false);
   }
 
+  function commitTicketSnapshot(ticket: SupportTicketDto) {
+    loadVersion.current += 1;
+    setTickets((items) => items.map((item) => item.id === ticket.id ? ticket : item));
+    setTicketsOwnerId(ticket.userId);
+    setLoading(false);
+    setTicketLoadFailed(false);
+  }
+
   useEffect(() => {
     return scheduleTask(() => { setSubmitting(false); setReplying(false); });
   }, [ownerId]);
@@ -229,7 +237,7 @@ export default function DashboardSupportPage() {
       }, requestOwnerId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (!isCurrentSubmission() && result.success) {
-        setStatus({ type: 'success', message: 'Ticket was created from the previous route context. The current form is preserved; review it before submitting again.' });
+        setStatus({ type: 'success', message: 'Ticket đã được tạo từ ngữ cảnh trang trước. Biểu mẫu hiện tại vẫn được giữ; hãy kiểm tra trước khi gửi tiếp.' });
         return;
       }
       if (result.success && result.data) {
@@ -325,7 +333,7 @@ export default function DashboardSupportPage() {
       const result = await replySupportTicketAction(ticketId, requestMessage, requestOwnerId, attempt.commandId);
       if (currentOwnerId.current !== requestOwnerId) return;
       if (result.success && result.data) {
-        setTickets((items) => items.map((item) => (item.id === ticketId ? result.data! : item)));
+        commitTicketSnapshot(result.data);
         if (replyDraftsRef.current[ticketId] === requestMessage) updateReplyDraft(ticketId, '');
         setPendingReply((current) => current?.commandId === attempt.commandId ? null : current);
         if (isSameSelection()) toast('success', 'Đã gửi phản hồi');
@@ -358,7 +366,7 @@ export default function DashboardSupportPage() {
         setStatus({ type: 'error', message: 'Chưa xác minh được ticket sau khi gửi. Không gửi lại phản hồi; hãy tải lại ticket để đối chiếu.' });
         return false;
       }
-      setTickets((items) => items.map((item) => item.id === attempt.ticketId ? result.data! : item));
+      commitTicketSnapshot(result.data);
       const replyFound = result.data.replies.some((reply) => reply.id === attempt.commandId
         && reply.authorId === attempt.ownerId
         && reply.message === attempt.message);
@@ -392,18 +400,21 @@ export default function DashboardSupportPage() {
           label="Tổng ticket"
           value={loading ? '...' : stats.total.toLocaleString('vi-VN')}
           hint="Yêu cầu đã gửi"
+          icon={<Headphones className="size-5" />}
           tone="default"
         />
         <MetricCard
           label="Đang xử lý"
           value={loading ? '...' : stats.open.toLocaleString('vi-VN')}
           hint="Mới hoặc đang xử lý"
+          icon={<Clock3 className="size-5" />}
           tone="primary"
         />
         <MetricCard
           label="Đã xử lý"
           value={loading ? '...' : stats.resolved.toLocaleString('vi-VN')}
           hint="Đã giải quyết hoặc đóng"
+          icon={<CheckCircle2 className="size-5" />}
           tone="success"
         />
       </div>
@@ -425,7 +436,8 @@ export default function DashboardSupportPage() {
               </p>
             )}
           </CardHeader>
-          <CardContent className="space-y-4 pt-5">
+          <CardContent className="pt-5">
+            <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submitTicket(); }}>
             {unknownSubmissionForOwner && (
               <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
                 <p>Gửi ticket chưa có kết quả xác nhận. Giữ nội dung này và tải danh sách trước khi thử lại.</p>
@@ -451,6 +463,7 @@ export default function DashboardSupportPage() {
               <Input
                 id="support-subject"
                 value={currentForm.subject}
+                maxLength={160}
                 disabled={submitting || Boolean(unknownSubmissionForOwner)}
                 onChange={(event) => setForm((prev) => ({ ...prev, subject: event.target.value }))}
                 placeholder="VD: Chưa kích hoạt khóa học sau thanh toán"
@@ -483,16 +496,18 @@ export default function DashboardSupportPage() {
                 disabled={submitting || Boolean(unknownSubmissionForOwner)}
                 onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
                 placeholder="Mô tả cụ thể vấn đề hoặc các thông tin liên quan."
+                maxLength={5000}
               />
             </div>
             <Button
               className="w-full rounded-xl font-bold shadow-xs"
+              type="submit"
               disabled={submitting || Boolean(unknownSubmissionForOwner) || ticketSubmissionNeedsReview || currentForm.subject.trim().length < 6 || currentForm.description.trim().length < 10}
-              onClick={submitTicket}
             >
               {submitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
               Gửi yêu cầu
             </Button>
+            </form>
           </CardContent>
         </Card>
 
@@ -520,12 +535,13 @@ export default function DashboardSupportPage() {
               />
             ) : (
               <div className="grid gap-4 xl:grid-cols-[280px_1fr]">
-                <div className="space-y-2">
+                <div className="space-y-2" role="group" aria-label="Danh sách ticket của tôi">
                   {currentTickets.map((ticket) => (
                     <button
                       key={ticket.id}
                       type="button"
                       onClick={() => setSelectedId(ticket.id)}
+                      aria-pressed={selectedTicket?.id === ticket.id}
                       className={`w-full rounded-xl border p-3.5 text-left text-sm transition-all duration-normal ${
                         selectedTicket?.id === ticket.id
                           ? 'border-primary/40 bg-primary/10 shadow-xs'
@@ -592,8 +608,10 @@ export default function DashboardSupportPage() {
                           disabled={pendingReply?.ticketId === selectedTicket.id}
                           onChange={(event) => updateReplyDraft(selectedTicket.id, event.target.value)}
                           placeholder="Nhập nội dung phản hồi của bạn..."
+                          maxLength={5000}
                         />
                         <Button
+                          type="button"
                           className="rounded-xl font-bold shadow-xs"
                           disabled={replying || replyMessage.trim().length < 2 || Boolean(pendingReply && pendingReply.ticketId !== selectedTicket.id)}
                           onClick={submitReply}

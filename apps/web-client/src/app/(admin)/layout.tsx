@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { withReturnIntent } from '@/lib/return-intent';
 
 interface NavLink {
   label: string;
@@ -72,14 +73,14 @@ const navGroups: NavGroup[] = [
     label: 'Tri thức chuẩn',
     links: [
       { label: 'Roadmap & Item', description: 'Quản lý roadmap, item, content và resources', href: '/admin/roadmaps', icon: GitBranch },
-      { label: 'Kiến thức chuẩn', description: 'Quản lý nội dung và liên kết lịch sử', href: '/admin/knowledge', icon: GitBranch },
     ],
   },
   {
-    label: 'Bảo trì mục tiêu đã có',
+    label: 'Lịch sử & tương thích',
     links: [
-      { label: 'Learning foundation', description: 'Taxonomy, phiên bản lộ trình và freshness', href: '/admin/learning-foundation', icon: GitBranch },
-      { label: 'Learning path catalog', description: 'Soạn, review và publish các phiên bản lộ trình', href: '/admin/learning-path-catalog', icon: BookOpen },
+      { label: 'Knowledge & liên kết cũ', description: 'Xử lý review và nghĩa vụ của nội dung đã lưu', href: '/admin/knowledge', icon: GitBranch },
+      { label: 'Foundation đã lưu', description: 'Tra cứu và xử lý phiên bản Foundation hiện có', href: '/admin/learning-foundation', icon: GitBranch },
+      { label: 'Learning paths đã lưu', description: 'Tra cứu và rút phiên bản catalog cũ khi cần', href: '/admin/learning-path-catalog', icon: GitBranch },
     ],
   },
   {
@@ -201,7 +202,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      router.push('/login');
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(withReturnIntent('/login', currentPath));
       return;
     }
     if (user?.role !== 'ADMIN') {

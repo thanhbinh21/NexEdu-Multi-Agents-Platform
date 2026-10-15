@@ -6,6 +6,12 @@ const dataset=buildRoadmapCatalog();
 const errors=validateRoadmapDataset(dataset);if(errors.length)throw new Error(errors.join('\n'));
 const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,value])=>[key,canonical(value)])):value;
 const contentHash=createHash('sha256').update(JSON.stringify(canonical(dataset))).digest('hex');
+if (process.argv.includes('--content-only')) {
+  // Regenerate the runtime importer input; historical coverage evidence stays unchanged.
+  writeFileSync('data/generated/CANONICAL-CORPUS.json', JSON.stringify(dataset, null, 2) + '\n');
+  console.log(JSON.stringify({ contentHash, items: dataset.items.length, roadmaps: dataset.roadmaps.length, mode: 'content-only-export' }));
+  process.exit(0);
+}
 const manifests=dataset.roadmaps.map(r=>({id:r.id,slug:r.slug,status:r.status,contentReady:WAVE_A_SLUGS.includes(r.slug),scope:r.scope,coverageManifest:r.coverageManifest,branches:r.branches,relations:r.relations}));
 const previous=JSON.parse(readFileSync(new URL('../../data/canonical/coverage/family-crosswalk.json',import.meta.url),'utf8')) as {id:string;researchFamily:string;itemId:string;previousDisposition:string}[];
 const families=previous.map(f=>{

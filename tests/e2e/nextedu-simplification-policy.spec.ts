@@ -173,104 +173,54 @@ async function expectPrivatePdfContent(request: APIRequestContext, identity: Ide
   expect(bytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
 }
 
-test('A03-A06 catalog selections preserve mode, exact practice references, retries, CAS and old pins', async ({ request }) => {
-  test.setTimeout(150_000);
+test('Goal/Pack authoring is retired while catalog discovery remains readable', async ({ request }) => {
   const data = fixture();
-  const learner = await registerLearner(request, 'catalog');
+  const learner = await login(request, data.learner.email);
+  expect(learner.id).toBe(data.learner.id);
+  const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
+  expect(historyBefore.response.status()).toBe(200);
+  const retired = await api<any>(request, learner, 'post', '/learning/api/goal-plans', {
+    goalId: 'FOUNDATION',
+    topicKey: 'java',
+    targetOutcome: 'A retired authoring request must not create history.',
+    idempotencyKey: `policy-retired-${learner.id}`,
+  });
+  expect(retired.response.status()).toBe(410);
+  expect(retired.body).toMatchObject({ success: false, code: 410, message: 'LEGACY_AUTHORING_RETIRED', data: null });
+  const historyAfter = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
+  expect(historyAfter.response.status()).toBe(200);
+  expect(historyAfter.body.data).toEqual(historyBefore.body.data);
+});
+
+test('Retired Community thread and reply authoring preserve existing owner rows', async ({ request }) => {
+  test.setTimeout(90000);
+  const learner = await login(request, process.env.E2E_STUDENT_FREE_EMAIL!);
+  const db = await ownerDb('learning');
+  const snapshot = async () => {
+    await db.query('BEGIN READ ONLY');
+    try {
+      const questions = await db.query('SELECT id, md5(to_jsonb(q)::text) AS hash FROM questions q WHERE user_id = $1 ORDER BY id', [learner.id]);
+      const answers = await db.query('SELECT id, md5(to_jsonb(a)::text) AS hash FROM answers a WHERE user_id = $1 ORDER BY id', [learner.id]);
+      return { questions: questions.rows, answers: answers.rows };
+    } finally {
+      await db.query('ROLLBACK');
+    }
+  };
   try {
-    const knowledge = await publicCatalog(request, data.catalogs.knowledge);
-    const interview = await publicCatalog(request, data.catalogs.interview);
-    expect(knowledge.version.selection).toMatchObject({ mode: 'KNOWLEDGE' });
-    expect(interview.version.selection).toMatchObject({ mode: 'INTERVIEW', roleKey: expect.any(String) });
-
-    const firstPayload = {
-      catalogSelection: { catalogVersionId: data.catalogs.knowledge.versionId, ...knowledge.version.selection },
-      expectedActivePlanId: null,
-      idempotencyKey: `policy-knowledge-${learner.id}`,
-    };
-    const first = await api<any>(request, learner, 'post', '/learning/api/goal-plans', firstPayload);
-    expect(first.response.status()).toBe(201);
-    const originalPlan = first.body.data;
-    expect(originalPlan).toMatchObject({
-      goalId: 'FOUNDATION', status: 'ACTIVE', catalogSelection: {
-        catalogVersionId: data.catalogs.knowledge.versionId, mode: 'KNOWLEDGE',
-      },
-      packVersionId: null, pathVersionId: null,
-    });
-
-    const replay = await api<any>(request, learner, 'post', '/learning/api/goal-plans', firstPayload);
-    expect(replay.response.status()).toBe(200);
-    expect(replay.body.data.id).toBe(originalPlan.id);
-    const changedReplay = await api<any>(request, learner, 'post', '/learning/api/goal-plans', {
-      ...firstPayload, catalogSelection: { ...firstPayload.catalogSelection, focus: 'changed payload must conflict' },
-    });
-    expect(changedReplay.response.status()).toBe(409);
-
-    const command = (focus: string) => ({
-      catalogSelection: { catalogVersionId: data.catalogs.interview.versionId, ...interview.version.selection, focus },
-      expectedActivePlanId: originalPlan.id,
-      idempotencyKey: `policy-interview-${focus}-${learner.id}`,
-    });
-    const raced = await Promise.all([
-      api<any>(request, learner, 'post', '/learning/api/goal-plans', command('first-command')),
-      api<any>(request, learner, 'post', '/learning/api/goal-plans', command('second-command')),
-    ]);
-    expect(raced.map(({ response }) => response.status()).sort()).toEqual([201, 409]);
-    const winningCommand = raced.find(({ response }) => response.status() === 201)!;
-    const interviewPlan = winningCommand.body.data;
-    expect(interviewPlan).toMatchObject({
-      goalId: 'INTERVIEW', status: 'ACTIVE', catalogSelection: {
-        catalogVersionId: data.catalogs.interview.versionId, mode: 'INTERVIEW', roleKey: interview.version.selection.roleKey,
-      },
-      packVersionId: null, pathVersionId: null,
-    });
-
-    const activeModules = interviewPlan.catalogSelection.modules.filter((module: any) => module.canStart && module.references.length > 0);
-    const javaUnitIds = Object.values(data.javaPack.unitIds);
-    const exactReference = activeModules.flatMap((module: any) => module.references)
-      .find((reference: any) => javaUnitIds.includes(reference.unitId));
-    expect(exactReference).toBeTruthy();
-    expect(exactReference.packVersionId).toBe(data.javaPack.versionId);
-    const unitResponse = await request.get(`${gateway}/course/api/public/learning-units/${encodeURIComponent(exactReference.unitId)}`);
-    expect(unitResponse.status()).toBe(200);
-    const unit = (await unitResponse.json()).data;
-    const practiceKey = unit.practiceItems?.[0]?.key;
-    expect(practiceKey).toBeTruthy();
-
-    const practicePayload = {
-      goalPlanId: interviewPlan.id, packVersionId: exactReference.packVersionId,
-      unitId: exactReference.unitId, unitKey: exactReference.unitKey,
-      practiceKey, response: 'Bounded technical self-check; this does not claim mastery.',
-      selfReportedCorrect: false, idempotencyKey: `policy-practice-${learner.id}`,
-    };
-    const practice = await api<any>(request, learner, 'post', '/learning/api/foundation/practice-attempts', practicePayload);
-    expect(practice.response.status()).toBe(201);
-    expect(practice.body.data).toMatchObject({ kind: 'SELF_CHECK', authority: 'SELF_REPORTED', affectsMastery: false });
-    const practiceReplay = await api<any>(request, learner, 'post', '/learning/api/foundation/practice-attempts', practicePayload);
-    expect(practiceReplay.response.status()).toBe(200);
-    expect(practiceReplay.body.data.id).toBe(practice.body.data.id);
-
-    const forgedReference = await api<any>(request, learner, 'post', '/learning/api/foundation/practice-attempts', {
-      ...practicePayload, unitId: randomUUID(), unitKey: 'FORGED_UNIT', practiceKey: 'FORGED_ITEM', idempotencyKey: `policy-forged-${learner.id}`,
-    });
-    expect(forgedReference.response.status()).toBe(400);
-    const mastery = await api<any>(request, learner, 'get', '/learning/api/mastery');
-    expect(mastery.response.status()).toBe(200);
-    expect(mastery.body.data.evidence).toEqual([]);
-
-    const resume = await api<any>(request, learner, 'post', `/learning/api/goal-plans/${originalPlan.id}/resume`, {
-      expectedActivePlanId: interviewPlan.id, idempotencyKey: `policy-resume-${learner.id}`,
-    });
-    expect(resume.response.status()).toBe(200);
-    expect(resume.body.data.id).toBe(originalPlan.id);
-    expect(resume.body.data.catalogSelection.catalogVersionId).toBe(data.catalogs.knowledge.versionId);
-    const history = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
-    expect(history.response.status()).toBe(200);
-    expect(history.body.data.map((plan: any) => plan.catalogSelection?.catalogVersionId).filter(Boolean)).toEqual(expect.arrayContaining([
-      data.catalogs.knowledge.versionId, data.catalogs.interview.versionId,
-    ]));
+    const before = await snapshot();
+    const paths = ['/learning/api/community/threads', '/learning/api/community/threads/' + randomUUID() + '/replies'];
+    for (const path of paths) {
+      const retired = await api<null>(request, learner, 'post', path, {
+        title: 'Development retirement scenario', content: 'Retired authoring must not write owner data.',
+        kind: 'DISCUSSION', topicKey: 'java', tags: [],
+      });
+      expect(retired.response.status()).toBe(410);
+      expect(retired.body).toMatchObject({ success: false, code: 410, message: 'LEGACY_AUTHORING_RETIRED', data: null });
+      expect(retired.body.trace_id).toEqual(expect.any(String));
+    }
+    expect(await snapshot()).toEqual(before);
   } finally {
-    await cleanupIdentity(learner);
+    await db.end();
   }
 });
 
@@ -333,118 +283,25 @@ test('Unit pending self-check stays scoped to its personal-path revision', async
   }
 });
 
-test('committed Unit practice history stays visible after its exact personal-path Unit moves to a new revision', async ({ page, request }) => {
-  test.setTimeout(120_000);
-  const data = fixture();
-  const learner = await registerLearner(request, 'unit-history-revision');
-  try {
-    const knowledge = await publicCatalog(request, data.catalogs.knowledge);
-    const createdPlan = await api<any>(request, learner, 'post', '/learning/api/goal-plans', {
-      catalogSelection: { catalogVersionId: data.catalogs.knowledge.versionId, ...knowledge.version.selection },
-      expectedActivePlanId: null,
-      idempotencyKey: `unit-history-${learner.id}`,
-    });
-    expect(createdPlan.response.status()).toBe(201);
-    const plan = createdPlan.body.data;
-    const selected = plan.catalogSelection.modules
-      .filter((module: any) => module.canStart)
-      .flatMap((module: any) => module.references.map((reference: any) => ({ module, reference })))
-      .find(({ reference }: any) => Object.values(data.javaPack.unitIds).includes(reference.unitId));
-    expect(selected).toBeTruthy();
-    const referenceOptions = plan.catalogSelection.modules
-      .filter((module: any) => module.canStart)
-      .flatMap((module: any) => module.references.map((reference: any) => ({ module, reference })))
-      .filter(({ reference }: any) => reference.unitId !== selected!.reference.unitId);
-    expect(referenceOptions.length).toBeGreaterThan(0);
-    const second = referenceOptions[0]!;
+test('configured legacy GoalPlan and personal-path history stay readable after authoring retirement', async ({ request }) => {
+  const email = process.env.E2E_LEGACY_GOAL_PLAN_EMAIL;
+  const planId = process.env.E2E_LEGACY_GOAL_PLAN_ID;
+  test.skip(!email || !planId, 'NOT RUN: configure a read-only existing GoalPlan actor and ID; no history fixture is available.');
+  const learner = await login(request, email!);
+  const history = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
+  expect(history.response.status()).toBe(200);
+  const plan = history.body.data.find((item: any) => item.id === planId && item.personalPath);
+  expect(plan, 'The configured GoalPlan must contain a retained personal-path snapshot').toBeTruthy();
 
-    const unitId = selected!.reference.unitId as string;
-    const unitResponse = await request.get(`${gateway}/course/api/public/learning-units/${encodeURIComponent(unitId)}`);
-    expect(unitResponse.status()).toBe(200);
-    const unit = (await unitResponse.json()).data;
-    const practice = unit.practiceItems?.[0];
-    expect(practice?.choices?.length).toBeGreaterThanOrEqual(2);
-
-    const pathItems = [selected!, second].map(({ module, reference }: any, index: number) => ({
-      itemId: `unit-history-check-${index + 1}`,
-      kind: 'KNOWLEDGE',
-      packVersionId: reference.packVersionId,
-      unitId: reference.unitId,
-      unitKey: reference.unitKey,
-      sourceCatalogVersionId: data.catalogs.knowledge.versionId,
-      sourceModuleKey: module.key,
-    }));
-    const initialPath = await api<any>(request, learner, 'put', `/learning/api/goal-plans/${plan.id}/personal-path`, {
-      commandId: randomUUID(),
-      expectedActivePlanId: plan.id,
-      expectedRevision: 0,
-      title: 'Practice history revision check',
-      items: pathItems,
-    });
-    expect(initialPath.response.status()).toBe(200);
-    expect(initialPath.body.data.revision).toBe(1);
-
-    const response = practice.choices[0].key as string;
-    const graded = await request.post(`${gateway}/course/api/public/learning-units/${encodeURIComponent(unitId)}/practice/${encodeURIComponent(practice.key)}/answer`, {
-      data: { itemKey: practice.key, answer: response },
-    });
-    expect(graded.status()).toBe(200);
-    const grade = (await graded.json()).data;
-    const recorded = await api<any>(request, learner, 'post', '/learning/api/foundation/practice-attempts', {
-      goalPlanId: plan.id,
-      expectedPersonalPathRevision: 1,
-      packVersionId: unit.packVersionId,
-      unitId,
-      unitKey: unit.key,
-      practiceKey: practice.key,
-      response,
-      selfReportedCorrect: grade.isCorrect,
-      idempotencyKey: randomUUID(),
-    });
-    expect(recorded.response.status()).toBe(201);
-    expect(recorded.body.data.personalPathRevision).toBe(1);
-    const committedAttempts = await api<any>(request, learner, 'get', `/learning/api/foundation/practice-attempts?${new URLSearchParams({ packVersionId: unit.packVersionId, unitKey: unit.key, goalPlanId: plan.id })}`);
-    expect(committedAttempts.response.status()).toBe(200);
-    expect(committedAttempts.body.data).toContainEqual(expect.objectContaining({ id: recorded.body.data.id, personalPathRevision: 1 }));
-
-    await page.goto('/login');
-    await page.getByLabel('Email', { exact: true }).fill(learner.email);
-    await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
-    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-    await page.waitForURL(url => url.pathname.startsWith('/dashboard'), { timeout: 60_000 });
-
-    const route = (revision: number) => `/learn/unit/${unitId}?goalPlanId=${plan.id}&personalPathRevision=${revision}&returnTo=%2Fdashboard%3Fresume%3Dgoal`;
-    await page.goto(route(1));
-    await expect(page.getByText(/Đã lưu lần gần nhất/)).toBeVisible();
-
-    const reorderedPath = await api<any>(request, learner, 'put', `/learning/api/goal-plans/${plan.id}/personal-path`, {
-      commandId: randomUUID(),
-      expectedActivePlanId: plan.id,
-      expectedRevision: 1,
-      title: 'Practice history revision check',
-      items: [...pathItems].reverse(),
-    });
-    expect(reorderedPath.response.status()).toBe(200);
-    expect(reorderedPath.body.data.revision).toBe(2);
-
-    const ownerPath = await api<any>(request, learner, 'get', `/learning/api/goal-plans/${plan.id}/personal-path`);
-    expect(ownerPath.response.status()).toBe(200);
-    const nextItem = ownerPath.body.data.items.find((item: any) => item.itemId === ownerPath.body.data.nextAction.itemId);
-    expect(nextItem?.kind).toBe('KNOWLEDGE');
-
-    await page.goto(route(2));
-    await expect(page.getByText(/Đã lưu lần gần nhất.*bản 1/)).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Bước tiếp theo trong lộ trình đã lưu', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Tiếp tục khám phá', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Thử kiểm chứng rồi chọn bước tiếp theo', exact: true })).toHaveCount(0);
-    const nextLinkName = nextItem.unitId === unitId ? 'Đọc lại Unit trong lộ trình' : 'Mở Unit tiếp theo';
-    const nextLink = page.getByRole('link', { name: nextLinkName, exact: true });
-    await expect(nextLink).toHaveAttribute('href', new RegExp(`${nextItem.unitId}.*goalPlanId=${plan.id}.*personalPathRevision=2`));
-    await expect(page.getByRole('link', { name: 'Chọn phần tiếp theo', exact: true })).toHaveAttribute('href', '/dashboard?resume=goal');
-  } finally {
-    await page.context().clearCookies();
-    await cleanupIdentity(learner);
-  }
+  const personalPath = await api<any>(request, learner, 'get', `/learning/api/goal-plans/${encodeURIComponent(planId!)}/personal-path`);
+  expect(personalPath.response.status()).toBe(200);
+  expect(personalPath.body.data).toMatchObject({ revision: expect.any(Number), items: expect.any(Array) });
+  const revisions = await api<any>(request, learner, 'get', `/learning/api/goal-plans/${encodeURIComponent(planId!)}/personal-path/history?page=1&pageSize=10`);
+  expect(revisions.response.status()).toBe(200);
+  expect(revisions.body.data).toMatchObject({ items: expect.any(Array), page: 1, pageSize: 10 });
+  const attempts = await api<any[]>(request, learner, 'get', `/learning/api/foundation/practice-attempts?goalPlanId=${encodeURIComponent(planId!)}`);
+  expect(attempts.response.status()).toBe(200);
+  expect(attempts.body.data.every((attempt: any) => attempt.goalPlanId === planId)).toBe(true);
 });
 
 test('Admin Foundation StudyGuide create, edit and reload retains its saved content', async ({ page }) => {
@@ -581,12 +438,11 @@ test('Admin Foundation StudyGuide create, edit and reload retains its saved cont
   }
 });
 
-test('A10-A12 NONE support stays separate from voluntary Community and safe-off paid access', async ({ request }) => {
+test('A10-A12 NONE support stays separate from safe-off paid access', async ({ request }) => {
   test.setTimeout(120_000);
   const data = fixture();
   const learner = await registerLearner(request, 'support-policy');
   let enrollmentId: string | undefined;
-  let communityThreadId: string | undefined;
   try {
     const freeCourse = await request.get(`${gateway}/course/api/courses/${encodeURIComponent(data.courses.free.slug)}`);
     expect(freeCourse.status()).toBe(200);
@@ -622,13 +478,6 @@ test('A10-A12 NONE support stays separate from voluntary Community and safe-off 
     expect(qnaList.response.status()).toBe(200);
     expect(qnaList.body.data.some((question: any) => question.title === `Policy gate ${learner.id}`)).toBe(false);
 
-    const voluntary = await api<any>(request, learner, 'post', '/learning/api/community/threads', {
-      title: `Voluntary Community ${learner.id}`, content: 'Public peer discussion remains available outside Course support.',
-      kind: 'DISCUSSION', topicKey: 'java', tags: [], contextType: null, contextId: null,
-    });
-    expect(voluntary.response.status()).toBe(201);
-    communityThreadId = voluntary.body.data.id;
-
     const paidDetail = await request.get(`${gateway}/course/api/courses/${encodeURIComponent(data.courses.paid.slug)}`);
     expect(paidDetail.status()).toBe(200);
     const paid = (await paidDetail.json()).data;
@@ -648,14 +497,7 @@ test('A10-A12 NONE support stays separate from voluntary Community and safe-off 
     const ordersAfter = await api<any[]>(request, learner, 'get', '/payment/api/orders/my');
     expect(ordersAfter.body.data).toEqual(ordersBefore.body.data);
   } finally {
-    try {
-      if (communityThreadId) {
-        const removed = await api(request, learner, 'delete', `/learning/api/community/threads/${communityThreadId}`);
-        expect(removed.response.status()).toBe(200);
-      }
-    } finally {
-      await cleanupIdentity(learner, { enrollmentId, communityThreadId });
-    }
+    await cleanupIdentity(learner, { enrollmentId });
   }
 });
 
@@ -783,20 +625,15 @@ test('A14 exact course-version resources honor the old enrollment pin and reject
   }
 });
 
-test('A17 same-ID Creator credential exit preserves new learner history and blocks authoring', async ({ request }) => {
+test('A17 same-ID Creator credential exit blocks authoring and keeps history readable', async ({ request }) => {
   test.setTimeout(180_000);
   const data = fixture();
   const learner = await registerLearner(request, 'creator-exit');
   let applicationId: string | undefined;
   try {
-    const knowledge = await publicCatalog(request, data.catalogs.knowledge);
-    const selected = await api<any>(request, learner, 'post', '/learning/api/goal-plans', {
-      catalogSelection: { catalogVersionId: data.catalogs.knowledge.versionId, ...knowledge.version.selection },
-      expectedActivePlanId: null, idempotencyKey: `policy-exit-goal-${learner.id}`,
-    });
-    expect(selected.response.status()).toBe(201);
     const historyBefore = await api<any[]>(request, learner, 'get', '/learning/api/goal-plans/history');
     expect(historyBefore.response.status()).toBe(200);
+    expect(historyBefore.body.data).toEqual([]);
 
     const application = await api<any>(request, learner, 'post', '/auth/creator/application', {
       fullName: `NEXEDU technical ${learner.id}`, phone: '0000000000', expertise: 'Technical development scenario',

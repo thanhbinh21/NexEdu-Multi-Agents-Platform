@@ -127,6 +127,19 @@ describe('NotificationController', () => {
       expect(prismaMock.notification.count).not.toHaveBeenCalled();
     });
 
+    it('returns a permission denial when Auth restricts the current account', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: false, reason: 'forbidden' });
+      const req: any = { query: {}, headers: { 'x-trace-id': 'trace-admin-allowlist-denied' } };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: { userId: 'admin-123' } };
+
+      await notificationController.listMyNotifications(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ code: 403, data: null, trace_id: 'trace-admin-allowlist-denied' }));
+      expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
+    });
+
     it('fails closed when Auth cannot verify the account', async () => {
       vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: false, reason: 'unavailable' });
       const req: any = { query: {}, headers: { 'x-trace-id': 'trace-auth-down' } };
@@ -152,6 +165,20 @@ describe('NotificationController', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
       expect(prismaMock.notification.count).not.toHaveBeenCalled();
+    });
+
+    it('returns a permission denial when Auth restricts the current Admin', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: false, reason: 'forbidden' });
+      const req: any = { query: {}, headers: { 'x-trace-id': 'trace-admin-allowlist-denied', 'x-user-role': 'ADMIN' }, userId: 'admin-123', userRole: 'ADMIN' };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: {} };
+
+      await notificationController.listAdminNotifications(req, res);
+
+      expect(userLib.getUserStatus).toHaveBeenCalledWith('admin-123', 'trace-admin-allowlist-denied');
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({ code: 403, data: null, trace_id: 'trace-admin-allowlist-denied' }));
+      expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
     });
 
     it('allows an active Admin to read notification history', async () => {

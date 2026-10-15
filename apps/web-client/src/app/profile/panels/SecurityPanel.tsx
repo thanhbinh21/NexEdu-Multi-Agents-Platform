@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -27,15 +27,15 @@ export function SecurityPanel() {
             <div>
               <CardTitle className="text-2xl font-bold">Đổi mật khẩu</CardTitle>
               <CardDescription className="text-sm font-medium">
-                Đặt lại mật khẩu bằng liên kết xác minh gửi tới email tài khoản.
+                Đổi mật khẩu trực tiếp trong phiên chưa được hỗ trợ.
               </CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardFooter className="flex flex-col items-start gap-3 rounded-b-[2rem] border-t border-white/50 bg-white/10 px-8 py-6">
-          <p className="text-sm text-muted-foreground">Đổi mật khẩu trực tiếp trong phiên hiện chưa được hỗ trợ. Form đặt lại có thể gửi liên kết theo trạng thái Auth service và cấu hình email.</p>
+          <p className="text-sm leading-6 text-muted-foreground">Gửi email đặt lại mật khẩu đang được hoãn. Biểu mẫu yêu cầu có thể ghi nhận yêu cầu, nhưng hiện chưa thể bảo đảm gửi liên kết đến hộp thư.</p>
           <Button asChild className="rounded-xl font-bold shadow-md">
-            <Link href="/forgot-password">Mở luồng đặt lại mật khẩu</Link>
+            <Link href="/forgot-password">Mở biểu mẫu đặt lại</Link>
           </Button>
         </CardFooter>
       </Card>
@@ -54,11 +54,11 @@ export function SecurityPanel() {
             </div>
           </div>
         </CardHeader>
-        <div className="space-y-4 px-6 pb-6 pt-2">
+        <CardContent className="space-y-4 p-5 pt-2 md:p-6 md:pt-2">
           {googleMessage && <StatusMessage type="error" message={googleMessage} />}
           {googleSuccessMessage && <StatusMessage type="success" message={googleSuccessMessage} />}
           <GoogleOAuthButton mode="link" returnTo="/profile?tab=security" />
-        </div>
+        </CardContent>
       </Card>
 
       <Card className="glass-panel rounded-2xl border-white/60">

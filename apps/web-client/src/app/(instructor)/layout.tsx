@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { AppShell } from '@/components/layout/AppShell';
+import { withReturnIntent } from '@/lib/return-intent';
 
 interface NavLink {
   label: string;
@@ -45,12 +46,17 @@ const navGroups: NavGroup[] = [
   {
     title: 'Nội dung Creator',
     links: [
-      { label: 'Khóa học', description: 'Tạo, sửa và xuất bản', href: '/instructor/courses', icon: BookOpen },
-      { label: 'Liên kết tri thức', description: 'Đề xuất tài nguyên bổ sung cho Unit và Module', href: '/instructor/knowledge-mappings', icon: FileText },
-      { label: 'Chia sẻ kiến thức', description: 'Tạo nội dung public miễn phí, không cần Course', href: '/instructor/learning-packs', icon: FileText },
+      { label: 'Khóa học', description: 'Soạn, sửa và gửi duyệt nội dung', href: '/instructor/courses', icon: BookOpen },
       { label: 'Bài thực hành', description: 'Xem bài cần phản hồi', href: '/instructor/reviews', icon: ClipboardCheck },
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/instructor/qa', icon: MessageSquare },
       { label: 'Cập nhật công nghệ', description: 'Nối thay đổi với cơ hội học', href: '/instructor/technology', icon: Compass },
+    ],
+  },
+  {
+    title: 'Nghĩa vụ nội dung cũ',
+    links: [
+      { label: 'Pack đã có', description: 'Tra cứu lịch sử và xử lý nội dung đã xuất bản', href: '/instructor/learning-packs', icon: FileText },
+      { label: 'Mapping Knowledge cũ', description: 'Xem và xử lý mapping đã tạo trước đây', href: '/instructor/knowledge-mappings', icon: FileText },
     ],
   },
   {
@@ -91,7 +97,8 @@ export default function InstructorLayout({ children }: { children: React.ReactNo
     if (isLoading) return;
 
     if (!isAuthenticated) {
-      router.replace('/login');
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(withReturnIntent('/login', currentPath));
     } else if (user?.role === 'ADMIN') {
       router.replace('/');
     } else if (user?.role !== 'INSTRUCTOR' && user?.role !== 'CREATOR') {

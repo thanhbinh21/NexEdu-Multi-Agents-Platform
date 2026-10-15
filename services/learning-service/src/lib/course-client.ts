@@ -1,7 +1,7 @@
 import { logger } from '@lms/logger';
 import { internalHeaders } from '@lms/nestjs-common';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { CatalogSelectionSnapshot, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
+import type { CatalogSelectionSnapshot, CourseVersionResourceManifest, CreatorContentSnapshot, CreatorResourceManifest, GoalPackLifecycleDto } from '@lms/types';
 
 const COURSE_SERVICE_URL = (process.env.COURSE_SERVICE_URL || 'http://localhost:3002').replace(/\/$/, '');
 const TIMEOUT_MS = 8000;
@@ -325,6 +325,36 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
       throw err instanceof ServiceUnavailableException
         ? err
         : new ServiceUnavailableException('Course dependency unavailable; retry the current version');
+    }
+    return null;
+  }
+}
+
+export async function getCourseVersionResourceManifest(
+  versionId: string,
+  options: CourseLookupOptions = {},
+): Promise<CourseVersionResourceManifest | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(`${COURSE_SERVICE_URL}/internal/course-versions/${encodeURIComponent(versionId)}/resource-manifest`, {
+        signal: controller.signal,
+        headers: internalHeaders('learning-service'),
+      });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ServiceUnavailableException('Course manifest dependency unavailable');
+      const json = (await res.json()) as { data?: CourseVersionResourceManifest };
+      return json.data ?? null;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    logger.warn({ err, versionId }, '[learning-service] getCourseVersionResourceManifest failed');
+    if (options.throwOnUnavailable) {
+      throw err instanceof ServiceUnavailableException
+        ? err
+        : new ServiceUnavailableException('Course manifest unavailable; retry');
     }
     return null;
   }

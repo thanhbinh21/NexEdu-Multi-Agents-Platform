@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">NexEdu Admin demo portrait</title>
+  <desc id="desc">Illustrated Admin with a soft violet background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eee9ff"/><stop offset="1" stop-color="#c3b9ef"/></linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#bg)"/>
+  <path d="M15 128c5-22 22-35 49-35s44 13 49 35" fill="#594a8c"/>
+  <path d="M45 88c5 8 11 12 19 12s15-4 19-12v-9H45z" fill="#bb795d"/>
+  <path d="M38 53c0-22 11-35 26-35 18 0 29 14 27 39l-5 25c-3 14-13 23-22 23-11 0-21-10-24-24z" fill="#d29a7a"/>
+  <path d="M36 57c-3-24 10-40 29-40 18 0 30 14 27 37l-7 7-7-15c-10 6-23 9-41 11z" fill="#252c40"/>
+  <path d="M49 61c3-2 7-2 10 0m11 0c3-2 7-2 10 0" fill="none" stroke="#493630" stroke-linecap="round" stroke-width="3"/>
+  <circle cx="55" cy="68" r="2.3" fill="#253047"/><circle cx="77" cy="68" r="2.3" fill="#253047"/>
+  <path d="M59 81c4 3 8 3 12 0" fill="none" stroke="#9d564d" stroke-linecap="round" stroke-width="2.5"/>
+  <path d="M28 49c4-12 12-21 23-25M100 49c-4-12-12-21-23-25" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3"/>
+</svg>

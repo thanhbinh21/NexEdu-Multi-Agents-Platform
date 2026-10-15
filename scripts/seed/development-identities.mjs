@@ -11,7 +11,7 @@ try {
   await db.$transaction(async (tx) => {
     for (const { password, ...identity } of identities) await synchronizeDevelopmentUser(tx, identity, password);
   }, { timeout: 30_000 });
-  console.log('Synchronized reusable Student/Instructor/Admin identities on the verified development Auth target.');
+  console.log('Synchronized reusable Learner/Creator/Admin/Reviewer development identities on the verified Auth target.');
 } catch {
   console.error('Development identity synchronization failed; check identity collisions and development database availability.');
   process.exitCode = 1;

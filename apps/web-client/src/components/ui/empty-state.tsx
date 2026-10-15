@@ -1,6 +1,6 @@
 import * as React from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, Inbox, Loader2, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Inbox, Loader2, type LucideIcon } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -67,11 +67,9 @@ export function EmptyState({
             {action ? (
               action
             ) : actionHref ? (
-              <Link href={actionHref}>
-                <Button className="rounded-xl px-6 font-semibold shadow-xs">
-                  {actionLabel}
-                </Button>
-              </Link>
+              <Button asChild className="rounded-xl px-6 font-semibold shadow-xs">
+                <Link href={actionHref}>{actionLabel}</Link>
+              </Button>
             ) : onAction ? (
               <Button onClick={onAction} className="rounded-xl px-6 font-semibold shadow-xs">
                 {actionLabel}
@@ -85,6 +83,7 @@ export function EmptyState({
 }
 
 export interface ErrorStateProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'title'> {
+  action?: React.ReactNode;
   icon?: LucideIcon;
   title?: React.ReactNode;
   description?: React.ReactNode;
@@ -94,6 +93,7 @@ export interface ErrorStateProps extends Omit<React.HTMLAttributes<HTMLDivElemen
 }
 
 export function ErrorState({
+  action,
   icon: Icon = AlertTriangle,
   title = 'Đã có lỗi xảy ra',
   description = 'Không thể tải dữ liệu vào lúc này. Vui lòng thử lại sau.',
@@ -137,7 +137,7 @@ export function ErrorState({
           )}
         </div>
 
-        {onRetry && (
+        {action ? <div className="pt-2">{action}</div> : onRetry && (
           <div className="pt-2">
             <Button
               variant="outline"

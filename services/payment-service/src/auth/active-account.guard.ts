@@ -40,6 +40,9 @@ export class ActiveAccountGuard implements CanActivate {
     if (current.kind === 'NOT_FOUND') {
       throw authorizationError(HttpStatus.FORBIDDEN, 'Account unavailable; Payment access is restricted', traceId);
     }
+    if (current.kind === 'FORBIDDEN') {
+      throw authorizationError(HttpStatus.FORBIDDEN, 'Account is not authorized; Payment access is restricted', traceId);
+    }
     if (current.kind === 'UNAVAILABLE') {
       logger.warn({ userId, traceId }, 'Payment active-account check failed');
       throw authorizationError(HttpStatus.SERVICE_UNAVAILABLE, 'Account authorization is unavailable', traceId);

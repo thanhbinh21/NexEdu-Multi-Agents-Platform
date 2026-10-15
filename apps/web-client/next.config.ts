@@ -2,6 +2,15 @@ import type { NextConfig } from "next";
 import path from "path";
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
+  async redirects() {
+    return [
+      { source: '/dashboard/paths', destination: '/learning-packs', permanent: false },
+      { source: '/dashboard/roadmaps', destination: '/roadmaps', permanent: false },
+      { source: '/dashboard/my-roadmaps', destination: '/my-roadmaps', permanent: false },
+      { source: '/help', destination: '/support', permanent: false },
+    ];
+  },
   experimental: {
     serverActions: { bodySizeLimit: '8mb' },
   },

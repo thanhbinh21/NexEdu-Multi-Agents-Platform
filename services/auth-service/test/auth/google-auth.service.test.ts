@@ -62,6 +62,7 @@ describe('AuthService Google OAuth boundary', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
     expect(globalThis.fetch === originalFetch).toBe(true);
   });
 
@@ -91,6 +92,45 @@ describe('AuthService Google OAuth boundary', () => {
     expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('denies a non-allowlisted Admin during Google callback before creating a handoff', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.googleOAuthState.findUnique.mockResolvedValue({
+      id: 'admin-state', consumedAt: null, expiresAt: new Date(Date.now() + 60_000),
+      codeVerifierHash: hashOAuthSecret('raw-code-verifier'), nonceHash: 'nonce-hash', intent: 'LOGIN',
+    });
+    prisma.googleOAuthState.updateMany.mockResolvedValue({ count: 1 });
+    mocks.verifyGoogleIdToken.mockResolvedValue({ sub: 'admin-subject', email: 'blocked@example.test', emailVerified: true });
+    prisma.googleOAuthIdentity.findUnique.mockResolvedValue({ userId: 'admin-1' });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'admin-1', email: 'blocked@example.test', name: 'Admin', username: 'admin', avatar: null, role: 'ADMIN', status: 'ACTIVE',
+    });
+
+    await expect(service.completeGoogleCallback({
+      code: 'provider-code', state: 'raw-state', codeVerifier: 'raw-code-verifier', traceId: 'trace-google-admin-denied',
+    })).rejects.toMatchObject({ status: 403 });
+
+    expect(prisma.googleOAuthHandoff.create).not.toHaveBeenCalled();
+    expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('denies a previously created Google handoff when its Admin is no longer allowlisted', async () => {
+    vi.stubEnv('NEXEDU_ADMIN_EMAIL_ALLOWLIST', 'allowed@example.test');
+    prisma.googleOAuthHandoff.findUnique.mockResolvedValue({
+      id: 'handoff-1', codeHash: 'hashed-handoff', userId: 'admin-1', consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000), returnTo: null,
+    });
+    prisma.googleOAuthHandoff.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'admin-1', email: 'blocked@example.test', name: 'Admin', username: 'admin', avatar: null, role: 'ADMIN', status: 'ACTIVE',
+    });
+
+    await expect(service.exchangeGoogleHandoff({ handoff: 'raw-handoff', traceId: 'trace-google-handoff-admin-denied' }))
+      .rejects.toMatchObject({ status: 403 });
+
+    expect(mocks.generateTokenPair).not.toHaveBeenCalled();
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
 
   it('persists only hashes for state, nonce and verifier before redirecting to Google', async () => {

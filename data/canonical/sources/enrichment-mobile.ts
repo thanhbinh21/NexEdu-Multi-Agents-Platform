@@ -1,0 +1,6 @@
+import type { RoadmapSource } from '../../../packages/types/src/roadmap.js';
+export const ENRICHMENT_MOBILE_SOURCES: RoadmapSource[] = [
+  {id:'enrich.mobile.navigation.nesting',title:'Nesting navigators',publisher:'React Navigation',url:'https://reactnavigation.org/docs/nesting-navigators',version:'Current React Navigation docs inspected 2026-10-14',accessedAt:'2026-10-14',language:'en',useBasis:'Composition, route parameters, navigation state and event behavior of nested navigators'},
+  {id:'enrich.mobile.navigation.linking',title:'Deep linking',publisher:'React Navigation',url:'https://reactnavigation.org/docs/deep-linking',version:'Current React Navigation docs inspected 2026-10-14',accessedAt:'2026-10-14',language:'en',useBasis:'Platform link setup and navigation linking configuration; backend resource authorization remains independent'},
+  {id:'enrich.mobile.mmkv',title:'react-native-mmkv — maintainer README and usage',publisher:'Margelo / react-native-mmkv maintainers',url:'https://github.com/margelo/react-native-mmkv',version:'Maintainer documentation inspected 2026-10-14; API and native requirements depend on installed major version',accessedAt:'2026-10-14',language:'en',useBasis:'Synchronous key-value persistence, configuration and optional encryption. No universal relative-performance claim adopted'},
+];

@@ -22,7 +22,7 @@ describe.runIf(process.env.KNOWLEDGE_RUNTIME_TEST==='true')('Flexible knowledge 
     learningConnectionString=targets.find(target=>target.service==='learning')!.connectionString;
     for(const actor of resolveDevelopmentIdentities()){
       const response=await request('/auth/login','POST',{email:actor.email,password:actor.password},'');
-      expect(response.status).toBe(200);tokens[actor.role]=response.body.data.accessToken;
+      expect(response.status).toBe(200);tokens[actor.role]??=response.body.data.accessToken;
     }
   },60_000);
 

@@ -76,6 +76,8 @@ export interface CourseDto {
   level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   categoryId?: string | null;
   status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  reviewStatus?: 'SUBMITTED' | 'CHANGES_REQUESTED' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | null;
+  latestSubmission?: { id: string; status: string; reason: string | null; revision: number } | null;
   instructorId: string;
   totalLessons: number;
   totalDuration: number;
@@ -301,6 +303,7 @@ export interface CoursePublishInput {
 }
 
 export interface CoursePublishPreflightDto {
+  draftRevision?: number;
   ready: boolean;
   blockers: Array<{ code: string; message: string }>;
   sourceFingerprint?: string;

@@ -8,15 +8,13 @@ const footerGroups = [
       { label: 'Tất cả lộ trình', href: '/roadmaps' },
       { label: 'Lộ trình nghề nghiệp (Role)', href: '/roadmaps?kind=ROLE_BASED' },
       { label: 'Lộ trình kỹ năng (Skill)', href: '/roadmaps?kind=SKILL_BASED' },
-      { label: 'Bản đồ công nghệ', href: '/technology' },
     ],
   },
   {
     title: 'Khám phá & Chuyên sâu',
     links: [
-      { label: 'Nội dung từ Creator', href: '/courses' },
+      { label: 'Nội dung Creator', href: '/courses' },
       { label: 'Đội ngũ Creator', href: '/instructors' },
-      { label: 'Cộng đồng học tập', href: '/community' },
       { label: 'Trở thành Creator', href: '/creator/apply' },
     ],
   },
@@ -40,7 +38,7 @@ const footerGroups = [
 export function SharedFooter() {
   return (
     <footer className="glass-panel relative z-10 border-t border-white/55 px-4 py-12 md:px-6">
-      <div className="mx-auto grid w-full max-w-6xl gap-8 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="mx-auto grid w-full max-w-6xl gap-8 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
         <div className="space-y-4">
           <div className="flex items-center gap-3">
             <Image src="/nexedu-logo.svg" alt="" width={44} height={44} />

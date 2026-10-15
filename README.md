@@ -38,13 +38,15 @@ pnpm dev:seed:accounts       # synchronize only stable verification accounts; ke
 # Optional clean development reset (development targets only)
 pnpm dev:reset
 
-# Tests prepare their own fixtures and browser seed automatically
+# Tests verify development targets; runtime suites use their own bounded fixtures
 pnpm test
 ```
 
 `pnpm dev:services` chạy daily mode: dùng Docker Compose cho Kafka/Kong, kiểm tra target development rồi khởi động sáu core service mà không lặp warmup database, migration, Prisma generate hoặc build shared. Dùng `pnpm dev:services:bootstrap` sau khi pull migration/dependency; `pnpm dev:services:daily` giới hạn Turbo concurrency ở mức 3 để giảm RAM.
 
-`pnpm dev:seed` tạo canonical goal packs cùng dữ liệu demo tự nhiên cho Admin, Creator và Learner. Chạy lại không tạo duplicate và mặc định giữ runtime state; dùng `pnpm dev:seed -- --reset-runtime` khi cần đưa các progress/order/assessment state về fixture ban đầu. `pnpm dev:reset` xoá application tables của sáu owner-service development database, giữ migration history, rồi reseed. Script sẽ từ chối target không khai báo `NODE_ENV=development`.
+`pnpm dev:seed` và `pnpm dev:reset` là công cụ bootstrap/reset development lịch sử, không phải bước chuẩn bị Manual UAT R1–R7. `dev:reset` xóa application tables của sáu owner rồi reseed; không chạy khi cần bảo toàn canonical data, CourseVersion, enrollment, payment hoặc progress. Task stabilization hiện tại chỉ dùng account synchronization và demo updates có phạm vi rõ, không broad seed/reset. Product direction hiện tại theo Master Plan; Goal/Pack creation đã retired.
+
+Bộ demo R1–R7 đã được chuẩn bị tại runtime hiện tại. `node scripts/seed/development-demo.mjs` chỉ xem kế hoạch, không ghi dữ liệu; thêm `--apply` để chạy scoped updates qua owner API trên development targets đã xác minh. Giữ ignored `tmp/uat-development-demo/receipt.json` khi chạy lại: receipt giữ provenance và IDs, seed từ chối đoán khi trạng thái không khớp. Công cụ này không publish shared Roadmap draft, tạo order/settlement hoặc cấp quyền Premium. Không cần chạy lại để đăng nhập hay làm Manual UAT.
 
 Roadmap dùng một canonical model tại `packages/types/src/roadmap.ts`. `pnpm exec tsx scripts/roadmap-centric/export-catalog.ts` validate và xuất corpus/coverage hiện tại; `pnpm exec tsx scripts/roadmap-centric/import.ts` chỉ validate theo mặc định, thêm `--apply` để seed bản nháp qua Kong. Development publish cần `--publish --reviewed-hash <hash> --review-note "<review note>"` và reviewer actor độc lập; `--check-published` đối chiếu draft/publication với dataset. CAS chống ghi đè; Roadmap không có content version, conversion adapter hoặc pinning. Course/enrollment/payment giữ versioning riêng.
 
@@ -52,7 +54,7 @@ Khi kết thúc phiên local, dùng `pnpm docker:down` và `pnpm dev:kill-ports`
 
 ## Baseline runtime verification commands
 
-Reusable Student/Instructor/Admin verification identities use the ignored root `.env`: `E2E_STUDENT_FREE_EMAIL`, `E2E_INSTRUCTOR_EMAIL`, `E2E_ADMIN_EMAIL`, and the existing shared `E2E_PASSWORD`. Set a generated development-only password; the demo/Plan 2 aliases use that same local value. `pnpm dev:seed:accounts` synchronizes password, role and ACTIVE status without resetting learning data or changing stable user IDs. Normal `pnpm dev:seed` and Playwright config load these values; scenario-specific users remain separate. Never put credential values in tracked files or verification reports.
+Reusable Learner/Creator/Admin/Independent Admin Reviewer identities use the ignored root `.env`. `NEXEDU_DEMO_PASSWORD` is the development credential for explicit account synchronization; `E2E_PASSWORD` remains a fallback and test aliases resolve to the demo value. Default emails are `learner@nexedu.test`, `creator@nexedu.test`, `admin@nexedu.test`, and `knowledge-reviewer@nexedu.test`; existing `E2E_*_EMAIL` overrides for the first three remain supported. `pnpm dev:seed:accounts` synchronizes the four stable Auth users, Vietnamese names, avatars, password hashes, roles and ACTIVE status without resetting learning data or changing stable IDs. Manual email/password login uses the Auth database and does not need E2E environment variables in the running app. Scenario-specific users remain separate. Never put credential values in tracked files or verification reports.
 
 ```bash
 pnpm test:architecture
@@ -68,3 +70,5 @@ Prisma generation có thể chạy với URL placeholder hợp lệ cho mục đ
 ## Documentation
 
 Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Source/config và fresh runtime quyết định behavior hiện tại.
+
+Kiểm thử sản phẩm theo vai trò tại development runtime: [Manual Product UAT R1–R7](docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md). Guide ghi các tài khoản ổn định, điểm bắt đầu, kết quả mong đợi và giới hạn đang được giữ; không cần reset hoặc seed toàn hệ thống để đăng nhập thủ công.
