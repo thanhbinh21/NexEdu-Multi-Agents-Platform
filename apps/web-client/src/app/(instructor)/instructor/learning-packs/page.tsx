@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Eye, EyeOff, FilePlus2, Loader2, LockKeyhole, RefreshCw, Rocket, Save, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Loader2, LockKeyhole, RefreshCw, Rocket, Save, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -15,7 +15,6 @@ import { StatusMessage } from '@/components/ui/status-message';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import {
-  createCreatorGoalPackDraftAction,
   getDraftAssistanceConfigAction,
   getCreatorAssessmentReferencesAction,
   getCreatorGoalPackDraftAction,
@@ -159,8 +158,6 @@ export default function CreatorLearningPacksPage() {
   const [retrievalDefinitions, setRetrievalDefinitions] = useState<CreatorRetrievalDefinitionDto[]>([]);
   const [draftAssistanceConfig, setDraftAssistanceConfig] = useState<DraftAssistanceConfigDto | null>(null);
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState('');
-  const [creatingNewVersion, setCreatingNewVersion] = useState(false);
-  const [newVersionSourceTitle, setNewVersionSourceTitle] = useState('');
   const [loadingList, setLoadingList] = useState(true);
   const [draftLoadErrorVersionId, setDraftLoadErrorVersionId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -287,8 +284,6 @@ export default function CreatorLearningPacksPage() {
         setContributionMetadataPersisted(Boolean(result.data.contributionMetadata));
         setExpectedUpdatedAt(result.data.updatedAt);
         setDraftLoadErrorVersionId(null);
-        setCreatingNewVersion(false);
-        setNewVersionSourceTitle('');
         setErrorMessage('');
         setSuccessMessage('');
         setPreflight(null);
@@ -346,76 +341,17 @@ export default function CreatorLearningPacksPage() {
     void loadAssessmentReferences();
   }, [actorIdentity, courseIdsKey, assessmentReferences, courseIds, user?.id, versionId]);
 
-  const selectedDraftMatchesRoute = !versionId || draft?.id === versionId;
+  const selectedDraftMatchesRoute = Boolean(versionId && draft?.id === versionId);
   const selectedDraftLoadFailed = Boolean(versionId && !selectedDraftMatchesRoute && draftLoadErrorVersionId === versionId);
   const selectedDraftLoading = Boolean(versionId && !selectedDraftMatchesRoute && !selectedDraftLoadFailed);
   const unresolvedLifecycleForDraft = Boolean(lifecycleIntent && lifecycleIntent.versionId === draft?.id && lifecycleIntent.stage !== 'STALE');
-  const editable = selectedDraftMatchesRoute && (!draft || draft.status === 'DRAFT') && !saving && !publishing && !unresolvedLifecycleForDraft;
-  const editorTitle = useMemo(() => draft
-    ? `${draft.title} · v${draft.version}`
-    : newVersionSourceTitle ? `${newVersionSourceTitle} · version mới` : 'Chia sẻ kiến thức',
-  [draft, newVersionSourceTitle]);
-  const existingPackDraft = useMemo(() => {
-    if (!draft || draft.status === 'DRAFT') return null;
-    return packs.find((pack) => pack.key === draft.key)?.versions
-      .filter((version) => version.status === 'DRAFT')
-      .sort((left, right) => right.version - left.version)[0] ?? null;
-  }, [draft, packs]);
+  const editable = Boolean(draft && selectedDraftMatchesRoute && draft.status === 'DRAFT' && !saving && !publishing && !unresolvedLifecycleForDraft);
+  const editorTitle = useMemo(() => draft ? `${draft.title} ? v${draft.version}` : 'N?i dung l?ch s?', [draft]);
 
   const openDraft = (id: string) => router.push(`/instructor/learning-packs?versionId=${encodeURIComponent(id)}`);
 
-  const startNewDraft = () => {
-    invalidateDraftLoad();
-    setDraft(null);
-    setEditor(draftToEditorState(undefined, 'CREATOR'));
-    setContributionMetadataPersisted(false);
-    setExpectedUpdatedAt('');
-    setDraftLoadErrorVersionId(null);
-    setCreatingNewVersion(false);
-    setNewVersionSourceTitle('');
-    setErrorMessage('');
-    setSuccessMessage('');
-    setPreflight(null);
-    setPreviewOpen(false);
-    router.push('/instructor/learning-packs');
-  };
-
-  const startNewVersion = () => {
-    if (!draft || draft.status === 'DRAFT') return;
-    if (loadingList) {
-      setErrorMessage('Đang tải các phiên bản hiện có. Hãy thử lại sau khi danh sách tải xong.');
-      return;
-    }
-    const pack = packs.find((item) => item.key === draft.key);
-    if (!pack) {
-      setErrorMessage('Không xác minh được phiên bản của nội dung này. Tải lại danh sách trước khi tạo version mới.');
-      return;
-    }
-    const currentDraft = pack.versions
-      .filter((version) => version.status === 'DRAFT')
-      .sort((left, right) => right.version - left.version)[0];
-    if (currentDraft) {
-      router.push(`/instructor/learning-packs?versionId=${encodeURIComponent(currentDraft.id)}`);
-      return;
-    }
-
-    invalidateDraftLoad();
-    setEditor(draftToEditorState(draft));
-    setNewVersionSourceTitle(draft.title);
-    setDraft(null);
-    setContributionMetadataPersisted(Boolean(draft.contributionMetadata));
-    setExpectedUpdatedAt('');
-    setDraftLoadErrorVersionId(null);
-    setCreatingNewVersion(true);
-    setErrorMessage('');
-    setSuccessMessage('Nội dung đã được sao chép. Lưu để tạo version mới; bản đang public vẫn giữ nguyên.');
-    setPreflight(null);
-    setPreviewOpen(false);
-    router.replace('/instructor/learning-packs');
-  };
-
   const runPreflight = async () => {
-    if (!versionId || creatingNewVersion || !selectedDraftMatchesRoute) return;
+    if (!versionId || !selectedDraftMatchesRoute) return;
     const requestedVersionId = versionId;
     const requestGeneration = draftLoadGeneration.current;
     const requestActorIdentity = actorIdentity;
@@ -431,7 +367,7 @@ export default function CreatorLearningPacksPage() {
   };
 
   const handleSave = async () => {
-    if (!user?.id || !selectedDraftMatchesRoute || saving || publishing) return;
+    if (!user?.id || !draft || !versionId || !selectedDraftMatchesRoute || !expectedUpdatedAt || saving || publishing) return;
     const missingConceptKeyIndex = firstUnitMissingConceptKeyIndex(editor);
     if (missingConceptKeyIndex !== null) {
       setErrorMessage(`Unit ${missingConceptKeyIndex + 1}: mở Ánh xạ kỹ thuật và nhập Concept key (ít nhất 2 ký tự).`);
@@ -450,10 +386,7 @@ export default function CreatorLearningPacksPage() {
     setPreflight(null);
     const key = editor.key || createPackKey(editor.title);
     const input = editorStateToInput({ ...editor, key }, { includeContributionMetadata: true, contributionAuthorKind: 'CREATOR' });
-    const shouldCreateNewVersion = creatingNewVersion;
-    const result = !shouldCreateNewVersion && requestedVersionId && expectedUpdatedAt
-      ? await updateCreatorGoalPackDraftAction(requestedVersionId, { ...input, expectedUpdatedAt }, expectedUserId)
-      : await createCreatorGoalPackDraftAction(input, expectedUserId);
+    const result = await updateCreatorGoalPackDraftAction(requestedVersionId, { ...input, expectedUpdatedAt }, expectedUserId);
 
     if (!canCommitSave()) return;
 
@@ -481,25 +414,18 @@ export default function CreatorLearningPacksPage() {
     } else if (result.data.contributionMetadata !== undefined) {
       setContributionMetadataPersisted(Boolean(result.data.contributionMetadata));
     } else {
-      setContributionMetadataPersisted((current) => current || Boolean(input.contributionMetadata) || shouldCreateNewVersion);
+      setContributionMetadataPersisted((current) => current || Boolean(input.contributionMetadata));
     }
     if (!editor.key) setEditor((current) => ({ ...current, key }));
     if (!savedDraftSnapshot) setExpectedUpdatedAt(result.data.updatedAt);
-    setSuccessMessage(shouldCreateNewVersion
-      ? 'Đã tạo version mới ở trạng thái draft. Chạy preflight trước khi publish.'
-      : 'Đã lưu draft. Hãy chạy preflight trước khi publish.');
+    setSuccessMessage('Đã lưu draft. Hãy chạy preflight trước khi publish.');
     await refreshList(canCommitSave, expectedUserId);
     if (!canCommitSave()) return;
-    if (!requestedVersionId || shouldCreateNewVersion) {
-      setCreatingNewVersion(false);
-      setNewVersionSourceTitle('');
-      router.replace(`/instructor/learning-packs?versionId=${encodeURIComponent(result.data.id)}`);
-    }
     setSaving(false);
   };
 
   const handlePublish = async () => {
-    if (!user?.id || !versionId || creatingNewVersion || !selectedDraftMatchesRoute || !expectedUpdatedAt) return;
+    if (!user?.id || !versionId || !selectedDraftMatchesRoute || !expectedUpdatedAt) return;
     const requestedVersionId = versionId;
     const requestGeneration = draftLoadGeneration.current;
     const requestActorIdentity = actorIdentity;
@@ -721,17 +647,8 @@ export default function CreatorLearningPacksPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader
-        eyebrow="Public knowledge"
-        title="Chia sẻ kiến thức"
-        description="Đóng góp cách giải thích, ví dụ hoặc câu tự luyện miễn phí để bổ sung nội dung nền. Đóng góp không tự xác nhận năng lực; NEXEDU vẫn duy trì nội dung và quy tắc đánh giá nền tảng."
-        variant="workspace"
-        actions={
-          <Button type="button" variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={startNewDraft}>
-            <FilePlus2 className="mr-2 size-4" /> Draft mới
-          </Button>
-        }
-      />
+      <PageHeader eyebrow="Archived content" title="Legacy Creator content" description="Open saved drafts and maintain existing obligations." variant="workspace" />
+      <div role="status" className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-950">New Pack authoring is retired. Create new Creator content as a course in <Link href="/instructor/courses" className="font-semibold underline underline-offset-4">Creator Studio</Link>.</div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,0.75fr)_minmax(0,1.5fr)]">
         <Card className="glass-panel rounded-2xl border-white/70">
@@ -781,18 +698,6 @@ export default function CreatorLearningPacksPage() {
               </div>
               {draft && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {draft.status !== 'DRAFT' && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={startNewVersion}
-                      disabled={loadingList}
-                      className="rounded-xl bg-white/70 font-semibold shadow-xs"
-                    >
-                      {existingPackDraft ? `Mở bản nháp v${existingPackDraft.version}` : 'Tạo version mới'}
-                    </Button>
-                  )}
                   <StatusBadge status={draft.status === 'DRAFT' ? 'DRAFT' : 'PUBLISHED'} customLabel={statusLabel(draft.status)} size="sm" />
                   {user && ['CREATOR', 'INSTRUCTOR'].includes(user.role) && ['PUBLISHED', 'RETIRED'].includes(draft.status) && (
                     <Button type="button" variant="outline" size="sm" onClick={() => openLifecycleConfirmation('WITHDRAW')} disabled={!canStartLifecycleAction('WITHDRAW')} className="rounded-xl bg-white/70 font-semibold shadow-xs">Rút khỏi phục vụ</Button>
@@ -838,9 +743,12 @@ export default function CreatorLearningPacksPage() {
               </div>
             ) : (
               <>
-                {!editable && (
+                {!versionId && (
+                  <div role="status" className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-sm text-blue-950">Chọn một version để xem hoặc duy trì. Việc tạo Pack mới đã retired; nội dung Creator mới thuộc <Link href="/instructor/courses" className="font-semibold underline underline-offset-4">Khóa học</Link>.</div>
+                )}
+                {!editable && draft && (
                   <div className="flex items-start gap-2 rounded-xl border border-amber-300/60 bg-amber-50/60 p-3 text-xs font-semibold text-amber-900">
-                    <LockKeyhole className="mt-0.5 size-4 shrink-0 text-amber-700" /> Version đã publish/retire là snapshot bất biến. Hãy tạo draft version mới để chỉnh sửa.
+                    <LockKeyhole className="mt-0.5 size-4 shrink-0 text-amber-700" /> Version đã publish/retire là snapshot bất biến; hãy dùng luồng khôi phục hiện có nếu cần tiếp tục duy trì nội dung.
                   </div>
                 )}
                 {editor.contributionMetadata && (
@@ -930,10 +838,10 @@ export default function CreatorLearningPacksPage() {
                     <Button type="button" variant="outline" onClick={() => setPreviewOpen((open) => !open)} disabled={selectedDraftLoading || saving || publishing} className="rounded-xl font-bold bg-white/70 shadow-xs">
                       {previewOpen ? <EyeOff className="mr-2 size-4" /> : <Eye className="mr-2 size-4" />}{previewOpen ? 'Đóng xem trước' : 'Xem trước public'}
                     </Button>
-                    <Button type="button" variant="outline" onClick={() => void runPreflight()} disabled={!versionId || !selectedDraftMatchesRoute || creatingNewVersion || selectedDraftLoading || saving || publishing} className="rounded-xl font-bold bg-white/70 shadow-xs">
+                    <Button type="button" variant="outline" onClick={() => void runPreflight()} disabled={!versionId || !selectedDraftMatchesRoute || selectedDraftLoading || saving || publishing} className="rounded-xl font-bold bg-white/70 shadow-xs">
                       <ShieldCheck className="mr-2 size-4" /> Preflight
                     </Button>
-                    <Button type="button" variant="outline" onClick={() => void handlePublish()} disabled={!versionId || creatingNewVersion || !editable || !expectedUpdatedAt || preflight?.status !== 'READY' || saving || publishing} className="rounded-xl font-bold bg-white/70 shadow-xs">
+                    <Button type="button" variant="outline" onClick={() => void handlePublish()} disabled={!versionId || !editable || !expectedUpdatedAt || preflight?.status !== 'READY' || saving || publishing} className="rounded-xl font-bold bg-white/70 shadow-xs">
                       <Rocket className="mr-2 size-4" /> {publishing ? 'Đang xuất bản...' : 'Xuất bản'}
                     </Button>
                     <Button type="button" onClick={() => void handleSave()} disabled={saving || !editable} className="rounded-xl font-bold shadow-xs">

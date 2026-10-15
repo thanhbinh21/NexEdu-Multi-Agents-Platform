@@ -49,4 +49,159 @@ describe('personal structural composition', () => {
     const forged = structuredClone(old); forged.privateItems[0].link = { kind: 'HISTORICAL', path: '/learning/history' };
     expect(() => reconcilePersonalDocument(old, forged, null)).toThrow(/historical/i);
   });
+
+  describe('creator resource selections validation', () => {
+    const validSelector = {
+      kind: 'LESSON' as const,
+      courseVersionId: '11111111-1111-4111-8111-111111111111',
+      lessonVersionId: '22222222-2222-4222-8222-222222222222',
+    };
+
+    const mockCatalog: any = {
+      dataset: {
+        itemResourceMappings: [
+          {
+            itemId: 'item.a',
+            resourceId: 'res-1',
+            status: 'REVIEWED',
+          },
+        ],
+        resources: [
+          {
+            id: 'res-1',
+            courseSelector: validSelector,
+          },
+        ],
+      },
+    };
+
+    it('rejects modification to existing saved resource selection (RETARGET_FORBIDDEN)', () => {
+      const old = clonePersonalTemplate(template).document;
+      old.resourceSelections = [
+        {
+          id: 'sel-1',
+          placementId: 'canonical.item.a',
+          resourceId: 'res-1',
+          courseId: 'course-1',
+          selector: validSelector,
+        },
+      ];
+
+      const modified = structuredClone(old);
+      modified.resourceSelections![0].courseId = 'course-different';
+
+      expect(() => reconcilePersonalDocument(old, modified, null, mockCatalog)).toThrow(
+        /Saved resource selection is immutable/,
+      );
+    });
+
+    it('rejects replacing a saved selector while reusing its selection id', () => {
+      const old = clonePersonalTemplate(template).document;
+      old.resourceSelections = [{
+        id: 'selection-fixed-id',
+        placementId: 'canonical.item.a',
+        resourceId: 'res-1',
+        courseId: 'course-1',
+        selector: validSelector,
+      }];
+      const modified = structuredClone(old);
+      modified.resourceSelections![0].selector = {
+        kind: 'LESSON',
+        courseVersionId: validSelector.courseVersionId,
+        lessonVersionId: '99999999-9999-4999-8999-999999999999',
+      };
+
+      expect(() => reconcilePersonalDocument(old, modified, null, mockCatalog)).toThrow(
+        /Saved resource selection is immutable/,
+      );
+    });
+
+    it('rejects new resource selection targeting a private placement', () => {
+      const old = blankPersonalDocument();
+      old.privateItems.push({
+        id: '01000000-0000-4000-8000-000000000001',
+        title: 'Private Item',
+        description: '',
+      });
+      old.placements.push({
+        id: 'placement.private.1',
+        groupId: old.groups[0].id,
+        order: 0,
+        ref: { kind: 'PRIVATE', privateItemId: '01000000-0000-4000-8000-000000000001' },
+      });
+
+      const next = structuredClone(old);
+      next.resourceSelections = [
+        {
+          id: 'sel-new',
+          placementId: 'placement.private.1',
+          resourceId: 'res-1',
+          courseId: 'course-1',
+          selector: validSelector,
+        },
+      ];
+
+      expect(() => reconcilePersonalDocument(old, next, null, mockCatalog)).toThrow(
+        /Private items cannot have public creator resource selections/,
+      );
+    });
+
+    it('rejects new selection when resource is not mapped to item in published catalog', () => {
+      const old = clonePersonalTemplate(template).document;
+      const next = structuredClone(old);
+      next.resourceSelections = [
+        {
+          id: 'sel-unmapped',
+          placementId: 'canonical.item.a',
+          resourceId: 'res-unmapped',
+          courseId: 'course-1',
+          selector: validSelector,
+        },
+      ];
+
+      expect(() => reconcilePersonalDocument(old, next, null, mockCatalog)).toThrow(
+        /Resource is not mapped to this canonical item in published catalog/,
+      );
+    });
+
+    it('rejects new selection when selector mismatches catalog resource selector', () => {
+      const old = clonePersonalTemplate(template).document;
+      const next = structuredClone(old);
+      next.resourceSelections = [
+        {
+          id: 'sel-bad-selector',
+          placementId: 'canonical.item.a',
+          resourceId: 'res-1',
+          courseId: 'course-1',
+          selector: {
+            kind: 'LESSON',
+            courseVersionId: '11111111-1111-4111-8111-111111111111',
+            lessonVersionId: '99999999-9999-4999-8999-999999999999',
+          },
+        },
+      ];
+
+      expect(() => reconcilePersonalDocument(old, next, null, mockCatalog)).toThrow(
+        /Selector does not match catalog resource selector/,
+      );
+    });
+
+    it('accepts valid new selection matching canonical item and catalog mapping', () => {
+      const old = clonePersonalTemplate(template).document;
+      const next = structuredClone(old);
+      next.resourceSelections = [
+        {
+          id: 'sel-valid',
+          placementId: 'canonical.item.a',
+          resourceId: 'res-1',
+          courseId: 'course-1',
+          selector: validSelector,
+        },
+      ];
+
+      const reconciled = reconcilePersonalDocument(old, next, null, mockCatalog);
+      expect(reconciled.resourceSelections).toHaveLength(1);
+      expect(reconciled.resourceSelections![0].id).toBe('sel-valid');
+    });
+  });
 });

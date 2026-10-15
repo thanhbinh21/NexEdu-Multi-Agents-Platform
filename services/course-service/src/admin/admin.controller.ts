@@ -1,14 +1,24 @@
 import crypto from 'node:crypto';
-import { Controller, Delete, Get, Patch, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, HttpException, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../common/http.js';
 import type { ApiResponse } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
+import { z } from 'zod';
 import { logger } from '@lms/logger';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles, createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
+import { CreatorReviewService } from '../course/creator-review.service.js';
+
+const reviewSubmissionBodySchema = z.object({
+  commandId: z.string().min(1),
+  expectedRevision: z.number().int().min(0),
+  sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  decision: z.enum(['APPROVE', 'REQUEST_CHANGES', 'REJECT']),
+  reason: z.string().max(2000).optional(),
+});
 
 async function invalidateCourseDiscoveryCachesForStatusChange(): Promise<void> {
   await Promise.all([
@@ -38,7 +48,102 @@ type AdminReview = Prisma.ReviewGetPayload<{
 @Roles('admin')
 @UseGuards(AuthGuard, ActiveAccountGuard, RoleGuard)
 export class AdminController {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly reviewService: CreatorReviewService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    reviewService?: CreatorReviewService,
+  ) {
+    this.reviewService = reviewService ?? new CreatorReviewService(prisma);
+  }
+
+  /** GET /api/admin/course-submissions */
+  @Get('course-submissions')
+  async listAdminCourseSubmissions(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const data = await this.reviewService.listAdminSubmissions({
+        page: req.query.page as string | undefined,
+        limit: req.query.limit as string | undefined,
+        status: req.query.status as string | undefined,
+        courseId: req.query.courseId as string | undefined,
+        creatorId: req.query.creatorId as string | undefined,
+        search: req.query.search as string | undefined,
+      });
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Admin course submissions fetched',
+        data,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      if (err instanceof HttpException) {
+        return res.status(err.getStatus()).json({
+          success: false, code: err.getStatus(), message: err.message, data: null, trace_id: traceId,
+        });
+      }
+      return handlePrismaError(err, res, traceId, 'listAdminCourseSubmissions');
+    }
+  }
+
+  /** GET /api/admin/course-submissions/:id */
+  @Get('course-submissions/:id')
+  async getAdminCourseSubmissionDetail(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    try {
+      const data = await this.reviewService.getAdminSubmissionDetail(req.params.id);
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Admin course submission detail fetched',
+        data,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      if (err instanceof HttpException) {
+        return res.status(err.getStatus()).json({
+          success: false, code: err.getStatus(), message: err.message, data: null, trace_id: traceId,
+        });
+      }
+      return handlePrismaError(err, res, traceId, 'getAdminCourseSubmissionDetail');
+    }
+  }
+
+  /** POST /api/admin/course-submissions/:id/review */
+  @Post('course-submissions/:id/review')
+  async reviewAdminCourseSubmission(@Req() req: Request, @Res() res: Response) {
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const adminId = String(req.user?.userId || req.headers['x-user-id'] || '');
+    try {
+      const validated = reviewSubmissionBodySchema.parse(req.body);
+      const data = await this.reviewService.reviewSubmission(
+        req.params.id,
+        adminId,
+        validated,
+        traceId,
+      );
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: `Course submission ${validated.decision.toLowerCase()} successful`,
+        data,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({
+          success: false, code: 400, message: err.errors[0].message, data: null, trace_id: traceId,
+        });
+      }
+      if (err instanceof HttpException) {
+        return res.status(err.getStatus()).json({
+          success: false, code: err.getStatus(), message: err.message, data: null, trace_id: traceId,
+        });
+      }
+      return handlePrismaError(err, res, traceId, 'reviewAdminCourseSubmission');
+    }
+  }
 
   /** GET /api/admin/courses */
   @Get('courses')
@@ -135,6 +240,22 @@ export class AdminController {
           trace_id: traceId,
         };
         return res.status(404).json(notFound);
+      }
+
+      if (requestedReinstate) {
+        const publishedVersion = await this.prisma.courseVersion.findFirst({
+          where: { courseId: id, status: 'PUBLISHED', publishedAt: { not: null } },
+        });
+        if (!publishedVersion) {
+          const conflict: ApiResponse<null> = {
+            success: false,
+            code: 409,
+            message: 'Khóa học chưa từng xuất bản phiên bản nào. Không thể reinstate bản nháp chưa duyệt.',
+            data: null,
+            trace_id: traceId,
+          };
+          return res.status(409).json(conflict);
+        }
       }
 
       const previousStatus = existing.status;

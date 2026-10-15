@@ -1,15 +1,12 @@
 'use client';
 
-import { useState } from 'react';
-import { Filter, X } from 'lucide-react';
 import type { CategoryDto, DiscoveryData } from '@/app/actions/discovery';
-import { Button } from '@/components/ui/button';
 import { PublicPageHeader, PublicState } from '@/components/shared/public-page';
+import { cn } from '@/lib/utils';
 import { CourseGrid } from './CourseGrid';
-import { FilterSidebar } from './FilterSidebar';
+import { HorizontalFilterBar } from './HorizontalFilterBar';
 import { Pagination } from './Pagination';
 import { SearchBar } from './SearchBar';
-import { SortDropdown } from './SortDropdown';
 
 interface DiscoveryLayoutProps {
   data: DiscoveryData | null;
@@ -17,8 +14,6 @@ interface DiscoveryLayoutProps {
 }
 
 export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
   if (!data) {
     return (
       <div className="space-y-8">
@@ -50,62 +45,32 @@ export function DiscoveryLayout({ data, categories }: DiscoveryLayoutProps) {
         centered
         eyebrow="Khám phá"
         title={<><span className="text-primary">Nội dung Creator</span> theo nhu cầu của bạn</>}
-        description="Khóa học của Creator là tài nguyên học chuyên sâu tùy chọn, có thể miễn phí hoặc trả phí. Xem chi tiết phiên bản trước khi chọn học."
+        description="Nội dung chuyên sâu do các chuyên gia và kỹ sư công nghệ xây dựng. Bổ trợ kiến thức thực chiến và chuyên sâu cho lộ trình học tập."
         actions={<SearchBar />}
       />
 
-      <div className="glass-panel flex flex-col gap-3 rounded-2xl border-white/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm font-semibold text-muted-foreground">
-          Hiển thị <span className="text-foreground">{courses.length}</span> / {total} nội dung Creator
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <SortDropdown />
-          <Button
-            type="button"
-            variant="outline"
-            className="gap-2 rounded-xl bg-white/70 lg:hidden"
-            onClick={() => setSidebarOpen(true)}
-          >
-            <Filter className="size-4" />
-            Bộ lọc
-          </Button>
+      {/* Horizontal Filter Bar: Category, Price, Level, Rating, Sort */}
+      <HorizontalFilterBar
+        categories={filterCategories}
+        levels={levels}
+        totalCount={total}
+        currentCount={courses.length}
+      />
+
+      {/* Balanced Card Grid: Centered for 1-2 courses, 3 cols for 3+ courses */}
+      <section className="min-w-0 space-y-8">
+        <div
+          className={cn(
+            'grid gap-6',
+            courses.length === 1 && 'grid-cols-1 max-w-md mx-auto',
+            courses.length === 2 && 'grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto',
+            courses.length >= 3 && 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+          )}
+        >
+          <CourseGrid courses={courses} />
         </div>
-      </div>
-
-      <div className="flex gap-8">
-        <aside className="hidden w-72 shrink-0 lg:block">
-          <div className="glass-panel rounded-2xl border-white/70 p-5">
-            <FilterSidebar categories={filterCategories} levels={levels} />
-          </div>
-        </aside>
-
-        {sidebarOpen ? (
-          <div className="fixed inset-0 z-50 lg:hidden">
-            <button
-              type="button"
-              className="absolute inset-0 bg-black/40"
-              aria-label="Đóng bộ lọc"
-              onClick={() => setSidebarOpen(false)}
-            />
-            <aside className="absolute right-0 top-0 h-full w-[min(22rem,92vw)] overflow-y-auto bg-background p-5 shadow-2xl">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-lg font-bold">Lọc nội dung Creator</h2>
-                <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Đóng bộ lọc">
-                  <X className="size-5" />
-                </Button>
-              </div>
-              <FilterSidebar categories={filterCategories} levels={levels} />
-            </aside>
-          </div>
-        ) : null}
-
-        <section className="min-w-0 flex-1">
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
-            <CourseGrid courses={courses} />
-          </div>
-          <Pagination total={total} page={page} limit={limit} />
-        </section>
-      </div>
+        <Pagination total={total} page={page} limit={limit} />
+      </section>
     </div>
   );
 }

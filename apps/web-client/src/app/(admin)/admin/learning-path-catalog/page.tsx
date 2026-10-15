@@ -1,12 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, FilePlus2, Pencil, Plus, RotateCcw, Save, Send, ShieldCheck, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Save, Send, ShieldCheck, X } from 'lucide-react';
+import Link from 'next/link';
 import { scheduleTask } from '@/lib/schedule-task';
 import type { CatalogSelectionMetadata, CatalogSourceUseBasis } from '@lms/types';
 import {
-  createAdminLearningPathCatalogAction,
-  createAdminLearningPathCatalogVersionAction,
   getAdminFoundationDraftAction,
   getAdminGoalPacksAction,
   getAdminLearningPathCatalogAction,
@@ -215,37 +214,8 @@ export default function AdminLearningPathCatalogPage() {
     setReuseError(null);
   }
 
-  function beginNew() {
-    if (pendingReadback) return;
-    setActiveVersion(null);
-    setDraft(emptyDraft());
-    setReviewNote('');
-    setWithdrawReason('');
-    setReplacementVersion('');
-    setPendingReadback(null);
-    setMessage(null);
-  }
-
-  async function beginNext(key: string) {
-    setBusy(true);
-    try {
-      const result = await createAdminLearningPathCatalogVersionAction(key);
-      if (!result.success || !result.data) { setMessage(result.message || 'Không tạo được revision mới.'); return; }
-      const refreshed = await refreshCatalogs();
-      const version = await readVersion(key, result.data.id);
-      if (!version) {
-        setPendingReadback({ key, versionId: result.data.id, preserveDraft: false });
-        setMessage('Revision đã được tạo nhưng chưa tải lại được. Hãy thử tải revision; không tạo lại.');
-      } else setMessage(refreshed.success ? null : 'Đã mở revision; danh sách catalog chưa tải lại được.');
-    } catch {
-      setMessage('Không xác nhận được việc tạo revision. Hãy tải lại danh sách trước khi thử lại.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function saveDraft() {
-    if (pendingReadback) return;
+    if (!activeVersion || pendingReadback) return;
     const selection = selectionFor(draft);
     const input = toCatalogInput({
       ...draft,
@@ -254,9 +224,7 @@ export default function AdminLearningPathCatalogPage() {
     });
     setBusy(true);
     try {
-      const result = activeVersion
-        ? await updateAdminLearningPathCatalogAction(input.key, activeVersion.id, { ...input, expectedUpdatedAt: activeVersion.updatedAt })
-        : await createAdminLearningPathCatalogAction(input);
+      const result = await updateAdminLearningPathCatalogAction(input.key, activeVersion.id, { ...input, expectedUpdatedAt: activeVersion.updatedAt });
       if (!result.success || !result.data) { setMessage(result.message || 'Không lưu được draft. Dữ liệu đang sửa vẫn được giữ.'); return; }
       const refreshed = await refreshCatalogs();
       const version = await readVersion(input.key, result.data.id);
@@ -371,18 +339,17 @@ export default function AdminLearningPathCatalogPage() {
 
   return (
     <div className="flex w-full flex-col gap-6">
-      <PageHeader eyebrow="Biên tập kiến thức" title="Learning Path Catalog" description="Tổ chức lộ trình theo chủ đề, mục tiêu và kiến thức nền đã phát hành." variant="workspace" />
+      <PageHeader eyebrow="Archived content" title="Legacy Learning Path Catalog" description="Read and maintain existing catalog versions. New learning paths belong in the canonical Roadmap editor." variant="workspace" />
+      <p className="-mt-4 text-sm"><Link href="/admin/roadmaps" className="font-semibold text-primary underline-offset-4 hover:underline">Roadmap &amp; Item</Link></p>
       {message && <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">{message}</div>}
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div><CardTitle>Catalog và lịch sử phiên bản</CardTitle><CardDescription>Xem nội dung, kết quả review và trạng thái của từng phiên bản.</CardDescription></div>
-          <Button type="button" onClick={beginNew} disabled={busy || Boolean(pendingReadback)}><FilePlus2 data-icon="inline-start" />Tạo catalog</Button>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          {loading ? <p role="status" className="text-sm text-muted-foreground">Đang tải catalog và Foundation Unit đã phát hành…</p> : catalogs.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có catalog. Tạo một draft để bắt đầu taxonomy và các phần học.</p> : catalogs.map((catalog) => <section key={catalog.key} className="flex flex-col gap-3 border-t pt-4 first:border-0 first:pt-0">
+          {loading ? <p role="status" className="text-sm text-muted-foreground">Đang tải catalog và Foundation Unit đã phát hành…</p> : catalogs.length === 0 ? <p className="text-sm text-muted-foreground">No legacy catalog versions are stored.</p> : catalogs.map((catalog) => <section key={catalog.key} className="flex flex-col gap-3 border-t pt-4 first:border-0 first:pt-0">
             <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">{catalog.key}</h2><p className="text-xs text-muted-foreground">{catalog.versions.length} revision · mã chủ đề/nhóm phỏng vấn thuộc metadata catalog</p></div>
-              {catalog.versions[0]?.status !== 'DRAFT' && <Button type="button" variant="outline" size="sm" disabled={busy || Boolean(pendingReadback)} onClick={() => void beginNext(catalog.key)}><RotateCcw data-icon="inline-start" />Tạo phiên bản mới</Button>}
             </div>
             <div className="flex flex-col gap-2">{catalog.versions.map((version) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3">
               <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">v{version.version} · {version.title}</span><StatusBadge status={version.status} size="sm" /><span className="text-xs text-muted-foreground">Review {version.reviewStatus}{version.reviewedBy ? ` · reviewer ${version.reviewedBy}` : ''}</span></div>
@@ -393,10 +360,10 @@ export default function AdminLearningPathCatalogPage() {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>{activeVersion ? `${activeVersion.key} · v${activeVersion.version}` : 'Lộ trình mới'}</CardTitle><CardDescription>{activeVersion ? `${activeVersion.status} · cập nhật ${activeVersion.updatedAt}` : 'Tạo lộ trình từ các Unit nền đã phát hành.'}</CardDescription></CardHeader>
+        <CardHeader><CardTitle>{activeVersion ? `${activeVersion.key} ? v${activeVersion.version}` : 'Select a saved version'}</CardTitle><CardDescription>{activeVersion ? `${activeVersion.status} ? updated ${activeVersion.updatedAt}` : 'Existing versions remain available for history and lifecycle obligations.'}</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-6">
           {pendingReadback && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"><span>Chưa xác nhận được trạng thái. Nội dung và ghi chú vẫn được giữ đến khi tải lại thành công.</span><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void retryReadback()}>Tải lại trạng thái</Button></div>}
-          <fieldset disabled={busy || Boolean(pendingReadback) || (activeVersion !== null && activeVersion.status !== 'DRAFT')} className="flex flex-col gap-5 disabled:opacity-70">
+          <fieldset disabled={busy || Boolean(pendingReadback) || !activeVersion || activeVersion.status !== 'DRAFT'} className="flex flex-col gap-5 disabled:opacity-70">
             <legend className="sr-only">Thông tin catalog</legend>
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Mã catalog" htmlFor="catalog-key"><Input id="catalog-key" value={draft.key} disabled={activeVersion !== null} onChange={(event) => updateDraft({ key: event.target.value.toLowerCase() })} placeholder="java-backend" /></Field>
@@ -468,7 +435,7 @@ function inputFromVersion(version: AdminLearningPathCatalogVersionDto): DraftSta
   });
 }
 
-function canEdit(version: AdminLearningPathCatalogVersionDto | null) { return version === null || version.status === 'DRAFT'; }
+function canEdit(version: AdminLearningPathCatalogVersionDto | null) { return version !== null && version.status === 'DRAFT'; }
 function referenceKey(packVersionId: string, unitKey: string) { return `${packVersionId}\u0000${unitKey}`; }
 
 function moveSection(index: number, direction: -1 | 1, draft: DraftState, update: (patch: Partial<DraftState>) => void) {

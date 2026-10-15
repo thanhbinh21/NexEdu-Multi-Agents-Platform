@@ -91,7 +91,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
       <CardHeader className="space-y-2 pb-6 pt-10 px-8 text-center">
         <CardTitle className="text-3xl font-bold tracking-tight">Tạo Tài Khoản</CardTitle>
         <CardDescription className="text-base text-muted-foreground font-medium">
-          Nội dung công khai có thể khám phá trước; tài khoản giúp lưu nhu cầu, tiến độ và hoạt động cần nhận diện người học.
+          Tạo tài khoản để lưu lộ trình và theo dõi tiến độ học tập
         </CardDescription>
       </CardHeader>
 
@@ -229,7 +229,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
           <p className="text-sm text-muted-foreground font-medium">
             Đã có tài khoản?{' '}
             <Link href={withReturnIntent('/login', normalizeReturnIntent(searchParams.get('returnTo')) || '')} className="text-primary hover:text-primary/80 font-bold hover:underline underline-offset-4">
-              Khôi phục quyền truy cập
+              Đăng nhập
             </Link>
           </p>
         </div>

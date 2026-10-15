@@ -261,4 +261,11 @@ describe('conditional Course playback account authorization', () => {
     await expect(checkCurrentAccountAccess('learner-1', 'STUDENT', 'trace-playback-auth-outage'))
       .resolves.toMatchObject({ allowed: false, statusCode: 503 });
   });
+
+  it('preserves an explicit Auth access denial as 403 instead of reporting an outage', async () => {
+    fetchMock.mockResolvedValueOnce(authResponse({}, 403));
+
+    await expect(checkCurrentAccountAccess('admin-1', 'ADMIN', 'trace-admin-denied'))
+      .resolves.toMatchObject({ allowed: false, statusCode: 403 });
+  });
 });

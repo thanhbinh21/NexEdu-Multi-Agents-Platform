@@ -89,12 +89,16 @@ export function resolveNotificationTarget(notification: NotificationTargetInput,
   const courseId = typeof metadata?.courseId === 'string' ? metadata.courseId : '';
   const orderId = typeof metadata?.orderId === 'string' ? metadata.orderId : '';
 
-  if (notification.type === 'PAYMENT_SUCCESS' || orderId) return '/dashboard/orders';
+  if (notification.type === 'PAYMENT_SUCCESS') return '/dashboard/orders';
+  const certificateNumber = typeof metadata?.certificateNumber === 'string' ? metadata.certificateNumber : '';
+  if (notification.type === 'CERTIFICATE_ISSUED' && certificateNumber) return `/certificates/${encodeURIComponent(certificateNumber)}`;
+  if (notification.type === 'CERTIFICATE_ISSUED') return '/dashboard/certificates';
   if (notification.type === 'ENROLLMENT_CREATED' && courseId) return `/learn/${encodeURIComponent(courseId)}`;
   if (notification.type === 'ENROLLMENT_CREATED') return '/dashboard/courses';
   if ((notification.type === 'COURSE_COMPLETED' || notification.type === 'LESSON_COMPLETED') && courseId) {
     return `/learn/${encodeURIComponent(courseId)}`;
   }
+  if (orderId) return '/dashboard/orders';
 
   return fallbackRouteByRole(role);
 }

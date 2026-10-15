@@ -11,6 +11,7 @@ import { createGovernanceCommand, hashEvidence, GOVERNANCE_POLICY_VERSION } from
 import { enqueueAuthNotificationIntent } from '../notification-outbox/notification-outbox';
 import { storedContributionContext, verifyContributionSupportContext } from '../support/contribution-context';
 import { lockUserSessions, updatePasswordAndRevokeSessions } from '../auth/session-security';
+import { isAdminEmailAllowed } from '../auth/admin-email-allowlist';
 
 const USER_SELECT = {
   id: true, email: true, name: true, role: true, status: true,
@@ -194,6 +195,9 @@ export class AdminService {
     if (existing.role === 'ADMIN') throw new HttpException({ success: false, code: 403, message: 'Cannot modify admin account', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
     const canonical = (value: string) => value === 'STUDENT' ? 'LEARNER' : value === 'INSTRUCTOR' ? 'CREATOR' : value;
     const isPromotingToAdmin = role === 'ADMIN';
+    if (isPromotingToAdmin && !isAdminEmailAllowed(existing.email)) {
+      throw new HttpException({ success: false, code: 403, message: 'Target email is not authorized for Admin access', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.FORBIDDEN);
+    }
     if (!isPromotingToAdmin && canonical(role) !== canonical(String(existing.role))) {
       throw new HttpException({ success: false, code: 409, message: 'Use the Creator application on this same account; approval preserves identity and learning history.', data: null, trace_id: traceId } as ApiResponse<null>, HttpStatus.CONFLICT);
     }

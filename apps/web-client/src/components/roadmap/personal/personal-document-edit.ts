@@ -1,4 +1,38 @@
-import type { PersonalRoadmapDocument } from '@lms/types';
+import type { PersonalCreatorResourceSelection, PersonalPlacement, PersonalRoadmapDocument } from '@lms/types';
+
+/** Replacement is a new Item identity; never retarget a saved placement or its resources. */
+export function replacePersonalPlacement(document: PersonalRoadmapDocument, placementId: string, replacement: PersonalPlacement): PersonalRoadmapDocument {
+  const previous = document.placements.find(item => item.id === placementId);
+  if (!previous || document.placements.some(item => item.id === replacement.id)) return document;
+  return {
+    ...document,
+    placements: document.placements.map(item => item.id === placementId ? { ...clearPersonalChoiceMembership(replacement), groupId: previous.groupId, order: previous.order, importance: previous.importance, ...(previous.branchId ? { branchId: previous.branchId } : {}), ...(previous.choiceMembership ? { choiceMembership: previous.choiceMembership } : {}) } : item),
+    relations: document.relations.map(relation => ({ ...relation, fromPlacementId: relation.fromPlacementId === placementId ? replacement.id : relation.fromPlacementId, toPlacementId: relation.toPlacementId === placementId ? replacement.id : relation.toPlacementId })),
+    choiceSets: document.choiceSets.map(choice => ({ ...choice, candidates: choice.candidates.map(candidate => candidate.kind === 'ITEM' && candidate.placementId === placementId ? { ...candidate, placementId: replacement.id } : candidate) })),
+    ...(document.resourceSelections ? { resourceSelections: document.resourceSelections.filter(selection => selection.placementId !== placementId) } : {}),
+  };
+}
+
+export function movePersonalPlacement(document: PersonalRoadmapDocument, placementId: string, delta: -1 | 1): PersonalRoadmapDocument {
+  const node = document.placements.find(item => item.id === placementId);
+  if (!node) return document;
+  const siblings = document.placements.filter(item => item.groupId === node.groupId && item.branchId === node.branchId);
+  const index = siblings.findIndex(item => item.id === placementId);
+  const target = siblings[index + delta];
+  if (!target) return document;
+  const placements = [...document.placements];
+  const fromIndex = placements.findIndex(item => item.id === node.id);
+  const toIndex = placements.findIndex(item => item.id === target.id);
+  [placements[fromIndex], placements[toIndex]] = [placements[toIndex], placements[fromIndex]];
+  return { ...document, placements: placements.map((item, order) => ({ ...item, order })) };
+}
+
+export function togglePersonalResourceSelection(document: PersonalRoadmapDocument, selection: PersonalCreatorResourceSelection): PersonalRoadmapDocument {
+  if (!document.placements.some(placement => placement.id === selection.placementId && placement.ref.kind === 'CANONICAL')) return document;
+  const current = document.resourceSelections ?? [];
+  const exists = current.some(item => item.placementId === selection.placementId && item.resourceId === selection.resourceId);
+  return { ...document, resourceSelections: exists ? current.filter(item => item.placementId !== selection.placementId || item.resourceId !== selection.resourceId) : [...current, selection] };
+}
 
 function normalizeGroupOrders(groups: PersonalRoadmapDocument['groups']) {
   return groups.map((group) => ({
@@ -127,5 +161,6 @@ export function removePersonalPlacement(document: PersonalRoadmapDocument, place
     relations: document.relations.filter((relation) => relation.fromPlacementId !== placementId && relation.toPlacementId !== placementId),
     choiceSets,
     branches,
+    ...(document.resourceSelections ? { resourceSelections: document.resourceSelections.filter(selection => selection.placementId !== placementId) } : {}),
   };
 }

@@ -6,7 +6,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BookOpen, Clock, HelpCircle, Mail, MessageSquare, Send, ShieldQuestion } from 'lucide-react';
+import { BookOpen, ChevronDown, Clock, HelpCircle, Mail, MessageSquare, Send, ShieldQuestion } from 'lucide-react';
 import { withReturnIntent } from '@/lib/return-intent';
 import { createSupportTicketAction } from '@/app/actions/support';
 import { createSupportTicketWithContextAction, resolveSupportLearningContextAction } from '@/app/actions/support-context';
@@ -32,8 +32,8 @@ const faqs = [
   },
   {
     icon: Mail,
-    question: 'Không nhận được email thông báo thì xử lý thế nào?',
-    answer: 'Kiểm tra hộp thư spam trước. Nếu vẫn không có, gửi ticket hỗ trợ với email tài khoản để đội ngũ kiểm tra.',
+    question: 'Theo dõi phản hồi hỗ trợ ở đâu?',
+    answer: 'Thông báo qua email hiện chưa được bật. Bạn có thể theo dõi phản hồi trực tiếp trong ticket tại Dashboard hỗ trợ.',
   },
   {
     icon: ShieldQuestion,
@@ -64,6 +64,12 @@ export default function SupportPage() {
     | { status: 'verified'; userId: string; data: VerifiedSupportLearningContext }
     | { status: 'unavailable'; message: string }
   >({ status: 'idle' });
+  const verifiedContext = contextState.status === 'verified' && contextState.userId === user?.id && !omitLearningContext
+    ? contextState.data
+    : null;
+  const messageLimit = verifiedContext
+    ? Math.max(0, 5000 - formatVerifiedSupportContext(verifiedContext).length - 2)
+    : 5000;
 
   useEffect(() => {
     return scheduleTask(() => setOmitLearningContext(false));
@@ -177,26 +183,20 @@ export default function SupportPage() {
     <PublicPageShell mainClassName="max-w-5xl space-y-10 py-10">
       <PublicPageHeader
         centered
-        eyebrow="Hỗ trợ"
-        title={<><span className="text-primary">Trung tâm</span> trợ giúp NEXEDU</>}
+        title="Trung tâm trợ giúp NEXEDU"
         description="Tìm hướng dẫn về tài khoản và quyền truy cập, hoặc gửi ticket gắn với tài khoản. Hỏi đáp với Creator phụ thuộc điều kiện đã công bố trên từng khóa học."
       />
 
-      <section className="grid gap-4 md:grid-cols-2">
+      <section aria-label="Câu hỏi thường gặp" className="divide-y divide-border/60 border-y border-border/60">
         {faqs.map((faq) => (
-          <Card key={faq.question} className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-start gap-3 text-base font-bold">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <faq.icon className="size-5" />
-                </span>
-                {faq.question}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-sm font-medium leading-relaxed text-muted-foreground">{faq.answer}</p>
-            </CardContent>
-          </Card>
+          <details key={faq.question} className="group py-4">
+            <summary className="flex cursor-pointer list-none items-start gap-3 rounded-md text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+              <faq.icon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+              <span>{faq.question}</span>
+              <ChevronDown aria-hidden="true" className="ml-auto mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+            </summary>
+            <p className="ml-8 mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">{faq.answer}</p>
+          </details>
         ))}
       </section>
 
@@ -254,6 +254,8 @@ export default function SupportPage() {
                 <Input
                   id="subject"
                   value={form.subject}
+                  aria-invalid={Boolean(fieldError)}
+                  aria-describedby={fieldError ? 'support-form-error' : undefined}
                   onChange={(event) => setForm((prev) => ({ ...prev, subject: event.target.value }))}
                   placeholder="Ví dụ: Không truy cập được bài học đã mua"
                   className="h-11 rounded-xl bg-white/70"
@@ -266,14 +268,17 @@ export default function SupportPage() {
                 <Textarea
                   id="message"
                   value={form.message}
+                  aria-invalid={Boolean(fieldError)}
+                  aria-describedby={fieldError ? 'support-form-error' : undefined}
                   onChange={(event) => setForm((prev) => ({ ...prev, message: event.target.value }))}
                   placeholder="Mô tả vấn đề, khóa học liên quan và thao tác bạn đã thử..."
                   rows={6}
                   className="resize-none rounded-xl bg-white/70"
                   disabled={submitting}
+                  maxLength={messageLimit}
                 />
               </div>
-              {fieldError ? <p className="text-sm font-semibold text-red-600">{fieldError}</p> : null}
+              {fieldError ? <p id="support-form-error" role="alert" className="text-sm font-semibold text-destructive">{fieldError}</p> : null}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <Button type="submit" disabled={submitting || !mounted || !isAuthenticated} className="gap-2 rounded-xl font-semibold">
                   {submitting ? <span className="size-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Send className="size-4" />}
@@ -291,8 +296,7 @@ export default function SupportPage() {
       </Card>
 
       <div className="flex flex-col items-center gap-3 text-center text-sm font-medium text-muted-foreground">
-        <span className="inline-flex items-center gap-2"><Mail className="size-4" /> support@nexedu.com</span>
-        <span className="inline-flex items-center gap-2"><Clock className="size-4" /> Theo dõi trạng thái ticket tại Dashboard hỗ trợ.</span>
+        <span className="inline-flex items-center gap-2"><Clock className="size-4" /> Kênh hỗ trợ hiện có: gửi và theo dõi ticket trong NexEdu.</span>
       </div>
     </PublicPageShell>
   );

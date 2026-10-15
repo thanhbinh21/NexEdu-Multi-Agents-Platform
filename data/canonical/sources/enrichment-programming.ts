@@ -1,0 +1,6 @@
+import type { RoadmapSource } from '../../../packages/types/src/roadmap.js';
+export const ENRICHMENT_PROGRAMMING_SOURCES: RoadmapSource[] = [
+  {id:'enrich.programming.values',title:'Grammar and types',publisher:'MDN Web Docs',url:'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Grammar_and_types',version:'JavaScript Guide inspected 2026-10-14',accessedAt:'2026-10-14',language:'en',useBasis:'Values, variable declarations and types illustrated in JavaScript; semantics vary across languages'},
+  {id:'enrich.programming.functions',title:'Functions',publisher:'MDN Web Docs',url:'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Functions',version:'JavaScript Guide inspected 2026-10-14',accessedAt:'2026-10-14',language:'en',useBasis:'Parameters, return values, lexical scope and function composition in JavaScript'},
+  {id:'enrich.programming.collections',title:'Indexed collections',publisher:'MDN Web Docs',url:'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Indexed_collections',version:'JavaScript Guide inspected 2026-10-14',accessedAt:'2026-10-14',language:'en',useBasis:'Array access and iteration as concrete examples of collection operations'},
+];

@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { RoadmapItemView } from '@lms/types';
+import { RoadmapItemContent, getCoreSources, safeRoadmapSourceUrl } from './roadmap-item-content';
+
+describe('roadmap item provenance', () => {
+  it('limits provenance to core Item sources and keeps their links safe', () => {
+    const core = { id: 'core', title: 'Core source', publisher: 'Docs', url: 'https://docs.example/core' };
+    const creator = { id: 'creator', title: 'Creator material', publisher: 'Creator', url: 'https://creator.example/resource' };
+
+    expect(getCoreSources([core, creator], ['core'])).toEqual([core]);
+    expect(safeRoadmapSourceUrl(core.url)).toBe(core.url);
+    expect(safeRoadmapSourceUrl('javascript:alert(1)')).toBeNull();
+
+    const view = {
+      item: {
+        content: { scope: '', outcomes: [], coreIdeas: [], examples: [], reviewQuestions: [], practice: [], inScope: [], outOfScope: [], sourceIds: ['core'] },
+        provenance: { derivation: 'NEXEDU_AUTHORED' },
+      },
+      resources: [],
+      sources: [core, creator],
+      resourceMappings: [],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+    expect(html).toContain('href="https://docs.example/core"');
+    expect(html).not.toContain('https://creator.example/resource');
+  });
+
+  it('links concept sources, explains reading references, and keeps review answers collapsed', () => {
+    const source = { id: 'mdn.http', title: 'HTTP overview', publisher: 'MDN', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview', language: 'en' };
+    const view = {
+      item: {
+        content: {
+          scope: 'HTTP', outcomes: [], inScope: [], outOfScope: [], sourceIds: [source.id],
+          coreIdeas: [{ id: 'http.request', title: 'Request và response', explanation: 'Kiểm tra `response.ok`, giữ <script> như văn bản.', sourceIds: [source.id], outcomeIds: [] }],
+          learningReferences: [{ sourceId: source.id, supports: 'Cấu trúc thông điệp HTTP', coreIdeaIds: ['http.request'] }],
+          reviewQuestions: [{ id: 'q1', prompt: 'Vì sao cần status code?', answer: 'Để mô tả kết quả.', explanation: 'Client phân loại phản hồi.', coreIdeaIds: ['http.request'] }],
+        }, provenance: { derivation: 'NEXEDU_AUTHORED' },
+      }, sources: [source],
+      resources: [{ id: 'resource.http', sourceId: source.id, title: source.title, access: 'FREE', origin: 'EXTERNAL', kind: 'DOCUMENTATION', language: 'en', level: 'Cơ bản' }],
+      resourceMappings: [{ resourceId: 'resource.http', supports: 'Mô tả mapping cũ' }],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+    const concept = html.slice(html.indexOf('<article'), html.indexOf('</article>'));
+    expect(concept).toContain(`href="${source.url}"`);
+    expect(concept).toContain('response.ok</code>');
+    expect(concept).toContain('&lt;script&gt;');
+    expect(html).toContain('Cấu trúc thông điệp HTTP');
+    expect(html).not.toContain('Mô tả mapping cũ');
+    expect(html).toContain('Tài liệu đọc thêm');
+    expect(html).toContain('Câu hỏi ôn tập &amp; phỏng vấn');
+    expect(html).not.toMatch(/<details[^>]*\bopen/);
+    expect(html).not.toContain('đã bao quát đầy đủ');
+  });
+});

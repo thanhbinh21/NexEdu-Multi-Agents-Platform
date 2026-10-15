@@ -67,12 +67,14 @@ export async function enrollCourseAction(courseId: string): Promise<ApiResponse<
   }
 }
 
-export async function getMyEnrollmentsAction(): Promise<ApiResponse<MyCourseSummary[]>> {
+export async function getMyEnrollmentsAction(expectedUserId?: string): Promise<ApiResponse<MyCourseSummary[]>> {
   try {
     const res = await callApi<MyCourseSummary[]>(
       `${LEARNING_API_PREFIX}/my-enrollments`,
       { method: 'GET' },
-      true
+      true,
+      undefined,
+      expectedUserId
     );
     return res;
   } catch (error) {

@@ -6,7 +6,6 @@ import { getPublicKnowledgeResources } from '@/app/actions/knowledge-resource-ma
 import { getPublicGoalLearningPacksAction } from '@/app/actions/learning';
 import { KnowledgeReviewQuestion } from '@/components/knowledge/KnowledgeReviewQuestion';
 import { KnowledgeReferences } from '@/components/knowledge/KnowledgeReferences';
-import { StartKnowledgeLearningAction } from '@/components/knowledge-learning/StartKnowledgeLearningAction';
 import { KNOWLEDGE_KIND_LABELS } from '@/components/knowledge/knowledge-labels';
 import { canonicalCreatorSupplements } from '../creator-supplement-presentation';
 import { knowledgeResourceCoverageLabel, mappedKnowledgeResourceHref } from '../knowledge-resource-presentation';
@@ -37,7 +36,7 @@ export default async function KnowledgeNodePage({ params, searchParams }: { para
   const supplements = canonicalCreatorSupplements(node.id, packsResult.success ? packsResult.data ?? [] : []);
   return <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
     <Link href={returnTo ?? '/knowledge'} className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-primary"><ArrowLeft className="size-4" />{returnTo?.startsWith('/search') ? 'Quay lại kết quả tìm kiếm' : returnTo ? 'Quay lại' : 'Danh mục kiến thức'}</Link>
-    <PublicPageHeader eyebrow={KNOWLEDGE_KIND_LABELS[node.kind]} title={node.title} description={node.summary} actions={<StartKnowledgeLearningAction nodeId={node.id} />} />
+    <PublicPageHeader eyebrow={KNOWLEDGE_KIND_LABELS[node.kind]} title={node.title} description={node.summary} />
     <div className="flex flex-wrap gap-2">{node.domains.map(item => <Badge key={item} variant="secondary">{item}</Badge>)}{node.technologies.map(item => <Badge key={item} variant="outline">{item}</Badge>)}</div>
     {node.competency.length ? <section className="rounded-xl border bg-white/70 p-5"><h2 className="text-lg font-bold">Yêu cầu năng lực</h2><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed">{node.competency.map((item, index) => <li key={`${node.id}-competency-${index}`}>{item}</li>)}</ul></section> : null}
     {content ? <>

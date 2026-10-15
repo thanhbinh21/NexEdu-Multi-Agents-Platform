@@ -17,11 +17,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { StatusMessage } from '@/components/ui/status-message';
 import { toast } from '@/components/ui/toast';
-import { ConfirmDialog } from '@/components/admin/ConfirmDialog';
 import { TranscriptReviewPanel } from '@/components/instructor/transcript-review-panel';
 import { AssessmentAuthorPanel } from '@/components/instructor/assessment-author-panel';
 import { CourseOutcomeMappingEditor } from '@/components/instructor/course-outcome-mapping';
+import { getCourseSubmissionsAction, submitCourseForReviewAction, type CourseReviewSubmissionDto } from '@/app/actions/creator-course';
+import { CreatorReviewPanel } from '@/components/instructor/creator-review-panel';
+import { CreatorItemMappingPanel } from '@/components/instructor/creator-item-mapping-panel';
+import { useAppSelector } from '@/lib/redux/hooks';
 import type { CourseOutcomeMapping, CourseSupportPromise } from '@lms/types';
+import { classifyLocalDraftRecovery } from '../course-draft-recovery';
 import {
   confirmLessonUploadAction,
   createCourseCategoryAction,
@@ -34,7 +38,6 @@ import {
   getCourseCurriculumAction,
   getCoursePublishPreflightAction,
   getInstructorCertificateTemplatesAction,
-  publishCourseAction,
   registerYoutubeMediaAction,
   requestCourseThumbnailUploadAction,
   requestLessonUploadAction,
@@ -77,6 +80,7 @@ interface CourseDraftFields {
   title: string;
   categoryId: string;
   level: LevelValue;
+  language: string;
   description: string;
   thumbnail: string;
   price: string;
@@ -109,6 +113,7 @@ function draftFingerprint(fields: CourseDraftFields): string {
     title: fields.title,
     categoryId: fields.categoryId,
     level: fields.level,
+    language: fields.language,
     description: fields.description,
     thumbnail: fields.thumbnail,
     price: fields.price,
@@ -314,11 +319,20 @@ function CreateCertificateModal({ open, onClose, onSuccess }: CreateCertificateM
 
 // ── Main Component ────────────────────────────────────────────────────────────
 export default function CourseWizardPage() {
+  const actorId = useAppSelector((state) => state.auth.user?.id);
+  const params = useParams();
+  const courseId = String(params.courseId);
+  return <CourseWizardPageForActor key={`${actorId || 'unresolved'}:${courseId}`} actorId={actorId} />;
+}
+
+function CourseWizardPageForActor({ actorId }: { actorId?: string }) {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
 
   const courseId = String(params.courseId);
+  const localDraftKey = `course-wizard-draft-${actorId || 'unresolved'}-${courseId}`;
+  const submissionAttemptKey = `${localDraftKey}-submission-attempt`;
   const currentStep = parseStep(searchParams.get('step'));
 
   const [loading, setLoading] = useState(true);
@@ -344,13 +358,27 @@ export default function CourseWizardPage() {
 
   const [course, setCourse] = useState<CourseDto | null>(null);
   const [curriculum, setCurriculum] = useState<CourseCurriculumDto | null>(null);
+  const [submissionWorkflow, setSubmissionWorkflow] = useState<{
+    activeSubmission: CourseReviewSubmissionDto | null;
+    submissions: CourseReviewSubmissionDto[];
+    publishedVersion: { id: string; versionNumber: number; publishedAt: string; title: string } | null;
+  } | null>(null);
+  const [workflowUnavailable, setWorkflowUnavailable] = useState(true);
+  const [pendingSubmissionAttempt, setPendingSubmissionAttempt] = useState<{
+    commandId: string;
+    expectedRevision: number;
+    expectedSourceFingerprint: string;
+    publishInput: CoursePublishInput;
+  } | null>(null);
+  const draftLocked = workflowUnavailable
+    || Boolean(pendingSubmissionAttempt)
+    || ['SUBMITTED', 'APPROVED'].includes(submissionWorkflow?.activeSubmission?.status || '');
   const [categories, setCategories] = useState<CourseCategoryDto[]>([]);
   const [certificateTemplates, setCertificateTemplates] = useState<CertificateTemplateDto[]>([]);
 
   // Modal states
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showCertModal, setShowCertModal] = useState(false);
-  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   // Step 1 state
   const [title, setTitle] = useState('');
@@ -428,6 +456,7 @@ export default function CourseWizardPage() {
     title,
     categoryId,
     level,
+    language,
     description,
     thumbnail,
     price,
@@ -446,7 +475,7 @@ export default function CourseWizardPage() {
     instructorRelevanceStatement,
     requiredAssessmentKeys,
     outcomeMappings,
-  }), [title, categoryId, level, description, thumbnail, price, pricingMode,
+  }), [title, categoryId, level, language, description, thumbnail, price, pricingMode,
     outcomesText, targetLearnersText, prerequisitesText, workload,
     guidedLearningMinutes, optionalPracticeMinutes, completionSummary,
     accessibilitySummary, hasDirectSupport, expectedResponseWindowHours,
@@ -497,6 +526,10 @@ export default function CourseWizardPage() {
   }), [publishInput]);
   const publishInputFingerprint = JSON.stringify(publishInput);
   const currentPublishPreflight = publishPreflight?.fingerprint === publishInputFingerprint ? publishPreflight.data : null;
+  const activeSubmission = submissionWorkflow?.activeSubmission ?? null;
+  const mappingCourseVersionId = ['SUBMITTED', 'APPROVED'].includes(activeSubmission?.status || '')
+    ? activeSubmission?.courseVersionId || activeSubmission?.courseVersion?.id || ''
+    : submissionWorkflow?.publishedVersion?.id || course?.activeVersionId || '';
 
   const syncLessonDraftInputs = useCallback((nextCurriculum: CourseCurriculumDto) => {
     setYoutubeUrlByLesson((prev) => {
@@ -520,9 +553,10 @@ export default function CourseWizardPage() {
   }, []);
 
   const loadWizardData = useCallback(async (withExtras = false) => {
-    const [courseResult, curriculumResult] = await Promise.all([
+    const [courseResult, curriculumResult, workflowResult] = await Promise.all([
       getCourseByIdAction(courseId),
       getCourseCurriculumAction(courseId),
+      getCourseSubmissionsAction(courseId),
     ]);
 
     if (!courseResult.success || !courseResult.data) {
@@ -536,6 +570,34 @@ export default function CourseWizardPage() {
       return;
     }
     const c = courseResult.data;
+    const workflow = workflowResult.success && workflowResult.data ? workflowResult.data : null;
+    setWorkflowUnavailable(!workflow);
+    let storedAttempt: {
+      commandId: string;
+      expectedRevision: number;
+      expectedSourceFingerprint: string;
+      publishInput: CoursePublishInput;
+    } | null = null;
+    try {
+      storedAttempt = JSON.parse(window.localStorage.getItem(submissionAttemptKey) || 'null');
+    } catch {
+      window.localStorage.removeItem(submissionAttemptKey);
+    }
+    if (workflow) {
+      setSubmissionWorkflow({
+        activeSubmission: workflow.activeSubmission,
+        submissions: workflow.submissions,
+        publishedVersion: workflow.publishedVersion,
+      });
+      if (['SUBMITTED', 'APPROVED'].includes(workflow.activeSubmission?.status || '')) {
+        window.localStorage.removeItem(submissionAttemptKey);
+        setPendingSubmissionAttempt(null);
+      } else if (storedAttempt?.commandId && storedAttempt.expectedSourceFingerprint) {
+        setPendingSubmissionAttempt(storedAttempt);
+      }
+    } else if (storedAttempt?.commandId && storedAttempt.expectedSourceFingerprint) {
+      setPendingSubmissionAttempt(storedAttempt);
+    }
     setCourse(c);
     setCurriculum(curriculumResult.data);
     const savedPromise = c.authoringDraft?.promise ?? c.promise;
@@ -562,6 +624,7 @@ export default function CourseWizardPage() {
       title: c.title || '',
       categoryId: c.categoryId || '',
       level: (c.level as LevelValue) || 'BEGINNER',
+      language: savedPromise?.language || 'vi',
       description: c.description || '',
       thumbnail: c.thumbnail || '',
       price: String(currentPrice),
@@ -585,20 +648,33 @@ export default function CourseWizardPage() {
     lastServerFingerprintRef.current = draftFingerprint(serverDraftFields);
     draftHydratedRef.current = true;
 
-    const draftKey = `course-wizard-draft-${courseId}`;
     try {
-      const localDraft = JSON.parse(window.localStorage.getItem(draftKey) || 'null') as LocalCourseDraft | null;
-      if (
-        localDraft
-        && localDraft.baseRevision === (c.draftRevision || 0)
-        && draftFingerprint(localDraft) !== lastServerFingerprintRef.current
-      ) {
-        setRecoveryDraft(localDraft);
-      } else if (localDraft) {
-        window.localStorage.removeItem(draftKey);
+      const parsedLocalDraft = JSON.parse(window.localStorage.getItem(localDraftKey) || 'null') as LocalCourseDraft | null;
+      const localDraft = parsedLocalDraft ? { ...parsedLocalDraft, language: parsedLocalDraft.language ?? serverDraftFields.language } : null;
+      if (workflow) {
+        const recoveryDecision = classifyLocalDraftRecovery({
+          localDraft,
+          serverRevision: c.draftRevision || 0,
+          localFingerprint: localDraft ? draftFingerprint(localDraft) : '',
+          serverFingerprint: lastServerFingerprintRef.current,
+          workflowStatus: workflow.activeSubmission?.status || 'DRAFT',
+        });
+        if (recoveryDecision === 'RECOVER' || recoveryDecision === 'CONFLICT') {
+          setRecoveryDraft(localDraft);
+          setDraftConflict(recoveryDecision === 'CONFLICT'
+            ? `Máy chủ đã chuyển từ revision r${localDraft?.baseRevision} sang r${c.draftRevision || 0}. Bản local được giữ lại; hãy chọn khôi phục hoặc tải bản máy chủ.`
+            : '');
+        } else if (recoveryDecision === 'DISCARD') {
+          window.localStorage.removeItem(localDraftKey);
+          setRecoveryDraft(null);
+          setDraftConflict('');
+        } else if (recoveryDecision === 'DEFER') {
+          setRecoveryDraft(localDraft);
+          setDraftConflict('Bản local khác nội dung máy chủ đã được giữ lại. Chưa thể khôi phục trong lúc bản gửi đang được duyệt.');
+        }
       }
     } catch {
-      window.localStorage.removeItem(draftKey);
+      window.localStorage.removeItem(localDraftKey);
     }
     if (savedPromise) {
       setOutcomesText(savedPromise.outcomes.join('\n'));
@@ -613,8 +689,8 @@ export default function CourseWizardPage() {
       setExpectedResponseWindowHours(savedSupportPromise?.expectedResponseWindowHours?.toString() ?? '48');
       setSupportTermsSummary(savedSupportPromise?.supportTermsSummary ?? '');
       setInstructorRelevanceStatement(savedRelevance || '');
-      if (savedPromise.language) setLanguage(savedPromise.language);
     }
+    setLanguage(serverDraftFields.language);
     setRequiredAssessmentKeys(savedCompletionPolicy?.requiredAssessmentKeys || []);
     setOutcomeMappings(savedCompletionPolicy?.outcomeMappings || []);
 
@@ -635,12 +711,10 @@ export default function CourseWizardPage() {
     }
 
     setLoading(false);
-  }, [courseId, syncLessonDraftInputs]);
+  }, [courseId, localDraftKey, submissionAttemptKey, syncLessonDraftInputs]);
 
   useEffect(() => {
     return scheduleTask(() => {
-      const savedLang = window.localStorage.getItem(`course-wizard-language-${courseId}`) || 'vi';
-      setLanguage(savedLang);
       void loadWizardData(true);
     });
   }, [loadWizardData, courseId]);
@@ -674,10 +748,54 @@ export default function CourseWizardPage() {
     if (title.trim().length < 3) { setStatus('error', 'Tiêu đề cần ít nhất 3 ký tự.'); return false; }
     if (!categoryId.trim()) { setStatus('error', 'Vui lòng chọn danh mục.'); return false; }
 
+    const savedFields = lastServerDraftRef.current ?? currentDraftFields;
+    const toLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
+    const creatorContent = course.authoringDraft?.creatorContent ?? course.creatorContent;
+    const step1AuthoringDraft: NonNullable<CourseDto['authoringDraft']> = {
+      ...(creatorContent ? { creatorContent } : {}),
+      promise: course.authoringDraft
+        ? {
+            ...course.authoringDraft.promise,
+            guidedLearningMinutes: course.authoringDraft.promise.guidedLearningMinutes ?? (savedFields.guidedLearningMinutes.trim() ? Number(savedFields.guidedLearningMinutes) : null),
+            optionalPracticeMinutes: course.authoringDraft.promise.optionalPracticeMinutes ?? (savedFields.optionalPracticeMinutes.trim() ? Number(savedFields.optionalPracticeMinutes) : null),
+            language,
+          }
+        : {
+            outcomes: toLines(savedFields.outcomesText),
+            targetLearners: toLines(savedFields.targetLearnersText),
+            prerequisites: toLines(savedFields.prerequisitesText),
+            workload: savedFields.workload,
+            guidedLearningMinutes: savedFields.guidedLearningMinutes.trim() ? Number(savedFields.guidedLearningMinutes) : null,
+            optionalPracticeMinutes: savedFields.optionalPracticeMinutes.trim() ? Number(savedFields.optionalPracticeMinutes) : null,
+            language,
+            completionSummary: savedFields.completionSummary,
+            accessibilitySummary: savedFields.accessibilitySummary || undefined,
+            supportPromise: savedFields.hasDirectSupport
+              ? {
+                  hasDirectSupport: true,
+                  supportedTypes: ['QA_QUESTION', 'PRACTICAL_REVIEW'],
+                  expectedResponseWindowHours: savedFields.expectedResponseWindowHours.trim() ? Number(savedFields.expectedResponseWindowHours) : 48,
+                  supportTermsSummary: savedFields.supportTermsSummary || undefined,
+                }
+              : {
+                  hasDirectSupport: false,
+                  supportTermsSummary: savedFields.supportTermsSummary || undefined,
+                },
+            instructorRelevanceStatement: savedFields.instructorRelevanceStatement || undefined,
+          },
+      completionPolicy: {
+        requiredAssessmentKeys: course.authoringDraft?.completionPolicy.requiredAssessmentKeys ?? savedFields.requiredAssessmentKeys,
+        outcomeMappings: (course.authoringDraft?.completionPolicy.outcomeMappings ?? savedFields.outcomeMappings).map((mapping) => ({
+          ...mapping,
+          assessmentEvidence: mapping.assessmentEvidence ?? [],
+        })),
+      },
+    };
+
     saveInFlightRef.current = true;
     setSavingStep(true);
     const result = await updateCourseAction(course.id, {
-      title: title.trim(), categoryId, level, expectedRevision: course.draftRevision || 0,
+      title: title.trim(), categoryId, level, authoringDraft: step1AuthoringDraft, expectedRevision: course.draftRevision || 0,
     });
     setSavingStep(false);
     saveInFlightRef.current = false;
@@ -689,15 +807,15 @@ export default function CourseWizardPage() {
     }
 
     setCourse(result.data);
-    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level };
+    const nextServerDraft = { ...(lastServerDraftRef.current || currentDraftFields), title: title.trim(), categoryId, level, language };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
-    if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(`course-wizard-draft-${courseId}`);
+    if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(localDraftKey);
     setDraftConflict('');
     setLastSavedAt(new Date());
     if (!silent) setStatus('success', 'Đã lưu thông tin cơ bản.');
     return true;
-  }, [course, title, categoryId, level, currentDraftFields, currentDraftFingerprint, courseId]);
+  }, [course, title, categoryId, level, language, currentDraftFields, currentDraftFingerprint, localDraftKey]);
 
 
   const saveTemplateSelection = useCallback(async (): Promise<boolean> => {
@@ -756,7 +874,7 @@ export default function CourseWizardPage() {
     };
     lastServerDraftRef.current = nextServerDraft;
     lastServerFingerprintRef.current = draftFingerprint(nextServerDraft);
-    if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(`course-wizard-draft-${courseId}`);
+    if (lastServerFingerprintRef.current === currentDraftFingerprint) window.localStorage.removeItem(localDraftKey);
     setDraftConflict('');
     setLastSavedAt(new Date());
     if (!silent) {
@@ -764,7 +882,7 @@ export default function CourseWizardPage() {
       await loadWizardData();
     }
     return true;
-  }, [course, price, pricingMode, thumbnail, description, loadWizardData, currentDraftFields, currentDraftFingerprint, courseId, authoringDraft]);
+  }, [course, price, pricingMode, thumbnail, description, loadWizardData, currentDraftFields, currentDraftFingerprint, localDraftKey, authoringDraft]);
 
   const saveAuthoringDraft = async (): Promise<boolean> => {
     if (!course || saveInFlightRef.current) return false;
@@ -798,9 +916,9 @@ export default function CourseWizardPage() {
   };
 
   useEffect(() => {
-    if (!draftHydratedRef.current || !course || loading || publishing || draftConflict || recoveryDraft) return;
+    if (!draftHydratedRef.current || !course || loading || publishing || draftConflict || recoveryDraft || draftLocked) return;
     if (currentDraftFingerprint === lastServerFingerprintRef.current) {
-      window.localStorage.removeItem(`course-wizard-draft-${courseId}`);
+      window.localStorage.removeItem(localDraftKey);
       return;
     }
 
@@ -809,11 +927,11 @@ export default function CourseWizardPage() {
       baseRevision: course.draftRevision || 0,
       savedAt: new Date().toISOString(),
     };
-    window.localStorage.setItem(`course-wizard-draft-${courseId}`, JSON.stringify(localDraft));
+    window.localStorage.setItem(localDraftKey, JSON.stringify(localDraft));
 
     const serverDraft = lastServerDraftRef.current;
     const step1Dirty = !serverDraft
-      || title !== serverDraft.title || categoryId !== serverDraft.categoryId || level !== serverDraft.level;
+      || title !== serverDraft.title || categoryId !== serverDraft.categoryId || level !== serverDraft.level || language !== serverDraft.language;
     const step2Dirty = !serverDraft
       || description !== serverDraft.description || thumbnail !== serverDraft.thumbnail
       || price !== serverDraft.price || pricingMode !== serverDraft.pricingMode;
@@ -830,28 +948,31 @@ export default function CourseWizardPage() {
     }, 1_500);
 
     return () => window.clearTimeout(timer);
-  }, [course, courseId, loading, publishing, draftConflict, recoveryDraft, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, description, thumbnail, pricingMode, price, saveStep1, saveStep2]);
+  }, [course, courseId, localDraftKey, loading, publishing, draftConflict, recoveryDraft, draftLocked, currentDraftFields, currentDraftFingerprint, currentStep, title, categoryId, level, language, description, thumbnail, pricingMode, price, saveStep1, saveStep2]);
 
   useEffect(() => {
-    const draftKey = `course-wizard-draft-${courseId}`;
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== draftKey || !event.newValue || !course) return;
+      if (event.key !== localDraftKey || !event.newValue || !course || draftLocked) return;
       try {
         const incoming = JSON.parse(event.newValue) as LocalCourseDraft;
-        if (incoming.baseRevision === (course.draftRevision || 0) && draftFingerprint(incoming) !== currentDraftFingerprint) {
+        if (draftFingerprint(incoming) !== currentDraftFingerprint) {
           setRecoveryDraft(incoming);
+          if (incoming.baseRevision !== (course.draftRevision || 0)) {
+            setDraftConflict(`Một tab khác có thay đổi dựa trên revision r${incoming.baseRevision}. Bản local được giữ lại để đối chiếu với r${course.draftRevision || 0}.`);
+          }
         }
       } catch { /* Ignore invalid local recovery records. */ }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [course, courseId, currentDraftFingerprint]);
+  }, [course, localDraftKey, currentDraftFingerprint, draftLocked]);
 
   const restoreLocalDraft = () => {
-    if (!recoveryDraft) return;
+    if (!recoveryDraft || draftLocked) return;
     setTitle(recoveryDraft.title);
     setCategoryId(recoveryDraft.categoryId);
     setLevel(recoveryDraft.level);
+    if (recoveryDraft.language !== undefined) setLanguage(recoveryDraft.language);
     setDescription(recoveryDraft.description);
     setThumbnail(recoveryDraft.thumbnail);
     setPrice(recoveryDraft.price);
@@ -871,10 +992,11 @@ export default function CourseWizardPage() {
     if (recoveryDraft.requiredAssessmentKeys !== undefined) setRequiredAssessmentKeys(recoveryDraft.requiredAssessmentKeys);
     if (recoveryDraft.outcomeMappings !== undefined) setOutcomeMappings(recoveryDraft.outcomeMappings);
     setRecoveryDraft(null);
+    setDraftConflict('');
   };
 
   const reloadLatestDraft = async () => {
-    window.localStorage.removeItem(`course-wizard-draft-${courseId}`);
+    window.localStorage.removeItem(localDraftKey);
     setRecoveryDraft(null);
     setDraftConflict('');
     setLoading(true);
@@ -1194,23 +1316,47 @@ export default function CourseWizardPage() {
     }
   };
 
-  const handlePublish = async () => {
-    if (!course) return false;
-    const readiness = await handleCheckPublisherReadiness();
-    if (!readiness?.ready || !readiness.sourceFingerprint) return false;
+  const handleSubmitForReview = async (): Promise<boolean> => {
+    if (!course || (workflowUnavailable && !pendingSubmissionAttempt)) return false;
+    let attempt = pendingSubmissionAttempt;
+    if (!attempt) {
+      if (draftLocked) return false;
+      const readiness = await handleCheckPublisherReadiness();
+      if (!readiness?.ready || !readiness.sourceFingerprint) return false;
+      attempt = {
+        commandId: crypto.randomUUID(),
+        expectedRevision: readiness.draftRevision ?? course.draftRevision ?? 0,
+        expectedSourceFingerprint: readiness.sourceFingerprint,
+        publishInput,
+      };
+      window.localStorage.setItem(submissionAttemptKey, JSON.stringify(attempt));
+      setPendingSubmissionAttempt(attempt);
+    }
     setPublishing(true);
-    const result = await publishCourseAction(course.id, {
-      ...publishInput,
-      expectedSourceFingerprint: readiness.sourceFingerprint,
-    });
-    setPublishing(false);
-    if (!result.success) { setStatus('error', result.message || 'Không thể publish.'); await loadWizardData(); return false; }
-    const publicSlug = result.data?.slug || course.slug;
-    if (publicSlug) { router.push(`/courses/${publicSlug}`); return true; }
-    await loadWizardData();
-    setLastSavedAt(new Date());
-    setStatus('success', 'Publish thành công.');
-    return true;
+    try {
+      const result = await submitCourseForReviewAction(course.id, attempt);
+      if (!result.success) {
+        if (result.code >= 400 && result.code < 500) {
+          window.localStorage.removeItem(submissionAttemptKey);
+          setPendingSubmissionAttempt(null);
+        }
+        setStatus('error', result.message || 'Không thể gửi duyệt khóa học.');
+        await loadWizardData();
+        return false;
+      }
+      window.localStorage.removeItem(submissionAttemptKey);
+      setPendingSubmissionAttempt(null);
+      await loadWizardData();
+      setLastSavedAt(new Date());
+      setStatus('success', 'Đã gửi duyệt khóa học thành công cho Ban biên tập (Admin).');
+      return true;
+    } catch {
+      setStatus('error', 'Submission outcome is unconfirmed. Retry the same command to avoid creating a new submission.');
+      await loadWizardData();
+      return false;
+    } finally {
+      setPublishing(false);
+    }
   };
 
   // ── Category/Cert handlers ──────────────────────────────────────────────────
@@ -1282,6 +1428,8 @@ export default function CourseWizardPage() {
               return (
                 <button
                   key={stepDef.id}
+                  aria-label={`Bước ${stepDef.id}: ${stepDef.title}`}
+                  aria-current={isActive ? 'step' : undefined}
                   onClick={() => { if (isUnlocked) void navigateStep(stepDef.id); }}
                   disabled={!isUnlocked}
                   className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
@@ -1322,18 +1470,36 @@ export default function CourseWizardPage() {
               {draftConflict || 'Tìm thấy thay đổi chưa lưu từ lần làm việc trước hoặc một tab khác.'}
             </p>
             <p className="mt-1 text-amber-800">
-              Hệ thống không tự ghi đè. Chọn khôi phục bản local hoặc tải lại revision mới nhất từ server.
+              {draftLocked
+                ? 'Bản local được giữ trên thiết bị. Sau khi rút bản gửi hoặc được yêu cầu sửa, tải lại trạng thái để khôi phục.'
+                : 'Hệ thống không tự ghi đè. Chọn khôi phục bản local hoặc tải lại revision mới nhất từ server.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {recoveryDraft && !draftConflict && (
-                <Button size="sm" onClick={restoreLocalDraft}>Khôi phục bản local</Button>
+              {recoveryDraft && (
+                <Button size="sm" onClick={restoreLocalDraft} disabled={draftLocked}>Khôi phục bản local</Button>
               )}
               <Button size="sm" variant="outline" onClick={() => void reloadLatestDraft()}>Tải bản server mới nhất</Button>
             </div>
           </div>
         )}
 
+      {workflowUnavailable && (
+        <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          Không tải được trạng thái duyệt. Nội dung chỉnh sửa đang khóa để tránh thay đổi bản gửi; hãy tải lại trạng thái workflow.
+          <Button size="sm" variant="outline" className="ml-3" onClick={() => void loadWizardData()}>Thử tải lại</Button>
+        </div>
+      )}
+      {pendingSubmissionAttempt && (
+        <div role="status" className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm text-foreground">
+          Kết quả gửi duyệt chưa được xác nhận. Nội dung đang khóa; gửi lại sẽ dùng cùng mã lệnh và dữ liệu.
+          <Button size="sm" variant="outline" className="ml-3" disabled={publishing} onClick={() => void handleSubmitForReview()}>
+            {publishing && <Loader2 className="mr-2 size-4 animate-spin" />}Thử gửi lại
+          </Button>
+        </div>
+      )}
+
         {/* ── STEP 1: Basic ── */}
+        <fieldset disabled={draftLocked} className="contents">
         {currentStep === 1 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
@@ -1346,33 +1512,33 @@ export default function CourseWizardPage() {
               </CardHeader>
               <CardContent className="space-y-4 pt-5">
                 <div>
-                  <label className="mb-1.5 block text-sm font-semibold text-foreground">Tiêu đề khóa học</label>
-                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: React.js Thực chiến Doanh nghiệp" className="h-12 rounded-xl text-base bg-background/80" />
+                  <label htmlFor="course-title" className="mb-1.5 block text-sm font-semibold text-foreground">Tiêu đề khóa học</label>
+                  <Input id="course-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: React.js Thực chiến Doanh nghiệp" className="h-12 rounded-xl text-base bg-background/80" />
                 </div>
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
-                    <label className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
-                      Danh mục
+                    <div className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
+                      <label htmlFor="course-category">Danh mục</label>
                       <button onClick={() => setShowCategoryModal(true)} className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
                         <Plus className="size-3" /> Tạo mới
                       </button>
-                    </label>
-                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                    </div>
+                    <select id="course-category" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                       <option value="">Chọn danh mục</option>
                       {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-foreground">Trình độ</label>
-                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={level} onChange={(e) => setLevel(e.target.value as LevelValue)}>
+                    <label htmlFor="course-level" className="mb-1.5 block text-sm font-semibold text-foreground">Trình độ</label>
+                    <select id="course-level" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={level} onChange={(e) => setLevel(e.target.value as LevelValue)}>
                       <option value="BEGINNER">Người mới bắt đầu</option>
                       <option value="INTERMEDIATE">Trung cấp</option>
                       <option value="ADVANCED">Nâng cao</option>
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-foreground">Ngôn ngữ</label>
-                    <select className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={language} onChange={(e) => { setLanguage(e.target.value); window.localStorage.setItem(`course-wizard-language-${courseId}`, e.target.value); }}>
+                    <label htmlFor="course-language" className="mb-1.5 block text-sm font-semibold text-foreground">Ngôn ngữ</label>
+                    <select id="course-language" className="h-12 w-full rounded-xl border border-input bg-background/80 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={language} onChange={(e) => setLanguage(e.target.value)}>
                       <option value="vi">Tiếng Việt</option>
                       <option value="en">English</option>
                       <option value="ja">Japanese</option>
@@ -1834,6 +2000,8 @@ export default function CourseWizardPage() {
         )}
 
         {/* ── STEP 5: Publish ── */}
+        </fieldset>
+
         {currentStep === 5 && (
           <div className="space-y-6">
             <Card className="glass-panel rounded-2xl border-white/70">
@@ -1845,13 +2013,16 @@ export default function CourseWizardPage() {
                 <CardDescription className="text-xs text-muted-foreground">Kiểm tra điều kiện trước khi công khai khóa học cho học viên.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 pt-5">
-                <AssessmentAuthorPanel
-                  courseId={course.id}
-                  onPublished={() => setAssessmentRevision((current) => current + 1)}
-                />
+                <fieldset disabled={draftLocked} className="contents">
+                  <AssessmentAuthorPanel
+                    courseId={course.id}
+                    onPublished={() => setAssessmentRevision((current) => current + 1)}
+                  />
+                </fieldset>
                 {requiredAssessmentKeys.length > 0 && (
                   <p role="status" className="text-xs font-semibold text-emerald-700">Đã bind {requiredAssessmentKeys.length} assessment version vào lần publish này.</p>
                 )}
+                <fieldset disabled={draftLocked} className="contents">
                 <div className="rounded-xl border border-white/70 bg-white/70 p-4 space-y-4 shadow-xs">
                   <div>
                     <p className="font-semibold text-foreground">Cam kết học tập của phiên bản</p>
@@ -1970,6 +2141,7 @@ export default function CourseWizardPage() {
                     }}
                   />
                 </div>
+                </fieldset>
                 {currentPublishPreflight && (
                   <div role="status" aria-live="polite" className={`rounded-xl border p-4 text-sm shadow-xs ${currentPublishPreflight.ready ? 'border-emerald-300/80 bg-emerald-50/70 text-emerald-900' : 'border-amber-300/80 bg-amber-50/70 text-amber-950'}`}>
                     <p className="font-semibold">{currentPublishPreflight.ready ? 'Publisher xác nhận đã sẵn sàng' : 'Publisher yêu cầu chỉnh sửa trước khi xuất bản'}</p>
@@ -1983,7 +2155,7 @@ export default function CourseWizardPage() {
                     {checkingPublishReadiness ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4 text-primary" />}
                     Kiểm tra readiness theo Publisher
                   </Button>
-                  <Button type="button" variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => void saveAuthoringDraft()} disabled={savingStep || publishing || checkingPublishReadiness}>
+                  <Button type="button" variant="outline" className="rounded-xl font-semibold bg-white/70 shadow-xs" onClick={() => void saveAuthoringDraft()} disabled={draftLocked || savingStep || publishing || checkingPublishReadiness}>
                     {savingStep ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Save className="mr-2 size-4" />}
                     Lưu bản nháp cam kết và mapping
                   </Button>
@@ -2014,17 +2186,43 @@ export default function CourseWizardPage() {
                       </Link>
                     </Button>
                   )}
-                  <Button
-                    onClick={() => setConfirmPublishOpen(true)}
-                    disabled={publishing || checkingPublishReadiness}
-                    className="rounded-xl font-bold text-base h-12 shadow-xs gap-2 px-8"
-                  >
-                    {publishing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />}
-                    {course.status === 'PUBLISHED' ? 'Xuất bản bản cập nhật' : 'Xuất bản khóa học'}
-                  </Button>
                 </div>
               </CardContent>
             </Card>
+
+            <CreatorReviewPanel
+              courseId={course.id}
+              courseTitle={course.title}
+              draftRevision={course.draftRevision || 0}
+              activeSubmission={activeSubmission}
+              submissions={submissionWorkflow?.submissions || []}
+              readinessItems={workflowUnavailable
+                ? [{ id: 'workflow', label: 'Trạng thái duyệt chưa tải được', ready: false, hint: 'Thử tải lại workflow trước khi gửi duyệt.' }]
+                : currentPublishPreflight?.ready
+                ? [{ id: 'publisher', label: 'Publisher xác nhận bản nháp sẵn sàng', ready: true }]
+                : currentPublishPreflight
+                ? currentPublishPreflight.blockers.map((blocker, index) => ({
+                  id: `${blocker.code}-${index}`,
+                  label: blocker.message,
+                  ready: false,
+                }))
+                : [{ id: 'publisher', label: 'Chưa kiểm tra readiness', ready: false, hint: 'Chạy kiểm tra readiness trước khi gửi duyệt.' }]}
+              promiseInput={publishInput.promise}
+              thumbnail={publishInput.thumbnail}
+              onRefresh={async () => { await loadWizardData(); }}
+              onSubmit={handleSubmitForReview}
+              completionMode={publishInput.completionMode}
+              requiredAssessmentKeys={publishInput.requiredAssessmentKeys}
+              outcomeMappings={publishInput.outcomeMappings}
+            />
+
+            {mappingCourseVersionId && (
+              <CreatorItemMappingPanel
+                courseId={course.id}
+                courseTitle={course.title}
+                courseVersionId={mappingCourseVersionId}
+              />
+            )}
 
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => void handlePrevious()} className="rounded-xl font-bold gap-2">
@@ -2038,18 +2236,6 @@ export default function CourseWizardPage() {
       {/* ── Modals ── */}
       <CreateCategoryModal open={showCategoryModal} onClose={() => setShowCategoryModal(false)} onSuccess={handleCategoryCreated} />
       <CreateCertificateModal open={showCertModal} onClose={() => setShowCertModal(false)} onSuccess={handleCertCreated} />
-      <ConfirmDialog
-        isOpen={confirmPublishOpen}
-        onClose={() => setConfirmPublishOpen(false)}
-        onConfirm={handlePublish}
-        title={course?.status === 'PUBLISHED' ? 'Xuất bản bản cập nhật?' : 'Xuất bản khóa học?'}
-        message={course?.status === 'PUBLISHED'
-          ? 'Bản đang phục vụ tiếp tục giữ nguyên. Sau khi Publisher kiểm tra readiness, hệ thống sẽ tạo CourseVersion mới; các lượt học hiện có giữ nguyên phiên bản đã ghim.'
-          : 'Khóa học sẽ hiển thị công khai với học viên sau khi xuất bản. Hãy chắc chắn bạn đã preview nội dung, giá, thumbnail và các bài học miễn phí.'}
-        confirmLabel={course?.status === 'PUBLISHED' ? 'Xuất bản bản cập nhật' : 'Xuất bản'}
-        loadingLabel={course?.status === 'PUBLISHED' ? 'Đang xuất bản bản cập nhật...' : 'Đang xuất bản...'}
-        loading={publishing}
-      />
     </div>
   );
 }

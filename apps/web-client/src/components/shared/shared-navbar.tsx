@@ -6,16 +6,18 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   BookOpen,
-  ChevronDown,
+  Award,
   Clapperboard,
   LayoutDashboard,
   LogOut,
   Menu,
-  Search,
   Settings,
   ShieldCheck,
   Route,
   X,
+  Wallet,
+  Headphones,
+  Activity,
 } from 'lucide-react';
 import { logoutAction } from '@/app/actions/auth';
 import { Button } from '@/components/ui/button';
@@ -30,14 +32,7 @@ import { withReturnIntent } from '@/lib/return-intent';
 const primaryNavItems = [
   { label: 'Trang chủ', href: '/' },
   { label: 'Lộ trình', href: '/roadmaps' },
-  { label: 'Công nghệ', href: '/technology' },
   { label: 'Nội dung Creator', href: '/courses' },
-];
-
-const secondaryNavItems = [
-  { label: 'Cộng đồng học tập', href: '/community' },
-  { label: 'Trung tâm hỗ trợ', href: '/support' },
-  { label: 'Giới thiệu NexEdu', href: '/about' },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -66,13 +61,13 @@ export function SharedNavbar() {
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mounted = useHydrated();
 
   // Tránh hydration mismatch bằng cách chỉ render role-aware menu sau khi component đã mount trên client.
   const showRoleAware = mounted && isAuthenticated && user;
   const returnTo = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`;
-  const searchHref = '/roadmaps#roadmap-search';
   const loginHref = withReturnIntent('/login', returnTo);
   const registerHref = withReturnIntent('/register', returnTo);
 
@@ -87,11 +82,17 @@ export function SharedNavbar() {
     const links = [
       { label: primaryLabel, href: primaryHref, icon: PrimaryIcon },
       { label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
-      { label: 'Hồ sơ & cài đặt', href: '/settings', icon: Settings },
+      { label: 'Hồ sơ & cài đặt', href: '/profile', icon: Settings },
     ];
     if (isLearner) {
       links.splice(1, 0, { label: 'Khóa học của tôi', href: '/dashboard/courses', icon: BookOpen });
+      links.splice(3, 0,
+        { label: 'Chứng chỉ', href: '/dashboard/certificates', icon: Award },
+        { label: 'Lịch sử đơn hàng', href: '/dashboard/orders', icon: Wallet },
+      );
       links.push({ label: 'Đăng ký trở thành Creator', href: '/creator/apply', icon: Clapperboard });
+      links.push({ label: 'Tiến trình & hoạt động', href: '/dashboard/activity', icon: Activity });
+      links.push({ label: 'Yêu cầu hỗ trợ', href: '/dashboard/support', icon: Headphones });
     }
     if (normalizedRole === 'ADMIN') {
       links.push({ label: 'Quản trị hệ thống', href: '/admin/system', icon: ShieldCheck });
@@ -141,30 +142,6 @@ export function SharedNavbar() {
               {item.label}
             </Link>
           ))}
-          <Button asChild variant="ghost" size="icon" aria-label="Tìm kiếm nội dung">
-            <Link href={searchHref}>
-              <Search aria-hidden="true" />
-            </Link>
-          </Button>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="ghost" className={cn('gap-1.5', secondaryNavItems.some((item) => isActive(pathname, item.href)) && 'text-primary')}>
-                Thêm
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-52 rounded-xl p-2">
-              <div className="flex flex-col gap-1">
-                {secondaryNavItems.map((item) => (
-                  <Button key={item.href} asChild variant="ghost" className="justify-start font-medium">
-                    <Link href={item.href} aria-current={isActive(pathname, item.href) ? 'page' : undefined}>
-                      {item.label}
-                    </Link>
-                  </Button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
@@ -177,7 +154,7 @@ export function SharedNavbar() {
                 </Link>
               </Button>
               <NotificationBell />
-              <Popover>
+              <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" className="h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70" aria-label="Mở menu tài khoản">
                     {user.avatar ? (
@@ -192,33 +169,41 @@ export function SharedNavbar() {
                     <span className="max-w-36 truncate text-sm font-semibold">{user.name}</span>
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 rounded-xl p-2">
-                  <div className="px-2 py-2">
-                    <p className="truncate text-sm font-semibold">{user.name}</p>
+                <PopoverContent align="end" className="w-72 rounded-2xl p-2 border-white/60 shadow-glass backdrop-blur-xl">
+                  <div className="px-3 py-2.5">
+                    <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
                     <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-                    <p className="mt-2 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
+                    <p className="mt-1.5 inline-flex rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
                       {roleLabel(user.role)}
                     </p>
                   </div>
-                  <div className="my-1 h-px bg-border/70" />
+                  <div className="my-1 h-px bg-border/60" />
                   <div className="space-y-1">
                     {accountLinks.map((item) => (
-                      <Button key={item.href} asChild variant="ghost" className="h-9 w-full justify-start gap-2 rounded-lg px-2 font-medium">
-                        <Link href={item.href}>
-                          <item.icon className="size-4" />
+                      <Button
+                        key={item.href}
+                        asChild
+                        variant="ghost"
+                        className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-foreground/80 hover:bg-primary/10 hover:text-primary transition-colors"
+                      >
+                        <Link href={item.href} onClick={() => setPopoverOpen(false)}>
+                          <item.icon className="size-4 shrink-0 text-muted-foreground" />
                           {item.label}
                         </Link>
                       </Button>
                     ))}
                   </div>
-                  <div className="my-1 h-px bg-border/70" />
+                  <div className="my-1 h-px bg-border/60" />
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-9 w-full justify-start gap-2 rounded-lg px-2 font-medium text-red-600 hover:bg-red-50 hover:text-red-700"
-                    onClick={handleLogout}
+                    className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+                    onClick={async () => {
+                      setPopoverOpen(false);
+                      await handleLogout();
+                    }}
                   >
-                    <LogOut className="size-4" />
+                    <LogOut className="size-4 shrink-0" />
                     Đăng xuất
                   </Button>
                 </PopoverContent>
@@ -254,7 +239,7 @@ export function SharedNavbar() {
       </div>
 
       {mobileOpen ? (
-        <div className="glass-panel border-t border-white/50 px-4 py-4 lg:hidden">
+        <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
           <nav id="mobile-navigation" aria-label="Điều hướng chính trên thiết bị nhỏ" className="flex flex-col gap-1">
             {primaryNavItems.map((item) => (
               <Link
@@ -269,45 +254,33 @@ export function SharedNavbar() {
                 {item.label}
               </Link>
             ))}
-            <Link
-              href={searchHref}
-              onClick={closeMobileMenu}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              aria-current={isActive(pathname, '/search') ? 'page' : undefined}
-            >
-              <Search aria-hidden="true" className="size-4" />
-              Tìm kiếm nội dung
-            </Link>
-            <details className="group rounded-lg">
-              <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-                Thêm
-                <ChevronDown aria-hidden="true" className="size-4 transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="ml-3 flex flex-col gap-1 border-l border-border/70 pl-2">
-                {secondaryNavItems.map((item) => (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={closeMobileMenu}
-                    className={cn(
-                      'rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                      isActive(pathname, item.href) && 'bg-primary/10 text-primary',
-                    )}
-                    aria-current={isActive(pathname, item.href) ? 'page' : undefined}
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </div>
-            </details>
           </nav>
           <div className="mt-4 grid gap-2">
             {showRoleAware ? (
               <>
+                <div className="flex items-center gap-3 rounded-2xl border border-white/60 bg-white/60 p-3 shadow-xs">
+                  {user.avatar ? (
+                    <span className="relative size-10 shrink-0 overflow-hidden rounded-full border border-primary/20 bg-primary/10">
+                      <Image src={user.avatar} alt={user.name || 'Ảnh đại diện'} width={40} height={40} unoptimized className="size-full object-cover" />
+                    </span>
+                  ) : (
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-sm font-bold text-primary">
+                      {user.name?.charAt(0) || 'U'}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                    <p className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                      {roleLabel(user.role)}
+                    </p>
+                  </div>
+                </div>
+                <div className="my-1 h-px bg-border/40" />
                 {accountLinks.map((item) => (
-                  <Button key={item.href} asChild variant="outline" className="w-full justify-start gap-2 rounded-xl bg-white/70 font-semibold">
+                  <Button key={item.href} asChild variant="outline" className="w-full justify-start gap-2.5 rounded-xl bg-white/70 font-semibold hover:bg-white hover:text-primary transition-colors">
                     <Link href={item.href} onClick={closeMobileMenu}>
-                      <item.icon className="size-4" />
+                      <item.icon className="size-4 shrink-0" />
                       {item.label}
                     </Link>
                   </Button>
@@ -315,7 +288,7 @@ export function SharedNavbar() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="w-full gap-2 text-red-600"
+                  className="w-full gap-2 rounded-xl text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold transition-colors"
                   onClick={async () => {
                     closeMobileMenu();
                     await handleLogout();

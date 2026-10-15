@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { PersonalPlacementOrigin, PersonalRoadmapDocument, Roadmap } from '@lms/types';
+import { creatorSelectorKey } from '@lms/types';
+import type { PersonalPlacementOrigin, PersonalRoadmapDocument, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
 import { PersonalRoadmapError, personalFingerprint } from './personal-roadmap-command.js';
 
 export function blankPersonalDocument(): PersonalRoadmapDocument {
@@ -47,7 +48,63 @@ export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<
   return { document, initialSelectedChoices };
 }
 /** Check retained identities against the locked aggregate, never a client allowlist. */
-export function reconcilePersonalDocument(previous: PersonalRoadmapDocument, input: PersonalRoadmapDocument, visible: Set<string> | null): PersonalRoadmapDocument {
+export function validateNewSelections(
+  previous: PersonalRoadmapDocument,
+  next: PersonalRoadmapDocument,
+  catalog?: RoadmapCatalogSnapshot | null,
+): void {
+  const selections = next.resourceSelections;
+  if (!selections || selections.length === 0) return;
+
+  const prevMap = new Map((previous.resourceSelections ?? []).map(s => [s.id, s]));
+  const nextPlacements = new Map(next.placements.map(p => [p.id, p]));
+
+  for (const sel of selections) {
+    const oldSel = prevMap.get(sel.id);
+    if (oldSel) {
+      if (
+        oldSel.placementId !== sel.placementId ||
+        oldSel.resourceId !== sel.resourceId ||
+        oldSel.courseId !== sel.courseId ||
+        creatorSelectorKey(oldSel.selector) !== creatorSelectorKey(sel.selector)
+      ) {
+        throw new PersonalRoadmapError('RETARGET_FORBIDDEN', 409, 'Saved resource selection is immutable');
+      }
+    } else {
+      const placement = nextPlacements.get(sel.placementId);
+      if (!placement) {
+        throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Placement not found for selection');
+      }
+      if (placement.ref.kind !== 'CANONICAL') {
+        throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Private items cannot have public creator resource selections');
+      }
+      const itemId = placement.ref.itemId;
+      if (catalog) {
+        const mapping = catalog.dataset.itemResourceMappings.find(
+          m => m.itemId === itemId && m.resourceId === sel.resourceId && m.status === 'REVIEWED',
+        );
+        if (!mapping) {
+          throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Resource is not mapped to this canonical item in published catalog');
+        }
+        const resource = catalog.dataset.resources.find(r => r.id === sel.resourceId);
+        if (!resource) {
+          throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Resource not found in published catalog');
+        }
+        const resSelector = resource.courseSelector ?? resource.premiumSelector;
+        if (!resSelector || creatorSelectorKey(resSelector) !== creatorSelectorKey(sel.selector)) {
+          throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Selector does not match catalog resource selector');
+        }
+      }
+    }
+  }
+}
+
+export function reconcilePersonalDocument(
+  previous: PersonalRoadmapDocument,
+  input: PersonalRoadmapDocument,
+  visible: Set<string> | null,
+  catalog?: RoadmapCatalogSnapshot | null,
+): PersonalRoadmapDocument {
   const next = structuredClone(input);
   const oldPlacements = new Map(previous.placements.map(p => [p.id, p]));
   const oldPrivate = new Map(previous.privateItems.map(i => [i.id, i]));
@@ -70,6 +127,9 @@ export function reconcilePersonalDocument(previous: PersonalRoadmapDocument, inp
       if (placement.origin) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'New origin phải do server tạo');
       if (placement.ref.kind === 'CANONICAL' && !visible?.has(placement.ref.itemId)) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Item mới không thuộc public catalog');
     }
+  }
+  if (next.resourceSelections !== undefined) {
+    validateNewSelections(previous, next, catalog);
   }
   return next;
 }

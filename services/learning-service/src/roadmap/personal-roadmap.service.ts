@@ -186,7 +186,7 @@ export class PersonalRoadmapService {
       const visible = prepared?.visibleItems ?? null;
       const candidateWithoutNewOrigins = structuredClone(withOrigins);
       for (const placement of candidateWithoutNewOrigins.placements) if (!previous.placements.some(old => old.id === placement.id)) delete placement.origin;
-      const reconciled = reconcilePersonalDocument(previous, candidateWithoutNewOrigins, visible);
+      const reconciled = reconcilePersonalDocument(previous, candidateWithoutNewOrigins, visible, prepared?.catalog);
       for (const [placementId, origin] of generatedOrigins) reconciled.placements.find(p => p.id === placementId)!.origin = origin;
       const revision = current.revision + 1;
       const claimed = await tx.personalRoadmap.updateMany({ where: { id, ownerId: actor, status: 'ACTIVE', revision: input.expectedRevision }, data: { title, document: json(reconciled), revision } });
@@ -196,7 +196,11 @@ export class PersonalRoadmapService {
       const current = await this.prisma.personalRoadmap.findFirst({ where: { id, ownerId: actor } });
       if (!current) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
       const previous = documentOf(current); const oldIds = new Set(previous.placements.map(p => p.id));
-      const needsCatalog = document.placements.some(p => p.ref.kind === 'CANONICAL' && !oldIds.has(p.id)) || (input.originRequests?.length ?? 0) > 0;
+      const previousSelectionIds = new Set((previous.resourceSelections ?? []).map(s => s.id));
+      const hasNewSelections = (document.resourceSelections ?? []).some(s => !previousSelectionIds.has(s.id));
+      const needsCatalog = document.placements.some(p => p.ref.kind === 'CANONICAL' && !oldIds.has(p.id))
+        || (input.originRequests?.length ?? 0) > 0
+        || hasNewSelections;
       if (!needsCatalog) return { visibleItems: null, catalog: null };
       const catalog = await getPublicRoadmapCatalog();
       return { catalog, visibleItems: new Set(catalog.dataset.items.map(item => item.id)) };

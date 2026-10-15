@@ -274,7 +274,7 @@ export default async function TechnologyDetailPage({ params, searchParams }: Pag
             Tech News là nguồn khám phá tùy chọn, không phải Knowledge Foundation và không thay đổi knowledge state, mastery hay tiến trình Goal.
             Bạn có thể chủ động tìm kiến thức liên quan; bài này không tự được thêm vào Goal và không yêu cầu mua Course.
           </p>
-          <Button asChild variant="outline" size="sm"><Link href="/learning-packs">Tự tìm kiến thức liên quan</Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href="/roadmaps">Tự tìm roadmap liên quan</Link></Button>
         </section>
 
         {/* Section: Tags */}

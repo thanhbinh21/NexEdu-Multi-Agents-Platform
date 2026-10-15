@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/toast';
 import { getMyEnrollmentsAction } from '@/app/actions/student';
 import type { MyCourseSummary } from '@/app/actions/learning';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { courseHasStarted } from '@/lib/course-learning-state';
 
 type Filter = 'all' | 'in-progress' | 'completed';
 
@@ -25,24 +26,27 @@ function formatDate(value?: string | null) {
 
 export default function MyCoursesPage() {
   const router = useRouter();
-  const { isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
+  const { isAuthenticated, isLoading, user } = useAppSelector((state) => state.auth);
   const [items, setItems] = useState<MyCourseSummary[] | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
+  const visibleItems = ownerId === user?.id ? items : null;
 
   useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      router.push('/login');
+      router.push('/login?returnTo=%2Fdashboard%2Fcourses');
       return;
     }
     let active = true;
     async function loadCourses() {
       setItems(null);
       setError(null);
-      const res = await getMyEnrollmentsAction();
+      setOwnerId(user?.id ?? null);
+      const res = await getMyEnrollmentsAction(user?.id);
       if (!active) return;
       if (res.success && res.data) {
         setItems(res.data as MyCourseSummary[]);
@@ -56,20 +60,20 @@ export default function MyCoursesPage() {
     }
     void loadCourses();
     return () => { active = false; };
-  }, [isAuthenticated, isLoading, retryKey, router]);
+  }, [isAuthenticated, isLoading, retryKey, router, user?.id]);
 
   const stats = useMemo(() => {
-    const list = items ?? [];
+    const list = visibleItems ?? [];
     return {
       total: list.length,
       completed: list.filter((item) => item.completionOutcome === 'COMPLETED').length,
       inProgress: list.filter((item) => item.accessStatus === 'ACTIVE' && item.completionOutcome !== 'COMPLETED').length,
     };
-  }, [items]);
+  }, [visibleItems]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return (items ?? []).filter((item) => {
+    return (visibleItems ?? []).filter((item) => {
       const matchesFilter =
         filter === 'all'
         || (filter === 'in-progress' && item.accessStatus === 'ACTIVE' && item.completionOutcome !== 'COMPLETED')
@@ -77,7 +81,7 @@ export default function MyCoursesPage() {
       const matchesSearch = !query || Boolean(item.title?.toLowerCase().includes(query));
       return matchesFilter && matchesSearch;
     });
-  }, [filter, items, search]);
+  }, [filter, visibleItems, search]);
 
   return (
     <div className="space-y-8">
@@ -96,22 +100,22 @@ export default function MyCoursesPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <MetricCard
           label="Tổng khóa học"
-          value={items === null ? '...' : stats.total.toLocaleString('vi-VN')}
+          value={visibleItems === null ? '—' : stats.total.toLocaleString('vi-VN')}
           hint="Đã ghi danh"
           icon={<BookOpen className="size-5" />}
           tone="default"
         />
         <MetricCard
-          label="Đang học"
-          value={items === null ? '...' : stats.inProgress.toLocaleString('vi-VN')}
-          hint="Chưa hoàn thành 100%"
+          label="Chưa hoàn thành"
+          value={visibleItems === null ? '—' : stats.inProgress.toLocaleString('vi-VN')}
+          hint="Quyền học đang hoạt động"
           icon={<Clock className="size-5" />}
           tone="primary"
         />
         <MetricCard
           label="Hoàn thành"
-          value={items === null ? '...' : stats.completed.toLocaleString('vi-VN')}
-          hint="Đủ điều kiện chứng chỉ"
+          value={visibleItems === null ? '—' : stats.completed.toLocaleString('vi-VN')}
+          hint="Theo trạng thái hoàn thành đã lưu"
           icon={<CheckCircle2 className="size-5" />}
           tone="success"
         />
@@ -132,6 +136,7 @@ export default function MyCoursesPage() {
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Tìm khóa học..."
+                aria-label="Tìm khóa học"
                 className="rounded-xl pl-9"
               />
             </div>
@@ -141,19 +146,13 @@ export default function MyCoursesPage() {
               aria-label="Lọc khóa học theo tiến độ"
               options={[
                 { label: 'Tất cả', value: 'all' },
-                { label: 'Đang học', value: 'in-progress' },
+                { label: 'Chưa hoàn thành', value: 'in-progress' },
                 { label: 'Đã hoàn thành', value: 'completed' },
               ]}
             />
           </div>
         </CardHeader>
         <CardContent className="pt-6">
-          {error && (
-            <div className="mb-4 rounded-xl border border-amber-300/70 bg-amber-50/50 p-4 text-sm font-semibold text-amber-800">
-              {error}
-            </div>
-          )}
-
           {error ? (
             <div role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50/50 p-5 text-sm text-amber-900">
               <p className="font-semibold">Không thể tải danh sách khóa học.</p>
@@ -162,9 +161,9 @@ export default function MyCoursesPage() {
                 Thử tải lại
               </Button>
             </div>
-          ) : items === null ? (
+          ) : visibleItems === null ? (
             <LoadingState title="Đang tải danh sách khóa học..." />
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <EmptyState
               icon={BookOpen}
               title="Bạn chưa có khóa học nào"
@@ -182,11 +181,12 @@ export default function MyCoursesPage() {
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {filtered.map((item) => {
-                const progress = item.progressPercent ?? 0;
+                const progress = typeof item.progressPercent !== 'number' ? null : Math.max(0, Math.min(100, item.progressPercent));
                 const isDone = item.completionOutcome === 'COMPLETED';
                 const isRevoked = item.accessStatus === 'REVOKED' || item.completionOutcome === 'REVOKED';
                 const isUnavailable = item.accessStatus === 'UNAVAILABLE';
-                const href = `/learn/${item.id}`;
+                const hasStarted = courseHasStarted(item);
+                const href = `/learn/${item.id}?returnTo=${encodeURIComponent('/dashboard/courses')}`;
                 return (
                   <Card
                     key={item.id}
@@ -206,7 +206,7 @@ export default function MyCoursesPage() {
                           </h3>
                           <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                             <Clock className="size-3.5" />
-                            {item.lastAccessedAt
+                            {hasStarted && item.lastAccessedAt
                               ? `Lần học gần nhất: ${formatDate(item.lastAccessedAt)}`
                               : `Ghi danh: ${formatDate(item.enrolledAt)}`}
                           </p>
@@ -229,24 +229,24 @@ export default function MyCoursesPage() {
                           ) : (
                             <PlayCircle className="size-3.5" />
                           )}
-                          {isRevoked ? 'Đã thu hồi' : isUnavailable ? (isDone ? 'Hoàn thành · nội dung không khả dụng' : 'Nội dung không khả dụng') : isDone ? 'Hoàn thành' : 'Đang học'}
+                          {isRevoked ? 'Đã thu hồi' : isUnavailable ? (isDone ? 'Hoàn thành · nội dung không khả dụng' : 'Nội dung không khả dụng') : isDone ? 'Hoàn thành' : hasStarted ? 'Đang học' : 'Chưa bắt đầu'}
                         </span>
                       </div>
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs font-semibold text-muted-foreground">
                           <span>Tiến độ</span>
                           <span>
-                            {item.progressPercent === null ? 'Tiến độ chưa xác định' : `${progress}% · ${item.completedLessons ?? 0}/${item.totalLessons ?? 0} bài`}
+                            {progress === null ? 'Tiến độ chưa xác định' : `${progress}%${item.completedLessons !== null && item.totalLessons !== null ? ` · ${item.completedLessons}/${item.totalLessons} bài` : ''}`}
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+                        {progress !== null && <div role="progressbar" aria-label={`Tiến độ ${item.title ?? 'khóa học'}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                           <div
                             className={`h-full rounded-full transition-all duration-700 ${
                               isDone ? 'bg-emerald-500' : 'bg-primary'
                             }`}
-                            style={{ width: `${Math.min(100, progress)}%` }}
+                            style={{ width: `${progress}%` }}
                           />
-                        </div>
+                        </div>}
                       </div>
                       {isRevoked || isUnavailable ? (
                         <Button disabled variant="outline" className="w-full rounded-xl font-bold">
@@ -256,7 +256,7 @@ export default function MyCoursesPage() {
                         <Button asChild className="w-full gap-2 rounded-xl font-bold shadow-xs">
                           <Link href={href}>
                             <PlayCircle className="size-4" />
-                            {isDone ? 'Xem lại khóa học' : 'Tiếp tục học'}
+                            {isDone ? 'Xem lại khóa học' : hasStarted ? 'Tiếp tục học' : 'Bắt đầu học'}
                           </Link>
                         </Button>
                       )}

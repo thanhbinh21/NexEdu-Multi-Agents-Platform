@@ -20,7 +20,9 @@ import { replayEnrollmentCreatedEvent } from '../lib/kafka-consumer.js';
 import { parseCreatorContributionMetadata } from '../goal-pack/contribution-metadata.js';
 import { creatorContributionContentHash, validatedPublicContributionEditorialReview } from '../goal-pack/contribution-review.js';
 import { CreatorContentSnapshotSchema } from '../course/course-version.validator.js';
+import { fetchInternalMediaReadiness } from '../lib/media-client.js';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
+import { CreatorResourceResolver, CreatorResourceResolverError } from '../roadmap/creator-resource-resolver.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -110,7 +112,10 @@ function parseSubtitleContent(raw: string): { fullText: string; segments: Array<
 
 @Controller()
 export class InternalController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly creatorResourceResolver: CreatorResourceResolver,
+  ) {}
 
   @Post('internal/dlq/replay')
   @UseGuards(InternalGuard)
@@ -384,6 +389,44 @@ export class InternalController {
     }
   }
 
+  @Get('internal/course-versions/:id/resource-manifest')
+  @UseGuards(InternalGuard)
+  async getCourseVersionResourceManifest(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id } = req.params;
+    try {
+      const manifest = await this.creatorResourceResolver.buildGenericManifest(id, traceId);
+      const response: ApiResponse<typeof manifest> = {
+        success: true,
+        code: 200,
+        message: 'Course version resource manifest fetched',
+        data: manifest,
+        trace_id: traceId,
+      };
+      return res.status(200).json(response);
+    } catch (err: any) {
+      if (err instanceof CreatorResourceResolverError) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: err.statusCode,
+          message: err.message,
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(err.statusCode).json(response);
+      }
+      logger.error({ err, id }, 'getCourseVersionResourceManifest error');
+      const response: ApiResponse<null> = {
+        success: false,
+        code: 503,
+        message: 'Course version resource manifest unavailable',
+        data: null,
+        trace_id: traceId,
+      };
+      return res.status(503).json(response);
+    }
+  }
+
   @Get('internal/media-assets/:id/course-versions')
   @UseGuards(InternalGuard)
   async getCourseVersionsForMediaAsset(@Req() req: Request, @Res() res: Response): Promise<Response> {
@@ -394,14 +437,15 @@ export class InternalController {
         sectionVersion: { courseVersion: { status: { in: ['PUBLISHED', 'RETIRED'] } } },
       },
       select: {
+        isFree: true,
         sectionVersion: {
           select: { courseVersion: { select: { id: true, courseId: true } } },
         },
       },
     });
-    const byVersionId = new Map(versions.map(({ sectionVersion }) => {
+    const byVersionId = new Map(versions.map(({ isFree, sectionVersion }) => {
       const version = sectionVersion.courseVersion;
-      return [version.id, { courseId: version.courseId, courseVersionId: version.id }] as const;
+      return [version.id, { courseId: version.courseId, courseVersionId: version.id, ...(isFree ? { isFree: true } : {}) }] as const;
     }));
     const resourceVersions = await this.prisma.courseVersion.findMany({
       where: {
@@ -420,6 +464,418 @@ export class InternalController {
       success: true, code: 200, message: 'Media course versions fetched',
       data: { versions: [...byVersionId.values()] }, trace_id: traceId,
     });
+  }
+
+  @Get('internal/lessons/:id/preview-verification')
+  @UseGuards(InternalGuard)
+  async getLessonPreviewVerification(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id } = req.params;
+    try {
+      const lessonVersion = await this.prisma.lessonVersion.findUnique({
+        where: { id },
+        include: {
+          sectionVersion: {
+            include: {
+              courseVersion: {
+                include: {
+                  course: {
+                    select: {
+                      id: true,
+                      status: true,
+                      discoveryStatus: true,
+                      servingStatus: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (lessonVersion) {
+        const { courseVersion } = lessonVersion.sectionVersion;
+        const { course } = courseVersion;
+        const isCourseFree = Number(courseVersion.price ?? 0) === 0;
+        const isAllowed =
+          courseVersion.status === 'PUBLISHED' &&
+          course.status === 'PUBLISHED' &&
+          course.discoveryStatus === 'VISIBLE' &&
+          course.servingStatus === 'AVAILABLE' &&
+          Boolean(lessonVersion.isFree || isCourseFree);
+
+        if (!isAllowed) {
+          return res.status(403).json({
+            success: false,
+            code: 403,
+            message: 'Lesson preview is not available',
+            data: null,
+            trace_id: traceId,
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          code: 200,
+          message: 'Lesson preview authorized',
+          data: {
+            allowed: true,
+            mediaAssetId: lessonVersion.mediaAssetId,
+            type: lessonVersion.type,
+            videoUrl: lessonVersion.videoUrl,
+          },
+          trace_id: traceId,
+        });
+      }
+
+      const baseLesson = await this.prisma.lesson.findUnique({
+        where: { id },
+        include: {
+          chapter: {
+            include: {
+              course: {
+                select: {
+                  id: true,
+                  status: true,
+                  discoveryStatus: true,
+                  servingStatus: true,
+                  price: true,
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (baseLesson) {
+        const { course } = baseLesson.chapter;
+        const isCourseFree = Number(course.price ?? 0) === 0;
+        const isAllowed =
+          course.status === 'PUBLISHED' &&
+          course.discoveryStatus === 'VISIBLE' &&
+          course.servingStatus === 'AVAILABLE' &&
+          Boolean(baseLesson.isFree || isCourseFree);
+
+        if (!isAllowed) {
+          return res.status(403).json({
+            success: false,
+            code: 403,
+            message: 'Lesson preview is not available',
+            data: null,
+            trace_id: traceId,
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          code: 200,
+          message: 'Lesson preview authorized',
+          data: {
+            allowed: true,
+            mediaAssetId: null,
+            type: baseLesson.sourceType === 'UPLOAD' || Boolean(baseLesson.videoUrl) ? 'VIDEO' : 'ARTICLE',
+            videoUrl: baseLesson.videoUrl,
+          },
+          trace_id: traceId,
+        });
+      }
+
+      return res.status(404).json({
+        success: false,
+        code: 404,
+        message: 'Lesson not found',
+        data: null,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, id }, 'getLessonPreviewVerification error');
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Preview verification unavailable',
+        data: null,
+        trace_id: traceId,
+      });
+    }
+  }
+
+  /** Exact-version free selector proof consumed by Media before serving preview bytes. */
+  @Get('internal/course-versions/:versionId/free-preview-proof')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getExactFreePreviewProof(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { versionId } = req.params;
+    const selectorType = String(req.query.selectorType ?? '').toUpperCase();
+    const selectorId = String(req.query.selectorId ?? '');
+    if (!['LESSON', 'RESOURCE'].includes(selectorType) || !selectorId) {
+      return res.status(400).json({ success: false, code: 400, message: 'A valid selectorType and selectorId are required', data: null, trace_id: traceId });
+    }
+    try {
+      const version = await this.prisma.courseVersion.findFirst({
+        where: { id: versionId },
+        select: {
+          id: true, courseId: true, status: true, price: true, creatorContent: true,
+          course: { select: { id: true, status: true, discoveryStatus: true, servingStatus: true, instructorId: true } },
+        },
+      });
+      if (!version || version.courseId !== version.course.id) {
+        return res.status(404).json({ success: false, code: 404, message: 'Course version not found', data: null, trace_id: traceId });
+      }
+      if (version.status !== 'PUBLISHED' || version.course.status !== 'PUBLISHED'
+        || version.course.discoveryStatus !== 'VISIBLE' || version.course.servingStatus !== 'AVAILABLE') {
+        return res.status(403).json({ success: false, code: 403, message: 'Free preview is not available', data: null, trace_id: traceId });
+      }
+
+      let mediaAssetId: string | null = null;
+      let mediaType: 'VIDEO' | 'DOCUMENT' | null = null;
+      let expectedLessonId: string | null = null;
+      if (selectorType === 'LESSON') {
+        const lesson = await this.prisma.lessonVersion.findFirst({
+          where: { id: selectorId, sectionVersion: { courseVersionId: version.id } },
+          select: { id: true, stableLessonKey: true, type: true, mediaAssetId: true, isFree: true },
+        });
+        if (!lesson || !(lesson.isFree || Number(version.price) === 0)) {
+          return res.status(403).json({ success: false, code: 403, message: 'Free preview is not available', data: null, trace_id: traceId });
+        }
+        expectedLessonId = lesson.stableLessonKey.startsWith('lesson:')
+          ? lesson.stableLessonKey.slice('lesson:'.length)
+          : null;
+        if (lesson.mediaAssetId && lesson.type !== 'VIDEO') {
+          return res.status(403).json({ success: false, code: 403, message: 'Free preview media is not available', data: null, trace_id: traceId });
+        }
+        mediaAssetId = lesson.mediaAssetId;
+        mediaType = lesson.type === 'VIDEO' && mediaAssetId ? 'VIDEO' : null;
+      } else {
+        const manifest = CreatorContentSnapshotSchema.safeParse(version.creatorContent);
+        const resource = manifest.success ? manifest.data.resources.find((item) => item.key === selectorId) : null;
+        if (!resource || Number(version.price) !== 0) {
+          return res.status(403).json({ success: false, code: 403, message: 'Free preview is not available', data: null, trace_id: traceId });
+        }
+        mediaAssetId = resource.mediaAssetId ?? null;
+        mediaType = mediaAssetId ? 'DOCUMENT' : null;
+      }
+      if (mediaAssetId && mediaType) {
+        const readiness = await fetchInternalMediaReadiness([mediaAssetId], traceId);
+        const media = readiness.get(mediaAssetId);
+        if (!media || media.type !== mediaType || !['UPLOADED', 'PROCESSED'].includes(media.status)
+          || media.accessClass !== 'COURSE_CONTENT' || media.courseId !== version.courseId
+          || media.lessonId !== expectedLessonId || media.uploaderId !== version.course.instructorId) {
+          return res.status(403).json({ success: false, code: 403, message: 'Free preview media is not available', data: null, trace_id: traceId });
+        }
+      }
+      const data = {
+        courseVersionId: version.id,
+        courseId: version.courseId,
+        selectorType,
+        selectorId,
+        access: 'FREE' as const,
+        publicationStatus: version.status,
+        servingStatus: version.course.servingStatus,
+        mediaAssetId,
+        mediaType,
+      };
+      return res.status(200).json({ success: true, code: 200, message: 'Exact free preview verified', data, trace_id: traceId });
+    } catch (error) {
+      logger.warn({ error, versionId, selectorType, selectorId, traceId }, 'Exact free preview proof unavailable');
+      return res.status(503).json({ success: false, code: 503, message: 'Free preview verification unavailable', data: null, trace_id: traceId });
+    }
+  }
+
+  /** Approved captions bound to one exact published CourseVersion and LessonVersion. */
+  @Get('internal/course-versions/:versionId/lessons/:lessonVersionId/free-preview-captions/:language')
+  @UseGuards(InternalGuard)
+  @InternalScopes('course:read')
+  async getExactFreePreviewCaptions(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { versionId, lessonVersionId, language } = req.params;
+    try {
+      const lesson = await this.prisma.lessonVersion.findFirst({
+        where: {
+          id: lessonVersionId,
+          sectionVersion: {
+            courseVersionId: versionId,
+            courseVersion: {
+              status: 'PUBLISHED',
+              course: { status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE' },
+            },
+          },
+        },
+        select: { id: true, isFree: true, sectionVersion: { select: { courseVersion: { select: { price: true } } } } },
+      });
+      if (!lesson || !(lesson.isFree || Number(lesson.sectionVersion.courseVersion.price) === 0)) {
+        return res.status(403).json({ success: false, code: 403, message: 'Captions preview is not available', data: null, trace_id: traceId });
+      }
+      const transcript = await this.prisma.lessonTranscript.findFirst({
+        where: { lessonVersionId: lesson.id, language, contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED' },
+        select: { fullText: true, segments: true, language: true },
+      });
+      if (!transcript) {
+        return res.status(404).json({ success: false, code: 404, message: 'Captions not found', data: null, trace_id: traceId });
+      }
+      return res.status(200).json({ success: true, code: 200, message: 'Captions fetched', data: { courseVersionId: versionId, lessonVersionId: lesson.id, ...transcript }, trace_id: traceId });
+    } catch (error) {
+      logger.warn({ error, versionId, lessonVersionId, language, traceId }, 'Exact free preview captions unavailable');
+      return res.status(503).json({ success: false, code: 503, message: 'Preview captions unavailable', data: null, trace_id: traceId });
+    }
+  }
+
+  @Get('internal/lessons/:id/preview-captions/:language')
+  @UseGuards(InternalGuard)
+  async getLessonPreviewCaptions(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { id, language } = req.params;
+    try {
+      const lessonVersion = await this.prisma.lessonVersion.findUnique({
+        where: { id },
+        include: {
+          sectionVersion: {
+            include: {
+              courseVersion: {
+                include: {
+                  course: {
+                    select: {
+                      status: true,
+                      discoveryStatus: true,
+                      servingStatus: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      let isAllowed = false;
+      if (lessonVersion) {
+        const { courseVersion } = lessonVersion.sectionVersion;
+        const { course } = courseVersion;
+        const isCourseFree = Number(courseVersion.price ?? 0) === 0;
+        isAllowed =
+          courseVersion.status === 'PUBLISHED' &&
+          course.status === 'PUBLISHED' &&
+          course.discoveryStatus === 'VISIBLE' &&
+          course.servingStatus === 'AVAILABLE' &&
+          Boolean(lessonVersion.isFree || isCourseFree);
+      }
+
+      if (!isAllowed) {
+        return res.status(403).json({
+          success: false,
+          code: 403,
+          message: 'Captions preview is not available',
+          data: null,
+          trace_id: traceId,
+        });
+      }
+
+      const transcript = await this.prisma.lessonTranscript.findFirst({
+        where: {
+          lessonVersionId: id,
+          language,
+          contentKind: 'VERBATIM_TRANSCRIPT',
+          reviewStatus: 'APPROVED',
+        },
+        select: {
+          fullText: true,
+          segments: true,
+          language: true,
+        },
+      });
+
+      if (!transcript) {
+        return res.status(404).json({
+          success: false,
+          code: 404,
+          message: 'Captions not found',
+          data: null,
+          trace_id: traceId,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Captions fetched',
+        data: transcript,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, id, language }, 'getLessonPreviewCaptions error');
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Preview captions unavailable',
+        data: null,
+        trace_id: traceId,
+      });
+    }
+  }
+
+  @Get('internal/resources/:key/preview-verification')
+  @UseGuards(InternalGuard)
+  async getResourcePreviewVerification(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const { key } = req.params;
+    try {
+      const publishedVersions = await this.prisma.courseVersion.findMany({
+        where: {
+          status: 'PUBLISHED',
+          course: {
+            status: 'PUBLISHED',
+            discoveryStatus: 'VISIBLE',
+            servingStatus: 'AVAILABLE',
+          },
+        },
+        select: {
+          price: true,
+          creatorContent: true,
+        },
+      });
+
+      for (const pv of publishedVersions) {
+        if (!pv.creatorContent) continue;
+        const parsed = CreatorContentSnapshotSchema.safeParse(pv.creatorContent);
+        if (!parsed.success) continue;
+        const found = parsed.data.resources.find((r) => r.key === key);
+        if (found) {
+          const isCourseFree = Number(pv.price ?? 0) === 0;
+          if (isCourseFree) {
+            return res.status(200).json({
+              success: true,
+              code: 200,
+              message: 'Resource preview authorized',
+              data: {
+                allowed: true,
+                mediaAssetId: found.mediaAssetId ?? null,
+                kind: found.kind,
+                title: found.title,
+              },
+              trace_id: traceId,
+            });
+          }
+        }
+      }
+
+      return res.status(403).json({
+        success: false,
+        code: 403,
+        message: 'Resource preview is not available',
+        data: null,
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ err, key }, 'getResourcePreviewVerification error');
+      return res.status(503).json({
+        success: false,
+        code: 503,
+        message: 'Resource preview verification unavailable',
+        data: null,
+        trace_id: traceId,
+      });
+    }
   }
 
   @Get('internal/goal-pack-versions/:id/lifecycle')

@@ -9,7 +9,7 @@ test('R2 guest graph, drawer and browser history preserve exploration', async ({
   const drawer = page.getByRole('dialog');
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole('heading', { name: 'Nội dung cốt lõi', exact: true })).toBeVisible();
-  await expect(drawer.getByRole('heading', { name: 'Tài nguyên miễn phí', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: 'Tài nguyên miễn phí tuyển chọn', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/item=http-api-fundamentals/);
   await page.setViewportSize({ width: 390, height: 844 });
   const readerBounds = await page.locator('#roadmap-reader').boundingBox();
@@ -137,7 +137,7 @@ test('R2 changed reading journeys meet serious/critical accessibility checks @a1
   await expect(page.getByRole('link', { name: 'Nền tảng Java', exact: true }).first()).toBeVisible();
   expect((await new AxeBuilder({ page }).include('main').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   await page.getByRole('link', { name: 'Nền tảng Java', exact: true }).first().click();
-  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Tài nguyên miễn phí', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Tài nguyên miễn phí tuyển chọn', exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -194,7 +194,7 @@ test('R2 account choice made during loading remains explicitly saveable', async 
 
 test('Home landing page and authentication recovery flows render correctly', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Định hướng sự nghiệp công nghệ');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Định hướng sự nghiệp với lộ trình chuẩn hóa');
   await expect(page.getByRole('heading', { name: 'Hành trình 4 bước chinh phục mục tiêu công nghệ' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng mục tiêu' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Học kinh nghiệm thực tế từ các chuyên gia' })).toBeVisible();

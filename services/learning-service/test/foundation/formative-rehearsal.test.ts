@@ -167,6 +167,7 @@ describe('W3 Formative Study Rehearsal — Tri-Role Verification', () => {
       assessmentVersion: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
+      $executeRawUnsafe: vi.fn().mockResolvedValue(1),
       $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(prisma)),
     };
 

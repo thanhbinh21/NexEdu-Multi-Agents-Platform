@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BookOpenCheck, Download, FilePlus2, GitBranch, Pencil, RotateCcw, Send, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
+import { BookOpenCheck, Download, GitBranch, Pencil, RotateCcw, Send, ShieldCheck } from 'lucide-react';
 import {
-  createAdminFoundationDraftAction,
   exportAdminFoundationPackAction,
   getAdminFoundationDraftAction,
   getAdminGoalPacksAction,
@@ -70,34 +70,11 @@ export default function AdminLearningFoundationPage() {
     setMessage(null);
   }
 
-  function beginNewPack() {
-    setActiveDraft(null);
-    setEditor({ ...draftToEditorState(), key: `FOUNDATION_${crypto.randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`, goalId: 'FOUNDATION' });
-    setChangeSummary('Initial NexEdu Foundation revision');
-    setExpectedUpdatedAt('');
-    setEditorDirty(true);
-    setEditorOpen(true);
-    setMessage(null);
-  }
-
-  async function beginRevision(versionId: string) {
-    setEditorBusy(true);
-    const result = await getAdminFoundationDraftAction(versionId);
-    setEditorBusy(false);
-    if (!result.success || !result.data) {
-      setMessage(result.message || 'Không thể tải version nguồn cho revision mới.');
+  async function saveDraft() {
+    if (!activeDraft) {
+      setMessage('Foundation authoring is retired. Use the canonical Roadmap editor for new content.');
       return;
     }
-    setActiveDraft(null);
-    setEditor(draftToEditorState(result.data));
-    setChangeSummary(`Revision mới dựa trên v${result.data.version}: `);
-    setExpectedUpdatedAt('');
-    setEditorDirty(true);
-    setEditorOpen(true);
-    setMessage(null);
-  }
-
-  async function saveDraft() {
     if (changeSummary.trim().length < 5) {
       setMessage('Change summary cần mô tả lý do thay đổi, tối thiểu 5 ký tự.');
       return;
@@ -111,9 +88,7 @@ export default function AdminLearningFoundationPage() {
     }
     const input: CreatorGoalPackDraftInput & { changeSummary: string } = { ...editorStateToInput(editor), changeSummary: changeSummary.trim() };
     setEditorBusy(true);
-    const result = activeDraft
-      ? await updateAdminFoundationDraftAction(activeDraft.id, { ...input, expectedUpdatedAt })
-      : await createAdminFoundationDraftAction(input);
+    const result = await updateAdminFoundationDraftAction(activeDraft.id, { ...input, expectedUpdatedAt });
     setEditorBusy(false);
     if (!result.success || !result.data) {
       setMessage(result.message || 'Không thể lưu Foundation draft.');
@@ -243,22 +218,17 @@ export default function AdminLearningFoundationPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <CardTitle className="text-base">NEXEDU Foundation</CardTitle>
-              <CardDescription className="mt-1 max-w-3xl text-sm leading-6">Nội dung nền tảng do NEXEDU duy trì độc lập với Creator và Course. Admin có thể soạn draft, review nội bộ theo đúng revision, publish, sửa, rút và khôi phục.</CardDescription>
+              <CardDescription className="mt-1 max-w-3xl text-sm leading-6">Nội dung nền tảng do NEXEDU duy trì độc lập với Creator và Course. Admin có thể sửa draft hiện có, review theo đúng revision, publish, rút và khôi phục version.</CardDescription>
             </div>
-            <Button type="button" onClick={beginNewPack}><FilePlus2 className="mr-2 size-4" />Tạo nội dung Foundation</Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-4 pt-5">
-          {packs.filter((pack) => pack.isFoundation).length === 0 && <p className="text-sm text-slate-600">Chưa có NEXEDU Foundation pack. Tạo nội dung đầu tiên tại đây.</p>}
+          {packs.filter((pack) => pack.isFoundation).length === 0 && <p className="text-sm text-slate-600">Chưa có NEXEDU Foundation pack để duy trì. Nội dung mới thuộc <Link href="/admin/roadmaps" className="font-semibold text-primary underline underline-offset-4">Roadmap &amp; Item</Link>.</p>}
           {packs.filter((pack) => pack.isFoundation).map((pack) => {
-            const latest = [...pack.versions].sort((a, b) => b.version - a.version)[0];
-            const hasDraft = pack.versions.some((version) => version.status === 'DRAFT');
-            const revisionSource = pack.versions.find((version) => version.status === 'PUBLISHED') ?? latest;
             return <section key={pack.id} className="space-y-3 border-b border-slate-200 pb-4 last:border-0 last:pb-0">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><h2 className="font-semibold text-slate-900">{pack.title}</h2><p className="mt-1 text-xs text-slate-600">{pack.key} · {pack.versions.length} phiên bản · Owner NEXEDU Foundation</p></div>
                 <div className="flex flex-wrap gap-2">
-                  {revisionSource && !hasDraft && <Button type="button" variant="outline" size="sm" disabled={editorBusy} onClick={() => void beginRevision(revisionSource.id)}>Tạo revision</Button>}
                   <Button type="button" variant="outline" size="sm" disabled={editorBusy} onClick={() => void exportHistory(pack.key)}><Download className="mr-1.5 size-3.5" />Xuất canonical history</Button>
                 </div>
               </div>
@@ -286,9 +256,9 @@ export default function AdminLearningFoundationPage() {
         </CardContent>
       </Card>
 
-      {editorOpen && <Card className="rounded-2xl border-primary/25 bg-white shadow-sm">
+      {editorOpen && activeDraft && <Card className="rounded-2xl border-primary/25 bg-white shadow-sm">
         <CardHeader className="border-b border-slate-200">
-          <CardTitle className="text-base">{activeDraft ? `Biên tập ${activeDraft.key} · v${activeDraft.version}` : 'Biên tập Foundation draft'}</CardTitle>
+          <CardTitle className="text-base">Biên tập {activeDraft.key} · v{activeDraft.version}</CardTitle>
           <CardDescription>Chỉnh sửa bản nháp tạo revision mới. Review nội bộ chỉ áp dụng cho đúng content hash và cần thực hiện lại sau khi sửa.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-5 pt-5">

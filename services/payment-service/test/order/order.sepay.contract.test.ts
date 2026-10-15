@@ -310,6 +310,140 @@ describe('OrderController SePay checkout contract', () => {
     expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
   });
 
+  describe('exact offer boundary verification (WP07)', () => {
+    it('rejects order creation with 409 when expectedCourseVersionId mismatches active published version', async () => {
+      process.env.NODE_ENV = 'production';
+      const controller = new OrderController(prismaMock as never);
+      const res = response();
+
+      await controller.createOrder(
+        {
+          body: {
+            courseId: 'course-1',
+            expectedCourseVersionId: '88888888-8888-4888-8888-888888888888',
+          },
+          headers: { 'x-trace-id': 'trace-offer-version-mismatch' },
+        } as never,
+        res as never,
+      );
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          code: 409,
+          message: 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn',
+        }),
+      );
+      expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects order creation with 409 when expectedPriceVnd mismatches current course price', async () => {
+      process.env.NODE_ENV = 'production';
+      const controller = new OrderController(prismaMock as never);
+      const res = response();
+
+      await controller.createOrder(
+        {
+          body: {
+            courseId: 'course-1',
+            expectedPriceVnd: 199_000,
+          },
+          headers: { 'x-trace-id': 'trace-offer-price-mismatch' },
+        } as never,
+        res as never,
+      );
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          code: 409,
+          message: 'Giá khóa học đã thay đổi so với ưu đãi hiển thị',
+        }),
+      );
+      expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('succeeds order creation when expectedCourseVersionId and expectedPriceVnd match exactly', async () => {
+      process.env.NODE_ENV = 'production';
+      const controller = new OrderController(prismaMock as never);
+      const res = response();
+
+      await controller.createOrder(
+        {
+          body: {
+            courseId: 'course-1',
+            expectedCourseVersionId: '33333333-3333-4333-8333-333333333333',
+            expectedPriceVnd: 250_000,
+          },
+          headers: { 'x-trace-id': 'trace-offer-match' },
+        } as never,
+        res as never,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: true,
+          code: 201,
+          data: expect.objectContaining({
+            orderId: 'order-1',
+            courseVersionId: '33333333-3333-4333-8333-333333333333',
+          }),
+        }),
+      );
+    });
+
+    it('rejects continuePayment with 409 when expectedCourseVersionId mismatches current course version', async () => {
+      process.env.NODE_ENV = 'production';
+      const controller = new OrderController(prismaMock as never);
+      const res = response();
+
+      await controller.continuePayment(
+        {
+          body: {
+            expectedCourseVersionId: '99999999-9999-4999-8999-999999999999',
+          },
+          headers: { 'x-trace-id': 'trace-continue-version-mismatch' },
+        } as never,
+        res as never,
+        'order-1',
+      );
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          code: 409,
+          message: 'Phiên bản khóa học đã thay đổi hoặc không khớp với ưu đãi mong muốn',
+        }),
+      );
+    });
+
+    it('rejects continuePayment with 409 when expectedPriceVnd mismatches current course price', async () => {
+      process.env.NODE_ENV = 'production';
+      const controller = new OrderController(prismaMock as never);
+      const res = response();
+
+      await controller.continuePayment(
+        {
+          body: {
+            expectedPriceVnd: 300_000,
+          },
+          headers: { 'x-trace-id': 'trace-continue-price-mismatch' },
+        } as never,
+        res as never,
+        'order-1',
+      );
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          code: 409,
+          message: 'Giá khóa học đã thay đổi so với ưu đãi hiển thị',
+        }),
+      );
+    });
+  });
+
   it('hides saved pending transfer instructions from learner order history while checkout is disabled', async () => {
     const controller = new OrderController(prismaMock as never);
     const res = response();

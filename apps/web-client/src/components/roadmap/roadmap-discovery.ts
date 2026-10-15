@@ -1,26 +1,280 @@
-import type { RoadmapDataset, RoadmapItem, RoadmapKind } from '@lms/types';
+import type { Roadmap, RoadmapDataset, RoadmapItem, RoadmapKind } from '@lms/types';
 
 export function normalizeSearch(value: string) {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim().replace(/\s+/g, ' ');
+  return value
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export function isWordMatch(text: string, term: string): boolean {
+  if (!text || !term) return false;
+  const normText = normalizeSearch(text);
+  const normTerm = normalizeSearch(term);
+  if (normText === normTerm) return true;
+
+  // Split into token words
+  const words = normText.split(/[\s,./\-_:;()]+/);
+  if (words.includes(normTerm)) return true;
+
+  // For short tokens (e.g. 'java', 'sql', 'git', 'go'), prevent false substring matches (e.g. 'java' matching 'javascript')
+  if (normTerm.length <= 4) {
+    return words.some((w) => w === normTerm || (w.startsWith(normTerm) && !w.startsWith('javascript')));
+  }
+
+  // For longer tokens, allow substring or word match
+  return words.some((w) => w.includes(normTerm));
+}
+
+function scoreRoadmap(r: Roadmap, terms: string[], itemIds: Set<string>): number {
+  if (!terms.length) return 0;
+  let score = 0;
+  const joinedTerms = terms.join(' ');
+
+  // 1. Exact slug match (highest priority: e.g. /roadmaps/java when searching 'java')
+  if (r.slug === joinedTerms) {
+    score += 1500;
+  } else if (terms.some((t) => t === r.slug)) {
+    score += 1000;
+  }
+
+  // 2. Exact or word match in title
+  const normTitle = normalizeSearch(r.title);
+  if (normTitle === joinedTerms) {
+    score += 1200;
+  } else if (terms.every((t) => isWordMatch(r.title, t))) {
+    score += 800;
+  }
+
+  // 3. Branches match (e.g. branch backend.java 'Java / Spring Boot / PostgreSQL')
+  if (r.branches?.some((b) => terms.some((t) => isWordMatch(b.title, t) || isWordMatch(b.id, t)))) {
+    score += 600;
+  }
+
+  // 4. Choice sets match
+  if (r.choiceSets?.some((c) => terms.some((t) => isWordMatch(c.title, t)))) {
+    score += 450;
+  }
+
+  // 5. In-scope curriculum topics match
+  if (r.scope?.inScope?.some((s) => terms.some((t) => isWordMatch(s, t)))) {
+    score += 350;
+  }
+
+  // 6. Placed Items match
+  const matchingPlacements = r.placements.filter((p) => itemIds.has(p.itemId));
+  if (matchingPlacements.length > 0) {
+    score += 300 + Math.min(matchingPlacements.length * 15, 150);
+  }
+
+  // 7. General description or audience match
+  if (terms.every((t) => isWordMatch(r.description, t) || isWordMatch(r.scope?.audience ?? '', t))) {
+    score += 150;
+  }
+
+  return score;
+}
+
+export interface RoadmapDomain {
+  id: string;
+  label: string;
+  description: string;
+  slugs: string[];
+  suggestedSkills: Array<{ title: string; slug: string }>;
+}
+
+export const ROADMAP_DOMAINS: RoadmapDomain[] = [
+  {
+    id: 'backend',
+    label: 'Backend & Hệ thống',
+    description: 'Xây dựng API, xử lý dữ liệu, tối ưu hiệu năng và kiến trúc máy chủ.',
+    slugs: ['backend', 'java', 'spring-boot', 'sql', 'nodejs', 'python', 'networking'],
+    suggestedSkills: [
+      { title: 'Java', slug: 'java' },
+      { title: 'Spring Boot', slug: 'spring-boot' },
+      { title: 'SQL', slug: 'sql' },
+      { title: 'Docker', slug: 'docker' },
+      { title: 'Node.js', slug: 'nodejs' },
+      { title: 'Mạng máy tính', slug: 'networking' },
+    ],
+  },
+  {
+    id: 'frontend',
+    label: 'Frontend & Giao diện',
+    description: 'Giao diện tương tác, tối ưu trải nghiệm người dùng và kiến trúc web hiện đại.',
+    slugs: ['frontend', 'react', 'typescript', 'javascript'],
+    suggestedSkills: [
+      { title: 'React', slug: 'react' },
+      { title: 'TypeScript', slug: 'typescript' },
+      { title: 'JavaScript', slug: 'javascript' },
+      { title: 'Git và GitHub', slug: 'git-github' },
+    ],
+  },
+  {
+    id: 'fullstack',
+    label: 'Full Stack Web',
+    description: 'Bao quát toàn diện từ giao diện người dùng đến dịch vụ backend và cơ sở dữ liệu.',
+    slugs: ['full-stack', 'frontend', 'backend', 'react', 'nodejs', 'sql'],
+    suggestedSkills: [
+      { title: 'React', slug: 'react' },
+      { title: 'Node.js', slug: 'nodejs' },
+      { title: 'SQL', slug: 'sql' },
+      { title: 'Docker', slug: 'docker' },
+      { title: 'Git và GitHub', slug: 'git-github' },
+    ],
+  },
+  {
+    id: 'devops',
+    label: 'DevOps & Đám mây',
+    description: 'Tự động hóa CI/CD, đóng gói container, quản trị cụm và hạ tầng Linux.',
+    slugs: ['devops', 'docker', 'kubernetes', 'linux', 'git-github'],
+    suggestedSkills: [
+      { title: 'Docker', slug: 'docker' },
+      { title: 'Kubernetes', slug: 'kubernetes' },
+      { title: 'Linux', slug: 'linux' },
+      { title: 'Git và GitHub', slug: 'git-github' },
+    ],
+  },
+  {
+    id: 'ai-data',
+    label: 'AI & Dữ liệu',
+    description: 'Mô hình học máy, mạng nơ-ron, đường ống xử lý dữ liệu và trích xuất tri thức.',
+    slugs: ['ai-ml-engineer', 'data-engineer', 'python', 'sql'],
+    suggestedSkills: [
+      { title: 'Python', slug: 'python' },
+      { title: 'SQL', slug: 'sql' },
+      { title: 'Docker', slug: 'docker' },
+    ],
+  },
+  {
+    id: 'qa',
+    label: 'QA & Kiểm thử',
+    description: 'Đảm bảo chất lượng, kiểm thử tự động, tích hợp CI và quy chuẩn phát hành.',
+    slugs: ['qa', 'python', 'git-github', 'linux'],
+    suggestedSkills: [
+      { title: 'Python', slug: 'python' },
+      { title: 'Git và GitHub', slug: 'git-github' },
+      { title: 'Linux', slug: 'linux' },
+    ],
+  },
+];
+
+export function getCleanAudience(roadmap: Roadmap): string {
+  const audience = roadmap.scope?.audience?.trim() ?? '';
+  const lower = audience.toLowerCase();
+  if (
+    !audience ||
+    (lower.includes('người tự học') &&
+      (lower.includes(roadmap.title.toLowerCase()) || lower.includes('prerequisite của roadmap')))
+  ) {
+    if (roadmap.kind === 'ROLE_BASED') {
+      return `Dành cho người học định hướng trở thành ${roadmap.title}, từ nền tảng kiến trúc đến kỹ năng giải quyết bài toán thực tế.`;
+    }
+    return `Làm chủ chuyên sâu ${roadmap.title}: nguyên lý hoạt động, thực hành chuẩn mực và ứng dụng trong dự án.`;
+  }
+  return audience;
 }
 
 /** Search only the owner-filtered public snapshot; stable IDs break ties. */
-export function searchRoadmaps(dataset: RoadmapDataset, query: string, kind?: RoadmapKind) {
+export function searchRoadmaps(
+  dataset: RoadmapDataset,
+  query: string,
+  kind?: RoadmapKind,
+  domainId?: string
+) {
   const terms = normalizeSearch(query).split(' ').filter(Boolean);
-  const matches = (values: string[]) => terms.every(term => normalizeSearch(values.join(' ')).includes(term));
-  const roadmaps = dataset.roadmaps.filter(r => (!kind || r.kind === kind) && ['PREVIEW', 'SUPPORTED'].includes(r.status));
-  const items = dataset.items.filter(item => matches([item.title, item.id, ...item.aliases ?? [], ...item.tags ?? []]))
-    .sort((a, b) => normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id));
-  const itemIds = new Set(items.map(item => item.id));
+  const activeDomain = ROADMAP_DOMAINS.find((d) => d.id === domainId);
+
+  const availableRoadmaps = dataset.roadmaps.filter(
+    (r) =>
+      (!kind || r.kind === kind) &&
+      (!activeDomain || activeDomain.slugs.includes(r.slug)) &&
+      ['PREVIEW', 'SUPPORTED'].includes(r.status),
+  );
+
+  // Match items with tokenized word boundary checking
+  const items = dataset.items
+    .filter((item) => {
+      if (!terms.length) return false;
+      return terms.every((term) => {
+        const inTitle = isWordMatch(item.title, term);
+        const inId = item.id.split(/[\s,./\-_:;()]+/).includes(term);
+        const inAliases = (item.aliases ?? []).some((a) => isWordMatch(a, term));
+        const inTags = (item.tags ?? []).some((t) => isWordMatch(t, term));
+        const inSummary = isWordMatch(item.summary, term);
+        return inTitle || inId || inAliases || inTags || inSummary;
+      });
+    })
+    .sort((a, b) => {
+      // Prioritize items with exact title matches
+      const aExact = terms.some((t) => isWordMatch(a.title, t));
+      const bExact = terms.some((t) => isWordMatch(b.title, t));
+      if (aExact && !bExact) return -1;
+      if (!aExact && bExact) return 1;
+      return normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id);
+    });
+
+  const itemIds = new Set(items.map((item) => item.id));
+
+  // Build visible items context
   const visibleItems: { item: RoadmapItem; slug: string; roadmapTitle: string }[] = [];
   for (const item of items) {
-    const context = roadmaps.filter(r => r.placements.some(p => p.itemId === item.id))
-      .sort((a, b) => Number(b.kind === 'SKILL_BASED') - Number(a.kind === 'SKILL_BASED') || a.slug.localeCompare(b.slug))[0];
-    if (context) visibleItems.push({ item, slug: context.slug, roadmapTitle: context.title });
+    const context = availableRoadmaps
+      .filter((r) => r.placements.some((p) => p.itemId === item.id))
+      .sort(
+        (a, b) =>
+          Number(b.kind === 'SKILL_BASED') - Number(a.kind === 'SKILL_BASED') || a.slug.localeCompare(b.slug),
+      )[0];
+    if (context) {
+      visibleItems.push({ item, slug: context.slug, roadmapTitle: context.title });
+    }
   }
+
+  // Filter and score roadmaps
+  const filteredRoadmaps = availableRoadmaps.filter((r) => {
+    if (!terms.length) return true;
+    return scoreRoadmap(r, terms, itemIds) > 0;
+  });
+
+  // Sort roadmaps: highest relevance score first, then SUPPORTED status, then Vietnamese title
+  const sortedRoadmaps = [...filteredRoadmaps].sort((a, b) => {
+    if (terms.length > 0) {
+      const scoreA = scoreRoadmap(a, terms, itemIds);
+      const scoreB = scoreRoadmap(b, terms, itemIds);
+      if (scoreB !== scoreA) {
+        return scoreB - scoreA;
+      }
+    }
+    // Status priority: SUPPORTED before PREVIEW
+    if (a.status !== b.status) {
+      return a.status === 'SUPPORTED' ? -1 : 1;
+    }
+    return normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id);
+  });
+
+  // Count metrics for category filter badges
+  const totalAvailable = dataset.roadmaps.filter((r) => ['PREVIEW', 'SUPPORTED'].includes(r.status));
+  const roleCount = totalAvailable.filter((r) => r.kind === 'ROLE_BASED').length;
+  const skillCount = totalAvailable.filter((r) => r.kind === 'SKILL_BASED').length;
+
   return {
-    roadmaps: roadmaps.filter(r => !terms.length || matches([r.title, r.slug, r.description]) || r.placements.some(p => itemIds.has(p.itemId)))
-      .sort((a, b) => normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id)),
+    roadmaps: sortedRoadmaps,
     items: terms.length ? visibleItems : [],
+    counts: {
+      total: totalAvailable.length,
+      role: roleCount,
+      skill: skillCount,
+      matching: sortedRoadmaps.length,
+    },
+    activeDomain,
+    domains: ROADMAP_DOMAINS.map((dom) => ({
+      ...dom,
+      count: totalAvailable.filter(
+        (r) => (!kind || r.kind === kind) && dom.slugs.includes(r.slug)
+      ).length,
+    })),
   };
 }

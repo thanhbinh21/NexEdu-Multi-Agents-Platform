@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkCreatorMutationEligibility } from '../../src/lib/auth-client.js';
+import { checkCreatorMutationEligibility, fetchCurrentAuthUser } from '../../src/lib/auth-client.js';
 
 function eligibilityResponse(body: unknown, status = 200) {
   return {
@@ -38,6 +38,20 @@ describe('Payment creator mutation eligibility', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('preserves Auth permission denials when looking up the current account', async () => {
+    fetchMock.mockResolvedValue(eligibilityResponse({ success: false, code: 403 }, 403));
+
+    await expect(fetchCurrentAuthUser('admin-1', 'trace-admin-allowlist-denied'))
+      .resolves.toEqual({ kind: 'FORBIDDEN' });
+  });
+
+  it('keeps Auth server errors unavailable when looking up the current account', async () => {
+    fetchMock.mockResolvedValue(eligibilityResponse({}, 503));
+
+    await expect(fetchCurrentAuthUser('admin-1', 'trace-auth-unavailable'))
+      .resolves.toEqual({ kind: 'UNAVAILABLE' });
   });
 
   it.each(['CREATOR', 'INSTRUCTOR'])('allows an Auth-confirmed eligible %s identity', async (role) => {

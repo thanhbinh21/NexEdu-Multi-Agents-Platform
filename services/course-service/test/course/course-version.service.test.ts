@@ -38,6 +38,21 @@ function prismaMock() {
 }
 
 describe('Course publish preflight', () => {
+  it('freezes the effective category in the version fingerprint', () => {
+    const categorizedCourse = {
+      ...course,
+      categoryId: 'category-original',
+      status: 'PUBLISHED',
+      authoringDraft: { metadata: { categoryId: 'category-review' } },
+    };
+    const snapshot = buildPublishedSnapshot(categorizedCourse as any, input);
+
+    expect(snapshot.categoryId).toBe('category-review');
+    expect(snapshot.sourceFingerprint).not.toBe(
+      buildPublishedSnapshot({ ...categorizedCourse, authoringDraft: { metadata: { categoryId: 'category-other' } } } as any, input).sourceFingerprint,
+    );
+  });
+
   it('allows an explicit free content-first policy and keeps paid assessment authority', () => {
     const contentOnly = { ...input, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [{ outcome: input.promise.outcomes[0], lessonKeys: ['lesson:lesson-1'], assessmentVersionIds: [], assessmentEvidence: [] }] };
     expect(buildPublishedSnapshot(course as any, contentOnly).completionPolicy).toMatchObject({ completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [] });

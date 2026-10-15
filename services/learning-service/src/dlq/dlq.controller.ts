@@ -14,6 +14,7 @@ import {
 import { AuthGuard, hashEvidence, internalHeaders, RoleGuard, Roles } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../common/http.js';
 import { requeueLearningOutbox } from '../lib/outbox.js';
+import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 type ManualRetryResult = {
   failedEvent: any;
@@ -99,7 +100,7 @@ function parseEnvelope<T>(payload: unknown, InvalidEvent: new () => Error = Inva
 
 @Controller('api/admin/dlq')
 @Roles('admin')
-@UseGuards(AuthGuard, RoleGuard)
+@UseGuards(AuthGuard, RoleGuard, ActiveAccountGuard)
 export class DlqController {
   constructor(private readonly prisma: PrismaService) {}
 

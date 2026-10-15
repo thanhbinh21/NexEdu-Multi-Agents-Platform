@@ -141,4 +141,25 @@ describe('Learning Path catalog Admin route boundary', () => {
       { method: 'getAdminVersion', guards: [AuthGuard, ActiveAccountGuard, RoleGuard], roles: ['ADMIN'], path: 'api/admin/learning-path-catalog/:key/versions/:versionId' },
     ]);
   });
+
+  it('retires both catalog creation routes without invoking the legacy write service', async () => {
+    const catalog = {
+      createDraft: vi.fn(),
+      createNextDraft: vi.fn(),
+    };
+    const controller = new LearningPathCatalogController(catalog as never);
+    const response: any = { statusCode: 0, body: null, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return body; } };
+
+    await controller.create({ body: { key: 'old-path' }, headers: { 'x-trace-id': 'trace-retired-path' } } as never, response);
+    expect(response.statusCode).toBe(410);
+    expect(response.body).toMatchObject({ success: false, code: 410, trace_id: 'trace-retired-path' });
+    expect(response.body.message).toContain('/admin/roadmaps');
+    expect(catalog.createDraft).not.toHaveBeenCalled();
+
+    const nextResponse: any = { statusCode: 0, body: null, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return body; } };
+    await controller.createNext({ params: { key: 'old-path' }, headers: { 'x-trace-id': 'trace-retired-next' } } as never, nextResponse);
+    expect(nextResponse.statusCode).toBe(410);
+    expect(nextResponse.body).toMatchObject({ success: false, code: 410, trace_id: 'trace-retired-next' });
+    expect(catalog.createNextDraft).not.toHaveBeenCalled();
+  });
 });

@@ -6,6 +6,10 @@ import type {
   RoadmapProgressStatus,
 } from './roadmap.js';
 import { normalizeReturnIntent } from './return-intent.js';
+import type { PersonalCreatorResourceSelection } from './creator-resource.js';
+import { validatePersonalResourceSelections } from './creator-resource.js';
+
+export type { PersonalCreatorResourceSelection };
 
 export type PersonalItemRef =
   | { kind: 'CANONICAL'; itemId: string }
@@ -52,6 +56,7 @@ export interface PersonalRoadmapDocument {
   branches: { id: string; title: string; choiceSetId: string }[];
   choiceSets: { id: string; title: string; required: boolean; candidates: PersonalChoiceCandidate[] }[];
   privateItems: PersonalPrivateItem[];
+  resourceSelections?: PersonalCreatorResourceSelection[];
   legacyImport?: {
     kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH';
     sourceId: string;
@@ -308,7 +313,7 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (!own(value)) {
     return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings };
   }
-  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections'].includes(key)) fail(key, 'UNKNOWN_FIELD');
   let serialized: string;
   try { serialized = JSON.stringify(value); } catch { return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings }; }
   if (new TextEncoder().encode(serialized).byteLength > MAX_BYTES) fail('$', 'DOCUMENT_TOO_LARGE');
@@ -445,6 +450,12 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   const visiting = new Set<string>(); const visited = new Set<string>();
   const visit = (id: string): boolean => { if (visiting.has(id)) return true; if (visited.has(id)) return false; visiting.add(id); for (const to of graph.get(id) ?? []) if (visit(to)) return true; visiting.delete(id); visited.add(id); return false; };
   for (const id of graph.keys()) if (visit(id)) { fail('relations', 'RELATION_CYCLE'); break; }
+
+  if (value.resourceSelections !== undefined) {
+    const validPlacementIds = new Set(placements.keys());
+    const selErrors = validatePersonalResourceSelections(value.resourceSelections, validPlacementIds);
+    errors.push(...selErrors);
+  }
 
   return { errors, warnings };
 }

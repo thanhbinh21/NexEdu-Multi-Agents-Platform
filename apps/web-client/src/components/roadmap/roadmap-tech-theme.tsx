@@ -16,6 +16,28 @@ import {
   Sparkles,
   Terminal,
 } from 'lucide-react';
+import {
+  AiBrainIcon,
+  BackendRoleIcon,
+  DataRoleIcon,
+  DevopsRoleIcon,
+  DockerIcon,
+  FrontendRoleIcon,
+  FullStackRoleIcon,
+  GitIcon,
+  JavaIcon,
+  JavaScriptIcon,
+  KubernetesIcon,
+  LinuxIcon,
+  NetworkingIcon,
+  NodeJsIcon,
+  PostgresIcon,
+  PythonIcon,
+  QaRoleIcon,
+  ReactIcon,
+  SpringBootIcon,
+  TypeScriptIcon,
+} from './tech-icons';
 
 export type TechDomain =
   | 'backend'
@@ -287,49 +309,232 @@ export function getTechTheme(itemId: string, title?: string, context?: string): 
 
 export function getRoadmapKindTheme(slug: string, kind: 'ROLE_BASED' | 'SKILL_BASED') {
   const s = slug.toLowerCase();
-  if (s.includes('backend') || s.includes('java') || s.includes('spring')) {
-    return {
-      colorName: 'blue',
-      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
-      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
-      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
-      icon: Server,
-    };
-  }
-  if (s.includes('frontend') || s.includes('react') || s.includes('javascript') || s.includes('typescript')) {
-    return {
-      colorName: 'teal',
-      badgeClass: 'bg-teal-50 text-teal-950 border-teal-200',
-      accentGrad: 'from-teal-600/10 via-teal-500/5 to-transparent',
-      borderClass: 'border-teal-200/80 hover:border-teal-500/60',
-      icon: Code2,
-    };
-  }
-  if (s.includes('devops') || s.includes('docker') || s.includes('kubernetes') || s.includes('linux')) {
+  if (s.includes('docker')) {
     return {
       colorName: 'sky',
       badgeClass: 'bg-sky-50 text-sky-950 border-sky-200',
       accentGrad: 'from-sky-600/10 via-sky-500/5 to-transparent',
       borderClass: 'border-sky-200/80 hover:border-sky-500/60',
-      icon: Container,
+      quarterCircleBg: 'radial-gradient(circle, rgba(36,150,237,0.25) 0%, rgba(36,150,237,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(36,150,237,0.3)',
+      accentHex: '#2496ED',
+      icon: DockerIcon,
     };
   }
-  if (s.includes('ai') || s.includes('ml') || s.includes('python')) {
+  if (s.includes('git')) {
     return {
-      colorName: 'purple',
-      badgeClass: 'bg-purple-50 text-purple-950 border-purple-200',
-      accentGrad: 'from-purple-600/10 via-purple-500/5 to-transparent',
-      borderClass: 'border-purple-200/80 hover:border-purple-500/60',
-      icon: Sparkles,
+      colorName: 'orange',
+      badgeClass: 'bg-orange-50 text-orange-950 border-orange-200',
+      accentGrad: 'from-orange-600/10 via-orange-500/5 to-transparent',
+      borderClass: 'border-orange-200/80 hover:border-orange-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(240,80,50,0.25) 0%, rgba(240,80,50,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(240,80,50,0.3)',
+      accentHex: '#F05032',
+      icon: GitIcon,
     };
   }
-  if (s.includes('data') || s.includes('sql')) {
+  if (s.includes('java') && !s.includes('javascript')) {
+    return {
+      colorName: 'blue',
+      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
+      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
+      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(37,99,235,0.25) 0%, rgba(231,111,0,0.12) 60%, transparent 100%)',
+      ringColor: 'rgba(37,99,235,0.3)',
+      accentHex: '#2563EB',
+      icon: JavaIcon,
+    };
+  }
+  if (s.includes('javascript')) {
+    return {
+      colorName: 'amber',
+      badgeClass: 'bg-amber-50 text-amber-950 border-amber-200',
+      accentGrad: 'from-amber-600/10 via-amber-500/5 to-transparent',
+      borderClass: 'border-amber-200/80 hover:border-amber-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(247,223,30,0.3) 0%, rgba(245,158,11,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(245,158,11,0.3)',
+      accentHex: '#EAB308',
+      icon: JavaScriptIcon,
+    };
+  }
+  if (s.includes('typescript')) {
+    return {
+      colorName: 'blue',
+      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
+      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
+      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(49,120,198,0.25) 0%, rgba(49,120,198,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(49,120,198,0.3)',
+      accentHex: '#3178C6',
+      icon: TypeScriptIcon,
+    };
+  }
+  if (s.includes('react')) {
+    return {
+      colorName: 'teal',
+      badgeClass: 'bg-teal-50 text-teal-950 border-teal-200',
+      accentGrad: 'from-teal-600/10 via-teal-500/5 to-transparent',
+      borderClass: 'border-teal-200/80 hover:border-teal-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(97,218,251,0.25) 0%, rgba(13,148,136,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(97,218,251,0.35)',
+      accentHex: '#61DAFB',
+      icon: ReactIcon,
+    };
+  }
+  if (s.includes('python')) {
+    return {
+      colorName: 'blue',
+      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
+      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
+      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(55,118,171,0.25) 0%, rgba(255,212,59,0.12) 60%, transparent 100%)',
+      ringColor: 'rgba(55,118,171,0.3)',
+      accentHex: '#3776AB',
+      icon: PythonIcon,
+    };
+  }
+  if (s.includes('spring')) {
+    return {
+      colorName: 'emerald',
+      badgeClass: 'bg-emerald-50 text-emerald-950 border-emerald-200',
+      accentGrad: 'from-emerald-600/10 via-emerald-500/5 to-transparent',
+      borderClass: 'border-emerald-200/80 hover:border-emerald-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(109,179,63,0.25) 0%, rgba(16,185,129,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(109,179,63,0.3)',
+      accentHex: '#6DB33F',
+      icon: SpringBootIcon,
+    };
+  }
+  if (s.includes('kubernetes')) {
+    return {
+      colorName: 'blue',
+      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
+      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
+      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(50,108,229,0.25) 0%, rgba(50,108,229,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(50,108,229,0.3)',
+      accentHex: '#326CE5',
+      icon: KubernetesIcon,
+    };
+  }
+  if (s.includes('nodejs') || s.includes('node')) {
+    return {
+      colorName: 'emerald',
+      badgeClass: 'bg-emerald-50 text-emerald-950 border-emerald-200',
+      accentGrad: 'from-emerald-600/10 via-emerald-500/5 to-transparent',
+      borderClass: 'border-emerald-200/80 hover:border-emerald-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(51,153,51,0.25) 0%, rgba(51,153,51,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(51,153,51,0.3)',
+      accentHex: '#339933',
+      icon: NodeJsIcon,
+    };
+  }
+  if (s.includes('linux')) {
+    return {
+      colorName: 'amber',
+      badgeClass: 'bg-amber-50 text-amber-950 border-amber-200',
+      accentGrad: 'from-amber-600/10 via-amber-500/5 to-transparent',
+      borderClass: 'border-amber-200/80 hover:border-amber-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(252,198,36,0.25) 0%, rgba(245,158,11,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(252,198,36,0.3)',
+      accentHex: '#FCC624',
+      icon: LinuxIcon,
+    };
+  }
+  if (s.includes('backend')) {
+    return {
+      colorName: 'blue',
+      badgeClass: 'bg-blue-50 text-blue-900 border-blue-200',
+      accentGrad: 'from-blue-600/10 via-blue-500/5 to-transparent',
+      borderClass: 'border-blue-200/80 hover:border-blue-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(37,99,235,0.25) 0%, rgba(37,99,235,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(37,99,235,0.3)',
+      accentHex: '#2563EB',
+      icon: BackendRoleIcon,
+    };
+  }
+  if (s.includes('frontend')) {
+    return {
+      colorName: 'teal',
+      badgeClass: 'bg-teal-50 text-teal-950 border-teal-200',
+      accentGrad: 'from-teal-600/10 via-teal-500/5 to-transparent',
+      borderClass: 'border-teal-200/80 hover:border-teal-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(13,148,136,0.25) 0%, rgba(13,148,136,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(13,148,136,0.3)',
+      accentHex: '#0D9488',
+      icon: FrontendRoleIcon,
+    };
+  }
+  if (s.includes('full-stack')) {
     return {
       colorName: 'indigo',
       badgeClass: 'bg-indigo-50 text-indigo-950 border-indigo-200',
       accentGrad: 'from-indigo-600/10 via-indigo-500/5 to-transparent',
       borderClass: 'border-indigo-200/80 hover:border-indigo-500/60',
-      icon: Database,
+      quarterCircleBg: 'radial-gradient(circle, rgba(99,102,241,0.25) 0%, rgba(99,102,241,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(99,102,241,0.3)',
+      accentHex: '#6366F1',
+      icon: FullStackRoleIcon,
+    };
+  }
+  if (s.includes('devops')) {
+    return {
+      colorName: 'sky',
+      badgeClass: 'bg-sky-50 text-sky-950 border-sky-200',
+      accentGrad: 'from-sky-600/10 via-sky-500/5 to-transparent',
+      borderClass: 'border-sky-200/80 hover:border-sky-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(2,132,199,0.25) 0%, rgba(2,132,199,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(2,132,199,0.3)',
+      accentHex: '#0284C7',
+      icon: DevopsRoleIcon,
+    };
+  }
+  if (s.includes('qa')) {
+    return {
+      colorName: 'emerald',
+      badgeClass: 'bg-emerald-50 text-emerald-950 border-emerald-200',
+      accentGrad: 'from-emerald-600/10 via-emerald-500/5 to-transparent',
+      borderClass: 'border-emerald-200/80 hover:border-emerald-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(16,185,129,0.25) 0%, rgba(16,185,129,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(16,185,129,0.3)',
+      accentHex: '#10B981',
+      icon: QaRoleIcon,
+    };
+  }
+  if (s.includes('ai') || s.includes('ml')) {
+    return {
+      colorName: 'purple',
+      badgeClass: 'bg-purple-50 text-purple-950 border-purple-200',
+      accentGrad: 'from-purple-600/10 via-purple-500/5 to-transparent',
+      borderClass: 'border-purple-200/80 hover:border-purple-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(147,51,234,0.25) 0%, rgba(147,51,234,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(147,51,234,0.3)',
+      accentHex: '#9333EA',
+      icon: AiBrainIcon,
+    };
+  }
+  if (s.includes('data')) {
+    return {
+      colorName: 'indigo',
+      badgeClass: 'bg-indigo-50 text-indigo-950 border-indigo-200',
+      accentGrad: 'from-indigo-600/10 via-indigo-500/5 to-transparent',
+      borderClass: 'border-indigo-200/80 hover:border-indigo-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(79,70,229,0.25) 0%, rgba(79,70,229,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(79,70,229,0.3)',
+      accentHex: '#4F46E5',
+      icon: DataRoleIcon,
+    };
+  }
+  if (s.includes('sql') || s.includes('database') || s.includes('postgres')) {
+    return {
+      colorName: 'indigo',
+      badgeClass: 'bg-indigo-50 text-indigo-950 border-indigo-200',
+      accentGrad: 'from-indigo-600/10 via-indigo-500/5 to-transparent',
+      borderClass: 'border-indigo-200/80 hover:border-indigo-500/60',
+      quarterCircleBg: 'radial-gradient(circle, rgba(51,103,145,0.25) 0%, rgba(79,70,229,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(51,103,145,0.3)',
+      accentHex: '#336791',
+      icon: PostgresIcon,
     };
   }
   if (s.includes('network')) {
@@ -338,7 +543,10 @@ export function getRoadmapKindTheme(slug: string, kind: 'ROLE_BASED' | 'SKILL_BA
       badgeClass: 'bg-emerald-50 text-emerald-950 border-emerald-200',
       accentGrad: 'from-emerald-600/10 via-emerald-500/5 to-transparent',
       borderClass: 'border-emerald-200/80 hover:border-emerald-500/60',
-      icon: Network,
+      quarterCircleBg: 'radial-gradient(circle, rgba(13,148,136,0.25) 0%, rgba(13,148,136,0.08) 60%, transparent 100%)',
+      ringColor: 'rgba(13,148,136,0.3)',
+      accentHex: '#0D9488',
+      icon: NetworkingIcon,
     };
   }
   return {
@@ -346,6 +554,9 @@ export function getRoadmapKindTheme(slug: string, kind: 'ROLE_BASED' | 'SKILL_BA
     badgeClass: kind === 'ROLE_BASED' ? 'bg-blue-50 text-blue-900 border-blue-200' : 'bg-indigo-50 text-indigo-900 border-indigo-200',
     accentGrad: 'from-primary/10 via-primary/5 to-transparent',
     borderClass: 'border-border/80 hover:border-primary/50',
+    quarterCircleBg: 'radial-gradient(circle, rgba(37,99,235,0.2) 0%, rgba(37,99,235,0.05) 60%, transparent 100%)',
+    ringColor: 'rgba(37,99,235,0.25)',
+    accentHex: '#2563EB',
     icon: kind === 'ROLE_BASED' ? Compass : Layers,
   };
 }

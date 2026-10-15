@@ -1,22 +1,23 @@
-'use client';
-
-import { SharedNavbar } from '@/components/shared/shared-navbar';
-import { SharedFooter } from '@/components/shared/shared-footer';
+import Link from 'next/link';
+import { FileText } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 
 export default function TermsPage() {
   return (
-    <div className="glass-page min-h-screen">
-      <SharedNavbar />
-      <main className="mx-auto w-full max-w-4xl px-4 py-16 md:px-6">
-        <h1 className="text-3xl font-bold mb-4">Điều khoản sử dụng</h1>
-        <div className="prose prose-slate max-w-none text-muted-foreground leading-relaxed space-y-4">
-          <p>Bang viec su dung NEXEDU, ban dong y voi cac dieu khoan su dung sau day.</p>
-          <p>1. Tai khoan cua ban phai chinh xac va chi danh cho ca nhan ban.</p>
-          <p>2. Ban khong duoc chia se noi dung co ban quyen ma chua duoc phep.</p>
-          <p>3. Chung toi bao mat thong tin ca nhan cua ban theo chinh sach bao mat.</p>
-        </div>
-      </main>
-      <SharedFooter />
-    </div>
+    <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
+      <nav aria-label="Điều hướng trang" className="text-xs font-semibold text-muted-foreground"><Link href="/" className="hover:text-primary">Trang chủ</Link><span aria-hidden="true"> / </span><span aria-current="page">Điều khoản sử dụng</span></nav>
+      <PublicPageHeader
+        eyebrow="Pháp lý và minh bạch"
+        title="Điều khoản sử dụng"
+        description="Điều khoản chính thức cần được công bố trước khi trang này có thể mô tả quyền và nghĩa vụ của người dùng."
+      />
+      <section className="max-w-3xl rounded-2xl border border-amber-300/70 bg-amber-50/80 p-6 text-amber-950 md:p-8" aria-labelledby="terms-status">
+        <FileText className="size-6" aria-hidden="true" />
+        <h2 id="terms-status" className="mt-4 text-lg font-bold">Nội dung điều khoản chưa được công bố</h2>
+        <p className="mt-2 leading-relaxed">Trang này chưa có bản điều khoản chính thức để bạn xem xét. Nội dung hiện tại không mô tả đầy đủ thỏa thuận sử dụng dịch vụ. Vui lòng quay lại khi tài liệu được cập nhật.</p>
+        <Button asChild variant="outline" className="mt-5 border-amber-800/20 bg-white/70 text-amber-950 hover:bg-white"><Link href="/">Quay về trang chủ</Link></Button>
+      </section>
+    </PublicPageShell>
   );
 }

@@ -1,6 +1,12 @@
 import { HttpException, type ExecutionContext } from '@nestjs/common';
+import { GUARDS_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveAccountGuard } from '../../src/auth/active-account.guard.js';
+import { AdminGuard } from '@lms/nestjs-common';
+import { EventHistoryController } from '../../src/event-history/event-history.controller.js';
+import { EventHistoryModule } from '../../src/event-history/event-history.module.js';
+import { ReconciliationController } from '../../src/reconciliation/reconciliation.controller.js';
+import { ReconciliationModule } from '../../src/reconciliation/reconciliation.module.js';
 
 function makeContext(request: Record<string, unknown>): ExecutionContext {
   return {
@@ -85,13 +91,26 @@ describe('Payment ActiveAccountGuard', () => {
     }))).rejects.toMatchObject({ status: 403 });
   });
 
-  it.each([401, 403, 429, 500, 503])('treats Auth HTTP %s as unavailable authorization', async (status) => {
+  it.each([401, 429, 500, 503])('treats Auth HTTP %s as unavailable authorization', async (status) => {
     fetchMock.mockResolvedValue(new Response('', { status }));
 
     await expect(guard.canActivate(makeContext({
       user: { userId: 'creator-1', userRole: 'CREATOR' },
       headers: { 'x-trace-id': 'trace-auth-http-error' },
     }))).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('denies an Auth permission denial as restricted account access', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      success: false, code: 403, message: 'Admin account is not authorized', data: null,
+    }), { status: 403 }));
+
+    await expect(guard.canActivate(makeContext({
+      userId: 'admin-1',
+      userRole: 'ADMIN',
+      user: { userId: 'admin-1', userRole: 'ADMIN' },
+      headers: { 'x-trace-id': 'trace-admin-allowlist-denied' },
+    }))).rejects.toMatchObject({ status: 403 });
   });
 
   it('treats an Auth response for a different user as unavailable authorization', async () => {
@@ -136,5 +155,12 @@ describe('Payment ActiveAccountGuard', () => {
     await expect(guard.canActivate(makeContext({
       headers: { 'x-user-id': 'creator-1', 'x-trace-id': 'trace-auth-network' },
     }))).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('applies current-account authorization to payment event history and reconciliation routes', () => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, EventHistoryController)).toEqual([AdminGuard, ActiveAccountGuard]);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, EventHistoryModule)).toContain(ActiveAccountGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, ReconciliationController)).toEqual([AdminGuard, ActiveAccountGuard]);
+    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, ReconciliationModule)).toContain(ActiveAccountGuard);
   });
 });

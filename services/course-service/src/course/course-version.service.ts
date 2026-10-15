@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { hasUsableLessonContent, validateCompletionPolicy, validateCoursePromise, validateCreatorContent } from './course-version.validator.js';
 import { fetchInternalAssessmentVersion } from '../lib/learning-client.js';
 import { fetchInternalMediaReadiness } from '../lib/media-client.js';
+import { computeEffectiveCourseMetadata } from './course-authoring-command.js';
 
 type LegacyLesson = {
   id: string;
@@ -42,6 +43,7 @@ type LegacyLesson = {
 type LegacyCourse = {
   id: string;
   instructorId: string;
+  categoryId?: string | null;
   title: string;
   description: string | null;
   thumbnail: string | null;
@@ -264,13 +266,33 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     optionalPracticeSource: optionalPracticeMinutes === null ? 'UNKNOWN' as const : 'CREATOR_ESTIMATE' as const,
   };
 
+  const rawAuthoringDraft =
+    course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
+      ? (course.authoringDraft as Record<string, unknown>)
+      : null;
+
+  const effective = computeEffectiveCourseMetadata(
+    {
+      title: course.title,
+      description: course.description,
+      thumbnail: course.thumbnail,
+      level: course.level,
+      categoryId: (course as { categoryId?: string | null }).categoryId ?? null,
+      price: Number(course.price ?? 0),
+      draftPrice: course.draftPrice !== null && course.draftPrice !== undefined ? Number(course.draftPrice) : null,
+      authoringDraft: rawAuthoringDraft,
+    },
+    (course as { status?: string }).status === 'PUBLISHED',
+  );
+
   const definition = {
     courseId: course.id,
-    title: course.title,
-    description: course.description,
-    thumbnail: input.thumbnail ?? course.thumbnail,
-    price: Number(course.draftPrice ?? course.price),
-    level: course.level,
+    categoryId: effective.categoryId,
+    title: effective.title,
+    description: effective.description,
+    thumbnail: input.thumbnail ?? effective.thumbnail,
+    price: effective.price,
+    level: effective.level as 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED',
     promise,
     workloadBreakdown,
     completionPolicy,
@@ -488,6 +510,7 @@ export class CourseVersionService {
           sourceFingerprint: snapshot.sourceFingerprint,
           definitionQuality: input.definitionQuality ?? 'NATIVE_V2',
           title: snapshot.title,
+          categoryId: snapshot.categoryId,
           description: snapshot.description,
           thumbnail: snapshot.thumbnail,
           price: snapshot.price,

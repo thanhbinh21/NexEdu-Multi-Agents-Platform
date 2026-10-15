@@ -18,6 +18,7 @@ function hasEnrollmentCourseSnapshot(course: unknown, courseId: string): course 
   status: string;
   price: number;
   activeVersionId: string | null;
+  servingStatus?: 'AVAILABLE' | 'UNAVAILABLE';
 } {
   if (!course || typeof course !== 'object' || Array.isArray(course)) return false;
   const value = course as Record<string, unknown>;
@@ -27,6 +28,7 @@ function hasEnrollmentCourseSnapshot(course: unknown, courseId: string): course 
     && typeof value.price === 'number'
     && Number.isFinite(value.price)
     && value.price >= 0
+    && (value.servingStatus === undefined || value.servingStatus === 'AVAILABLE' || value.servingStatus === 'UNAVAILABLE')
     && (value.activeVersionId === null
       || (typeof value.activeVersionId === 'string' && COURSE_VERSION_ID_PATTERN.test(value.activeVersionId)));
 }
@@ -75,6 +77,44 @@ export class EnrollmentController {
           success: false,
           code: 409,
           message: 'Khóa học chưa có phiên bản nội dung sẵn sàng để ghi danh',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
+
+      const reqBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const expectedCourseVersionId = typeof reqBody.expectedCourseVersionId === 'string'
+        ? reqBody.expectedCourseVersionId
+        : undefined;
+
+      if (expectedCourseVersionId !== undefined && !COURSE_VERSION_ID_PATTERN.test(expectedCourseVersionId)) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 400,
+          message: 'expectedCourseVersionId không hợp lệ',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(400).json(response);
+      }
+
+      if (expectedCourseVersionId !== undefined && course.activeVersionId !== expectedCourseVersionId) {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Phiên bản khóa học yêu cầu không khớp với phiên bản phát hành hiện tại',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
+      }
+
+      if (course.servingStatus === 'UNAVAILABLE') {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Khóa học tạm thời không sẵn sàng phục vụ',
           data: null,
           trace_id: traceId,
         };
