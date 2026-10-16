@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "NexEdu: kiến trúc AI/Agent đề xuất",
+    "output": ".archify/architecture-nexedu-ai-20261016-130000/nexedu-ai.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {"id":"experience","type":"frontend","label":"Learning Companion","sublabel":"Một trải nghiệm cho người học","pos":[450,40],"size":[230,80]},
+    {"id":"routing","type":"backend","label":"Định tuyến nhu cầu","sublabel":"Không phải agent thứ tư","pos":[450,220],"size":[230,80]},
+    {"id":"features","type":"backend","label":"AI features / workflows","sublabel":"Giải thích, CV/JD, recap","pos":[70,220],"size":[230,80]},
+    {"id":"navigator","type":"backend","label":"Navigator Agent","sublabel":"Mục tiêu, kế hoạch, điều phối","pos":[450,420],"size":[230,90]},
+    {"id":"coach","type":"backend","label":"Coach Agent","sublabel":"Tự chọn hoạt động học / luyện","pos":[70,420],"size":[230,90]},
+    {"id":"researcher","type":"backend","label":"Researcher Agent","sublabel":"Tự tra cứu, đối chiếu, dừng","pos":[830,420],"size":[230,90]},
+    {"id":"platform","type":"security","label":"Nền AI dùng chung","sublabel":"Context, tools; quyền, budget, hủy","pos":[450,680],"size":[230,90]},
+    {"id":"core","type":"database","label":"Nền sản phẩm R1–R7","sublabel":"Tri thức, tài nguyên, dữ liệu cá nhân","pos":[70,680],"size":[240,90]},
+    {"id":"external","type":"external","label":"Nguồn ngoài được phép","sublabel":"Nguồn, phiên bản, ngày tra cứu","pos":[830,680],"size":[240,90]},
+    {"id":"apply","type":"security","label":"Xác nhận và áp dụng","sublabel":"Plan / memory đã duyệt; có phục hồi","pos":[450,890],"size":[240,90]}
+  ],
+  "connections": [
+    {"id":"entry","from":"experience","to":"routing","label":"Nhu cầu"},
+    {"id":"simple","from":"routing","to":"features","label":"Việc rõ ràng"},
+    {"id":"complex","from":"routing","to":"navigator","label":"Mục tiêu mở"},
+    {"id":"coach-task","from":"navigator","to":"coach","label":"Giao mục tiêu"},
+    {"id":"research-task","from":"navigator","to":"researcher","label":"Giao câu hỏi"},
+    {"id":"coach-result","from":"coach","to":"navigator","label":"Quan sát","variant":"dashed","fromSide":"bottom","toSide":"bottom","via":[[185,570],[565,570]]},
+    {"id":"research-result","from":"researcher","to":"navigator","label":"Bằng chứng","variant":"dashed","fromSide":"bottom","toSide":"bottom","via":[[945,590],[565,590]]},
+    {"id":"agent-tools","from":"navigator","to":"platform","label":"Công cụ chung"},
+    {"id":"feature-tools","from":"features","to":"platform","variant":"dashed","fromSide":"left","toSide":"left","via":[[20,260],[20,625],[400,625],[400,725]]},
+    {"id":"core-read","from":"platform","to":"core","label":"Đọc đúng quyền"},
+    {"id":"external-read","from":"platform","to":"external","label":"Chỉ đọc"},
+    {"id":"confirmed-action","from":"platform","to":"apply","label":"Sau learner duyệt","variant":"security"},
+    {"id":"write","from":"apply","to":"core","label":"Lưu đúng đề xuất","variant":"security","fromSide":"left","toSide":"bottom","via":[[190,935]]}
+  ],
+  "cards": [
+    {"dot":"cyan","title":"Kiến trúc logic đề xuất","items":["Ba vai agent, một trải nghiệm; chưa chọn service hoặc vị trí triển khai.","Coach cũng có thể được gọi trực tiếp khi learner chỉ muốn học/ôn.","Mũi tên chính thể hiện yêu cầu; kết quả trình bày lại trong Companion."]},
+    {"dot":"emerald","title":"Phối hợp có giới hạn","items":["Coach và Researcher có vòng xử lý riêng, trả quan sát và bằng chứng cho Navigator.","Mọi agent dùng chung context/tools qua kiểm soát quyền, nguồn, chi phí và hủy; đường Navigator đại diện kết nối nền.","Chỉ truyền context cần thiết; không chạy cả ba agent cho mọi câu hỏi."]},
+    {"dot":"rose","title":"Quyền quyết định","items":["Plan và memory chỉ được ghi sau khi learner duyệt đúng nội dung.","AI không quyết định grade, mastery, publish, payment, entitlement hoặc certificate.","Nền R1–R7 vẫn dùng được khi AI không khả dụng."]},
+    {"dot":"slate","title":"Phạm vi kiểm chứng","items":["Sơ đồ định hướng, không xác nhận kiến trúc runtime hiện tại.","Nội dung tiếng Việt; các nút của trình xem dùng giao diện tiếng Anh mặc định."]}
+  ]
+}
