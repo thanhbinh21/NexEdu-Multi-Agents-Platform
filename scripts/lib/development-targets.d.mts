@@ -1,7 +1,7 @@
 export interface DevelopmentTarget {
   service: string;
-  projectId: string;
-  branchId: string;
+  projectId: string | null;
+  branchId: string | null;
   endpointId: string;
   endpointType: 'direct' | 'pooler';
   database: string;
@@ -10,7 +10,7 @@ export interface DevelopmentTarget {
 }
 
 export const DEVELOPMENT_SERVICES: readonly string[];
-export function assertDevelopmentTargetUrl(service: string, connectionString: string): DevelopmentTarget;
+export function assertDevelopmentTargetUrl(service: string, connectionString: string, options?: { projectRoot?: string }): DevelopmentTarget;
 export function resolveDevelopmentTarget(optionsService: string, options?: { env?: Record<string, string | undefined>; projectRoot?: string; includeGenericOverrides?: boolean; includeServiceOverride?: boolean }): DevelopmentTarget;
 export function resolveDevelopmentTargets(options?: { env?: Record<string, string | undefined>; projectRoot?: string }): DevelopmentTarget[];
 export function resolveAndVerifyDevelopmentTargets(services: string[], options?: { env?: Record<string, string | undefined>; projectRoot?: string }): Promise<DevelopmentTarget[]>;
