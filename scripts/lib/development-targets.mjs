@@ -40,14 +40,33 @@ function parseEnvFile(filePath) {
   );
 }
 
-function expectedFor(service) {
+function expectedFor(service, projectRoot) {
   const expected = DEVELOPMENT_SERVICE_TARGETS[service];
   if (!expected) throw new Error(`Unknown owner service: ${service}`);
+  const configPath = projectRoot && path.join(projectRoot, 'development-targets.local.json');
+  if (configPath && fs.existsSync(configPath)) {
+    let overrides;
+    try {
+      overrides = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error();
+      for (const [owner, target] of Object.entries(overrides)) {
+        if (owner === 'course' || !Object.hasOwn(DEVELOPMENT_SERVICE_TARGETS, owner)
+          || !target || typeof target !== 'object' || Array.isArray(target)
+          || Object.keys(target).some((key) => !['endpointId', 'projectId', 'branchId'].includes(key))
+          || !/^ep-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(target.endpointId)
+          || target.endpointId.endsWith('-pooler')
+          || ![target.projectId, target.branchId].every((value) => value === null || (typeof value === 'string' && /^[a-z0-9-]+$/.test(value)))) throw new Error();
+      }
+    } catch {
+      throw new Error('Invalid local target configuration; only explicit Neon owner endpoint/project/branch identities are allowed. Course must remain local.');
+    }
+    if (Object.hasOwn(overrides, service)) return { ...expected, ...overrides[service] };
+  }
   return expected;
 }
 
-export function assertDevelopmentTargetUrl(service, connectionString) {
-  const expected = expectedFor(service);
+export function assertDevelopmentTargetUrl(service, connectionString, { projectRoot } = {}) {
+  const expected = expectedFor(service, projectRoot);
   let parsed;
   try {
     parsed = new URL(connectionString);
@@ -96,10 +115,10 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     const connectionString = [serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
       .find((value) => typeof value === 'string' && value.trim());
     if (!connectionString) throw new Error('Refusing development workflow: course-service local database URL is missing.');
-    return assertDevelopmentTargetUrl(service, connectionString.trim());
+    return assertDevelopmentTargetUrl(service, connectionString.trim(), { projectRoot });
   }
 
-  const expected = expectedFor(service);
+  const expected = expectedFor(service, projectRoot);
   const serviceOverride = includeServiceOverride ? env[`DATABASE_URL_${service.toUpperCase()}`] : undefined;
   const genericOverrides = includeGenericOverrides ? [env.DIRECT_URL, env.DATABASE_URL] : [];
   const connectionString = [serviceOverride, ...genericOverrides, serviceEnv.DIRECT_URL, serviceEnv.DATABASE_URL]
@@ -108,7 +127,7 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     throw new Error(`Refusing development workflow: ${service}-service has no database target for project ${expected.projectId}, branch ${expected.branchId}.`);
   }
 
-  const target = assertDevelopmentTargetUrl(service, connectionString.trim());
+  const target = assertDevelopmentTargetUrl(service, connectionString.trim(), { projectRoot });
   const metadata = {
     project: env.NEON_PROJECT_ID ?? serviceEnv.NEON_PROJECT_ID,
     branch: env.NEON_BRANCH_ID ?? serviceEnv.NEON_BRANCH_ID,
