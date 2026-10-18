@@ -16,6 +16,7 @@ import { personalSnapshotDirty, type PersonalPendingCommand } from './personal-d
 import { togglePersonalResourceSelection } from './personal-document-edit';
 import { personalItemHref, personalSelectedPlacements } from './personal-learning';
 import { UnsupportedSkillInfo } from './unsupported-skill-info';
+import { parseUnsupportedRelinkRecovery, unsupportedRelinkStorageKey } from './unsupported-skill-info-utils';
 
 export function PersonalRoadmapReader({ planId, placementId }: { planId: string; placementId: string }) {
   const actorId = usePersonalActorId();
@@ -30,6 +31,8 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const actorRef = useRef(actorId);
   const activeRef = useRef(true);
   const loadedRef = useRef(false);
+  const refreshSequence = useRef(0);
+  const focusRefreshAt = useRef(0);
   useEffect(() => { activeRef.current = true; actorRef.current = actorId; return () => { activeRef.current = false; }; }, [actorId]);
   const [plan, setPlan] = useState<PersonalRoadmapView | null>(null);
   const [itemView, setItemView] = useState<PersonalRoadmapItemView | null>(null);
@@ -39,28 +42,80 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const [savingSelectionId, setSavingSelectionId] = useState<string | null>(null);
   const [selectionMessage, setSelectionMessage] = useState('');
   const [selectionCommand, setSelectionCommand] = useState<{ resourceId: string; command: PersonalPendingCommand } | null>(null);
-  const refresh = useCallback(async (preserveLoadedContent = false) => {
-    if (!actorId) { setError('Đăng nhập để mở mục trong lộ trình riêng.'); setLoading(false); return false; }
-    const alreadyLoaded = loadedRef.current;
-    setError('');
-    if (!alreadyLoaded) setLoading(true);
-    const [planResult, itemResult, progressResult] = await Promise.all([
-      personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, undefined, actorId),
-      personalApi<PersonalRoadmapItemView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(placementId)}`, undefined, actorId),
-      personalApi<PersonalProgressView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/progress`, undefined, actorId),
-    ]);
-    if (!activeRef.current || actorRef.current !== actorId) return false;
-    const failure = [planResult, itemResult, progressResult].find((result) => !result.success || !result.data);
-    if (failure) { if (!preserveLoadedContent || !alreadyLoaded) setError(failure.message); setLoading(false); return false; }
-    setPlan(planResult.data!); loadDraft(planResult.data!);
-    setItemView(itemResult.data!);
-    setProgress(progressResult.data!);
-    loadedRef.current = true;
-    setError('');
-    setLoading(false);
-    return true;
-  }, [actorId, loadDraft, planId, placementId]);
-  useEffect(() => { const timer = window.setTimeout(() => void refresh(), 0); return () => window.clearTimeout(timer); }, [refresh]);
+  const inFlightRefresh = useRef<Promise<boolean> | null>(null);
+  const refresh = useCallback(async (preserveLoadedContent = false): Promise<boolean> => {
+    if (inFlightRefresh.current) return inFlightRefresh.current;
+    const task = (async (): Promise<boolean> => {
+      const sequence = ++refreshSequence.current;
+      if (!actorId) { setError('Đăng nhập để mở mục trong lộ trình riêng.'); setLoading(false); return false; }
+      const alreadyLoaded = loadedRef.current;
+      setError('');
+      if (!alreadyLoaded) setLoading(true);
+      const [planResult, itemResult, progressResult] = await Promise.all([
+        personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, undefined, actorId),
+        personalApi<PersonalRoadmapItemView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(placementId)}`, undefined, actorId),
+        personalApi<PersonalProgressView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/progress`, undefined, actorId),
+      ]);
+      if (!activeRef.current || actorRef.current !== actorId) return false;
+      if (sequence !== refreshSequence.current) {
+        return Boolean(planResult.success && itemResult.success && progressResult.success);
+      }
+      if (planResult.success && planResult.data && !itemResult.success && typeof window !== 'undefined') {
+        const scope = { actorId, planId, sourcePlacementId: placementId };
+        const key = unsupportedRelinkStorageKey(scope.actorId, scope.planId, scope.sourcePlacementId);
+        let recovery: ReturnType<typeof parseUnsupportedRelinkRecovery> = null;
+        try { recovery = parseUnsupportedRelinkRecovery(window.sessionStorage.getItem(key), scope); } catch { /* session storage is optional */ }
+        const target = recovery && planResult.data.document.placements.find(placement => {
+          const ref = placement.ref;
+          return placement.id === recovery.command.newPlacementId && ref.kind === 'CANONICAL'
+            && recovery.command.body.document.placements.some(p => p.id === placement.id && p.ref.kind === 'CANONICAL' && p.ref.itemId === ref.itemId);
+        });
+        if (target && recovery) {
+          try { window.sessionStorage.removeItem(key); } catch { /* best effort */ }
+          setPlan(planResult.data); loadDraft(planResult.data);
+          setError(''); setLoading(false); loadedRef.current = true;
+          router.replace(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(target.id)}`);
+          return true;
+        }
+      }
+      const failure = [planResult, itemResult, progressResult].find((result) => !result.success || !result.data);
+      if (failure) { if (!preserveLoadedContent || !alreadyLoaded) setError(failure.message); setLoading(false); return false; }
+      setPlan(planResult.data!); loadDraft(planResult.data!);
+      setItemView(itemResult.data!);
+      setProgress(progressResult.data!);
+      loadedRef.current = true;
+      setError('');
+      setLoading(false);
+      return true;
+    })();
+    inFlightRefresh.current = task;
+    try {
+      return await task;
+    } finally {
+      if (inFlightRefresh.current === task) inFlightRefresh.current = null;
+    }
+  }, [actorId, loadDraft, planId, placementId, router]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void refresh(), 0);
+    const hint = (event: Event) => {
+      const detail = (event as CustomEvent<{ planId: string; kind?: string }>).detail;
+      if (detail.kind === 'progress' || detail.planId === planId) void refresh(true);
+    };
+    const focus = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - focusRefreshAt.current < 1000) return;
+      focusRefreshAt.current = Date.now();
+      void refresh(true);
+    };
+    window.addEventListener('personal-roadmap-refresh-hint', hint);
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('personal-roadmap-refresh-hint', hint);
+      window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', focus);
+    };
+  }, [planId, refresh]);
 
   async function toggleSelection(resourceId: string) {
     if (!actorId || !plan || plan.status === 'ARCHIVED' || savingSelectionId) return;
@@ -125,6 +180,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
           await refresh(true);
           router.replace(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(newPlacementId)}`);
         }}
+        onPlanConflict={async () => { await refresh(true); }}
       />
     ) : itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.</div>}
     {!unsupported && <nav aria-label="Học và ôn tập Item" className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>Ôn câu hỏi Node này</Link></Button><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>Kiến thức trọng tâm</Link></Button>{next && <Button asChild><Link prefetch={false} href={personalItemHref(planId, next.id)}>Học mục tiếp theo</Link></Button>}</nav>}

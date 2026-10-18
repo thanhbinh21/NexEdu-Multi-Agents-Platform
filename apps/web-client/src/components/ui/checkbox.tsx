@@ -25,13 +25,13 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
             checked={checked}
             defaultChecked={defaultChecked}
             onChange={onChange}
-            className="peer sr-only"
+            className="peer absolute inset-0 z-10 size-5 cursor-pointer opacity-0 disabled:cursor-not-allowed"
             {...props}
           />
-          <label
-            htmlFor={inputId}
+          <div
+            aria-hidden="true"
             className={cn(
-              'flex size-5 cursor-pointer items-center justify-center rounded-md border border-white/80 bg-white/70 shadow-sm backdrop-blur-sm transition-all',
+              'pointer-events-none flex size-5 items-center justify-center rounded-md border border-white/80 bg-white/70 shadow-sm backdrop-blur-sm transition-all',
               'peer-focus-visible:ring-2 peer-focus-visible:ring-primary/25 peer-focus-visible:ring-offset-1',
               'peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground',
               'peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
@@ -39,7 +39,7 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
             )}
           >
             <Check className="size-3.5 stroke-[2.5] opacity-0 transition-opacity peer-checked:opacity-100" />
-          </label>
+          </div>
         </div>
         {(label || description) && (
           <div className="grid gap-0.5 leading-none">

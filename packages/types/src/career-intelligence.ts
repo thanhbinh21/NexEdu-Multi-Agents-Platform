@@ -5,6 +5,7 @@ export type CareerPriority = 'MUST' | 'NICE' | 'UNSPECIFIED';
 export type CareerStatementType = 'CLAIM' | 'REQUIREMENT' | 'GOAL';
 export type CareerIntent = 'LEARN' | 'REVIEW' | 'UNDECIDED';
 export type CareerMappingStatus = 'EXACT' | 'PARTIAL' | 'AMBIGUOUS' | 'UNSUPPORTED' | 'NEGATED';
+export type CareerEvidenceState = 'ASSERTED' | 'UNKNOWN' | 'NOT_REQUIRED' | 'EXCLUDED';
 
 export interface CareerSourceText {
   kind: CareerSourceKind;
@@ -21,6 +22,9 @@ export interface CareerRequirement {
   end: number;
   priority: CareerPriority;
   negated: boolean;
+  evidenceState?: CareerEvidenceState;
+  /** Short, redacted source context for review; callers must not persist it with a roadmap. */
+  evidenceContext?: string;
   alternativeGroup?: string;
   scope?: string;
   statementType: CareerStatementType;
@@ -75,6 +79,7 @@ export interface CareerRoadmapRecommendation {
   title: string;
   matchedWeight: number;
   totalWeight: number;
+  mustMatchedWeight?: number;
   mappings: CareerRequirementMapping[];
   selectedChoices: Record<string, string>;
   expectedMapping: CareerExpectedMapping;
@@ -134,7 +139,7 @@ const SKILL_SYNONYMS = [
 const MATCH_STOPWORDS = new Set(['a', 'an', 'and', 'api', 'for', 'in', 'of', 'on', 'or', 'rest', 'the', 'to', 'with']);
 
 function fold(value: string): string {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('en-US');
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('en-US').replace(/đ/gu, 'd');
 }
 
 function escapeRegExp(value: string): string {
@@ -146,13 +151,13 @@ function boundaryPattern(term: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
-function clauseAround(text: string, start: number, end: number): string {
+function evidenceClauseBounds(text: string, start: number, end: number): { start: number; end: number } {
   const left = Math.max(text.lastIndexOf(';', start), text.lastIndexOf('\n', start), text.lastIndexOf('!', start), text.lastIndexOf('?', start), text.lastIndexOf('.', start)) + 1;
   const candidates = [';', '\n', '!', '?', '.'].map((char) => text.indexOf(char, end)).filter((index) => index >= 0);
   let clauseStart = left;
   let clauseEnd = candidates.length ? Math.min(...candidates) : text.length;
   const sentence = text.slice(left, clauseEnd);
-  for (const match of sentence.matchAll(/,\s*(?:but|however|yet|while|whereas|although|though|nevertheless|still|nhưng|tuy nhiên)\s+/giu)) {
+  for (const match of sentence.matchAll(/,\s*(?:and|then|so|but|however|yet|while|whereas|although|though|nevertheless|still|nhưng|tuy nhiên)\s+/giu)) {
     const boundary = left + (match.index ?? 0);
     const afterConnector = boundary + match[0].length;
     if (afterConnector <= start) clauseStart = afterConnector;
@@ -161,7 +166,85 @@ function clauseAround(text: string, start: number, end: number): string {
       break;
     }
   }
-  return text.slice(clauseStart, clauseEnd);
+  return { start: clauseStart, end: clauseEnd };
+}
+
+function redactEvidenceContext(value: string): string {
+  return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu, '[redacted]')
+    .replace(/(?:\+?\d[\d ().-]{7,}\d)/gu, '[redacted]')
+    .replace(/https?:\/\/[^\s<>"']+/giu, '[redacted]')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
+function boundedEvidenceContext(text: string, start: number, end: number): string {
+  const bounds = evidenceClauseBounds(text, start, end);
+  const available = text.slice(bounds.start, bounds.end);
+  if (available.length <= 240) return redactEvidenceContext(available);
+  const localStart = start - bounds.start;
+  let excerptStart = Math.max(0, localStart - 100);
+  if (excerptStart + 240 < end - bounds.start) excerptStart = end - bounds.start - 240;
+  const excerptEnd = Math.min(available.length, excerptStart + 240);
+  return redactEvidenceContext(`${excerptStart ? '…' : ''}${available.slice(excerptStart, excerptEnd)}${excerptEnd < available.length ? '…' : ''}`);
+}
+
+function evidenceForSpan(sourceKind: CareerSourceKind, text: string, start: number, end: number): {
+  evidenceState: CareerEvidenceState;
+  negated: boolean;
+  evidenceContext: string;
+} {
+  const bounds = evidenceClauseBounds(text, start, end);
+  const context = boundedEvidenceContext(text, start, end);
+  const local = fold(context);
+  const before = fold(text.slice(Math.max(bounds.start, start - 100), start));
+  const after = fold(text.slice(end, Math.min(bounds.end, end + 100)));
+  const knowledgeGap = /(?:\bno\s+(?:(?:prior|previous|hands[ -]?on|practical|professional)\s+)?(?:work\s+)?experience\s+(?:with|in|of|using)?\s*|\bwithout\s+(?:(?:prior|previous|hands[ -]?on|practical|professional)\s+)?experience\s+(?:with|in|of|using)?\s*|\b(?:do\s+not|don['’]?t|cannot|can['’]?t|have\s+not|haven['’]?t)\s+(?:know|have\s+(?:any\s+)?experience\s+(?:with|in|of)?|have\s+knowledge\s+of)\s*|\bnot\s+experienced\s+(?:with|in|at)?\s*|khong\s+biet\s*|khong\s+co\s+(?:kinh\s+nghiem|kien\s+thuc)\s+(?:ve|voi)?\s*|chua\s+co\s+(?:kinh\s+nghiem|kien\s+thuc)\s+(?:ve|voi)?\s*)$/u.test(before)
+    || /^\s*(?:experience|knowledge)\s+(?:with|in|of)?\s*(?:is\s+)?(?:not\s+present|absent)\b/u.test(after)
+    || /\bno\s+(?:(?:prior|previous|hands[ -]?on|practical|professional)\s+)?(?:work\s+)?experience\s+(?:with|in|of|using)?\s*[^,;.!?]{0,60}\b(?:required|needed|mandatory)\b/u.test(local);
+  if (sourceKind === 'CV' && knowledgeGap) {
+    return { evidenceState: 'UNKNOWN', negated: false, evidenceContext: context };
+  }
+
+  const notRequired = /\bnot\s+(?:required|needed|mandatory|necessary)\b|\bnot\s+a\s+requirement\b|\bno\s+(?:need|requirement)\s+(?:to\s+use\s+|for\s+)?[^,;.!?]{0,60}\b(?:required|needed|mandatory)\b|\bno\s+(?:need|requirement)\s+(?:to\s+use\s+|for\s+)?|\b(?:not\s+mandatory|not\s+needed)\b|khong\s+(?:bat\s+buoc|yeu\s+cau|can)\b|\bno\s+(?:experience|prior\s+experience)\s+(?:with|in)\s*[^,;.!?]{0,60}\b(?:required|needed|mandatory)\b/u.test(local)
+    || /\bno\s+[^,;.!?]{0,100}\b(?:required|needed|mandatory)\b/u.test(local);
+  if (notRequired || knowledgeGap && sourceKind !== 'CV') {
+    return { evidenceState: 'NOT_REQUIRED', negated: false, evidenceContext: context };
+  }
+
+  const exclusion = /\b(?:must\s+not|do\s+not|don['’]?t|cannot|can['’]?t|never|prohibited|not\s+allowed|must\s+avoid)\s+(?:be\s+)?(?:use|using|used|require|include|choose|select|install|deploy)\b|\bwithout\s+(?:using\s+)?|\bno\s+(?:use\s+of\s+)?[\p{L}\p{N}+#.]+\b|khong\s+(?:duoc\s+(?:su\s+dung|dung)|dung|su\s+dung|duoc\s+phep)|cam\s+(?:su\s+dung|dung)|tranh\s+(?:su\s+dung|dung)\b/u.test(`${before} ${after}`);
+  return {
+    evidenceState: exclusion ? 'EXCLUDED' : 'ASSERTED',
+    negated: exclusion,
+    evidenceContext: context,
+  };
+}
+
+export function careerEvidenceForSpan(sourceKind: CareerSourceKind, text: string, start: number, end: number) {
+  return evidenceForSpan(sourceKind, text, start, end);
+}
+
+export function careerScopeForSpan(text: string, start: number, end: number, nextSkillStart?: number): string | undefined {
+  return explicitScope(text, start, end, nextSkillStart);
+}
+
+function explicitScope(text: string, start: number, end: number, nextSkillStart: number | undefined): string | undefined {
+  const bounds = evidenceClauseBounds(text, start, end);
+  const before = text.slice(bounds.start, start).trim();
+  const afterEnd = nextSkillStart === undefined ? bounds.end : Math.min(bounds.end, nextSkillStart);
+  const after = text.slice(end, afterEnd).trim();
+  const level = before.match(/(?:^|\s)(advanced|basic|beginner|intermediate|nâng cao|nang cao|cơ bản|co ban|nền tảng|nen tang)\s*$/iu)?.[1];
+  const cleaned = after
+    .replace(/^(?:(?:is|are)\s+(?:required|needed|mandatory)\s+)?(?:for|to|in|with|on|about|using|including|cho|vì|việc|viec|trong|với|voi|và|va|về|ve|khi)\s+/iu, '')
+    .replace(/^(?:use|using|maintain|handle|process|support|work|build|understand|learn|know|dùng|dung|duy trì|duy tri|xử lý|xu ly|hiểu|hieu)\s+/iu, '')
+    .replace(/\s+(?:and|or|và|hoặc|va|hoac)\s*$/iu, '')
+    .replace(/[.,;:!?]+\s*$/u, '')
+    .trim();
+  const levelAfter = /^(?:advanced|basic|beginner|intermediate|nâng cao|nang cao|cơ bản|co ban|nền tảng|nen tang)(?=$|\s)/iu.test(cleaned);
+  if (cleaned && !/^(?:is|are|was|were|must|should|required|needed|mandatory|not|required|needed)\b/iu.test(cleaned)
+    && (scopeTokens(cleaned).size >= 2 || levelAfter && scopeTokens(cleaned).size === 0)) return redactEvidenceContext(cleaned);
+  return level;
 }
 
 function weight(priority: CareerPriority): number {
@@ -193,21 +276,61 @@ function titleNames(item: RoadmapItem): string[] {
   return [item.title, ...(item.aliases ?? [])];
 }
 
-function scopeSupported(scope: string, item: RoadmapItem): boolean {
-  const pattern = boundaryPattern(fold(scope));
-  if (item.content.outOfScope.some((field) => {
-    pattern.lastIndex = 0;
-    return pattern.test(fold(field));
-  })) return false;
-  return [item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)].some((field) => {
-    pattern.lastIndex = 0;
-    return pattern.test(fold(field));
+const SCOPE_STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'in', 'into', 'is', 'it', 'of', 'on', 'or', 'the', 'to', 'under', 'using', 'with',
+  'advanced', 'basic', 'basics', 'beginner', 'intermediate', 'fundamental', 'fundamentals', 'required', 'needed', 'mandatory', 'must', 'should',
+  'work', 'works', 'use', 'uses', 'used', 'handle', 'handles', 'handling', 'support', 'supports', 'service', 'services', 'traffic',
+  'va', 'hoac', 'cho', 'trong', 'voi', 've', 'khi', 'can', 'phai', 'bat', 'buoc', 'co', 'ban', 'nen', 'tang', 'nang', 'cao', 'mot', 'lan', 'dung',
+]);
+
+function scopeToken(value: string): string {
+  if (value === 'streaming' || value === 'streams') return 'stream';
+  if (value === 'tuning' || value === 'tuned' || value === 'tunes') return 'tune';
+  if (value === 'optimizer' || value === 'optimization' || value === 'optimizing' || value === 'optimized') return 'optim';
+  if (value === 'diagnosis' || value === 'diagnose' || value === 'diagnostic') return 'diagnos';
+  if (value === 'processing' || value === 'processed' || value === 'processes') return 'process';
+  if (value === 'plans') return 'plan';
+  if (value === 'queries') return 'query';
+  if (value === 'indexes') return 'index';
+  if (value.endsWith('ies') && value.length > 4) return `${value.slice(0, -3)}y`;
+  if (value.endsWith('s') && value.length > 4 && !value.endsWith('ss')) return value.slice(0, -1);
+  return value;
+}
+
+function scopeTokens(value: string): Set<string> {
+  return new Set((fold(value).match(/[\p{L}\p{N}]+/gu) ?? [])
+    .map(scopeToken)
+    .filter((token) => token.length > 2 && !SCOPE_STOPWORDS.has(token)));
+}
+
+function scopeEvidence(scope: string, item: RoadmapItem): { complete: boolean; related: boolean; excluded: boolean } {
+  const requested = scopeTokens(scope);
+  const supportFields = [item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)];
+  const supported = scopeTokens(supportFields.join(' '));
+  const overlap = [...requested].filter((token) => supported.has(token)).length;
+  const excluded = scopeExplicitlyExcluded(scope, item);
+  return {
+    complete: requested.size > 0 && overlap === requested.size && !excluded,
+    related: overlap > 0 && !excluded,
+    excluded,
+  };
+}
+
+function scopeExplicitlyExcluded(scope: string, item: RoadmapItem): boolean {
+  const requested = scopeTokens(scope);
+  const normalizedScope = fold(scope).trim();
+  return item.content.outOfScope.some((field) => {
+    if (fold(field).trim() === normalizedScope) return true;
+    const excluded = scopeTokens(field);
+    return excluded.size >= 2 && [...excluded].every((token) => requested.has(token));
   });
 }
 
 function tokens(value: string): Set<string> {
   return new Set(fold(value).match(/[\p{L}\p{N}+#.]+/gu)?.filter(Boolean) ?? []);
 }
+
+const FOUNDATION_SUFFIXES = new Set(['fundamentals', 'fundamental', 'basics', 'basic', 'nen tang', 'co ban']);
 
 function matchItem(label: string, item: RoadmapItem): 'NAME' | 'TITLE' | 'EQUIVALENT' | 'PARTIAL' | null {
   const normalized = fold(label).trim();
@@ -218,6 +341,11 @@ function matchItem(label: string, item: RoadmapItem): 'NAME' | 'TITLE' | 'EQUIVA
   const titlePattern = boundaryPattern(normalized);
   if (names.some((field) => {
     titlePattern.lastIndex = 0;
+    if (normalized === 'react') {
+      const nonNative = field.replace(/\breact\s+native\b/giu, '');
+      titlePattern.lastIndex = 0;
+      return titlePattern.test(nonNative);
+    }
     return titlePattern.test(field);
   })) return 'TITLE';
   const fields = itemText(item).map(fold);
@@ -267,16 +395,40 @@ function evaluateMapping(requirement: CareerRequirement, items: RoadmapItem[]): 
     const status = matchItem(requirement.label, item);
     return status ? [{ item, status }] : [];
   });
+  if (requirement.scope) {
+    const scopedHits = hits.map((hit) => ({ ...hit, evidence: scopeEvidence(requirement.scope!, hit.item) }));
+    const fullySupported = scopedHits.filter((hit) => hit.evidence.complete);
+    const partiallySupported = scopedHits.filter((hit) => hit.evidence.related && !hit.evidence.complete);
+    const exact = fullySupported.filter((hit) => hit.status === 'NAME' || hit.status === 'EQUIVALENT').map((hit) => hit.item.id).sort();
+    const completeTitleMatches = fullySupported.filter((hit) => hit.status !== 'NAME' && hit.status !== 'EQUIVALENT').map((hit) => hit.item.id);
+    const scopedTitles = [...new Set([...completeTitleMatches, ...partiallySupported.map((hit) => hit.item.id)])].sort();
+    if (requirement.ambiguityReason) return { requirementId: requirement.id, status: 'AMBIGUOUS', itemIds: [...new Set([...exact, ...scopedTitles])], reason: requirement.ambiguityReason };
+    if (exact.length) return { requirementId: requirement.id, status: 'EXACT', itemIds: [...new Set(exact)], reason: 'Canonical Item name and explicit content support the requested scope.' };
+    if (completeTitleMatches.length) return { requirementId: requirement.id, status: 'PARTIAL', itemIds: [...new Set(completeTitleMatches)].sort(), reason: 'Canonical content supports the full scope, but its title is not an exact match.' };
+    if (scopedHits.some((hit) => hit.evidence.excluded)) {
+      return { requirementId: requirement.id, status: 'UNSUPPORTED', itemIds: [], reason: 'No public Item covers this scope; canonical content marks related scope out of scope.' };
+    }
+    if (scopedTitles.length) return { requirementId: requirement.id, status: 'PARTIAL', itemIds: scopedTitles, reason: 'Canonical content supports only part of the requested scope or its title is not an exact match.' };
+    return { requirementId: requirement.id, status: 'UNSUPPORTED', itemIds: [], reason: 'Canonical content does not provide enough evidence to map this scope.' };
+  }
   const nameHits = hits.filter((hit) => hit.status === 'NAME');
   const titleHits = hits.filter((hit) => hit.status === 'TITLE');
-  const exactHits = nameHits.length ? nameHits : hits.filter((hit) => hit.status === 'EQUIVALENT');
-  const exact = exactHits.filter((hit) => !requirement.scope || scopeSupported(requirement.scope, hit.item)).map((hit) => hit.item.id).sort();
-  const scopedButPartial = exactHits.filter((hit) => requirement.scope && !scopeSupported(requirement.scope, hit.item)).map((hit) => hit.item.id).sort();
+  let exactHits = nameHits.length ? nameHits : hits.filter((hit) => hit.status === 'EQUIVALENT');
+  if (!exactHits.length && titleHits.length > 1) {
+    const foundationHits = titleHits.filter((hit) => {
+      const normalizedTitle = fold(hit.item.title).trim();
+      return [...FOUNDATION_SUFFIXES].some((suffix) => normalizedTitle.includes(suffix));
+    });
+    if (foundationHits.length === 1) {
+      exactHits = foundationHits;
+    }
+  }
+  const exact = exactHits.map((hit) => hit.item.id).sort();
   const partialHits = titleHits.length ? titleHits : hits.filter((hit) => hit.status === 'PARTIAL');
   const partial = partialHits.map((hit) => hit.item.id).sort();
   if (requirement.ambiguityReason) return { requirementId: requirement.id, status: 'AMBIGUOUS', itemIds: [...new Set([...exact, ...titleHits.map((hit) => hit.item.id), ...hits.filter((hit) => hit.status === 'PARTIAL').map((hit) => hit.item.id)])], reason: requirement.ambiguityReason };
   if (exact.length) return { requirementId: requirement.id, status: 'EXACT', itemIds: [...new Set(exact)], reason: 'Tên hoặc bí danh của Hạng mục công khai khớp với yêu cầu, hoặc phạm vi hay đầu ra tương đương hoàn toàn.' };
-  if (partial.length || scopedButPartial.length) return { requirementId: requirement.id, status: 'PARTIAL', itemIds: [...new Set(scopedButPartial.length ? scopedButPartial : partial)], reason: 'Hạng mục công khai có nội dung liên quan nhưng chưa bao phủ đầy đủ phạm vi yêu cầu.' };
+  if (partial.length) return { requirementId: requirement.id, status: 'PARTIAL', itemIds: [...new Set(partial)], reason: 'Hạng mục công khai có nội dung liên quan nhưng chưa bao phủ đầy đủ phạm vi yêu cầu.' };
   return { requirementId: requirement.id, status: 'UNSUPPORTED', itemIds: [], reason: 'Không tìm thấy Hạng mục công khai phù hợp.' };
 }
 
@@ -345,26 +497,18 @@ export function extractCareerMentions(sources: CareerSourceText[], dataset?: Roa
     }
     for (let index = 0; index < selected.length; index += 1) {
       const match = selected[index];
-      const local = fold(clauseAround(source.text, match.start, match.end));
+      const clause = evidenceClauseBounds(source.text, match.start, match.end);
+      const local = fold(source.text.slice(clause.start, clause.end));
       const rawBefore = source.text.slice(Math.max(0, match.start - 45), match.start);
       const rawAfter = source.text.slice(match.end, Math.min(source.text.length, match.end + 45));
       const before = fold(rawBefore);
       const after = fold(rawAfter);
-      const scope = rawBefore.match(/(?:^|\s)(advanced|nâng cao|nang cao)\s+$/iu)?.[1]
-        ?? rawAfter.match(/^\s*(advanced|nâng cao|nang cao)(?![\p{L}\p{N}_])/iu)?.[1];
+      const canonicalScope = explicitScope(source.text, match.start, match.end, selected[index + 1]?.start);
       const alternativeGroup = alternatives.get(index);
-      const groupIndexes = alternativeGroup ? [...alternatives.keys()].filter((mentionIndex) => alternatives.get(mentionIndex) === alternativeGroup).sort((a, b) => a - b) : [];
-      const firstGroupMention = selected[groupIndexes[0] ?? index];
-      const lastGroupMention = selected[groupIndexes.at(-1) ?? index];
-      const beforeGroup = fold(source.text.slice(Math.max(0, firstGroupMention.start - 45), firstGroupMention.start));
-      const afterGroup = fold(source.text.slice(lastGroupMention.end, Math.min(source.text.length, lastGroupMention.end + 45)));
-      const sharedNegation = Boolean(alternativeGroup && (/(?:\bno\s+(?:(?:requirement|need|require|use|using|for)\s*){0,3})$/u.test(beforeGroup)
-        || /\bkhong\s+(?:yeu cau|can|su dung|dung)\s*$/u.test(beforeGroup)
-        || /^\s*(?:is\s+)?not\s+(?:required|needed)|^\s*khong\s+(?:yeu cau|can)\b/u.test(afterGroup)));
-      const notMandatory = /\b(?:not\s+(?:required|mandatory)|khong\s+bat buoc)\b/u.test(local);
-      const negated = sharedNegation || (!notMandatory && (/(?:\bnot\s+(?:required|needed|need|use|using)?\s*|\bno\s+(?:need|requirement|require|use)?\s*|\bwithout\s*|\bkhong\s+(?:can|yeu cau|su dung|dung)?\s*)$/u.test(before)
-        || /^\s*(?:is\s+)?(?:not\s+(?:required|needed)|khong\s+(?:can|yeu cau))/u.test(after)));
-      const priority: CareerPriority = !negated && !notMandatory && /\b(required|must|mandatory|bat buoc|can phai|phai co)\b/u.test(local)
+      const evidence = evidenceForSpan(source.kind, source.text, match.start, match.end);
+      const negated = evidence.negated;
+      const priority: CareerPriority = evidence.evidenceState !== 'EXCLUDED' && evidence.evidenceState !== 'NOT_REQUIRED'
+        && evidence.evidenceState !== 'UNKNOWN' && /\b(required|must|mandatory|bat buoc|can phai|phai co)\b/u.test(local)
         ? 'MUST'
         : /\b(nice to have|preferred|a plus|loi the|uu tien|khuyen khich)\b/u.test(local) ? 'NICE' : 'UNSPECIFIED';
       const ambiguityReason = match.label.toLowerCase() === 'go' ? '“Go” có thể là một từ tiếng Anh thông dụng; hãy xác nhận đây là ngôn ngữ lập trình Go.' : undefined;
@@ -378,8 +522,10 @@ export function extractCareerMentions(sources: CareerSourceText[], dataset?: Roa
         end: match.end,
         priority,
         negated,
+        evidenceState: evidence.evidenceState,
+        evidenceContext: evidence.evidenceContext,
         ...(alternativeGroup ? { alternativeGroup } : {}),
-        ...(scope ? { scope } : {}),
+        ...(canonicalScope ? { scope: canonicalScope } : {}),
         statementType,
         intent: 'UNDECIDED',
         confirmed: false,
@@ -410,6 +556,8 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
   }
   if (requirements.some((requirement) => typeof requirement.label !== 'string' || !requirement.label.trim() || requirement.label.length > 200
     || requirement.scope !== undefined && (typeof requirement.scope !== 'string' || requirement.scope.length > 500)
+    || requirement.evidenceState !== undefined && !['ASSERTED', 'UNKNOWN', 'NOT_REQUIRED', 'EXCLUDED'].includes(requirement.evidenceState)
+    || requirement.evidenceContext !== undefined && (typeof requirement.evidenceContext !== 'string' || requirement.evidenceContext.length > 240)
     || requirement.confirmed !== true || !['LEARN', 'REVIEW'].includes(requirement.intent) || !['MUST', 'NICE', 'UNSPECIFIED'].includes(requirement.priority))) {
     throw new TypeError('Only confirmed learn or review requirements can be matched');
   }
@@ -462,6 +610,11 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
       const matchedWeight = [...matchedGroups.values()].reduce((sum, current) => sum + current, 0);
       const totalWeight = [...groupWeights.values()].reduce((sum, current) => sum + current, 0);
       const mustCovered = new Set(demand.filter((requirement) => requirement.priority === 'MUST' && routeMappingById.get(requirement.id)?.status === 'EXACT').map(requirementGroupKey)).size;
+      const mustMatchedWeight = demand.filter((requirement) => requirement.priority === 'MUST').reduce((sum, requirement) => {
+        const status = routeMappingById.get(requirement.id)?.status;
+        const covered = status === 'EXACT' ? weight(requirement.priority) : status === 'PARTIAL' ? weight(requirement.priority) / 2 : 0;
+        return sum + covered;
+      }, 0);
       const routeByRequirementId = new Map(routeMappings.map((mapping) => [mapping.requirementId, mapping]));
       const coveredGroups = new Set(requirements.filter((requirement) => routeByRequirementId.get(requirement.id)?.status === 'EXACT').map(requirementGroupKey));
       const baseItemIds = new Set(roadmap.placements.map((placement) => placement.itemId));
@@ -471,12 +624,12 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
         if (baseMapping?.status === 'EXACT' || coveredGroups.has(requirementGroupKey(requirement))) continue;
         const selected = supplied.get(requirement.id);
         const candidate = mappingById.get(requirement.id);
-        const canSuggest = selected ? selected.status === 'EXACT' || selected.status === 'PARTIAL' : candidate?.status === 'EXACT';
+        const canSuggest = selected ? selected.status === 'EXACT' || selected.status === 'PARTIAL' : candidate?.status === 'EXACT' || candidate?.status === 'PARTIAL';
         if (canSuggest) for (const itemId of selected?.itemIds ?? candidate?.itemIds ?? []) {
           if (!active.has(itemId) && !baseItemIds.has(itemId) && publicItemIds.has(itemId)) supplemental.add(itemId);
         }
       }
-      return { routeMappings, matchedWeight, totalWeight, mustCovered, supplemental, selectedChoices: selection, selectionKey: Object.entries(selection).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}:${value}`).join('|') };
+      return { routeMappings, matchedWeight, totalWeight, mustCovered, mustMatchedWeight, supplemental, selectedChoices: selection, selectionKey: Object.entries(selection).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}:${value}`).join('|') };
     }).sort((a, b) => {
       const score = (route: typeof a) => route.totalWeight ? route.matchedWeight / route.totalWeight : 0;
       return score(b) - score(a) || b.mustCovered - a.mustCovered || a.supplemental.size - b.supplemental.size || a.selectionKey.localeCompare(b.selectionKey);
@@ -489,12 +642,14 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
       title: roadmap.title,
       matchedWeight: best.matchedWeight,
       totalWeight: best.totalWeight,
+      mustMatchedWeight: best.mustMatchedWeight,
       mappings: best.routeMappings,
       selectedChoices: best.selectedChoices,
       expectedMapping: { itemIds, fingerprint: await careerCatalogFingerprint(dataset, roadmap.id, itemIds) },
     });
   }
   recommendations.sort((a, b) => b.matchedWeight / b.totalWeight - a.matchedWeight / a.totalWeight
+    || (b.mustMatchedWeight ?? 0) - (a.mustMatchedWeight ?? 0)
     || b.matchedWeight - a.matchedWeight
     || a.expectedMapping.itemIds.length - b.expectedMapping.itemIds.length
     || a.roadmapId.localeCompare(b.roadmapId));

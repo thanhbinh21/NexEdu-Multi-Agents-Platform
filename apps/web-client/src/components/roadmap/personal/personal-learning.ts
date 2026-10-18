@@ -2,7 +2,7 @@ import type { PersonalPlacement, PersonalRoadmapView, Roadmap, RoadmapChoiceCand
 import { orderedRoadmapGroups } from '../roadmap-group-order';
 
 export const learningStatusLabels: Record<RoadmapProgressStatus, string> = {
-  NOT_STARTED: 'Chuẩn bị học', LEARNING: 'Đang học', REVIEWED: 'Đã học · đã ôn tập', COMPLETED: 'Đã học',
+  NOT_STARTED: 'Chưa bắt đầu', LEARNING: 'Đang học', REVIEWED: 'Đã ôn tập', COMPLETED: 'Đã hoàn thành',
 };
 
 export const personalItemId = (placement: PersonalPlacement) => placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : placement.id;
@@ -67,10 +67,18 @@ export function personalReviewPlacements(view: PersonalRoadmapView, scope: Perso
     : scope.kind === 'STAGE' ? selected.filter(p => p.groupId === scope.groupId) : selected;
 }
 
+export function invalidatePersonalReviewCache(cache: Map<string, RoadmapItem>, items: RoadmapItem[], catalogChanged: boolean) {
+  let invalidated = false;
+  if (catalogChanged && cache.size) { cache.clear(); invalidated = true; }
+  for (const item of items) if (cache.delete(item.id)) invalidated = true;
+  return invalidated;
+}
+
 /** Review reads published content; it never infers statuses or writes learning evidence. */
 export function personalReviewItems(view: PersonalRoadmapView, publishedItems: RoadmapItem[], scope: PersonalReviewScope) {
   const placements = personalReviewPlacements(view, scope);
-  const items = new Map(publishedItems.map(item => [item.id, item]));
+  const items = new Map<string, RoadmapItem>();
+  for (const item of publishedItems) if (!items.has(item.id)) items.set(item.id, item);
   const available = new Set(view.resolutions.filter(r => r.state === 'AVAILABLE').map(r => r.itemId));
   const seen = new Set<string>();
   return placements.flatMap(placement => {

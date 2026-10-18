@@ -92,7 +92,9 @@ describe('CareerIntelligenceService', () => {
 
   it('rejects a reused request ID when the provider consent or policy changes', async () => {
     configureGroq();
-    vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [] })));
+    vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [
+      { sourceIndex: 0, start: 9, end: 12, label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
+    ] })));
     const database = prisma();
     const receipt = { id: 'receipt', status: 'RESERVED', reservedUsdMicros: 80_000n, requestHash: '' };
     database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
@@ -164,6 +166,28 @@ describe('CareerIntelligenceService', () => {
       expect.stringContaining('day <'),
     ]);
     expect(cleanupQueries.map((call) => call.at(-1))).toEqual([100, 100]);
+  });
+
+  it('returns only bounded redacted context for a negative CV claim without changing its meaning', async () => {
+    configureGroq();
+    const text = 'No experience with SQL; contact user@example.com for details.';
+    const start = text.indexOf('SQL');
+    vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [
+      { sourceIndex: 0, start, end: start + 3, label: 'SQL', priority: 'UNSPECIFIED', negated: false, alternativeGroup: null, scope: null, ambiguityReason: null },
+    ] })));
+    const database = prisma();
+    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'receipt', status: 'RESERVED', reservedUsdMicros: 80_000n } as never);
+    const service = new CareerIntelligenceService(database as never);
+
+    const result = await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'CV', text }], useAi: true, commandId: 'negative-cv-context',
+      consent: { accepted: true, provider: 'groq', model: 'openai/gpt-oss-120b', termsVersion: 'groq-career-v1' },
+    });
+
+    expect(result.requirements[0]).toMatchObject({
+      label: 'SQL', negated: false, evidenceState: 'UNKNOWN', evidenceContext: 'No experience with SQL',
+    });
+    expect(result.requirements[0]?.evidenceContext).not.toContain('user@example.com');
   });
 
   it('cleans expired usage at startup while idle using UTC expiry cutoffs and one batch per table', async () => {
@@ -317,5 +341,38 @@ describe('CareerIntelligenceService', () => {
 
     expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_PROVIDER_INVALID_OUTPUT' });
     expect(result.requirements.map((requirement) => requirement.label)).toEqual(['SQL']);
+  });
+
+  it('falls back to deterministic extraction with AI_EMPTY_OUTPUT_FALLBACK when AI returns valid empty mentions', async () => {
+    configureGroq();
+    vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [] })));
+    const database = prisma();
+    const receipt = { id: 'receipt-empty', status: 'RESERVED', reservedUsdMicros: 80_000n, requestHash: '' };
+    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
+    const service = new CareerIntelligenceService(database as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'Required SQL and Docker.' }], useAi: true, commandId: 'request-empty-ai',
+      consent: { accepted: true, provider: 'groq', model: 'openai/gpt-oss-120b', termsVersion: 'groq-career-v1' },
+    });
+
+    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_EMPTY_OUTPUT_FALLBACK' });
+    expect(result.requirements.map((r) => r.label)).toEqual(['SQL', 'Docker']);
+    expect(database.tx.careerAiUsageReceipt.create).toHaveBeenCalledOnce();
+    expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledOnce();
+  });
+
+  it('returns empty requirements when both AI and deterministic extraction find no skills', async () => {
+    configureGroq();
+    vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [] })));
+    const database = prisma();
+    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null);
+    const service = new CareerIntelligenceService(database as never);
+    const result = await service.analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text: 'General communication and teamwork.' }], useAi: true, commandId: 'request-both-empty',
+      consent: { accepted: true, provider: 'groq', model: 'openai/gpt-oss-120b', termsVersion: 'groq-career-v1' },
+    });
+
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.requirements).toEqual([]);
   });
 });

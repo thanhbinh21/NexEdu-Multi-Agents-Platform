@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  normalizePersonalRoadmapTitle,
   personalPlacementId,
   personalRoadmapNextPlacement,
   personalRoadmapProgressSummary,
   personalRoadmapWarnings,
+  suggestPersonalRoadmapTitle,
   validatePersonalRoadmapDocument,
   type PersonalRoadmapDocument,
 } from '../src/personal-roadmap.js';
@@ -55,6 +57,18 @@ describe('personal roadmap shared contract', () => {
     expect(personalRoadmapNextPlacement(doc, progress, resolutions)).toBe('canonical.advanced');
     expect(personalRoadmapWarnings(doc, progress, resolutions).map(w => w.reason)).toContain('CURSOR_UNAVAILABLE');
   });
+  it('uses current prerequisite advice when available while preserving the retained origin snapshot', () => {
+    const doc: PersonalRoadmapDocument = { ...blank, placements: [
+      { id: 'canonical.advanced', ref: { kind: 'CANONICAL', itemId: 'advanced' }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '',
+        origin: { roadmapId: 'roadmap.source', placementId: 'placement.advanced', prerequisites: [{ itemId: 'old-base', reason: 'Historical foundation' }] } },
+    ] };
+    const warnings = personalRoadmapWarnings(doc, { selectedChoices: {}, skippedPlacementIds: [] }, [], { 'canonical.advanced': ['current-base'] });
+
+    expect(warnings).toContainEqual({ reason: 'MISSING_PREREQUISITE', placementId: 'canonical.advanced', relatedId: 'current-base' });
+    expect(warnings).not.toContainEqual({ reason: 'MISSING_PREREQUISITE', placementId: 'canonical.advanced', relatedId: 'old-base' });
+    expect(doc.placements[0].origin?.prerequisites).toEqual([{ itemId: 'old-base', reason: 'Historical foundation' }]);
+    expect(doc.relations).toEqual([]);
+  });
   it.each([50, 200])('validates %i unique development placements and summarizes without truncation', size => {
     const doc: PersonalRoadmapDocument = { ...blank, placements: Array.from({ length: size }, (_, index) => ({ id: `canonical.fixture-${index}`, ref: { kind: 'CANONICAL' as const, itemId: `fixture-${index}` }, groupId: 'group-root', order: index, importance: 'REQUIRED' as const, context: '' })) };
     expect(validatePersonalRoadmapDocument(doc).errors).toEqual([]);
@@ -70,14 +84,29 @@ describe('personal roadmap shared contract', () => {
     expect(validatePersonalRoadmapDocument(choices).errors.map(e => e.reason)).toContain('NO_CANDIDATE_ROUTE');
     expect(validatePersonalRoadmapDocument({ ...doc, legacyImport: { kind: 'FAKE', sourceId: 's', sourceFingerprint: 'hash', rows: [] } }).errors.length).toBeGreaterThan(0);
   });
-  it('accepts source-verified historical route grammar and rejects private network links and unbounded definitions', () => {
+  it('accepts source-verified historical route grammar and rejects private network links and excessive active definitions', () => {
     const id = '01000000-0000-4000-8000-000000000001';
     const item = { id, title: 'History', description: '', link: { kind: 'HISTORICAL', path: `/dashboard/knowledge-paths/${id}?unit=node.html` } };
     expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [item] }).errors).toEqual([]);
     for (const url of ['https://[::ffff:127.0.0.1]/', 'https://[::ffff:7f00:1]/', 'https://[::ffff:c0a8:1]/', 'https://[::7f00:1]/', 'https://[fc00::1]/', 'https://[fe80::1]/', 'https://127.1/', 'https://user:pass@example.com/']) {
       expect(validatePersonalRoadmapDocument({ ...blank, privateItems: [{ ...item, link: { kind: 'EXTERNAL', url } }] }).errors.length).toBeGreaterThan(0);
     }
-    expect(validatePersonalRoadmapDocument({ ...blank, privateItems: Array.from({ length: 501 }, () => item) }).errors.map(e => e.reason)).toContain('LIMIT_EXCEEDED');
+    const activeItems = Array.from({ length: 501 }, (_, index) => ({ ...item,
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, title: `Active ${index + 1}` }));
+    const placements = activeItems.map((active, order) => ({ id: `private.${active.id}`, ref: { kind: 'PRIVATE' as const, privateItemId: active.id },
+      groupId: 'group-root', order, importance: 'REQUIRED' as const, context: '' }));
+    const activeLimit = validatePersonalRoadmapDocument({ ...blank, privateItems: activeItems, placements });
+    expect(activeLimit.errors).toContainEqual({ path: 'placements', reason: 'LIMIT_EXCEEDED' });
+    expect(activeLimit.errors).toContainEqual({ path: 'privateItems', reason: 'LIMIT_EXCEEDED' });
+  });
+  it('keeps unreferenced private definitions as history without charging them to the active limit', () => {
+    const retained = Array.from({ length: 501 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      title: `Retained ${index + 1}`,
+      description: 'Historical private data',
+    }));
+
+    expect(validatePersonalRoadmapDocument({ ...blank, privateItems: retained }).errors).toEqual([]);
   });
   it('uses disjoint stable placement namespaces and validates blank plans', () => {
     expect(personalPlacementId({ kind: 'CANONICAL', itemId: 'web.html' })).toBe('canonical.web.html');
@@ -210,5 +239,17 @@ describe('personal roadmap shared contract', () => {
     const legacy = structuredClone(document);
     legacy.privateItems = [{ id: id.toUpperCase(), title: 'Legacy note', description: '' }];
     expect(validatePersonalRoadmapDocument(legacy).errors).toEqual([]);
+  });
+
+  it('normalizes personal roadmap title across case, whitespace and accents', () => {
+    expect(normalizePersonalRoadmapTitle('  Lập Trình   Backend  ')).toBe('lập trình backend');
+    expect(normalizePersonalRoadmapTitle('React\tNative\nMastery')).toBe('react native mastery');
+    expect(normalizePersonalRoadmapTitle('  Java   Core  ')).toBe('java core');
+  });
+
+  it('suggests conflict-free incremental title', () => {
+    const existing = ['Backend — Java', 'Backend — Java (1)'];
+    expect(suggestPersonalRoadmapTitle('Backend — Java', existing)).toBe('Backend — Java (2)');
+    expect(suggestPersonalRoadmapTitle('Frontend', existing)).toBe('Frontend (1)');
   });
 });

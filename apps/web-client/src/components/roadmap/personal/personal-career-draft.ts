@@ -1,5 +1,6 @@
-import { careerCatalogFingerprint, personalPlacementId } from '@lms/types';
-import type { CareerCapabilities, CareerConfirmedMapping, CareerExpectedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSourceText, PersonalRoadmapDocument, RoadmapDataset, SkillSupportRequestInput } from '@lms/types';
+import { normalizeSkillSupportLabel } from '@lms/types';
+import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSourceText, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
+import type { PersonalPendingCommand } from './personal-draft-state';
 
 export interface CareerReview { sources: CareerSourceText[]; consent: boolean }
 
@@ -33,43 +34,6 @@ export function careerProviderConsent(provider: CareerCapabilities['provider']):
 
 export function careerRecommendationSelection(recommendation: Pick<CareerRoadmapRecommendation, 'selectedChoices' | 'expectedMapping'>) {
   return { selectedChoices: recommendation.selectedChoices, expectedMapping: recommendation.expectedMapping };
-}
-
-export interface CareerSetupDraft {
-  baseRoadmapId: string;
-  itemIds: string[];
-  fingerprint: string;
-  catalogSnapshot: RoadmapDataset;
-  unsupportedLabels: string[];
-  selectedChoices: Record<string, string>;
-  requirements: CareerRequirement[];
-  confirmedMappings: CareerConfirmedMapping[];
-}
-
-export async function buildCareerSetupDraft(
-  recommendation: CareerRoadmapRecommendation,
-  catalogSnapshot: RoadmapDataset,
-  requirements: CareerRequirement[],
-  confirmedMappings: CareerConfirmedMapping[],
-  unsupportedLabels: string[],
-  catalogMappings: CareerRequirementMapping[] = [],
-): Promise<CareerSetupDraft> {
-  const explicitRequirements = new Set(confirmedMappings.map(mapping => mapping.requirementId));
-  const activeRequirements = new Set(requirements.filter(requirement => requirement.confirmed && !requirement.negated && requirement.intent !== 'UNDECIDED').map(requirement => requirement.id));
-  const safeSupplementalIds = new Set(recommendation.expectedMapping.itemIds);
-  const automaticIds = catalogMappings.filter(mapping => mapping.status === 'EXACT' && activeRequirements.has(mapping.requirementId) && !explicitRequirements.has(mapping.requirementId))
-    .flatMap(mapping => mapping.itemIds.filter(itemId => safeSupplementalIds.has(itemId)));
-  const itemIds = [...new Set([...automaticIds, ...confirmedMappings.flatMap((mapping) => mapping.itemIds)])].sort();
-  return {
-    baseRoadmapId: recommendation.roadmapId,
-    itemIds,
-    fingerprint: await careerCatalogFingerprint(catalogSnapshot, recommendation.roadmapId, itemIds),
-    catalogSnapshot: structuredClone(catalogSnapshot),
-    unsupportedLabels: [...unsupportedLabels],
-    selectedChoices: { ...recommendation.selectedChoices },
-    requirements: requirements.map((requirement) => ({ ...requirement, sourceText: '', start: 0, end: 0 })),
-    confirmedMappings: structuredClone(confirmedMappings),
-  };
 }
 
 export function careerMatchState(
@@ -117,21 +81,27 @@ export function careerUnmetSkills(
   requirements: CareerRequirement[],
   mappings: CareerRequirementMapping[],
   overrides: CareerConfirmedMapping[],
-): { requirementId: string; label: string; reason: 'UNSUPPORTED' | 'REJECTED' }[] {
-  const rejectedIds = new Set(overrides.filter((mapping) => mapping.status === 'UNSUPPORTED' && !mapping.itemIds.length).map((mapping) => mapping.requirementId));
-  const unsupportedLabels = new Set(unsupportedCareerSkillLabels(requirements.filter((requirement) => !rejectedIds.has(requirement.id)), mappings));
-  const unmetByLabel = new Map<string, { requirementId: string; label: string; reason: 'UNSUPPORTED' | 'REJECTED' }>();
+): { requirementId: string; label: string; reason: 'UNSUPPORTED' | 'REJECTED' | 'PARTIAL' | 'AMBIGUOUS' }[] {
+  const mappingById = new Map(mappings.map((mapping) => [mapping.requirementId, mapping]));
+  const overrideById = new Map(overrides.map((mapping) => [mapping.requirementId, mapping]));
+  const unmet: { requirementId: string; label: string; reason: 'UNSUPPORTED' | 'REJECTED' | 'PARTIAL' | 'AMBIGUOUS' }[] = [];
   for (const requirement of requirements) {
     if (!requirement.confirmed || requirement.negated || requirement.intent === 'UNDECIDED') continue;
     const label = requirement.label.trim();
     if (!label) continue;
-    const rejected = rejectedIds.has(requirement.id);
-    if (!rejected && !unsupportedLabels.has(label)) continue;
-    const unmet = { requirementId: requirement.id, label, reason: rejected ? 'REJECTED' as const : 'UNSUPPORTED' as const };
-    const existing = unmetByLabel.get(label);
-    if (!existing || (existing.reason === 'REJECTED' && unmet.reason === 'UNSUPPORTED')) unmetByLabel.set(label, unmet);
+    const override = overrideById.get(requirement.id);
+    const mapping = override ?? mappingById.get(requirement.id);
+    if (override?.status === 'UNSUPPORTED' && !override.itemIds.length) {
+      unmet.push({ requirementId: requirement.id, label, reason: 'REJECTED' });
+    } else if (mapping?.status === 'UNSUPPORTED' && !mapping.itemIds.length) {
+      unmet.push({ requirementId: requirement.id, label, reason: 'UNSUPPORTED' });
+    } else if (mapping?.status === 'PARTIAL') {
+      unmet.push({ requirementId: requirement.id, label, reason: 'PARTIAL' });
+    } else if (mapping?.status === 'AMBIGUOUS') {
+      unmet.push({ requirementId: requirement.id, label, reason: 'AMBIGUOUS' });
+    }
   }
-  return [...unmetByLabel.values()];
+  return unmet;
 }
 
 export function updateCareerMappingOverride(
@@ -159,75 +129,156 @@ export function updateCareerMappingOverride(
   return [...overrides.filter((mapping) => mapping.requirementId !== requirementId), nextMapping];
 }
 
-export async function buildCareerExpectedMappingForSave(
-  setup: CareerSetupDraft,
-  base: PersonalRoadmapDocument,
-  draft: PersonalRoadmapDocument,
-): Promise<CareerExpectedMapping | null> {
-  const basePlacementIds = new Set(base.placements.map((placement) => placement.id));
-  const addedIds = new Set(draft.placements.flatMap((placement) => placement.ref.kind === 'CANONICAL' && !basePlacementIds.has(placement.id) ? [placement.ref.itemId] : []));
-  const itemIds = [...new Set(setup.itemIds.filter((itemId) => addedIds.has(itemId)))].sort();
-  if (!itemIds.length) return null;
-  if (await careerCatalogFingerprint(setup.catalogSnapshot, setup.baseRoadmapId, setup.itemIds) !== setup.fingerprint) throw new TypeError('Career catalog snapshot changed');
-  return { itemIds, fingerprint: await careerCatalogFingerprint(setup.catalogSnapshot, setup.baseRoadmapId, itemIds, 'SAVE') };
-}
-
 export function buildSkillSupportCommand(commandId: string, skillLabel: string): SkillSupportRequestInput {
   return { commandId, skillLabel: skillLabel.trim() };
 }
 
-export interface CareerDraftSuggestions {
-  baseRoadmapId: string;
-  itemIds: string[];
-  unsupportedLabels: string[];
+export interface CareerCreateCompositionPreview {
+  canonicalItems: { itemId: string; importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }[];
+  unsupportedSkills: { label: string; importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }[];
 }
 
-export function careerSuggestionOriginRequests(previous: PersonalRoadmapDocument, next: PersonalRoadmapDocument, dataset: RoadmapDataset) {
-  const savedIds = new Set(previous.placements.map(placement => placement.id));
-  return next.placements.flatMap(placement => {
-    if (savedIds.has(placement.id) || placement.ref.kind !== 'CANONICAL') return [];
-    const itemId = placement.ref.itemId;
-    const roadmap = dataset.roadmaps.find(candidate => candidate.placements.some(source => source.itemId === itemId));
-    const source = roadmap?.placements.find(candidate => candidate.itemId === itemId);
-    return roadmap && source ? [{ placementId: placement.id, roadmapId: roadmap.id, sourcePlacementId: source.id }] : [];
-  });
+const importanceRank: Record<RoadmapImportance, number> = { OPTIONAL: 1, RECOMMENDED: 2, REQUIRED: 3 };
+
+export function careerRequirementImportance(requirement: CareerRequirement): RoadmapImportance {
+  if (requirement.intent === 'REVIEW') return 'RECOMMENDED';
+  if (requirement.priority === 'MUST') return 'REQUIRED';
+  if (requirement.priority === 'NICE') return 'OPTIONAL';
+  return 'RECOMMENDED';
 }
 
-export function applyCareerSuggestions(
-  document: PersonalRoadmapDocument,
-  dataset: RoadmapDataset,
-  suggestions: CareerDraftSuggestions,
-  createId: () => string,
-): PersonalRoadmapDocument {
-  const groupId = document.groups[0]?.id;
-  if (!groupId) return document;
-
-  const baseItemIds = new Set(dataset.roadmaps.find((roadmap) => roadmap.id === suggestions.baseRoadmapId)?.placements.map((placement) => placement.itemId) ?? []);
-  const knownItemIds = new Set(dataset.items.map((item) => item.id));
-  const placements = [...document.placements];
-  const addedItemIds = new Set(placements.flatMap((placement) => placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []));
-  for (const itemId of suggestions.itemIds) {
-    if (!knownItemIds.has(itemId) || baseItemIds.has(itemId) || addedItemIds.has(itemId)) continue;
-    const item = dataset.items.find((candidate) => candidate.id === itemId);
-    if (!item) continue;
-    const ref = { kind: 'CANONICAL' as const, itemId };
-    placements.push({ id: personalPlacementId(ref), ref, groupId, order: placements.length, importance: 'REQUIRED', context: item.title });
-    addedItemIds.add(itemId);
+export function buildCareerCompositionPreview(
+  recommendation: Pick<CareerRoadmapRecommendation, 'expectedMapping'>,
+  requirements: CareerRequirement[],
+  mappings: CareerRequirementMapping[],
+  overrides: CareerConfirmedMapping[],
+  unmetSkills: ReturnType<typeof careerUnmetSkills>,
+): CareerCreateCompositionPreview {
+  const active = new Map(requirements.filter((requirement) => requirement.confirmed && !requirement.negated && requirement.intent !== 'UNDECIDED').map((requirement) => [requirement.id, requirement]));
+  const explicit = new Map(overrides.filter((mapping) => active.has(mapping.requirementId)).map((mapping) => [mapping.requirementId, mapping]));
+  const catalog = new Map(mappings.map((mapping) => [mapping.requirementId, mapping]));
+  const allowedIds = new Set(recommendation.expectedMapping.itemIds);
+  const selected = new Map<string, { importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }>();
+  for (const [requirementId, requirement] of active) {
+    const override = explicit.get(requirementId);
+    const match = override ?? catalog.get(requirementId);
+    const itemIds = override ? override.itemIds : match?.status === 'EXACT' ? match.itemIds : [];
+    for (const itemId of itemIds) {
+      if (!allowedIds.has(itemId)) continue;
+      const importance = careerRequirementImportance(requirement);
+      const prior = selected.get(itemId);
+      selected.set(itemId, {
+        importance: prior && importanceRank[prior.importance] > importanceRank[importance] ? prior.importance : importance,
+        intent: prior?.intent === 'LEARN' || requirement.intent === 'LEARN' ? 'LEARN' : 'REVIEW',
+      });
+    }
   }
 
-  const privateItems = [...document.privateItems];
-  const unsupportedTitles = new Set(privateItems.filter((item) => item.purpose === 'UNSUPPORTED_SKILL').map((item) => item.title.trim().toLocaleLowerCase()));
-  for (const rawLabel of suggestions.unsupportedLabels) {
-    const title = rawLabel.trim();
-    const key = title.toLocaleLowerCase();
-    if (!title || unsupportedTitles.has(key)) continue;
-    const item = { id: createId(), title, description: '', purpose: 'UNSUPPORTED_SKILL' as const };
-    const ref = { kind: 'PRIVATE' as const, privateItemId: item.id };
-    privateItems.push(item);
-    placements.push({ id: personalPlacementId(ref), ref, groupId, order: placements.length, importance: 'REQUIRED', context: title });
-    unsupportedTitles.add(key);
+  const unsupportedByLabel = new Map<string, { label: string; importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }>();
+  for (const unmet of unmetSkills) {
+    if (unmet.reason !== 'UNSUPPORTED') continue;
+    const requirement = active.get(unmet.requirementId);
+    if (!requirement) continue;
+    const label = requirement.label.normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const key = normalizeSkillSupportLabel(label);
+    if (!key) continue;
+    const importance = careerRequirementImportance(requirement);
+    const prior = unsupportedByLabel.get(key);
+    unsupportedByLabel.set(key, {
+      label: prior?.label ?? label,
+      importance: prior && importanceRank[prior.importance] > importanceRank[importance] ? prior.importance : importance,
+      intent: prior?.intent === 'LEARN' || requirement.intent === 'LEARN' ? 'LEARN' : 'REVIEW',
+    });
   }
 
-  if (placements.length === document.placements.length && privateItems.length === document.privateItems.length) return document;
-  return { ...document, placements, privateItems };
+  return {
+    canonicalItems: [...selected].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, choice]) => ({ itemId, ...choice })),
+    unsupportedSkills: [...unsupportedByLabel].sort(([a], [b]) => a.localeCompare(b)).map(([, skill]) => skill),
+  };
+}
+
+export function buildCareerCreateComposition(preview: CareerCreateCompositionPreview, createId: () => string): PersonalRoadmapCreateComposition {
+  return {
+    canonicalItems: preview.canonicalItems.map((item) => ({ ...item })),
+    unsupportedSkills: preview.unsupportedSkills.map((skill) => ({ id: createId(), ...skill, label: skill.label.normalize('NFKC').trim().replace(/\s+/g, ' ') })),
+  };
+}
+
+const CAREER_CREATE_STORAGE_LIMIT = 32 * 1024;
+const PERSONAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PUBLIC_ID = /^[a-z0-9][a-z0-9._-]{1,119}$/;
+const IMPORTANCES = new Set<RoadmapImportance>(['REQUIRED', 'RECOMMENDED', 'OPTIONAL']);
+const CAREER_INTENTS = new Set(['LEARN', 'REVIEW']);
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const exactKeys = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+function validCreateCommand(value: unknown): value is PersonalPendingCommand {
+  if (!isRecord(value) || !exactKeys(value, ['commandId', 'method', 'path', 'body']) || typeof value.commandId !== 'string' || !PERSONAL_UUID.test(value.commandId)
+    || value.method !== 'POST' || value.path !== '/api/my-roadmaps' || !isRecord(value.body)) return false;
+  const body = value.body;
+  if (!exactKeys(body, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'expectedMapping', 'composition'])
+    || body.commandId !== value.commandId || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200 || /[\u0000-\u001f\u007f]/.test(body.title)
+    || body.mode !== 'CLONE' || typeof body.sourceRoadmapId !== 'string' || !PUBLIC_ID.test(body.sourceRoadmapId)
+    || typeof body.sourceFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(body.sourceFingerprint)
+    || !isRecord(body.selectedChoices) || Object.keys(body.selectedChoices).length > 100
+    || Object.entries(body.selectedChoices).some(([key, choice]) => !key || typeof choice !== 'string' || !choice || key.length > 160 || choice.length > 160)
+    || !isRecord(body.expectedMapping) || !exactKeys(body.expectedMapping, ['itemIds', 'fingerprint'])
+    || !Array.isArray(body.expectedMapping.itemIds) || body.expectedMapping.itemIds.length > 100
+    || body.expectedMapping.itemIds.some((id) => typeof id !== 'string' || !PUBLIC_ID.test(id))
+    || new Set(body.expectedMapping.itemIds).size !== body.expectedMapping.itemIds.length
+    || typeof body.expectedMapping.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(body.expectedMapping.fingerprint)
+    || !isRecord(body.composition) || !exactKeys(body.composition, ['canonicalItems', 'unsupportedSkills'])
+    || !Array.isArray(body.composition.canonicalItems) || body.composition.canonicalItems.length > 100
+    || !Array.isArray(body.composition.unsupportedSkills) || body.composition.unsupportedSkills.length > 100
+    || body.composition.canonicalItems.length + body.composition.unsupportedSkills.length > 100) return false;
+
+  const canonicalIds = new Set<string>();
+  for (const item of body.composition.canonicalItems) {
+    if (!isRecord(item) || !exactKeys(item, ['itemId', 'importance', 'intent']) || typeof item.itemId !== 'string' || !PUBLIC_ID.test(item.itemId)
+      || canonicalIds.has(item.itemId) || !IMPORTANCES.has(item.importance as RoadmapImportance) || !CAREER_INTENTS.has(String(item.intent))
+      || item.intent === 'REVIEW' && item.importance === 'REQUIRED') return false;
+    canonicalIds.add(item.itemId);
+  }
+  const mappedIds = body.expectedMapping.itemIds as string[];
+  if (canonicalIds.size !== mappedIds.length || mappedIds.some((id) => !canonicalIds.has(id))) return false;
+
+  const skillIds = new Set<string>();
+  const labels = new Set<string>();
+  for (const skill of body.composition.unsupportedSkills) {
+    if (!isRecord(skill) || !exactKeys(skill, ['id', 'label', 'importance', 'intent']) || typeof skill.id !== 'string' || !PERSONAL_UUID.test(skill.id)
+      || skillIds.has(skill.id) || typeof skill.label !== 'string' || !skill.label.trim() || skill.label.length > 200 || /[\u0000-\u001f\u007f]/.test(skill.label)
+      || skill.label !== skill.label.normalize('NFKC').trim().replace(/\s+/g, ' ') || !IMPORTANCES.has(skill.importance as RoadmapImportance)
+      || !CAREER_INTENTS.has(String(skill.intent)) || skill.intent === 'REVIEW' && skill.importance === 'REQUIRED') return false;
+    const key = normalizeSkillSupportLabel(skill.label);
+    if (labels.has(key)) return false;
+    skillIds.add(skill.id);
+    labels.add(key);
+  }
+  return true;
+}
+
+export interface PersonalCareerCreateRecovery {
+  actorId: string;
+  command: PersonalPendingCommand;
+}
+
+export function careerCreateStorageKey(actorId: string): string {
+  return `nexedu:personal-career-create:v1:${encodeURIComponent(actorId)}`;
+}
+
+export function serializeCareerCreateRecovery(actorId: string, command: PersonalPendingCommand): string | null {
+  if (!actorId || actorId.length > 200 || !validCreateCommand(command)) return null;
+  const serialized = JSON.stringify({ version: 1, actorId, command });
+  return new TextEncoder().encode(serialized).byteLength <= CAREER_CREATE_STORAGE_LIMIT ? serialized : null;
+}
+
+export function parseCareerCreateRecovery(raw: string | null, actorId: string): PersonalCareerCreateRecovery | null {
+  if (!raw || !actorId || actorId.length > 200 || new TextEncoder().encode(raw).byteLength > CAREER_CREATE_STORAGE_LIMIT) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isRecord(value) || !exactKeys(value, ['version', 'actorId', 'command']) || value.version !== 1 || value.actorId !== actorId || !validCreateCommand(value.command)) return null;
+    return { actorId, command: structuredClone(value.command) };
+  } catch {
+    return null;
+  }
 }

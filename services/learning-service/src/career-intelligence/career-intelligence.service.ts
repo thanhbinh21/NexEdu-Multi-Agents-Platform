@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/index.js';
 import {
+  careerEvidenceForSpan,
+  careerScopeForSpan,
   extractCareerMentions,
   matchCareerRoadmaps,
 } from '@lms/types';
@@ -169,8 +171,9 @@ function parseMentions(content: unknown, sources: CareerSourceText[], redactedSo
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('invalid provider response');
   const parsed: unknown = JSON.parse(content);
   if (!isRecord(parsed) || Object.keys(parsed).length !== 1 || !Array.isArray(parsed.mentions) || parsed.mentions.length > 100) throw new Error('invalid provider response');
+  const providerMentions = parsed.mentions as unknown[];
   const seen = new Set<string>();
-  const result = parsed.mentions.map((value): CareerRequirement => {
+  const result = providerMentions.map((value): CareerRequirement => {
     if (!isRecord(value) || Object.keys(value).some((key) => !['sourceIndex', 'start', 'end', 'label', 'priority', 'negated', 'alternativeGroup', 'scope', 'ambiguityReason'].includes(key))) {
       throw new Error('invalid provider mention');
     }
@@ -190,6 +193,14 @@ function parseMentions(content: unknown, sources: CareerSourceText[], redactedSo
     if (seen.has(spanKey)) throw new Error('duplicate provider span');
     seen.add(spanKey);
     const statementType: CareerRequirement['statementType'] = source.kind === 'CV' ? 'CLAIM' : source.kind === 'JD' ? 'REQUIREMENT' : 'GOAL';
+    let nextSkillStart: number | undefined;
+    for (const candidate of providerMentions) {
+      if (!isRecord(candidate) || Number(candidate.sourceIndex) !== Number(sourceIndex)
+        || !Number.isInteger(candidate.start) || Number(candidate.start) <= Number(end)) continue;
+      if (nextSkillStart === undefined || Number(candidate.start) < nextSkillStart) nextSkillStart = Number(candidate.start);
+    }
+    const sourceEvidence = careerEvidenceForSpan(source.kind, source.text, Number(start), Number(end));
+    const derivedScope = careerScopeForSpan(redactedSource.text, Number(start), Number(end), nextSkillStart);
     return {
       id: `${source.kind.toLowerCase()}-${start}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       label,
@@ -198,9 +209,11 @@ function parseMentions(content: unknown, sources: CareerSourceText[], redactedSo
       start: Number(start),
       end: Number(end),
       priority: priority as CareerRequirement['priority'],
-      negated,
+      negated: sourceEvidence.negated,
+      evidenceState: sourceEvidence.evidenceState,
+      evidenceContext: sourceEvidence.evidenceContext,
       ...(typeof alternativeGroup === 'string' ? { alternativeGroup } : {}),
-      ...(typeof scope === 'string' ? { scope } : {}),
+      ...(derivedScope ? { scope: derivedScope } : {}),
       statementType,
       intent: 'UNDECIDED',
       confirmed: false,
@@ -393,6 +406,9 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
       }
       await this.settleUsage(usageReservation, cost, 'SUCCEEDED', 'USED');
       if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
+      if (requirements.length === 0 && deterministic.length > 0) {
+        return this.fallback(deterministic, 'AI_EMPTY_OUTPUT_FALLBACK');
+      }
       return { requirements, provider: { requested: true, used: true, status: 'USED' } };
     } catch {
       if (Date.now() < deadlineAt.getTime()) await this.safelyMarkUnknown(usageReservation, 'PROVIDER_OUTCOME_UNKNOWN');

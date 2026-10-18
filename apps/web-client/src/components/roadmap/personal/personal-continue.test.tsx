@@ -26,4 +26,40 @@ describe('personal learning progress', () => {
     expect(html).not.toContain('Đã hoàn thành toàn bộ lộ trình');
     expect(html).toContain('Chọn tuyến học');
   });
+  it('shows full completion while keeping the saved completed item available to revisit', () => {
+    const completedView = view({
+      requiredTotal: 1,
+      requiredCompleted: 1,
+      recommendedTotal: 0,
+      recommendedCompleted: 0,
+      percent: 100,
+    });
+    completedView.document.placements = [{
+      id: 'placement-1',
+      ref: { kind: 'CANONICAL', itemId: 'item-1' },
+      groupId: 'group-1',
+      order: 0,
+      importance: 'REQUIRED',
+      context: 'Saved completed lesson',
+    }];
+    completedView.progress.cursorPlacementId = 'placement-1';
+    completedView.progress.statuses = { 'placement-1': 'COMPLETED' };
+
+    const html = renderToStaticMarkup(<PersonalContinue view={completedView} />);
+    expect(html).toContain('\u0110\u00e3 ho\u00e0n th\u00e0nh to\u00e0n b\u1ed9 l\u1ed9 tr\u00ecnh');
+    expect(html).toContain('/my-roadmaps/plan/items/placement-1');
+  });
+
+  it('does not claim whole-plan completion for an optional-only plan', () => {
+    const html = renderToStaticMarkup(<PersonalContinue view={view({
+      requiredTotal: 0,
+      requiredCompleted: 0,
+      recommendedTotal: 0,
+      recommendedCompleted: 0,
+      optionalTotal: 1,
+      optionalCompleted: 1,
+      percent: null,
+    })} />);
+    expect(html).not.toContain('\u0110\u00e3 ho\u00e0n th\u00e0nh to\u00e0n b\u1ed9 l\u1ed9 tr\u00ecnh');
+  });
 });

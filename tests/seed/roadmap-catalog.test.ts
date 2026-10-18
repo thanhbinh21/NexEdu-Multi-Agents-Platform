@@ -19,8 +19,8 @@ describe('canonical Roadmap seed',()=>{
   });
   it('builds one catalog with all six complete minimum mappings and shared Backend branch closure',()=>{
     const data=buildRoadmapCatalog();expect(validateRoadmapDataset(data)).toEqual([]);expect(data).toEqual(ROADMAP_DATASET);expect(data.roadmaps).toHaveLength(70);
-    expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(20);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(50);
-    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(20);expect(visible.roadmaps.every(r=>r.status==='PREVIEW')).toBe(true);expect(validateRoadmapDataset(visible)).toEqual([]);
+    expect(data.roadmaps.filter(r=>MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(45);expect(data.roadmaps.filter(r=>!MASTER_PLAN_SLUGS.includes(r.slug))).toHaveLength(25);
+    const visible=publicRoadmapDataset(data);expect(visible.roadmaps).toHaveLength(45);expect(visible.roadmaps.every(r=>r.status==='PREVIEW')).toBe(true);expect(validateRoadmapDataset(visible)).toEqual([]);
     expect(data.items.find(i=>i.id==='data-modeling-fundamentals')!.content.coreIdeas.find(i=>i.id==='dm.tradeoffs')!.outcomeIds).toEqual(['data-modeling-fundamentals.outcome.4']);
     expect(data.itemResourceMappings.find(m=>m.itemId==='linux-fundamentals'&&m.resourceId==='resource.src.linux-resolv')!.outcomeIds).toEqual(['linux-fundamentals.outcome.3']);
     expect(new Set(data.items.map(i=>JSON.stringify(i.content.coreIdeas.map(c=>c.explanation)))) .size).toBe(data.items.length);

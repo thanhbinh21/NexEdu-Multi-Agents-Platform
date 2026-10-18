@@ -6,10 +6,15 @@ import { ROADMAP_RESOURCES, ITEM_RESOURCE_MAPPINGS } from './resources/index.js'
 
 export const WAVE_A_SLUGS = ['backend', 'java', 'spring-boot', 'sql', 'git-github', 'networking'];
 export const MASTER_PLAN_SLUGS = [
-  'ai-ml-engineer', 'backend', 'data-engineer', 'devops', 'docker',
-  'frontend', 'full-stack', 'git-github', 'java', 'javascript',
-  'kubernetes', 'linux', 'networking', 'nodejs', 'python',
-  'qa', 'react', 'spring-boot', 'sql', 'typescript'
+  'ai-ml-engineer', 'android-developer', 'ansible', 'apache-kafka', 'api-designer',
+  'aspnet-core', 'backend', 'bash', 'bi-analyst', 'cicd',
+  'data-analyst', 'data-engineer', 'data-warehousing', 'database-administrator', 'devops',
+  'django', 'docker', 'fastapi', 'frontend', 'full-stack',
+  'git-github', 'graphql', 'ios-developer', 'java', 'javascript',
+  'kubernetes', 'linux', 'microservices', 'mobile-developer', 'mysql',
+  'nestjs', 'network-engineer', 'networking', 'nodejs', 'postgresql',
+  'python', 'qa', 'react', 'redis', 'spring-boot',
+  'sql', 'sre-engineer', 'system-architect', 'system-design', 'typescript'
 ];
 
 /** Compile canonical source modules without conversion, inference or review promotion. */

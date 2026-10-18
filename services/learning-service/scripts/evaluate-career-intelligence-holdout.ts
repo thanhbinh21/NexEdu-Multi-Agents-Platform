@@ -48,6 +48,8 @@ interface Requirement {
   scope?: string;
   confirmed: boolean;
   intent: string;
+  evidenceState?: 'ASSERTED' | 'UNKNOWN' | 'NOT_REQUIRED' | 'EXCLUDED';
+  evidenceContext?: string;
   ambiguityReason?: string;
 }
 interface AnalysisResult {
@@ -175,7 +177,8 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
   }
   for (const prediction of predictions) {
     const sourceIndex = testCase.sources.findIndex((source) => source.kind === prediction.sourceKind);
-    const predictionMapping = match?.mappings.find((mapping) => mapping.requirementId === prediction.id);
+    const predictionMapping = match?.mappings.find((mapping) => mapping.requirementId === prediction.id)
+      ?? (prediction.negated ? { requirementId: prediction.id, status: 'NEGATED' as const, itemIds: [] } : undefined);
     for (const itemId of predictionMapping?.itemIds ?? []) predictedPairs.add(`${sourceIndex}:${prediction.start}:${prediction.end}:${itemId}`);
     const goldIndex = expected.findIndex((item, index) => !matchedGold.has(index)
       && item.sourceIndex === sourceIndex && item.start === prediction.start && item.end === prediction.end && item.gold.label === prediction.label);
@@ -234,6 +237,11 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
       ? recommendationIds.some((id) => accepted.includes(id))
       : testCase.recommendation.expected === 'NO_USEFUL_BASE' && recommendationIds.length === 0
     : undefined;
+  const matchableRequirements = productMatchRequirements(analysis.requirements);
+  const isCvOnlyReview = matchableRequirements.length > 0 && matchableRequirements.every((requirement) =>
+    requirement.sourceKind === 'CV' && requirement.confirmed && requirement.intent === 'REVIEW');
+  const recommendationRubricConflict = Boolean(match && testCase.recommendation?.expected === 'NO_USEFUL_BASE'
+    && isCvOnlyReview && recommendationIds.length > 0);
   return {
     goldMentions: expected.length,
     predictedMentions: predictions.length,
@@ -253,6 +261,7 @@ export function scoreHoldoutCase(testCase: HoldoutCase, analysis: AnalysisResult
     recommendationExpected: testCase.recommendation?.expected,
     recommendationIds,
     recommendationHit,
+    recommendationRubricConflict,
     recommendationPrecisionCount: recommendationIds.filter((id) => accepted.includes(id)).length,
     recommendationGoldCount: accepted.length,
     alignedMentions: aligned.size,
@@ -269,28 +278,46 @@ export async function runOfflineEvaluation(
 ): Promise<Record<string, unknown>> {
   const records = [];
   for (const testCase of cases) {
-    const extractedRequirements = extract(testCase.sources, dataset);
+    const extractedRequirements = productSelectedRequirements(extract(testCase.sources, dataset));
+    const matchRequirements = productMatchRequirements(extractedRequirements);
     const analysis: AnalysisResult = {
       requirements: extractedRequirements,
       provider: { requested: false, used: false, status: 'OFF' },
     };
-    let matched: MatchResult | null = null;
+    let matched: MatchResult | null = { mappings: [], recommendations: [] };
     let status = 'OFFLINE_SCORED';
-    try {
-      const requirements = extractedRequirements.map((requirement) => ({ ...requirement, confirmed: true, intent: 'LEARN' as const }));
-      matched = await match(dataset, { requirements });
-      if (requirements.some((requirement) => requirement.sourceKind === 'CV')) {
-        const demand = requirements.filter((requirement) => requirement.sourceKind !== 'CV');
-        if (!demand.length) matched = { ...matched, recommendations: [] };
-        else matched = { ...matched, recommendations: (await match(dataset, { requirements: demand })).recommendations };
+    if (matchRequirements.length) {
+      try {
+        matched = await match(dataset, { requirements: matchRequirements });
+      } catch (error) {
+        status = error instanceof Error ? error.message : 'MATCH_FAILED';
       }
-    } catch (error) {
-      status = error instanceof Error ? error.message : 'MATCH_FAILED';
     }
     const result = { status, elapsedMs: 0, provider: analysis.provider, score: scoreHoldoutCase(testCase, analysis, matched) };
-    records.push({ id: testCase.id, slice: testCase.slice, baseline: result, provider: result });
+    records.push({ id: testCase.id, slice: testCase.slice, baseline: result, provider: result, matchRequestMade: matchRequirements.length > 0 });
   }
-  return { mode: 'OFFLINE_DETERMINISTIC', ...aggregate(records, 'baseline', cases) };
+  return {
+    mode: 'OFFLINE_DETERMINISTIC',
+    ...aggregate(records, 'baseline', cases),
+    perCase: records.map(({ id, slice, baseline, matchRequestMade }) => ({ id, slice, status: baseline.status, matchRequestMade, score: baseline.score })),
+  };
+}
+
+function productSelectedRequirements(requirements: Requirement[]): Requirement[] {
+  return requirements.map((requirement) => ({
+    ...requirement,
+    ...(requirement.confirmed && ['LEARN', 'REVIEW'].includes(requirement.intent) ? {} : requirement.negated || requirement.evidenceState === 'NOT_REQUIRED'
+      ? {}
+      : {
+          confirmed: true,
+          intent: requirement.sourceKind === 'CV' && requirement.evidenceState === 'ASSERTED' ? 'REVIEW' : 'LEARN',
+        }),
+  }));
+}
+
+export function productMatchRequirements(requirements: Requirement[]): Requirement[] {
+  return productSelectedRequirements(requirements).filter((requirement) =>
+    requirement.confirmed && !requirement.negated && requirement.intent !== 'UNDECIDED' && requirement.label.trim());
 }
 
 interface HoldoutTokenPair { accessToken: string; refreshToken: string; }
@@ -325,28 +352,20 @@ async function request<T>(baseUrl: string, pathName: string, token: string | und
 }
 
 export async function matchRequirements(baseUrl: string, getAccessToken: () => Promise<string>, analysis: AnalysisResult): Promise<MatchResult> {
-  const requirements = analysis.requirements.map((requirement) => ({ ...requirement, confirmed: true, intent: 'LEARN' }));
-  const match = async (input: typeof requirements) => {
-    const result = await request<MatchResult>(baseUrl, '/learning/api/roadmap-intelligence/match', await getAccessToken(), 'POST', { requirements: input });
-    if (!result.response.ok || !result.body.data) throw new Error(`MATCH_HTTP_${result.response.status}`);
-    return result.body.data;
-  };
-  const mappings = await match(requirements);
-  if (!requirements.some((requirement) => requirement.sourceKind === 'CV')) return mappings;
-
-  const demandRequirements = requirements.filter((requirement) => requirement.sourceKind !== 'CV');
-  // CV evidence can map to learning items, but only JD and goal demands justify roadmap recommendations.
-  if (!demandRequirements.length) return { ...mappings, recommendations: [] };
-  const recommendations = await match(demandRequirements);
-  return { ...mappings, recommendations: recommendations.recommendations };
+  const requirements = productMatchRequirements(analysis.requirements);
+  if (!requirements.length) return { mappings: [], recommendations: [] };
+  const result = await request<MatchResult>(baseUrl, '/learning/api/roadmap-intelligence/match', await getAccessToken(), 'POST', { requirements });
+  if (!result.response.ok || !result.body.data) throw new Error(`MATCH_HTTP_${result.response.status}`);
+  return result.body.data;
 }
 
 async function summarizeAnalysis(baseUrl: string, getAccessToken: () => Promise<string>, testCase: HoldoutCase, analysis: AnalysisResult, elapsedMs: number) {
+  const productAnalysis = { ...analysis, requirements: productSelectedRequirements(analysis.requirements) };
   try {
-    const matched = await matchRequirements(baseUrl, getAccessToken, analysis);
-    return { status: 'SCORED', elapsedMs, provider: analysis.provider, score: scoreHoldoutCase(testCase, analysis, matched) };
+    const matched = await matchRequirements(baseUrl, getAccessToken, productAnalysis);
+    return { status: 'SCORED', elapsedMs, provider: analysis.provider, score: scoreHoldoutCase(testCase, productAnalysis, matched) };
   } catch (error) {
-    return { status: error instanceof Error ? error.message : 'MATCH_FAILED', elapsedMs, provider: analysis.provider, score: scoreHoldoutCase(testCase, analysis, null) };
+    return { status: error instanceof Error ? error.message : 'MATCH_FAILED', elapsedMs, provider: analysis.provider, score: scoreHoldoutCase(testCase, productAnalysis, null) };
   }
 }
 
@@ -395,6 +414,8 @@ export function aggregate(records: Array<{ id: string; slice: string; baseline: 
   const usefulBaseCases = cases.filter((testCase) => testCase.recommendation?.expected === 'USEFUL_BASE').length;
   const noUsefulBaseCases = cases.filter((testCase) => testCase.recommendation?.expected === 'NO_USEFUL_BASE').length;
   const recommendationGoldIds = cases.reduce((total, testCase) => total + (testCase.recommendation?.acceptableRoadmapIds.length ?? 0), 0);
+  const rubricConflictCases = outputs.filter((score) => score.recommendationRubricConflict === true);
+  const evaluationErrors = records.filter((record) => !['SCORED', 'OFFLINE_SCORED'].includes(record[side].status));
   const confusion = new Map<string, number>();
   for (const item of sums.confusion) {
     const key = `${item.gold}:${item.predicted}`;
@@ -436,6 +457,10 @@ export function aggregate(records: Array<{ id: string; slice: string; baseline: 
     usefulBaseCases,
     noUsefulBaseAbstentions: sums.noUsefulBaseAbstentions,
     noUsefulBaseCases,
+    recommendationRubricConflictCount: rubricConflictCases.length,
+    recommendationRubricConflictCaseIds: records.filter((record) => record[side].score?.recommendationRubricConflict === true).map((record) => record.id),
+    evaluationErrorCount: evaluationErrors.length,
+    evaluationErrors: evaluationErrors.map((record) => ({ id: record.id, status: record[side].status })),
     recommendationIdPrecision: sums.recommendationPredictedIds ? sums.recommendationCorrectIds / sums.recommendationPredictedIds : null,
     recommendationIdRecall: recommendationGoldIds ? sums.recommendationCorrectIds / recommendationGoldIds : null,
     recommendationIdsGold: recommendationGoldIds,

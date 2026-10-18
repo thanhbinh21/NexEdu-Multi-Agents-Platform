@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@lms/nestjs-common';
-import type { ApiResponse } from '@lms/types';
+import type { ApiResponse, SkillSupportRequestStatus } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import type { Request, Response } from '../common/http.js';
 import { PersonalRoadmapError } from './personal-roadmap-command.js';
@@ -39,9 +39,20 @@ export class PersonalRoadmapController {
     return this.run(req, res, () => this.plans.getSkillSupportRequests(actorId(req)), 200, 'Skill support requests loaded');
   }
 
+  @Get('api/skill-support-requests/lookup')
+  async lookupSkillSupportRequest(@Req() req: Request, @Res() res: Response, @Query('skillLabel') skillLabel?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.getSkillSupportRequestByLabel(actorId(req), skillLabel), 200, 'Skill support request loaded');
+  }
+
   @Get('api/admin/skill-support-requests')
-  async adminSkillSupportRequests(@Req() req: Request, @Res() res: Response, @Query('status') status?: string): Promise<Response> {
-    return this.run(req, res, () => this.plans.listAdminSkillSupportRequests(actorId(req), actorRole(req), status), 200, 'Skill support requests loaded');
+  async adminSkillSupportRequests(@Req() req: Request, @Res() res: Response, @Query('status') status?: string,
+    @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('search') search?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.listAdminSkillSupportRequests(actorId(req), actorRole(req), {
+      ...(status === undefined ? {} : { status: status as SkillSupportRequestStatus }),
+      ...(page === undefined ? {} : { page: Number(page) }),
+      ...(pageSize === undefined ? {} : { pageSize: Number(pageSize) }),
+      ...(search === undefined ? {} : { search }),
+    }), 200, 'Skill support requests loaded');
   }
 
   @Patch('api/admin/skill-support-requests/:id')

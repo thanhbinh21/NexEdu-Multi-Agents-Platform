@@ -54,6 +54,18 @@ describe('projectPersonalRoadmapGraph', () => {
     expect(projection.placementCount).toBe(2);
     expect(projection.incomingRelations.get('canonical.item.1')?.[0].sourceLabel).toBe('Chủ đề item.0');
   });
+
+  it('orders nested groups with their parent before child and sibling roots', () => {
+    const source = documentWithPlacements(3);
+    source.groups = [
+      { id: 'parent', title: 'Parent', order: 0 },
+      { id: 'child', title: 'Child', parentId: 'parent', order: 0 },
+      { id: 'root', title: 'Other root', order: 1 },
+    ];
+    source.placements = source.placements.map((placement, index) => ({ ...placement, groupId: ['parent', 'child', 'root'][index] }));
+
+    expect(projectPersonalRoadmapGraph(source, {}).groups.map(group => group.id)).toEqual(['parent', 'child', 'root']);
+  });
 });
 
 describe('personalTrackClassName', () => {

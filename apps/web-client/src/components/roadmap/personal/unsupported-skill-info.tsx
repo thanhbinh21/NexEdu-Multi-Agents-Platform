@@ -2,20 +2,27 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock, Link2, Loader2, Send, Sparkles } from 'lucide-react';
+import Link from 'next/link';
 import type {
-  PersonalItemRef,
-  PersonalPlacement,
   PersonalRoadmapCommandAck,
   PersonalRoadmapView,
   SkillSupportRequestView,
 } from '@lms/types';
-import { personalPlacementId } from '@lms/types';
+import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { newPersonalCommandId, personalApi } from './personal-client';
-import { replacePersonalPlacement } from './personal-document-edit';
 import { getTechTheme } from '../roadmap-tech-theme';
+import {
+  buildUnsupportedRelinkCommand,
+  findExistingCanonicalPlacement,
+  parseUnsupportedRelinkRecovery,
+  skillSupportLookupPath,
+  unsupportedRelinkStorageKey,
+  unsupportedSkillRequestState,
+  type UnsupportedRelinkCommand,
+} from './unsupported-skill-info-utils';
 
 export interface UnsupportedSkillInfoProps {
   label: string;
@@ -23,6 +30,7 @@ export interface UnsupportedSkillInfoProps {
   plan?: PersonalRoadmapView | null;
   placementId?: string;
   onPlacementReplaced?: (newPlacementId: string) => void | Promise<void>;
+  onPlanConflict?: () => void | Promise<void>;
 }
 
 export function UnsupportedSkillInfo({
@@ -31,151 +39,248 @@ export function UnsupportedSkillInfo({
   plan,
   placementId,
   onPlacementReplaced,
+  onPlanConflict,
 }: UnsupportedSkillInfoProps) {
-  const [existingRequest, setExistingRequest] = useState<SkillSupportRequestView | null>(null);
-  const [checkingRequests, setCheckingRequests] = useState(true);
-  const [pending, setPending] = useState<string | null>(null);
+  const requestScope = JSON.stringify([actorId, label]);
+  const requestScopeRef = useRef(requestScope);
+  const [requestLookup, setRequestLookup] = useState<{
+    scope: string;
+    request: SkillSupportRequestView | null;
+    checking: boolean;
+  }>({ scope: '', request: null, checking: true });
+  const [pendingSupportState, setPendingSupportState] = useState<{
+    scope: string;
+    commandId: string;
+    skillLabel: string;
+  } | null>(null);
+  const [supportMessage, setSupportMessage] = useState<{ scope: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [message, setMessage] = useState('');
   const [linkingItemId, setLinkingItemId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState('');
+  const relinkPlanId = plan?.id ?? '';
+  const relinkStorageKey = actorId && relinkPlanId && placementId
+    ? unsupportedRelinkStorageKey(actorId, relinkPlanId, placementId)
+    : '';
+  const relinkStorageKeyRef = useRef(relinkStorageKey);
+  const [relinkRecovery, setRelinkRecovery] = useState<{
+    key: string;
+    command: UnsupportedRelinkCommand | null;
+  }>({ key: '', command: null });
+  const recoveryReady = !relinkStorageKey || relinkRecovery.key === relinkStorageKey;
+  const pendingRelink = recoveryReady && relinkRecovery.key === relinkStorageKey
+    ? relinkRecovery.command
+    : null;
+  const lookupMatchesCurrentScope = requestLookup.scope === requestScope;
+  const existingRequest = lookupMatchesCurrentScope ? requestLookup.request : null;
+  const checkingRequests = Boolean(actorId) && (!lookupMatchesCurrentScope || requestLookup.checking);
+  const pendingSupport = pendingSupportState?.scope === requestScope ? pendingSupportState : null;
+  const message = supportMessage?.scope === requestScope ? supportMessage.text : '';
   const active = useRef(true);
+  const actorRef = useRef(actorId);
   const controller = useRef<AbortController | null>(null);
+  const linkLock = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    actorRef.current = actorId;
+    return () => { active.current = false; };
+  }, [actorId]);
 
   useEffect(() => {
     active.current = true;
-    if (!actorId) {
-      setCheckingRequests(false);
-      return;
-    }
+    requestScopeRef.current = requestScope;
+    if (!actorId) return;
 
-    controller.current = new AbortController();
-    personalApi<SkillSupportRequestView[]>(
-      '/api/skill-support-requests',
-      { signal: controller.current.signal },
+    const scope = requestScope;
+    const requestController = new AbortController();
+    controller.current = requestController;
+    personalApi<SkillSupportRequestView | null>(
+      skillSupportLookupPath(label),
+      { signal: requestController.signal },
       actorId,
     )
       .then((res) => {
-        if (!active.current) return;
-        setCheckingRequests(false);
-        if (res.success && res.data) {
-          const normalized = label.trim().toLowerCase();
-          const match = res.data.find((item) => item.label.trim().toLowerCase() === normalized);
-          if (match) {
-            setExistingRequest(match);
-            if (match.status === 'OPEN') setSent(true);
-          }
-        }
+        if (!active.current || requestScopeRef.current !== scope) return;
+        setRequestLookup({ scope, request: res.success ? res.data : null, checking: false });
       })
       .catch(() => {
-        if (active.current) setCheckingRequests(false);
+        if (active.current && requestScopeRef.current === scope) {
+          setRequestLookup({ scope, request: null, checking: false });
+        }
       });
 
     return () => {
       active.current = false;
-      controller.current?.abort();
+      requestController.abort();
     };
-  }, [actorId, label]);
+  }, [actorId, label, requestScope]);
+
+  useEffect(() => {
+    relinkStorageKeyRef.current = relinkStorageKey;
+    if (!relinkStorageKey || !actorId || !relinkPlanId || !placementId || typeof window === 'undefined') return;
+    const scope = { actorId, planId: relinkPlanId, sourcePlacementId: placementId };
+    const key = relinkStorageKey;
+    const timer = window.setTimeout(() => {
+      let command: UnsupportedRelinkCommand | null = null;
+      try {
+        command = parseUnsupportedRelinkRecovery(window.sessionStorage.getItem(key), scope)?.command ?? null;
+      } catch {
+        command = null;
+      }
+      if (relinkStorageKeyRef.current === key) setRelinkRecovery({ key, command });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [actorId, relinkPlanId, placementId, relinkStorageKey]);
+
+  function storeRelink(command: UnsupportedRelinkCommand): boolean {
+    if (!actorId || !plan || !placementId || typeof window === 'undefined') return false;
+    const scope = { actorId, planId: plan.id, sourcePlacementId: placementId };
+    try {
+      window.sessionStorage.setItem(unsupportedRelinkStorageKey(scope.actorId, scope.planId, scope.sourcePlacementId), JSON.stringify({ ...scope, command }));
+    } catch {
+      setLinkError('Trình duyệt không thể lưu yêu cầu đang chờ. Hãy giữ trang này để thử lại an toàn.');
+      return false;
+    }
+    setRelinkRecovery({ key: relinkStorageKey, command });
+    return true;
+  }
+
+  function clearRelink() {
+    if (actorId && plan && placementId) {
+      try { window.sessionStorage.removeItem(unsupportedRelinkStorageKey(actorId, plan.id, placementId)); } catch { /* best effort */ }
+    }
+    if (relinkStorageKey) setRelinkRecovery({ key: relinkStorageKey, command: null });
+  }
 
   async function requestSupport() {
-    if (!actorId || busy || sent) return;
-    const commandId = pending ?? newPersonalCommandId();
-    setPending(commandId);
+    if (!actorId || busy || existingRequest) return;
+    const pending = pendingSupport ?? { scope: requestScope, commandId: newPersonalCommandId(), skillLabel: label.trim() };
+    const command = { commandId: pending.commandId, skillLabel: pending.skillLabel };
+    setPendingSupportState(pending);
     setBusy(true);
-    setMessage('');
+    setSupportMessage({ scope: requestScope, text: '' });
     controller.current = new AbortController();
-    const result = await personalApi<SkillSupportRequestView>(
-      '/api/skill-support-requests',
-      {
-        method: 'POST',
-        body: JSON.stringify({ commandId, skillLabel: label }),
-        signal: controller.current.signal,
-      },
-      actorId,
-    );
-    if (!active.current) return;
+    let result;
+    try {
+      result = await personalApi<SkillSupportRequestView>(
+        '/api/skill-support-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify(command),
+          signal: controller.current.signal,
+        },
+        actorId,
+      );
+    } catch {
+      setBusy(false);
+      if (active.current && actorRef.current === actorId && requestScopeRef.current === pending.scope) {
+        setSupportMessage({ scope: pending.scope, text: 'Chưa xác nhận được kết quả. Thử lại để gửi đúng yêu cầu đang chờ.' });
+      }
+      return;
+    }
     setBusy(false);
+    if (!active.current || actorRef.current !== actorId || requestScopeRef.current !== pending.scope) return;
     if (result.success && result.data) {
-      setSent(true);
-      setPending(null);
-      setExistingRequest(result.data);
-      setMessage('Đã ghi nhận yêu cầu bổ sung kỹ năng. NexEdu sẽ xem xét và cập nhật nội dung chuẩn.');
+      setPendingSupportState(current => current?.scope === pending.scope ? null : current);
+      setRequestLookup({ scope: pending.scope, request: result.data, checking: false });
+      setSupportMessage({ scope: pending.scope, text: result.data.status === 'OPEN'
+        ? 'Đã ghi nhận yêu cầu đang chờ xem xét.'
+        : result.data.status === 'CLOSED'
+          ? 'Yêu cầu trước đó đang ở trạng thái đã đóng; thao tác này không mở lại yêu cầu.'
+          : (result.data.resolvedCanonicalItemIds?.length ?? 0) > 0
+            ? 'Yêu cầu đã được xử lý và có nội dung chuẩn liên quan.'
+            : 'Yêu cầu đã được đánh dấu xử lý nhưng chưa có nội dung chuẩn được liên kết.' });
     } else {
-      if (result.code >= 400 && result.code < 500) setPending(null);
-      setMessage(`${result.message} Thử lại để xác nhận cùng yêu cầu.`);
+      if (result.code >= 400 && result.code < 500) setPendingSupportState(current => current?.scope === pending.scope ? null : current);
+      setSupportMessage({ scope: pending.scope, text: `${result.message} Thử lại để xác nhận cùng yêu cầu.` });
+    }
+  }
+
+  async function finishRelink(command: UnsupportedRelinkCommand) {
+    if (!actorId || !plan || !placementId || linkLock.current) return;
+    linkLock.current = true;
+    const target = command.body.document.placements.find(placement => placement.id === command.newPlacementId);
+    setLinkingItemId(target?.ref.kind === 'CANONICAL' ? target.ref.itemId : null);
+    setLinkError('');
+    try {
+      const submitted = { ...command, phase: 'submitted' as const };
+      if (!storeRelink(submitted)) return;
+      const result = await personalApi<PersonalRoadmapCommandAck>(
+        `/api/my-roadmaps/${encodeURIComponent(plan.id)}`,
+        { method: 'PUT', body: JSON.stringify(submitted.body) },
+        actorId,
+      );
+      if (!active.current || actorRef.current !== actorId) return;
+      if (result.success && result.data) {
+        clearRelink();
+        if (onPlacementReplaced) await onPlacementReplaced(submitted.newPlacementId);
+        else window.location.assign(`/my-roadmaps/${encodeURIComponent(plan.id)}/items/${encodeURIComponent(submitted.newPlacementId)}`);
+      } else if (result.code === 409) {
+        clearRelink();
+        const latest = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(plan.id)}`, undefined, actorId);
+        if (!active.current || actorRef.current !== actorId) return;
+        const canonicalItemId = submitted.body.document.placements.find(placement => placement.id === submitted.newPlacementId)?.ref;
+        const targetExists = latest.success && latest.data?.document.placements.some(placement => placement.id === submitted.newPlacementId
+          && placement.ref.kind === 'CANONICAL' && canonicalItemId?.kind === 'CANONICAL' && placement.ref.itemId === canonicalItemId.itemId);
+        if (targetExists) {
+          if (onPlacementReplaced) await onPlacementReplaced(submitted.newPlacementId);
+          else window.location.assign(`/my-roadmaps/${encodeURIComponent(plan.id)}/items/${encodeURIComponent(submitted.newPlacementId)}`);
+        } else {
+          await onPlanConflict?.();
+          setLinkError('Lộ trình đã thay đổi. Đã tải lại trạng thái hiện tại; hãy kiểm tra node trước khi liên kết lại.');
+        }
+      } else if (result.code >= 400 && result.code < 500) {
+        clearRelink();
+        setLinkError(result.message || 'Không thể liên kết Node chuẩn.');
+      } else {
+        setLinkError('Chưa xác nhận kết quả. Thử lại để gửi đúng yêu cầu đang chờ.');
+      }
+    } catch {
+      if (active.current) setLinkError('Lỗi kết nối khi liên kết Node chuẩn. Yêu cầu đã được giữ để thử lại đúng bản.');
+    } finally {
+      linkLock.current = false;
+      if (active.current) setLinkingItemId(null);
     }
   }
 
   async function linkCanonicalNode(canonicalItemId: string, canonicalTitle?: string) {
-    if (!actorId || !plan || !placementId || linkingItemId || plan.status === 'ARCHIVED') return;
+    if (!actorId || !plan || !placementId || linkLock.current || linkingItemId || plan.status === 'ARCHIVED') return;
+    if (pendingRelink) {
+      if (pendingRelink.newPlacementId === `canonical.${canonicalItemId}` && pendingRelink.phase === 'submitted') void finishRelink(pendingRelink);
+      return;
+    }
+    const duplicate = findExistingCanonicalPlacement(plan.document, canonicalItemId);
+    if (duplicate) return;
+    linkLock.current = true;
     setLinkingItemId(canonicalItemId);
     setLinkError('');
-
     try {
-      const placement = plan.document.placements.find((p) => p.id === placementId);
-      if (!placement) {
-        setLinkError('Không tìm thấy node trong lộ trình hiện tại.');
-        setLinkingItemId(null);
+      const catalog = await getRoadmapCatalog();
+      if (!active.current || actorRef.current !== actorId || !catalog.success || !catalog.data) {
+        setLinkError(catalog.message || 'Chưa tải được catalog công khai hiện tại. Hãy thử lại.');
         return;
       }
-
-      const replacementRef: PersonalItemRef = { kind: 'CANONICAL', itemId: canonicalItemId };
-      const newPlacementId = personalPlacementId(replacementRef);
-      if (plan.document.placements.some((p) => p.id === newPlacementId && p.id !== placementId)) {
-        setLinkError('Node này đã tồn tại trong lộ trình của bạn.');
-        setLinkingItemId(null);
+      const catalogTitle = catalog.data.dataset.items.find(item => item.id === canonicalItemId)?.title ?? canonicalTitle ?? canonicalItemId;
+      const command = buildUnsupportedRelinkCommand(plan, placementId, canonicalItemId, catalogTitle, catalog.data.dataset, newPersonalCommandId());
+      if (!command) {
+        setLinkError('Node chuẩn không còn trong catalog công khai hoặc placeholder đã thay đổi. Hãy tải lại lộ trình.');
+        await onPlanConflict?.();
         return;
       }
-
-      const replacement: PersonalPlacement = {
-        id: newPlacementId,
-        ref: replacementRef,
-        groupId: placement.groupId,
-        order: placement.order,
-        importance: placement.importance,
-        context: canonicalTitle ?? label,
-      };
-
-      const updatedDocument = replacePersonalPlacement(plan.document, placementId, replacement);
-      const commandId = newPersonalCommandId();
-
-      const result = await personalApi<PersonalRoadmapCommandAck>(
-        `/api/my-roadmaps/${encodeURIComponent(plan.id)}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            commandId,
-            expectedRevision: plan.revision,
-            title: plan.title,
-            document: updatedDocument,
-          }),
-        },
-        actorId,
-      );
-
-      if (!active.current) return;
-
-      if (result.success && result.data) {
-        if (onPlacementReplaced) {
-          await onPlacementReplaced(newPlacementId);
-        }
-      } else {
-        setLinkError(result.message || 'Không thể liên kết Node chuẩn. Vui lòng thử lại.');
-      }
+      if (!storeRelink(command)) return;
+      if (command.requiredDelta !== 0) return;
+      linkLock.current = false;
+      await finishRelink(command);
     } catch {
-      if (active.current) {
-        setLinkError('Lỗi kết nối khi liên kết Node chuẩn. Hãy thử lại.');
-      }
+      if (active.current) setLinkError('Chưa tải được catalog công khai hiện tại. Hãy thử lại.');
     } finally {
-      if (active.current) {
-        setLinkingItemId(null);
-      }
+      linkLock.current = false;
+      if (active.current) setLinkingItemId(null);
     }
   }
 
-  const isResolved = existingRequest?.status === 'RESOLVED' && (existingRequest.resolvedCanonicalItemIds?.length ?? 0) > 0;
-  const isPendingOpen = existingRequest?.status === 'OPEN' || sent;
+  const requestState = unsupportedSkillRequestState(existingRequest);
+  const isResolved = requestState === 'RESOLVED';
+  const isPendingOpen = requestState === 'OPEN';
 
   return (
     <Card className="border-border/80 bg-card shadow-xs">
@@ -185,7 +290,7 @@ export function UnsupportedSkillInfo({
             <span className="flex size-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
               <AlertCircle className="size-4" />
             </span>
-            <CardTitle className="text-lg font-bold">Kỹ năng chưa có nội dung chính thức</CardTitle>
+            <h2 className="text-lg font-bold">Kỹ năng chưa có nội dung chính thức</h2>
           </div>
           {isResolved ? (
             <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-500/20 font-semibold">
@@ -195,8 +300,12 @@ export function UnsupportedSkillInfo({
             <Badge variant="outline" className="text-amber-700 border-amber-500/30 font-medium">
               <Clock className="mr-1 size-3" /> Yêu cầu đang chờ duyệt
             </Badge>
+          ) : requestState === 'CLOSED' ? (
+            <Badge variant="secondary" className="font-normal">Yêu cầu đã đóng</Badge>
+          ) : requestState === 'RESOLVED_WITHOUT_ITEMS' ? (
+            <Badge variant="outline" className="font-normal text-amber-700">Đã xử lý, chưa liên kết Item</Badge>
           ) : (
-            <Badge variant="secondary" className="font-normal text-muted-foreground">
+            <Badge variant="secondary" className="font-normal">
               Placeholder Node
             </Badge>
           )}
@@ -208,7 +317,7 @@ export function UnsupportedSkillInfo({
 
       <CardContent className="space-y-4 pt-1">
         {/* If Admin has resolved the request with canonical item(s) */}
-        {isResolved && existingRequest.resolvedCanonicalItemIds && (
+        {isResolved && existingRequest?.resolvedCanonicalItemIds && (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-50/50 p-4 space-y-3">
             <div className="flex items-center gap-2 text-emerald-800 font-semibold text-sm">
               <Sparkles className="size-4 shrink-0 text-emerald-600" />
@@ -221,6 +330,7 @@ export function UnsupportedSkillInfo({
                 const theme = getTechTheme(itemId, itemTitle);
                 const ThemeIcon = theme.icon;
                 const isLinking = linkingItemId === itemId;
+                const existingPlacement = plan ? findExistingCanonicalPlacement(plan.document, itemId) : null;
 
                 return (
                   <div key={itemId} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
@@ -233,10 +343,14 @@ export function UnsupportedSkillInfo({
                         <p className="text-xs text-muted-foreground">{theme.domainLabel}</p>
                       </div>
                     </div>
-                    {plan && placementId && (
+                    {plan && placementId && existingPlacement ? (
+                      <Button asChild size="sm" variant="outline" className="rounded-lg font-medium">
+                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(plan.id)}/items/${encodeURIComponent(existingPlacement)}`}>Mở Item đã có</Link>
+                      </Button>
+                    ) : plan && placementId && (
                       <Button
                         size="sm"
-                        disabled={Boolean(linkingItemId)}
+                        disabled={!recoveryReady || Boolean(linkingItemId) || Boolean(pendingRelink)}
                         onClick={() => void linkCanonicalNode(itemId, itemTitle)}
                         className="rounded-lg shadow-2xs font-medium"
                       >
@@ -269,11 +383,35 @@ export function UnsupportedSkillInfo({
           </p>
         )}
 
+        {pendingRelink && (
+          <div role="group" aria-label="Yêu cầu liên kết đang chờ" className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-50 p-4 text-sm text-amber-950">
+            {pendingRelink.phase === 'confirm' ? (
+              <>
+                <p>{pendingRelink.requiredDelta > 0
+                  ? `Sau khi liên kết, số mục bắt buộc sẽ tăng từ ${plan?.summary.requiredTotal ?? 0} lên ${(plan?.summary.requiredTotal ?? 0) + pendingRelink.requiredDelta}. Placeholder chưa được tính vào mẫu số hoàn thành.`
+                  : `Sau khi liên kết, số mục bắt buộc sẽ đổi từ ${plan?.summary.requiredTotal ?? 0} xuống ${(plan?.summary.requiredTotal ?? 0) + pendingRelink.requiredDelta}.`}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" disabled={Boolean(linkingItemId)} onClick={() => void finishRelink(pendingRelink)}>Xác nhận và liên kết</Button>
+                  <Button type="button" variant="outline" disabled={Boolean(linkingItemId)} onClick={clearRelink}>Hủy</Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>Kết quả trước đó chưa được xác nhận. Có thể thử lại đúng yêu cầu đã gửi.</p>
+                <Button type="button" disabled={Boolean(linkingItemId)} onClick={() => void finishRelink(pendingRelink)}>{linkingItemId ? 'Đang liên kết...' : 'Thử lại đúng yêu cầu'}</Button>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Support Request Action */}
-        {!isResolved && (
+        {requestState === 'OPEN' && <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-50 p-3 text-sm text-amber-900">NexEdu đã nhận yêu cầu và đang xem xét. Khi có nội dung chuẩn, bạn có thể quay lại để liên kết.</p>}
+        {requestState === 'CLOSED' && <p role="status" className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground">Yêu cầu này đã đóng. Hiện chưa hỗ trợ mở lại yêu cầu đã đóng.</p>}
+        {requestState === 'RESOLVED_WITHOUT_ITEMS' && <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-50 p-3 text-sm text-amber-900">Yêu cầu được đánh dấu đã xử lý nhưng chưa có Item công khai để liên kết.</p>}
+        {requestState === 'NONE' && (
           <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/30 p-4">
             <div className="space-y-1">
-              <h4 className="text-sm font-semibold text-foreground">Bạn muốn NexEdu bổ sung bài học cho kỹ năng này?</h4>
+              <h3 className="text-sm font-semibold text-foreground">Bạn muốn NexEdu bổ sung bài học cho kỹ năng này?</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Yêu cầu của bạn sẽ được gửi tới đội ngũ biên soạn nội dung NexEdu. Chúng tôi chỉ gửi tên kỹ năng “{label}”, hoàn toàn không đính kèm thông tin cá nhân hay nội dung CV/JD của bạn.
               </p>
@@ -281,8 +419,8 @@ export function UnsupportedSkillInfo({
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Button
-                variant={isPendingOpen ? 'outline' : 'default'}
-                disabled={!actorId || isPendingOpen || busy || checkingRequests}
+                variant="default"
+                disabled={!actorId || busy || checkingRequests}
                 loading={busy}
                 onClick={() => void requestSupport()}
                 className="rounded-xl shadow-2xs"
@@ -292,12 +430,7 @@ export function UnsupportedSkillInfo({
                     <Loader2 className="mr-2 size-4 animate-spin" />
                     Đang kiểm tra...
                   </>
-                ) : isPendingOpen ? (
-                  <>
-                    <CheckCircle2 className="mr-2 size-4 text-emerald-600" />
-                    Đã gửi yêu cầu bổ sung
-                  </>
-                ) : pending ? (
+                ) : pendingSupport ? (
                   'Thử lại gửi yêu cầu'
                 ) : (
                   <>
@@ -306,12 +439,6 @@ export function UnsupportedSkillInfo({
                   </>
                 )}
               </Button>
-              {isPendingOpen && (
-                <span className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <Clock className="size-3.5" />
-                  NexEdu đã nhận yêu cầu. Khi nội dung được phát hành, bạn có thể quay lại trang này để liên kết.
-                </span>
-              )}
             </div>
             {message && <p role="status" className="text-xs text-muted-foreground mt-1">{message}</p>}
           </div>

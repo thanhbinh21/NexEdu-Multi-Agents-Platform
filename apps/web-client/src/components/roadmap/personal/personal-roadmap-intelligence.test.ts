@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerRequirement } from '@lms/types';
 import { activeCareerMappingOverrides } from './personal-career-draft';
-import { buildUserRequirement, careerRecommendationPercent, editCareerRequirement, installCareerSourceBeforeUnloadWarning, redactCareerText, setCareerRequirementsIntent, validateCareerSources } from './personal-roadmap-intelligence';
+import { autoClassifyCareerRequirements, buildUserRequirement, careerRecommendationPercent, careerSourceTabForKey, editCareerRequirement, filterRequirementsByDomain, installCareerSourceBeforeUnloadWarning, redactCareerText, setCareerRequirementsIntent, validateCareerSources } from './personal-roadmap-intelligence';
 
 describe('career input safety', () => {
+  it('keeps source tabs keyboard navigable and wraps both directions', () => {
+    expect(careerSourceTabForKey('CV', 'ArrowLeft')).toBe('GOAL');
+    expect(careerSourceTabForKey('GOAL', 'ArrowRight')).toBe('CV');
+    expect(careerSourceTabForKey('JD', 'Home')).toBe('CV');
+    expect(careerSourceTabForKey('JD', 'End')).toBe('GOAL');
+    expect(careerSourceTabForKey('CV', 'Enter')).toBeNull();
+  });
+
   it('warns before unload while reviewed source text is in memory and removes the warning on cleanup', () => {
     const target = new EventTarget();
     const cleanup = installCareerSourceBeforeUnloadWarning('actor-1', [{ kind: 'CV', text: 'Synthetic reviewed text' }], { current: false }, target);
@@ -60,6 +68,22 @@ describe('career input safety', () => {
     ]);
     expect(requirements[0]).toMatchObject({ confirmed: false, intent: 'UNDECIDED' });
   });
+
+  it('does not treat unknown CV evidence as prior mastery or confirm a not-required clause', () => {
+    const requirements = [
+      { id: 'asserted', label: 'SQL', sourceKind: 'CV', sourceText: 'SQL', start: 0, end: 3, priority: 'UNSPECIFIED', negated: false, statementType: 'CLAIM', intent: 'UNDECIDED', confirmed: false, evidenceState: 'ASSERTED', evidenceContext: 'Used SQL in a project.' },
+      { id: 'unknown', label: 'Docker', sourceKind: 'CV', sourceText: 'Docker', start: 0, end: 6, priority: 'UNSPECIFIED', negated: false, statementType: 'CLAIM', intent: 'UNDECIDED', confirmed: false, evidenceState: 'UNKNOWN', evidenceContext: 'Docker experience not listed.' },
+      { id: 'not-required', label: 'Kubernetes', sourceKind: 'JD', sourceText: 'Kubernetes', start: 0, end: 10, priority: 'UNSPECIFIED', negated: false, statementType: 'REQUIREMENT', intent: 'UNDECIDED', confirmed: false, evidenceState: 'NOT_REQUIRED', evidenceContext: 'Kubernetes is not required.' },
+      { id: 'excluded', label: 'Terraform', sourceKind: 'JD', sourceText: 'Terraform', start: 0, end: 9, priority: 'UNSPECIFIED', negated: true, statementType: 'REQUIREMENT', intent: 'UNDECIDED', confirmed: false, evidenceState: 'EXCLUDED', evidenceContext: 'No Terraform.' },
+    ] satisfies CareerRequirement[];
+
+    expect(autoClassifyCareerRequirements(requirements)).toMatchObject([
+      { id: 'asserted', intent: 'REVIEW', confirmed: true },
+      { id: 'unknown', intent: 'LEARN', confirmed: true },
+      { id: 'not-required', intent: 'UNDECIDED', confirmed: false },
+      { id: 'excluded', intent: 'UNDECIDED', confirmed: false, negated: true },
+    ]);
+  });
 });
 
 describe('learner-confirmed career mappings', () => {
@@ -89,5 +113,20 @@ describe('learner-confirmed career mappings', () => {
       { id: 'undecided', confirmed: false, negated: false, intent: 'UNDECIDED' },
       { id: 'negated', confirmed: true, negated: true, intent: 'REVIEW' },
     ] as never, overrides)).toEqual([overrides[0]]);
+  });
+
+  it('filters requirements by domain correctly and returns all when filter is all', () => {
+    const requirements = [
+      { id: '1', label: 'Docker', sourceKind: 'CV', sourceText: 'Docker', start: 0, end: 6, priority: 'MUST', confirmed: true, negated: false, statementType: 'CLAIM', intent: 'LEARN' },
+      { id: '2', label: 'SQL', sourceKind: 'JD', sourceText: 'SQL', start: 0, end: 3, priority: 'MUST', confirmed: true, negated: false, statementType: 'REQUIREMENT', intent: 'LEARN' },
+    ] satisfies CareerRequirement[];
+
+    expect(filterRequirementsByDomain(requirements, 'all')).toEqual(requirements);
+    const dbFiltered = filterRequirementsByDomain(requirements, 'database');
+    expect(dbFiltered.map((r) => r.label)).toEqual(['SQL']);
+    const devopsFiltered = filterRequirementsByDomain(requirements, 'devops');
+    expect(devopsFiltered.map((r) => r.label)).toEqual(['Docker']);
+    const nonExistent = filterRequirementsByDomain(requirements, 'non-existent-domain');
+    expect(nonExistent).toEqual([]);
   });
 });

@@ -1,9 +1,11 @@
 'use client';
 
-import type { PersonalRoadmapDocument, PersonalProgressView, PersonalRoadmapResolutions, RoadmapProgressStatus } from '@lms/types';
+import type { PersonalRoadmapDocument, PersonalProgressView, PersonalRoadmapResolutions } from '@lms/types';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
-import { ArrowDownRight, BookOpen, Check, Circle, GitBranch, GripVertical, Layers3, LockKeyhole, Pencil, Plus } from 'lucide-react';
+import { ArrowDown, ArrowDownRight, ArrowUp, BookOpen, Check, Circle, GitBranch, GripVertical, Layers3, LockKeyhole, Pencil, Plus, X } from 'lucide-react';
 import { useId } from 'react';
+import { learningStatusLabels } from './personal-learning';
+import { orderedRoadmapGroups } from '../roadmap-group-order';
 
 type ProjectedRelation = {
   id: string;
@@ -61,8 +63,7 @@ export function projectPersonalRoadmapGraph(
   const groupsById = new Map(document.groups.map((group) => [group.id, group]));
   const branchesById = new Map(document.branches.map((branch) => [branch.id, branch]));
   const placements = [...document.placements].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  const groups = [...document.groups]
-    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  const groups = orderedRoadmapGroups(document.groups)
     .map((group): ProjectedGroup => {
       const inGroup = placements.filter((placement) => placement.groupId === group.id);
       const branchIds = [...new Set(inGroup.flatMap((placement) => placement.branchId ? [placement.branchId] : []))];
@@ -107,13 +108,6 @@ export function projectPersonalRoadmapGraph(
   return { groups, incomingRelations, choiceByPlacement, placementCount: placements.length };
 }
 
-const statusLabels: Record<RoadmapProgressStatus, string> = {
-  NOT_STARTED: 'Chưa bắt đầu',
-  LEARNING: 'Đang học',
-  REVIEWED: 'Đã ôn tập',
-  COMPLETED: 'Đã hoàn thành',
-};
-
 export function PersonalRoadmapGraph({
   document,
   labels,
@@ -125,6 +119,9 @@ export function PersonalRoadmapGraph({
   layout = 'graph',
   onEdit,
   onAdd,
+  onAddAfter,
+  onRemove,
+  onMoveStep,
   onReorder,
 }: {
   document: PersonalRoadmapDocument;
@@ -137,6 +134,9 @@ export function PersonalRoadmapGraph({
   layout?: 'graph' | 'sections';
   onEdit?: (placementId: string) => void;
   onAdd?: (groupId: string) => void;
+  onAddAfter?: (groupId: string, afterPlacementId: string) => void;
+  onRemove?: (placementId: string) => void;
+  onMoveStep?: (placementId: string, delta: -1 | 1) => void;
   onReorder?: (placementId: string, destination: { groupId: string; branchId: string | null; index: number }) => void;
 }) {
   const projection = projectPersonalRoadmapGraph(document, labels);
@@ -208,16 +208,68 @@ export function PersonalRoadmapGraph({
                         return (
                           <li ref={dragProvided.innerRef} {...dragProvided.draggableProps} key={placement.id} data-personal-graph-placement={placement.id}>
                             <article aria-current={isSelected || isCursor ? 'step' : undefined} className={`min-w-0 rounded-xl border bg-card/90 p-3 ${dragSnapshot.isDragging ? 'border-primary shadow-md' : isSelected ? 'border-primary ring-1 ring-primary/30' : 'border-border/80'}`}>
-                              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-muted/70 font-mono font-semibold text-foreground">{placementIndex + 1}</span>
-                                <span>{placement.importance === 'REQUIRED' ? 'Bắt buộc' : placement.importance === 'RECOMMENDED' ? 'Khuyến nghị' : 'Tùy chọn'}</span>
-                                {placement.ref.kind === 'PRIVATE' && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-foreground"><LockKeyhole className="size-3" aria-hidden="true" />Riêng tư</span>}
-                                {unsupportedSkill && <span className="rounded-md border border-warning/40 bg-warning/5 px-1.5 py-0.5 font-medium text-foreground">Chưa được hỗ trợ</span>}
-                                {isCursor && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">Vị trí tiếp tục</span>}
+                              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-muted/70 font-mono font-semibold text-foreground">{placementIndex + 1}</span>
+                                  <span>{placement.importance === 'REQUIRED' ? 'Bắt buộc' : placement.importance === 'RECOMMENDED' ? 'Khuyến nghị' : 'Tùy chọn'}</span>
+                                  {placement.ref.kind === 'PRIVATE' && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-foreground"><LockKeyhole className="size-3" aria-hidden="true" />Ghi chú/tài nguyên cá nhân</span>}
+                                  {unsupportedSkill && <span className="rounded-md border border-warning/40 bg-warning/5 px-1.5 py-0.5 font-medium text-foreground">Chưa được hỗ trợ</span>}
+                                  {isCursor && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">Vị trí tiếp tục</span>}
+                                </div>
+                                {(onMoveStep || onAddAfter || onRemove) && (
+                                  <div className="flex items-center gap-1">
+                                    {onMoveStep && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={placementIndex <= 0}
+                                          onClick={() => onMoveStep(placement.id, -1)}
+                                          aria-label={`Chuyển ${label} lên`}
+                                          title={`Chuyển ${label} lên`}
+                                          className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        >
+                                          <ArrowUp className="size-3.5" aria-hidden="true" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={placementIndex >= track.placements.length - 1}
+                                          onClick={() => onMoveStep(placement.id, 1)}
+                                          aria-label={`Chuyển ${label} xuống`}
+                                          title={`Chuyển ${label} xuống`}
+                                          className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        >
+                                          <ArrowDown className="size-3.5" aria-hidden="true" />
+                                        </button>
+                                      </>
+                                    )}
+                                    {onAddAfter && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onAddAfter(placement.groupId, placement.id)}
+                                        aria-label={`Thêm mục sau ${label}`}
+                                        title={`Thêm mục sau ${label}`}
+                                        className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      >
+                                        <Plus className="size-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                    {onRemove && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onRemove(placement.id)}
+                                        aria-label={`Bỏ ${label} khỏi lộ trình`}
+                                        title={`Bỏ ${label} khỏi lộ trình`}
+                                        className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                      >
+                                        <X className="size-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                               {onReorder && <button type="button" {...dragProvided.dragHandleProps} aria-label={`Kéo để sắp xếp ${label}`} className="mb-1 inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><GripVertical aria-hidden="true" />Kéo để sắp xếp</button>}
                               {onEdit && <button type="button" onClick={() => onEdit(placement.id)} aria-label={`Tùy chỉnh ${label}`} className="mb-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Pencil className="size-3.5" aria-hidden="true" />Tùy chỉnh</button>}
-                              {saved ? <button type="button" onClick={() => onOpen(placement.id)} aria-label={`${label}. ${status ? statusLabels[status] : 'Chưa có trạng thái'}. Mở mục đã lưu.`} aria-describedby={unsupportedSkill ? unsupportedDescriptionId : undefined} className="flex min-h-11 w-full min-w-0 items-start gap-2 rounded-lg text-left font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                              {saved ? <button type="button" onClick={() => onOpen(placement.id)} aria-label={`${label}. ${status ? learningStatusLabels[status] : 'Chưa có trạng thái'}. Mở mục đã lưu.`} aria-describedby={unsupportedSkill ? unsupportedDescriptionId : undefined} className="flex min-h-11 w-full min-w-0 items-start gap-2 rounded-lg text-left font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                                 <BookOpen className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                                 <span className="min-w-0 break-words">{label}</span>
                               </button> : <button type="button" disabled aria-label={`${label}. Chưa lưu, không thể mở.`} aria-describedby={unsupportedSkill ? `${unsavedDescriptionId} ${unsupportedDescriptionId}` : unsavedDescriptionId} className="flex min-h-11 w-full min-w-0 items-start gap-2 text-left font-semibold text-muted-foreground disabled:cursor-not-allowed">
@@ -225,7 +277,7 @@ export function PersonalRoadmapGraph({
                               </button>}
                               {!saved && <p id={unsavedDescriptionId} className="mt-1 text-xs text-muted-foreground">Lưu thay đổi để mở mục này.</p>}
                               {unsupportedSkill && <p id={unsupportedDescriptionId} className="mt-2 text-xs text-muted-foreground">Node thông tin chưa có nội dung học và không được tính vào tiến độ.</p>}
-                              {status && <p className="mt-2 text-xs font-medium text-primary">{statusLabels[status]}</p>}
+                              {status && <p className="mt-2 text-xs font-medium text-primary">{learningStatusLabels[status]}</p>}
                               {resolution && resolution.state !== 'AVAILABLE' && <p className="mt-1 text-xs text-amber-800">
                                 {resolution.state === 'UNAVAILABLE' ? 'Mục chuẩn hiện không khả dụng.' : 'Chưa xác minh được mục chuẩn.'}
                               </p>}

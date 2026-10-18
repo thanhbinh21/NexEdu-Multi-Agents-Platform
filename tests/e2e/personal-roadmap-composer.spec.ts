@@ -50,8 +50,9 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   expect(created.status()).toBe(201);
   const planId = (await created.json()).data.planId as string;
   plans.add(planId);
+  const initial = await savedPlan(page, planId);
   await page.goto(`/my-roadmaps/${planId}?edit=1`);
-  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: title, level: 1, exact: true })).toBeVisible();
 
   async function addCanonicalItem(index: number) {
     await page.getByRole('button', { name: index === 0 ? 'Thêm mục đầu tiên' : 'Thêm mục vào phần này', exact: true }).first().click();
@@ -68,9 +69,9 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   const secondTitle = await addCanonicalItem(1);
   const thirdTitle = await addCanonicalItem(2);
 
-  await page.getByText('Tùy chỉnh nâng cao: tên, các phần và quan hệ', { exact: true }).click();
+  await page.getByText(/Tùy chỉnh nâng cao: (?:tên, )?các phần và quan hệ/, { exact: false }).click();
   await page.getByLabel('Tên nhóm mới', { exact: true }).fill('Nhánh thực hành');
-  await page.getByLabel('Nhóm cha', { exact: true }).selectOption({ label: 'Nhóm gốc' });
+  await page.getByLabel('Nhóm cha', { exact: true }).selectOption(initial.document.groups[0].id);
   await page.getByRole('button', { name: 'Thêm nhóm', exact: true }).click();
 
   await page.getByRole('button', { name: `Tùy chỉnh ${thirdTitle}`, exact: true }).click();
@@ -110,6 +111,7 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   expect(persisted.title).toBe(title);
   expect(persisted.document.placements).toHaveLength(3);
   expect(persisted.document.placements.every(placement => placement.ref.kind === 'CANONICAL')).toBe(true);
+  expect(persisted.document.groups.find(group => group.title === 'Nhánh thực hành')?.parentId).toBe(initial.document.groups[0].id);
   expect(persisted.document.relations).toMatchObject([{ type: 'RECOMMENDED_BEFORE' }]);
   expect(persisted.document.choiceSets).toHaveLength(1);
   expect(persisted.document.branches.map(branch => branch.title)).toEqual(['Thực hành nền tảng', 'Thực hành ứng dụng']);

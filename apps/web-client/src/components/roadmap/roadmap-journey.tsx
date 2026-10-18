@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ExternalLink, List, Network, X, BookOpen, CheckCircle2 } from 'lucide-react';
+import { ExternalLink, List, Network, X, BookOpen, CheckCircle2, CopyPlus } from 'lucide-react';
 import { roadmapNextItem, type RoadmapDetailView, type RoadmapItemView } from '@lms/types';
 import { getRoadmapItem } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { RoadmapGraph, importanceLabels } from './roadmap-graph';
 import { RoadmapItemContent } from './roadmap-item-content';
 import { RoadmapSections } from './roadmap-sections';
 import styles from './roadmap-reader.module.css';
+import { buildPersonalFollowHref } from './personal/personal-follow';
 
 export { progressLabels } from './roadmap-learner-provider';
 
@@ -160,14 +161,22 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
           </Button>
         </div>
 
-        {next && (
-          <Button asChild variant="outline" className="border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-semibold shadow-2xs">
-            <Link href={href(next)}>
-              <BookOpen className="size-4 mr-1.5" aria-hidden="true" />
-              Tiếp tục học
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" className="font-semibold shadow-2xs">
+            <Link prefetch={false} href={buildPersonalFollowHref(view.roadmap.id, view.roadmap.choiceSets, choices)}>
+              <CopyPlus className="size-4" aria-hidden="true" />
+              Chọn theo học
             </Link>
           </Button>
-        )}
+          {next && (
+            <Button asChild variant="outline" className="border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-semibold shadow-2xs">
+              <Link href={href(next)}>
+                <BookOpen className="size-4 mr-1.5" aria-hidden="true" />
+                Tiếp tục học
+              </Link>
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Guide Note */}
