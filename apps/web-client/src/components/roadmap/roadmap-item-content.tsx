@@ -171,7 +171,11 @@ export function RoadmapItemContent({
                           <span>Code snippet</span>
                         </span>
                       </div>
-                      <pre className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed text-slate-100 selection:bg-primary/30">
+                      <pre
+                        tabIndex={0}
+                        aria-label={`Code snippet: ${example.title}`}
+                        className="max-w-full overflow-x-auto font-mono text-xs leading-relaxed text-slate-100 selection:bg-primary/30 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-primary/50"
+                      >
                         <code>{example.code}</code>
                       </pre>
                     </div>

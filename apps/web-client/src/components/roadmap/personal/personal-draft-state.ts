@@ -77,6 +77,23 @@ export function loadPersonalBase(state: PersonalDraftState, actorId: string, vie
     state = { ...state, generation };
   }
   if (state.base && personalSnapshotDirty(state)) {
+    const sameStructure = state.base.revision === view.revision
+      && state.base.title === view.title
+      && state.base.status === view.status
+      && state.base.archivedAt === view.archivedAt
+      && JSON.stringify(state.base.document) === JSON.stringify(view.document);
+    if (sameStructure) {
+      const withProgress = (current: PersonalRoadmapView): PersonalRoadmapView => ({
+        ...current,
+        progress: structuredClone(view.progress),
+        summary: structuredClone(view.summary),
+      });
+      return {
+        ...state,
+        base: withProgress(state.base),
+        remote: state.remote ? withProgress(state.remote) : null,
+      };
+    }
     return receivePersonalRemote(state, view, generation);
   }
   const base = structuredClone(view);

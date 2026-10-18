@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { normalizeSkillSupportLabel } from '@lms/types';
 import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
 import * as catalogClient from '../../src/roadmap/course-roadmap-client.js';
 
@@ -17,18 +18,32 @@ function setup() {
             : where.normalizedLabel ? row.normalizedLabel === where.normalizedLabel
               : where.OR?.some((condition: any) => condition.commandId ? row.commandId === condition.commandId : row.normalizedLabel === condition.normalizedLabel)
       )) ?? null),
-      findMany: vi.fn(async ({ where }: any) => rows.filter(row => !where || where.ownerId === undefined || row.ownerId === where.ownerId)
-        .filter(row => !where?.status || row.status === where.status)),
-      count: vi.fn(async ({ where }: any) => rows.filter(row => !where?.ownerId || row.ownerId === where.ownerId).length),
+      findMany: vi.fn(async ({ where, orderBy, skip = 0, take }: any) => {
+        const matchesSearch = (row: any) => !where?.OR || where.OR.some((condition: any) =>
+          condition.id ? row.id === condition.id
+            : condition.label ? row.label.toLowerCase().includes(condition.label.contains.toLowerCase())
+              : condition.ownerId ? row.ownerId.toLowerCase().includes(condition.ownerId.contains.toLowerCase()) : false);
+        const result = rows.filter(row => (!where?.ownerId || row.ownerId === where.ownerId)
+          && (!where?.status || row.status === where.status) && matchesSearch(row));
+        if (orderBy?.[0]?.createdAt) result.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+        else result.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || b.id.localeCompare(a.id));
+        return result.slice(skip, take === undefined ? undefined : skip + take);
+      }),
+      count: vi.fn(async ({ where }: any) => rows.filter(row => (!where?.ownerId || row.ownerId === where.ownerId)
+        && (!where?.status || row.status === where.status)
+        && (!where?.OR || where.OR.some((condition: any) => condition.id ? row.id === condition.id
+          : condition.label ? row.label.toLowerCase().includes(condition.label.contains.toLowerCase())
+            : condition.ownerId ? row.ownerId.toLowerCase().includes(condition.ownerId.contains.toLowerCase()) : false))).length),
       create: vi.fn(async ({ data }: any) => {
         const row = { id: `00000000-0000-4000-8000-${String(rows.length + 1).padStart(12, '0')}`, ...data, createdAt: new Date('2026-10-16T10:00:00.000Z'), updatedAt: new Date('2026-10-16T10:00:00.000Z') };
         rows.push(row);
         return row;
       }),
-      update: vi.fn(async ({ where, data }: any) => {
-        const row = rows.find(candidate => candidate.id === where.id);
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const row = rows.find(candidate => candidate.id === where.id && candidate.updatedAt.getTime() === where.updatedAt.getTime());
+        if (!row) return { count: 0 };
         Object.assign(row, data, { updatedAt: new Date('2026-10-16T11:00:00.000Z') });
-        return row;
+        return { count: 1 };
       }),
     },
     skillSupportRequestCommand: {
@@ -63,6 +78,10 @@ describe('skill support request lifecycle', () => {
     expect(JSON.stringify(rows[0])).not.toContain('CV');
   });
 
+  it('shares NFKC and Unicode whitespace normalization with the learner', () => {
+    expect(normalizeSkillSupportLabel('  Ｓｐｒｉｎｇ\u00a0  Boot  ')).toBe('spring boot');
+  });
+
   it('keeps learner reads owner-scoped and requires Admin role for aggregate triage', async () => {
     const { service, prisma } = setup();
     await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'Rust async' });
@@ -73,6 +92,37 @@ describe('skill support request lifecycle', () => {
     await expect(service.getSkillSupportRequests('')).rejects.toMatchObject({ statusCode: 401 });
     await expect(service.listAdminSkillSupportRequests('learner-a', 'STUDENT')).rejects.toMatchObject({ statusCode: 403 });
     expect(prisma.skillSupportRequest.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { ownerId: 'learner-b' } }));
+  });
+
+  it('looks up an owner label even when it is older than the 50-row learner list', async () => {
+    const { service } = setup();
+    for (let index = 0; index < 60; index++) {
+      await service.requestSkillSupport('learner-a', {
+        commandId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+        skillLabel: `Skill ${index}`,
+      });
+    }
+
+    await expect(service.getSkillSupportRequestByLabel('learner-a', 'Ｓｋｉｌｌ\u00a0 0'))
+      .resolves.toMatchObject({ label: 'Skill 0', status: 'OPEN' });
+    await expect(service.getSkillSupportRequestByLabel('learner-b', 'Skill 0')).resolves.toBeNull();
+  });
+
+  it('returns stable Admin pages and a total for queues beyond 100 rows', async () => {
+    const { service, rows } = setup();
+    for (let index = 1; index <= 125; index++) {
+      const date = new Date(Date.UTC(2026, 0, index));
+      rows.push({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, ownerId: 'learner-a',
+        label: `Request ${index}`, normalizedLabel: `request ${index}`, status: 'OPEN', createdAt: date, updatedAt: date,
+        resolvedCanonicalItemIds: [], adminNote: null });
+    }
+
+    const page = await service.listAdminSkillSupportRequests('admin-1', 'ADMIN', { page: 3, pageSize: 50 });
+    expect(page).toMatchObject({ total: 125, page: 3, pageSize: 50 });
+    expect(page.entries.slice(0, 2).map(entry => entry.label)).toEqual(['Request 101', 'Request 102']);
+    const search = await service.listAdminSkillSupportRequests('admin-1', 'ADMIN', { page: 1, pageSize: 50, search: 'request 12' });
+    expect(search.total).toBe(7);
+    expect(search.entries[0]?.label).toBe('Request 12');
   });
 
   it('rejects reuse of one command ID with a different skill label', async () => {
@@ -119,10 +169,10 @@ describe('skill support request lifecycle', () => {
     const request = await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'HTML semantics' });
 
     await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, {
-      status: 'RESOLVED', resolvedCanonicalItemIds: ['private.placeholder'],
+      status: 'RESOLVED', resolvedCanonicalItemIds: ['private.placeholder'], expectedUpdatedAt: request.updatedAt,
     })).rejects.toMatchObject({ code: 'ITEM_UNAVAILABLE', statusCode: 409 });
     await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, {
-      status: 'RESOLVED', resolvedCanonicalItemIds: ['web.html'], note: 'Covered in the public roadmap.' ,
+      status: 'RESOLVED', resolvedCanonicalItemIds: ['web.html'], note: 'Covered in the public roadmap.', expectedUpdatedAt: request.updatedAt,
     })).resolves.toMatchObject({ status: 'RESOLVED', resolvedCanonicalItemIds: ['web.html'] });
     expect(rows[0].ownerId).toBe('learner-a');
     expect(rows[0].adminNote).toBe('Covered in the public roadmap.');
@@ -132,7 +182,48 @@ describe('skill support request lifecycle', () => {
     const { service } = setup();
     const request = await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'Rust async' });
 
-    await expect(service.triageSkillSupportRequest('learner-a', 'STUDENT', request.id, { status: 'CLOSED' })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', '00000000-0000-4000-8000-999999999999', { status: 'CLOSED' })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.triageSkillSupportRequest('learner-a', 'STUDENT', request.id, { status: 'CLOSED', expectedUpdatedAt: request.updatedAt })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', '00000000-0000-4000-8000-999999999999', { status: 'CLOSED', expectedUpdatedAt: request.updatedAt })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('rejects empty and retired resolutions and requires an expected timestamp', async () => {
+    const { service } = setup();
+    const request = await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'HTML semantics' });
+
+    await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, {
+      status: 'RESOLVED', resolvedCanonicalItemIds: [], expectedUpdatedAt: request.updatedAt,
+    })).rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 400 });
+    await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, {
+      status: 'RESOLVED', resolvedCanonicalItemIds: ['retired.item'], expectedUpdatedAt: request.updatedAt,
+    })).rejects.toMatchObject({ code: 'ITEM_UNAVAILABLE', statusCode: 409 });
+    await expect(service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, { status: 'CLOSED' }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 400 });
+  });
+
+  it('uses compare-and-swap so concurrent Admin triage cannot overwrite a newer decision', async () => {
+    const { service, rows } = setup();
+    const request = await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'HTML semantics' });
+    const expectedUpdatedAt = request.updatedAt;
+
+    const outcomes = await Promise.allSettled([
+      service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, { status: 'CLOSED', expectedUpdatedAt }),
+      service.triageSkillSupportRequest('admin-2', 'ADMIN', request.id, { status: 'RESOLVED', resolvedCanonicalItemIds: ['web.html'], expectedUpdatedAt }),
+    ]);
+
+    expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.filter(outcome => outcome.status === 'rejected')).toMatchObject([{ reason: { code: 'SUPPORT_REQUEST_CONFLICT', statusCode: 409 } }]);
+    expect(['CLOSED', 'RESOLVED']).toContain(rows[0].status);
+    expect(rows[0].status === 'RESOLVED' ? rows[0].resolvedCanonicalItemIds : []).toEqual(rows[0].status === 'RESOLVED' ? ['web.html'] : []);
+  });
+
+  it('returns CLOSED on duplicate requests and command replay instead of implying OPEN', async () => {
+    const { service } = setup();
+    const request = await service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'Rust async' });
+    await service.triageSkillSupportRequest('admin-1', 'ADMIN', request.id, { status: 'CLOSED', expectedUpdatedAt: request.updatedAt });
+
+    await expect(service.requestSkillSupport('learner-a', { commandId: secondCommand, skillLabel: 'Ｒｕｓｔ\u00a0 async' }))
+      .resolves.toMatchObject({ id: request.id, status: 'CLOSED' });
+    await expect(service.requestSkillSupport('learner-a', { commandId: firstCommand, skillLabel: 'Rust async' }))
+      .resolves.toMatchObject({ id: request.id, status: 'CLOSED' });
   });
 });

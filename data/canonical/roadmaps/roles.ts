@@ -11448,9 +11448,9 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "id": "roadmap.mobile-developer",
     "slug": "mobile-developer",
     "title": "Lập trình viên Di động",
-    "description": "[CANDIDATE] Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps.",
+    "description": "Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps.",
     "kind": "ROLE_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -11465,7 +11465,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.mobile-developer",
-          "description": "[CANDIDATE] Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
+          "description": "Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
         }
       ]
     },
@@ -13014,9 +13014,9 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "id": "roadmap.system-architect",
     "slug": "system-architect",
     "title": "Kiến trúc sư phần mềm",
-    "description": "[CANDIDATE] Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi.",
+    "description": "Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi.",
     "kind": "ROLE_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -13031,7 +13031,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.system-architect",
-          "description": "[CANDIDATE] Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
+          "description": "Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
         }
       ]
     },

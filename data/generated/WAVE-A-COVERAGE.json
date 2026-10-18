@@ -1,12 +1,12 @@
 {
-  "contentHash": "872cf2bbca22a1c805a8e3fb4c79faf4571f21bdf880407a888a1b75916611a0",
+  "contentHash": "80383cc6b5252b9068a74e3bffb40967a78d90b517802933f6020a8d19e78456",
   "evidenceType": "TECHNICAL_DEVELOPMENT",
   "contentReady": true,
   "humanValidation": "PENDING",
   "counts": {
     "totalRoadmaps": 70,
-    "masterPlanRoadmaps": 20,
-    "expandedTestingRoadmaps": 50,
+    "masterPlanRoadmaps": 45,
+    "expandedTestingRoadmaps": 25,
     "items": 139
   },
   "roadmaps": [
@@ -786,7 +786,7 @@
     {
       "id": "roadmap.android-developer",
       "slug": "android-developer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -802,7 +802,7 @@
         "outcomes": [
           {
             "id": "scope.android-developer",
-            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động."
+            "description": "Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động."
           }
         ]
       },
@@ -1108,7 +1108,7 @@
     {
       "id": "roadmap.ansible",
       "slug": "ansible",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -1124,7 +1124,7 @@
         "outcomes": [
           {
             "id": "scope.ansible",
-            "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
+            "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
           }
         ]
       },
@@ -1321,7 +1321,7 @@
     {
       "id": "roadmap.apache-kafka",
       "slug": "apache-kafka",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -1337,7 +1337,7 @@
         "outcomes": [
           {
             "id": "scope.apache-kafka",
-            "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
+            "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
           }
         ]
       },
@@ -1821,7 +1821,7 @@
     {
       "id": "roadmap.api-designer",
       "slug": "api-designer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -1837,7 +1837,7 @@
         "outcomes": [
           {
             "id": "scope.api-designer",
-            "description": "[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng."
+            "description": "Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng."
           }
         ]
       },
@@ -1905,7 +1905,7 @@
     {
       "id": "roadmap.aspnet-core",
       "slug": "aspnet-core",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -1921,7 +1921,7 @@
         "outcomes": [
           {
             "id": "scope.aspnet-core",
-            "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
+            "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
           }
         ]
       },
@@ -6777,7 +6777,7 @@
     {
       "id": "roadmap.bash",
       "slug": "bash",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -6793,7 +6793,7 @@
         "outcomes": [
           {
             "id": "scope.bash",
-            "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
+            "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
           }
         ]
       },
@@ -6990,7 +6990,7 @@
     {
       "id": "roadmap.bi-analyst",
       "slug": "bi-analyst",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -7006,7 +7006,7 @@
         "outcomes": [
           {
             "id": "scope.bi-analyst",
-            "description": "[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích."
+            "description": "Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích."
           }
         ]
       },
@@ -7158,7 +7158,7 @@
     {
       "id": "roadmap.cicd",
       "slug": "cicd",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -7174,7 +7174,7 @@
         "outcomes": [
           {
             "id": "scope.cicd",
-            "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
+            "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
           }
         ]
       },
@@ -9097,7 +9097,7 @@
     {
       "id": "roadmap.data-analyst",
       "slug": "data-analyst",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -9113,7 +9113,7 @@
         "outcomes": [
           {
             "id": "scope.data-analyst",
-            "description": "[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard."
+            "description": "Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard."
           }
         ]
       },
@@ -9613,7 +9613,7 @@
     {
       "id": "roadmap.data-warehousing",
       "slug": "data-warehousing",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -9629,7 +9629,7 @@
         "outcomes": [
           {
             "id": "scope.data-warehousing",
-            "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
+            "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
           }
         ]
       },
@@ -9825,7 +9825,7 @@
     {
       "id": "roadmap.database-administrator",
       "slug": "database-administrator",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -9841,7 +9841,7 @@
         "outcomes": [
           {
             "id": "scope.database-administrator",
-            "description": "[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL."
+            "description": "Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL."
           }
         ]
       },
@@ -11076,7 +11076,7 @@
     {
       "id": "roadmap.django",
       "slug": "django",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -11092,7 +11092,7 @@
         "outcomes": [
           {
             "id": "scope.django",
-            "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
+            "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
           }
         ]
       },
@@ -11747,7 +11747,7 @@
     {
       "id": "roadmap.fastapi",
       "slug": "fastapi",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -11763,7 +11763,7 @@
         "outcomes": [
           {
             "id": "scope.fastapi",
-            "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
+            "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
           }
         ]
       },
@@ -15538,7 +15538,7 @@
     {
       "id": "roadmap.graphql",
       "slug": "graphql",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -15554,7 +15554,7 @@
         "outcomes": [
           {
             "id": "scope.graphql",
-            "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
+            "description": "Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
           }
         ]
       },
@@ -16019,7 +16019,7 @@
     {
       "id": "roadmap.ios-developer",
       "slug": "ios-developer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -16035,7 +16035,7 @@
         "outcomes": [
           {
             "id": "scope.ios-developer",
-            "description": "[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn."
+            "description": "Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn."
           }
         ]
       },
@@ -17709,7 +17709,7 @@
     {
       "id": "roadmap.microservices",
       "slug": "microservices",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -17725,7 +17725,7 @@
         "outcomes": [
           {
             "id": "scope.microservices",
-            "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
+            "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
           }
         ]
       },
@@ -18036,7 +18036,7 @@
     {
       "id": "roadmap.mobile-developer",
       "slug": "mobile-developer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -18052,7 +18052,7 @@
         "outcomes": [
           {
             "id": "scope.mobile-developer",
-            "description": "[CANDIDATE] Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
+            "description": "Lộ trình cho nhà phát triển ứng dụng di động: lập trình đa nền tảng với React Native, quản lý trạng thái cục bộ, tích hợp API an toàn và tối ưu hóa hiệu năng render 60fps."
           }
         ]
       },
@@ -18704,7 +18704,7 @@
     {
       "id": "roadmap.mysql",
       "slug": "mysql",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -18720,7 +18720,7 @@
         "outcomes": [
           {
             "id": "scope.mysql",
-            "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
+            "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
           }
         ]
       },
@@ -18916,7 +18916,7 @@
     {
       "id": "roadmap.nestjs",
       "slug": "nestjs",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -18932,7 +18932,7 @@
         "outcomes": [
           {
             "id": "scope.nestjs",
-            "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
+            "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
           }
         ]
       },
@@ -19245,7 +19245,7 @@
     {
       "id": "roadmap.network-engineer",
       "slug": "network-engineer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -19261,7 +19261,7 @@
         "outcomes": [
           {
             "id": "scope.network-engineer",
-            "description": "[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành."
+            "description": "Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành."
           }
         ]
       },
@@ -20656,7 +20656,7 @@
     {
       "id": "roadmap.postgresql",
       "slug": "postgresql",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -20672,7 +20672,7 @@
         "outcomes": [
           {
             "id": "scope.postgresql",
-            "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
+            "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
           }
         ]
       },
@@ -22365,7 +22365,7 @@
     {
       "id": "roadmap.redis",
       "slug": "redis",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -22381,7 +22381,7 @@
         "outcomes": [
           {
             "id": "scope.redis",
-            "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
+            "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
           }
         ]
       },
@@ -24066,7 +24066,7 @@
     {
       "id": "roadmap.sre-engineer",
       "slug": "sre-engineer",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -24082,7 +24082,7 @@
         "outcomes": [
           {
             "id": "scope.sre-engineer",
-            "description": "[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa."
+            "description": "Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa."
           }
         ]
       },
@@ -24157,7 +24157,7 @@
     {
       "id": "roadmap.system-architect",
       "slug": "system-architect",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -24173,7 +24173,7 @@
         "outcomes": [
           {
             "id": "scope.system-architect",
-            "description": "[CANDIDATE] Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
+            "description": "Lộ trình đỉnh cao cho kỹ sư thiết kế hệ thống lớn: nguyên lý phân tán CAP, phân rã microservices theo Domain-Driven Design, kiến trúc hướng sự kiện (EDA) và giải pháp chịu lỗi."
           }
         ]
       },
@@ -24503,7 +24503,7 @@
     {
       "id": "roadmap.system-design",
       "slug": "system-design",
-      "status": "DRAFT",
+      "status": "PREVIEW",
       "contentReady": false,
       "scope": {
         "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
@@ -24519,7 +24519,7 @@
         "outcomes": [
           {
             "id": "scope.system-design",
-            "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
+            "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
           }
         ]
       },

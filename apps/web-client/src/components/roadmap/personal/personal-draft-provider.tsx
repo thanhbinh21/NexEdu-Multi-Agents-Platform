@@ -11,7 +11,6 @@ import {
   personalSnapshotDirty,
   receivePersonalRemote,
   rememberPersonalPendingCreate,
-  getPersonalPendingCreateRecovery,
   restorePersonalPendingCreate,
   startPersonalCommand,
   setPendingPersonalCreate,
@@ -20,12 +19,12 @@ import {
   type PersonalDraftState,
 } from './personal-draft-state';
 import type { PersonalRoadmapView } from '@lms/types';
-import type { CareerSetupDraft } from './personal-career-draft';
+import { careerCreateStorageKey, parseCareerCreateRecovery, serializeCareerCreateRecovery, type PersonalCareerCreateRecovery } from './personal-career-draft';
+import type { PersonalRoadmapRefreshNotice } from './personal-client';
 
 interface PersonalDraftContextValue {
   state: PersonalDraftState;
-  careerSetup: PersonalCareerSetup | null;
-  pendingCareerCreate: PersonalPendingCareerCreate | null;
+  pendingCareerCreate: PersonalCareerCreateRecovery | null;
   load(view: PersonalRoadmapView): number;
   edit(change: Parameters<typeof editPersonalDraft>[1]): void;
   receiveRemote(view: PersonalRoadmapView): void;
@@ -36,39 +35,34 @@ interface PersonalDraftContextValue {
   setMessage(message: string | null): void;
   reject(commandId: string, message: string): void;
   replace(state: PersonalDraftState): void;
-  setPendingCareerCreate(recovery: PersonalPendingCareerCreate | null): void;
-  setCareerSetup(setup: PersonalCareerSetup | null): void;
-  clearCareerSetup(planId: string): void;
-}
-
-export interface PersonalCareerSetup extends CareerSetupDraft {
-  actorId: string;
-  planId: string;
-}
-
-export interface PersonalPendingCareerCreate {
-  actorId: string;
-  command: PersonalPendingCommand;
-  setup: CareerSetupDraft;
+  setPendingCareerCreate(recovery: PersonalCareerCreateRecovery | null, commandId?: string): boolean;
 }
 
 const Context = createContext<PersonalDraftContextValue | null>(null);
 
 export function PersonalDraftProvider({ children }: { children: ReactNode }) {
   const actorId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const [pendingCreatesByActor, setPendingCreatesByActor] = useState<PersonalPendingCreateCache<{ setup: CareerSetupDraft }>>(() => new Map());
-  const [careerSetupsByActor, setCareerSetupsByActor] = useState(() => new Map<string, PersonalCareerSetup>());
+  const [pendingCreatesByActor, setPendingCreatesByActor] = useState<PersonalPendingCreateCache>(() => new Map());
+  const [careerRecovery, setCareerRecovery] = useState<PersonalCareerCreateRecovery | null>(null);
   const [state, setState] = useState(() => createPersonalDraftState(actorId));
   if (state.actorId !== actorId) {
     setState(restorePersonalPendingCreate(pendingCreatesByActor, state, actorId));
   }
   const visibleState = state.actorId === actorId ? state : createPersonalDraftState(actorId);
-  const visibleCareerSetup = useMemo(() => actorId ? careerSetupsByActor.get(actorId) ?? null : null, [actorId, careerSetupsByActor]);
-  const pendingCareerCreate = useMemo(() => {
-    if (!actorId) return null;
-    const recovery = getPersonalPendingCreateRecovery(pendingCreatesByActor, actorId);
-    return recovery?.metadata ? { actorId, command: recovery.command, setup: recovery.metadata.setup } : null;
-  }, [actorId, pendingCreatesByActor]);
+  const pendingCareerCreate = actorId && careerRecovery?.actorId === actorId ? careerRecovery : null;
+
+  useEffect(() => {
+    if (!actorId) { setCareerRecovery(null); return; }
+    let recovery: PersonalCareerCreateRecovery | null = null;
+    try {
+      const key = careerCreateStorageKey(actorId);
+      const raw = window.localStorage.getItem(key);
+      recovery = parseCareerCreateRecovery(raw, actorId);
+      if (raw && !recovery) window.localStorage.removeItem(key);
+    } catch { /* Storage is unavailable; create requests remain blocked until persistence works. */ }
+    setCareerRecovery(recovery);
+    if (recovery) setState((current) => current.actorId === actorId ? setPendingPersonalCreate(current, recovery!.command) : current);
+  }, [actorId]);
 
   const load = useCallback((view: PersonalRoadmapView) => {
     let generation = 0;
@@ -90,38 +84,34 @@ export function PersonalDraftProvider({ children }: { children: ReactNode }) {
     });
     setState((current) => current.actorId === actorId ? setPendingPersonalCreate(current, command) : current);
   }, [actorId]);
-  const setPendingCareerCreate = useCallback((recovery: PersonalPendingCareerCreate | null) => {
-    if (!actorId || recovery && recovery.actorId !== actorId) return;
-    setPendingCreatesByActor((current) => {
-      const next = new Map(current);
-      rememberPersonalPendingCreate(next, actorId, recovery?.command ?? null, recovery ? { setup: recovery.setup } : undefined);
-      return next;
-    });
-    setState((current) => current.actorId === actorId ? setPendingPersonalCreate(current, recovery?.command ?? null) : current);
+  const setPendingCareerCreate = useCallback((recovery: PersonalCareerCreateRecovery | null, commandId?: string): boolean => {
+    if (!actorId || recovery && recovery.actorId !== actorId) return false;
+    const key = careerCreateStorageKey(actorId);
+    if (recovery) {
+      const serialized = serializeCareerCreateRecovery(actorId, recovery.command);
+      if (!serialized) return false;
+      try { window.localStorage.setItem(key, serialized); } catch { return false; }
+      setCareerRecovery(recovery);
+      setState((current) => current.actorId === actorId ? setPendingPersonalCreate(current, recovery.command) : current);
+      return true;
+    }
+    let storedCommandId: string | undefined;
+    try {
+      const raw = window.localStorage.getItem(key);
+      storedCommandId = parseCareerCreateRecovery(raw, actorId)?.command.commandId;
+      if (commandId && storedCommandId && storedCommandId !== commandId) return false;
+      window.localStorage.removeItem(key);
+    } catch { /* Ack is authoritative; a later reload may replay the idempotent command. */ }
+    const expectedId = commandId ?? storedCommandId;
+    setCareerRecovery((current) => current?.actorId === actorId && (!expectedId || current.command.commandId === expectedId) ? null : current);
+    setState((current) => current.actorId === actorId && current.pendingCreate?.commandId === expectedId
+      ? setPendingPersonalCreate(current, null) : current);
+    return true;
   }, [actorId]);
   const acknowledge = useCallback((commandId: string, revision?: number) => setState((current) => current.actorId === actorId ? acknowledgePersonalCommand(current, commandId, revision) : current), [actorId]);
   const setMessage = useCallback((message: string | null) => setState((current) => current.actorId === actorId ? { ...current, message } : current), [actorId]);
   const reject = useCallback((commandId: string, message: string) => setState((current) => current.actorId === actorId && current.pending?.commandId === commandId ? { ...current, pending: null, message } : current), [actorId]);
   const replace = useCallback((next: PersonalDraftState) => { if (next.actorId === actorId) setState(next); }, [actorId]);
-  const setCareerSetup = useCallback((setup: PersonalCareerSetup | null) => {
-    if (!actorId || setup && setup.actorId !== actorId) return;
-    setCareerSetupsByActor((current) => {
-      const next = new Map(current);
-      if (setup) next.set(actorId, structuredClone(setup));
-      else next.delete(actorId);
-      return next;
-    });
-  }, [actorId]);
-  const clearCareerSetup = useCallback((planId: string) => {
-    if (!actorId) return;
-    setCareerSetupsByActor((current) => {
-      if (current.get(actorId)?.planId !== planId) return current;
-      const next = new Map(current);
-      next.delete(actorId);
-      return next;
-    });
-  }, [actorId]);
-
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (!personalSnapshotDirty(visibleState) && !visibleState.pending && !visibleState.pendingCreate) return;
@@ -138,15 +128,15 @@ export function PersonalDraftProvider({ children }: { children: ReactNode }) {
     const onMessage = (event: MessageEvent<unknown>) => {
       const value = event.data as { planId?: unknown; kind?: unknown } | null;
       if (!value || typeof value.planId !== 'string' || !['structure', 'progress', 'lifecycle'].includes(String(value.kind))) return;
-      if (value.planId !== visibleState.planId) return;
+      const kind = value.kind as PersonalRoadmapRefreshNotice['kind'];
       // A hint only; private content never crosses tabs.
-      window.dispatchEvent(new CustomEvent('personal-roadmap-refresh-hint', { detail: { planId: value.planId } }));
+      window.dispatchEvent(new CustomEvent<PersonalRoadmapRefreshNotice>('personal-roadmap-refresh-hint', { detail: { planId: value.planId, kind } }));
     };
     channel.addEventListener('message', onMessage);
     return () => { channel.removeEventListener('message', onMessage); channel.close(); };
-  }, [actorId, visibleState.planId]);
+  }, [actorId]);
 
-  const value = useMemo(() => ({ state: visibleState, careerSetup: visibleCareerSetup, pendingCareerCreate, load, edit, receiveRemote, newGeneration, start, setPendingCreate, setPendingCareerCreate, acknowledge, setMessage, reject, replace, setCareerSetup, clearCareerSetup }), [visibleState, visibleCareerSetup, pendingCareerCreate, load, edit, receiveRemote, newGeneration, start, setPendingCreate, setPendingCareerCreate, acknowledge, setMessage, reject, replace, setCareerSetup, clearCareerSetup]);
+  const value = useMemo(() => ({ state: visibleState, pendingCareerCreate, load, edit, receiveRemote, newGeneration, start, setPendingCreate, setPendingCareerCreate, acknowledge, setMessage, reject, replace }), [visibleState, pendingCareerCreate, load, edit, receiveRemote, newGeneration, start, setPendingCreate, setPendingCareerCreate, acknowledge, setMessage, reject, replace]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

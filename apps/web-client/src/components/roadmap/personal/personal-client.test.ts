@@ -10,4 +10,37 @@ describe('personal API response normalization', () => {
     expect(result.success).toBe(false);
     expect(result.code).toBeGreaterThanOrEqual(500);
   });
+
+  it('broadcasts only a successful canonical progress mutation to the actor-scoped channel', async () => {
+    const messages: unknown[] = [];
+    class TestBroadcastChannel {
+      constructor(readonly name: string) {}
+      postMessage(message: unknown) { messages.push({ name: this.name, message }); }
+      close() {}
+    }
+    vi.stubGlobal('BroadcastChannel', TestBroadcastChannel);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: { planId: 'plan-a' }, trace_id: '' }), { status: 200 })));
+
+    await personalApi('/api/my-roadmaps/plan-a/progress', { method: 'PUT', body: '{"statusChange":{"placementId":"canonical.a","status":"LEARNING"}}' }, 'actor-a');
+
+    expect(messages).toEqual([{ name: 'nexedu-personal-roadmaps:actor-a', message: { kind: 'progress', planId: 'plan-a' } }]);
+  });
+
+  it('does not broadcast reads or unsuccessful mutations', async () => {
+    const messages: unknown[] = [];
+    class TestBroadcastChannel {
+      constructor(readonly name: string) {}
+      postMessage(message: unknown) { messages.push(message); }
+      close() {}
+    }
+    vi.stubGlobal('BroadcastChannel', TestBroadcastChannel);
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, code: 200, message: 'ok', data: null, trace_id: '' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: 409, message: 'conflict', data: null, trace_id: '' }), { status: 409 })));
+
+    await personalApi('/api/my-roadmaps/plan-a/progress', undefined, 'actor-a');
+    await personalApi('/api/my-roadmaps/plan-a/progress', { method: 'PUT', body: '{}' }, 'actor-a');
+
+    expect(messages).toEqual([]);
+  });
 });

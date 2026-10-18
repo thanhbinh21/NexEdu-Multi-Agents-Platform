@@ -285,9 +285,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.ansible",
     "slug": "ansible",
     "title": "Ansible",
-    "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
+    "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -302,7 +302,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.ansible",
-          "description": "[CANDIDATE] Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
+          "description": "Lộ trình Quản lý Cấu hình tự động với Ansible: Kiến trúc Agentless qua SSH, YAML Playbooks, Modules, Roles, Handlers và Ansible Vault."
         }
       ]
     },
@@ -547,9 +547,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.apache-kafka",
     "slug": "apache-kafka",
     "title": "Apache Kafka",
-    "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
+    "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -564,7 +564,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.apache-kafka",
-          "description": "[CANDIDATE] Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
+          "description": "Lộ trình nền tảng xử lý dòng sự kiện Apache Kafka: Topics, Partitions, Consumer Groups, Cơ chế Offset Commit, Exact-once Semantics và Kafka Streams."
         }
       ]
     },
@@ -1473,9 +1473,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.aspnet-core",
     "slug": "aspnet-core",
     "title": "ASP.NET Core",
-    "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
+    "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -1490,7 +1490,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.aspnet-core",
-          "description": "[CANDIDATE] Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
+          "description": "Lộ trình ASP.NET Core Web API: Middleware Pipeline, Dependency Injection, Controller routing, Model validation và Entity Framework Core."
         }
       ]
     },
@@ -2078,9 +2078,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.bash",
     "slug": "bash",
     "title": "Bash Scripting",
-    "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
+    "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2095,7 +2095,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.bash",
-          "description": "[CANDIDATE] Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
+          "description": "Lộ trình lập trình kịch bản Bash: Biến, Tham số dòng lệnh, Cấu trúc điều kiện và vòng lặp, Xử lý chuỗi, Đường ống Pipes và Xử lý lỗi với set -euo pipefail."
         }
       ]
     },
@@ -2340,9 +2340,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.cicd",
     "slug": "cicd",
     "title": "CI/CD Pipelines",
-    "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
+    "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2357,7 +2357,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.cicd",
-          "description": "[CANDIDATE] Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
+          "description": "Lộ trình tích hợp và phân phối liên tục (CI/CD): Tự động hóa build, kiểm thử hồi quy, đóng gói artifact, chiến lược triển khai Blue-Green/Canary."
         }
       ]
     },
@@ -4187,9 +4187,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.data-warehousing",
     "slug": "data-warehousing",
     "title": "Kho Dữ liệu (Data Warehousing)",
-    "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
+    "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -4204,7 +4204,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.data-warehousing",
-          "description": "[CANDIDATE] Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
+          "description": "Lộ trình Kho dữ liệu và Kiến trúc Lakehouse: Mô hình chiều Dimensional Modeling, Star/Snowflake Schema, SCD Types, Partitioning và Clustered Keys."
         }
       ]
     },
@@ -4991,9 +4991,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.django",
     "slug": "django",
     "title": "Django",
-    "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
+    "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -5008,7 +5008,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.django",
-          "description": "[CANDIDATE] Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
+          "description": "Lộ trình Django framework: Kiến trúc MVT, Django ORM, Migrations, Django REST Framework (DRF) và bảo mật tích hợp sẵn."
         }
       ]
     },
@@ -5867,9 +5867,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.fastapi",
     "slug": "fastapi",
     "title": "FastAPI",
-    "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
+    "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -5884,7 +5884,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.fastapi",
-          "description": "[CANDIDATE] Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
+          "description": "Lộ trình FastAPI hiệu năng cao: Python Type Hints, Pydantic data validation, async/await handlers, Dependency Injection và OpenAPI docs."
         }
       ]
     },
@@ -6914,9 +6914,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.graphql",
     "slug": "graphql",
     "title": "GraphQL",
-    "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader.",
+    "description": "Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -6931,7 +6931,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.graphql",
-          "description": "[CANDIDATE] Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
+          "description": "Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
         }
       ]
     },
@@ -9368,9 +9368,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.microservices",
     "slug": "microservices",
     "title": "Kiến trúc Microservices",
-    "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
+    "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -9385,7 +9385,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.microservices",
-          "description": "[CANDIDATE] Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
+          "description": "Lộ trình Kiến trúc Vi dịch vụ: Phân rã theo Domain-Driven Design (DDD), Database-per-service, API Gateway, Service Mesh và Quản trị giao dịch Saga."
         }
       ]
     },
@@ -10217,9 +10217,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.mysql",
     "slug": "mysql",
     "title": "MySQL",
-    "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
+    "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -10234,7 +10234,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.mysql",
-          "description": "[CANDIDATE] Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
+          "description": "Lộ trình MySQL và InnoDB engine: Buffer Pool, Redo/Undo Log, cơ chế khóa hàng Row Locking, mô hình sao chép Replication và Partitioning."
         }
       ]
     },
@@ -10478,9 +10478,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.nestjs",
     "slug": "nestjs",
     "title": "NestJS",
-    "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
+    "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -10495,7 +10495,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.nestjs",
-          "description": "[CANDIDATE] Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
+          "description": "Lộ trình NestJS cho kỹ sư TypeScript: Kiến trúc Module, Controllers, Services, Dependency Injection, Pipes, Guards và Interceptors."
         }
       ]
     },
@@ -12784,9 +12784,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.postgresql",
     "slug": "postgresql",
     "title": "PostgreSQL",
-    "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
+    "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -12801,7 +12801,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.postgresql",
-          "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
+          "description": "Lộ trình cơ sở dữ liệu PostgreSQL chuyên sâu: Kiểu dữ liệu JSONB, Chỉ mục GIN/GiST, MVCC, VACUUM và cấu hình tối ưu bộ nhớ máy chủ."
         }
       ]
     },
@@ -14745,9 +14745,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.redis",
     "slug": "redis",
     "title": "Redis",
-    "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
+    "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -14762,7 +14762,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.redis",
-          "description": "[CANDIDATE] Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
+          "description": "Lộ trình cấu trúc dữ liệu in-memory Redis: Strings, Hashes, Lists, Sets, Sorted Sets, Mẫu Caching Cache-Aside, TTL và Khóa phân tán."
         }
       ]
     },
@@ -16602,9 +16602,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.system-design",
     "slug": "system-design",
     "title": "Thiết kế Hệ thống (System Design)",
-    "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
+    "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -16619,7 +16619,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.system-design",
-          "description": "[CANDIDATE] Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
+          "description": "Lộ trình Thiết kế Hệ thống quy mô lớn: Định lý CAP, Mở rộng ngang (Horizontal Scaling), Cân bằng tải (Load Balancing), Caching và Sharding."
         }
       ]
     },

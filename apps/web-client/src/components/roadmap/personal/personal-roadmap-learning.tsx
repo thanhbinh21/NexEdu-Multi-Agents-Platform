@@ -55,9 +55,15 @@ function PersonalLearningPage({ planId, dataset, actorId }: { planId: string; da
   }, [actorId, loadDraft, planId]);
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
-    const hint = (event: Event) => { if ((event as CustomEvent<{ planId: string }>).detail.planId === planId) void refresh(); };
+    const hint = (event: Event) => {
+      const detail = (event as CustomEvent<{ planId: string; kind?: string }>).detail;
+      if (detail.kind === 'progress' || detail.planId === planId) void refresh();
+    };
+    const focus = () => { if (document.visibilityState === 'visible') void refresh(); };
     window.addEventListener('personal-roadmap-refresh-hint', hint);
-    return () => { window.clearTimeout(timer); window.removeEventListener('personal-roadmap-refresh-hint', hint); };
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
+    return () => { window.clearTimeout(timer); window.removeEventListener('personal-roadmap-refresh-hint', hint); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus); };
   }, [refresh, planId]);
   const presentation = useMemo(() => view ? personalLearningPresentation(view, dataset) : null, [view, dataset]);
   const held = draft.state.planId === planId && (!!draft.state.pending || personalSnapshotDirty(draft.state));
@@ -127,9 +133,9 @@ function PersonalLearningPage({ planId, dataset, actorId }: { planId: string; da
           </Button>
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-500" /> Đã học</span>
-          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-primary" /> Đang học</span>
-          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-muted-foreground/30" /> Chuẩn bị học</span>
+          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-500" /> {learningStatusLabels.COMPLETED}</span>
+          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-primary" /> {learningStatusLabels.LEARNING}</span>
+          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-muted-foreground/30" /> {learningStatusLabels.NOT_STARTED}</span>
         </div>
       </div>
       {!view.document.placements.length ? <PublicState title="Lộ trình cũ chưa có mục học" description="Dữ liệu cũ được giữ. Chọn Roadmap hệ thống để bắt đầu học." action={<Button asChild><Link href="/my-roadmaps/new">Chọn theo học</Link></Button>} /> : isGraph ? <RoadmapGraph {...presentation} items={dataset?.items ?? []} itemLabels={presentation.labels} statusLabels={learningStatusLabels} itemHref={itemHref} choices={view.progress.selectedChoices} activeItem={presentation.progress.cursorItemId} onOpen={open} /> : <RoadmapSections {...presentation} items={dataset?.items ?? []} itemLabels={presentation.labels} statusLabels={learningStatusLabels} itemHref={itemHref} onOpen={open} />}

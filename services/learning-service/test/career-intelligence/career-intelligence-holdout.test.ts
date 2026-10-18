@@ -202,6 +202,25 @@ describe('career intelligence holdout scoring', () => {
     expect(result).toMatchObject({ caseCount: 1, casesScored: 1, exactSpans: 1, validSpanStructure: true });
   });
 
+  it('evaluates mixed CV review and JD learning requirements in one unmodified product match', async () => {
+    const catalog = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
+    const inputs: Array<{ requirements: Array<{ sourceKind: string; intent: string; confirmed: boolean }> }> = [];
+    const result = await runOfflineEvaluation([{
+      id: 'offline-mixed-intent', slice: 'SUPPORTED', tags: ['EN'],
+      sources: [{ kind: 'CV', text: 'I built interfaces with React.' }, { kind: 'JD', text: 'SQL is required.' }],
+      gold: [], recommendation: { expected: 'USEFUL_BASE', acceptableRoadmapIds: [] },
+    }], catalog, extractCareerMentions, async (dataset, input) => {
+      inputs.push(input);
+      return matchCareerRoadmaps(dataset, input);
+    });
+
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.requirements.map(({ sourceKind, intent, confirmed }) => [sourceKind, intent, confirmed])).toEqual([
+      ['CV', 'REVIEW', true], ['JD', 'LEARN', true],
+    ]);
+    expect(result).toMatchObject({ caseCount: 1, casesScored: 1, perCase: [{ id: 'offline-mixed-intent', status: 'OFFLINE_SCORED' }] });
+  });
+
   it('refreshes before expiry and keeps the rotated refresh token for the next renewal', async () => {
     const start = Date.now();
     let now = start;
@@ -225,38 +244,62 @@ describe('career intelligence holdout scoring', () => {
     expect(refresh).toHaveBeenNthCalledWith(2, 'refresh-two');
   });
 
-  it('keeps CV mentions for mapping and uses JD and goal mentions for recommendations', async () => {
+  it('mirrors source-based auto-classification and excludes non-required or negated mentions from one match', async () => {
     const bodies: Array<{ requirements: Array<{ id: string; sourceKind: string; confirmed: boolean; intent: string }> }> = [];
     const mappings = [
       { requirementId: 'cv-sql', status: 'EXACT', itemIds: ['sql'] },
       { requirementId: 'jd-java', status: 'EXACT', itemIds: ['java'] },
       { requirementId: 'goal-cloud', status: 'EXACT', itemIds: ['cloud'] },
     ];
-    const responses = [
-      { mappings, recommendations: [{ roadmapId: 'cv-plan', matchedWeight: 1, totalWeight: 1 }] },
-      { mappings: [mappings[1], mappings[2]], recommendations: [{ roadmapId: 'job-plan', matchedWeight: 1, totalWeight: 1 }] },
-    ];
+    const recommendations = [{ roadmapId: 'mixed-plan', matchedWeight: 2, totalWeight: 3 }];
     vi.stubGlobal('fetch', async (_input: URL | RequestInfo, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)) as typeof bodies[number]);
-      const data = responses[bodies.length - 1];
-      return new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data, trace_id: 'test' }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: { mappings, recommendations }, trace_id: 'test' }), { status: 200 });
     });
     try {
       const result = await matchRequirements('http://gateway.test', async () => 'access-token', {
         requirements: [
-          { id: 'cv-sql', sourceKind: 'CV', start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, confirmed: false, intent: 'UNDECIDED' },
-          { id: 'jd-java', sourceKind: 'JD', start: 0, end: 4, label: 'Java', priority: 'MUST', negated: false, confirmed: false, intent: 'UNDECIDED' },
+          { id: 'cv-asserted', sourceKind: 'CV', start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, evidenceState: 'ASSERTED', confirmed: false, intent: 'UNDECIDED' },
+          { id: 'cv-unknown', sourceKind: 'CV', start: 0, end: 6, label: 'Docker', priority: 'UNSPECIFIED', negated: false, evidenceState: 'UNKNOWN', confirmed: false, intent: 'UNDECIDED' },
+          { id: 'jd-not-required', sourceKind: 'JD', start: 0, end: 4, label: 'Java', priority: 'UNSPECIFIED', negated: false, evidenceState: 'NOT_REQUIRED', confirmed: false, intent: 'UNDECIDED' },
+          { id: 'jd-excluded', sourceKind: 'JD', start: 0, end: 5, label: 'Redis', priority: 'UNSPECIFIED', negated: true, evidenceState: 'EXCLUDED', confirmed: false, intent: 'UNDECIDED' },
+          { id: 'jd-required', sourceKind: 'JD', start: 0, end: 5, label: 'Kafka', priority: 'MUST', negated: false, evidenceState: 'ASSERTED', confirmed: false, intent: 'UNDECIDED' },
           { id: 'goal-cloud', sourceKind: 'GOAL', start: 0, end: 5, label: 'Cloud', priority: 'MUST', negated: false, confirmed: false, intent: 'UNDECIDED' },
         ],
         provider: { requested: false, used: false, status: 'OFF' },
       });
 
-      expect(bodies).toHaveLength(2);
-      expect(bodies[0]!.requirements.map(({ id }) => id)).toEqual(['cv-sql', 'jd-java', 'goal-cloud']);
-      expect(bodies[0]!.requirements.every(({ confirmed, intent }) => confirmed && intent === 'LEARN')).toBe(true);
-      expect(bodies[1]!.requirements.map(({ id }) => id)).toEqual(['jd-java', 'goal-cloud']);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]!.requirements.map(({ id }) => id)).toEqual(['cv-asserted', 'cv-unknown', 'jd-required', 'goal-cloud']);
+      expect(bodies[0]!.requirements.map(({ sourceKind, intent, confirmed }) => [sourceKind, intent, confirmed])).toEqual([
+        ['CV', 'REVIEW', true], ['CV', 'LEARN', true], ['JD', 'LEARN', true], ['GOAL', 'LEARN', true],
+      ]);
       expect(result.mappings).toEqual(mappings);
-      expect(result.recommendations).toEqual([{ roadmapId: 'job-plan', matchedWeight: 1, totalWeight: 1 }]);
+      expect(result.recommendations).toEqual(recommendations);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves learner-confirmed mixed intents in the single matcher request', async () => {
+    const bodies: Array<{ requirements: Array<{ id: string; intent: string; confirmed: boolean }> }> = [];
+    vi.stubGlobal('fetch', async (_input: URL | RequestInfo, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as typeof bodies[number]);
+      return new Response(JSON.stringify({ success: true, code: 200, message: 'OK', data: { mappings: [], recommendations: [{ roadmapId: 'review-base', matchedWeight: 1, totalWeight: 1 }] }, trace_id: 'test' }), { status: 200 });
+    });
+    try {
+      await matchRequirements('http://gateway.test', async () => 'access-token', {
+        requirements: [
+          { id: 'cv-react', sourceKind: 'CV', start: 0, end: 5, label: 'React', priority: 'MUST', negated: false, confirmed: true, intent: 'REVIEW' },
+          { id: 'jd-sql', sourceKind: 'JD', start: 0, end: 3, label: 'SQL', priority: 'NICE', negated: false, confirmed: true, intent: 'LEARN' },
+        ],
+        provider: { requested: false, used: false, status: 'OFF' },
+      });
+
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]!.requirements.map(({ id, intent, confirmed }) => [id, intent, confirmed])).toEqual([
+        ['cv-react', 'REVIEW', true], ['jd-sql', 'LEARN', true],
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -280,7 +323,7 @@ describe('career intelligence holdout scoring', () => {
     }
   });
 
-  it('does not recommend a roadmap from CV-only mentions', async () => {
+  it('preserves a learner-selected CV review recommendation for a CV-only source', async () => {
     let matchCalls = 0;
     vi.stubGlobal('fetch', async () => {
       matchCalls += 1;
@@ -288,11 +331,30 @@ describe('career intelligence holdout scoring', () => {
     });
     try {
       const result = await matchRequirements('http://gateway.test', async () => 'access-token', {
-        requirements: [{ id: 'cv-sql', sourceKind: 'CV', start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, confirmed: false, intent: 'UNDECIDED' }],
+        requirements: [{ id: 'cv-sql', sourceKind: 'CV', start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, evidenceState: 'ASSERTED', confirmed: true, intent: 'REVIEW' }],
         provider: { requested: false, used: false, status: 'OFF' },
       });
       expect(matchCalls).toBe(1);
-      expect(result.recommendations).toEqual([]);
+      expect(result.recommendations).toEqual([{ roadmapId: 'cv-plan', matchedWeight: 1, totalWeight: 1 }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not call the matcher when source classification leaves no selected requirements', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const result = await matchRequirements('http://gateway.test', async () => 'access-token', {
+        requirements: [
+          { id: 'jd-optional', sourceKind: 'JD', start: 0, end: 5, label: 'Redis', priority: 'UNSPECIFIED', negated: false, evidenceState: 'NOT_REQUIRED', confirmed: false, intent: 'UNDECIDED' },
+          { id: 'jd-prohibited', sourceKind: 'JD', start: 0, end: 5, label: 'Redis', priority: 'UNSPECIFIED', negated: true, evidenceState: 'EXCLUDED', confirmed: false, intent: 'UNDECIDED' },
+        ],
+        provider: { requested: false, used: false, status: 'OFF' },
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(result).toEqual({ mappings: [], recommendations: [] });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -338,6 +400,28 @@ describe('career intelligence holdout scoring', () => {
     const noBase: HoldoutFixtureCase = { ...testCase, recommendation: { expected: 'NO_USEFUL_BASE', acceptableRoadmapIds: [] } };
     expect(scoreHoldoutCase(noBase, analysis, unscored).recommendationHit).toBe(true);
     expect(scoreHoldoutCase(noBase, analysis, null).recommendationHit).toBeUndefined();
+  });
+
+  it('flags the frozen no-useful-base label when the shipped flow has a CV review selection', () => {
+    const testCase: HoldoutFixtureCase = {
+      id: 'legacy-cv-only-abstention', slice: 'SUPPORTED', tags: [],
+      sources: [{ kind: 'CV', text: 'SQL' }], gold: [],
+      recommendation: { expected: 'NO_USEFUL_BASE', acceptableRoadmapIds: [] },
+    };
+    const analysis = {
+      requirements: [{ id: 'cv-sql', sourceKind: 'CV', start: 0, end: 3, label: 'SQL', priority: 'MUST', negated: false, confirmed: true, intent: 'REVIEW' }],
+      provider: { requested: false, used: false, status: 'OFF' },
+    };
+
+    const score = scoreHoldoutCase(testCase, analysis, { mappings: [], recommendations: [
+      { roadmapId: 'cv-plan', matchedWeight: 1, totalWeight: 1 },
+    ] });
+    expect(score).toMatchObject({
+      recommendationExpected: 'NO_USEFUL_BASE', recommendationHit: false, recommendationRubricConflict: true,
+    });
+    const scoredRecord = { status: 'SCORED', elapsedMs: 1, provider: analysis.provider, score };
+    expect(aggregate([{ id: testCase.id, slice: testCase.slice, baseline: scoredRecord, provider: scoredRecord }], 'baseline', [testCase]))
+      .toMatchObject({ caseCount: 1, recommendationRubricConflictCount: 1, recommendationRubricConflictCaseIds: [testCase.id] });
   });
 
   it('keeps failed outputs in scope, mapping recall, and useful-base denominators', () => {

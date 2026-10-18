@@ -61,7 +61,7 @@ describe('career intelligence contracts', () => {
       label, priority, negated, alternativeGroup, evidence: text.slice(start, end),
     }))).toEqual([
       { label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: undefined, evidence: 'SQL' },
-      { label: 'Redis', priority: 'UNSPECIFIED', negated: true, alternativeGroup: undefined, evidence: 'Redis' },
+      { label: 'Redis', priority: 'UNSPECIFIED', negated: false, alternativeGroup: undefined, evidence: 'Redis' },
       { label: 'Java', priority: 'NICE', negated: false, alternativeGroup: `jd-${languageStart}-or`, evidence: 'Java' },
       { label: 'Kotlin', priority: 'NICE', negated: false, alternativeGroup: `jd-${languageStart}-or`, evidence: 'Kotlin' },
     ]);
@@ -113,16 +113,24 @@ describe('career intelligence contracts', () => {
   it.each([
     ['No Java or Kotlin required.', ['Java', 'Kotlin']],
     ['Không yêu cầu Java hoặc Kotlin.', ['Java', 'Kotlin']],
-  ])('applies shared negation to every alternative in %s', (text, labels) => {
+  ])('keeps non-required alternatives distinct from exclusions in %s', (text, labels) => {
     const mentions = extractCareerMentions([{ kind: 'JD', text }]);
 
-    expect(mentions.map(({ label, negated }) => [label, negated])).toEqual(labels.map((label) => [label, true]));
+    expect(mentions.map(({ label, negated, evidenceState }) => [label, negated, evidenceState]))
+      .toEqual(labels.map((label) => [label, false, 'NOT_REQUIRED']));
   });
 
   it.each(['SQL is not required.', 'SQL không bắt buộc.'])('does not turn a non-mandatory skill into MUST: %s', (text) => {
     const mention = extractCareerMentions([{ kind: 'JD', text }])[0];
 
     expect(mention?.priority).not.toBe('MUST');
+    expect(mention).toMatchObject({ negated: false, evidenceState: 'NOT_REQUIRED' });
+  });
+
+  it('keeps an explicit usage prohibition separate from a non-required skill', () => {
+    const mention = extractCareerMentions([{ kind: 'JD', text: 'Redis must not be used.' }])[0];
+
+    expect(mention).toMatchObject({ label: 'Redis', negated: true, evidenceState: 'EXCLUDED' });
   });
 
   it('keeps non-mandatory priority local to its clause', () => {
@@ -150,11 +158,11 @@ describe('career intelligence contracts', () => {
   it.each([
     'No SQL or MongoDB required.',
     'Không yêu cầu SQL hoặc MongoDB.',
-  ])('preserves negation and OR groups for skills present in the public catalog: %s', (text) => {
+  ])('preserves non-required state and OR groups for public catalog skills: %s', (text) => {
     const mentions = extractCareerMentions([{ kind: 'JD', text }], publicCatalog());
 
     expect(mentions.map(({ label, negated, alternativeGroup }) => [label, negated, Boolean(alternativeGroup)])).toEqual([
-      ['SQL', true, true], ['MongoDB', true, true],
+      ['SQL', false, true], ['MongoDB', false, true],
     ]);
   });
 
@@ -184,7 +192,7 @@ describe('career intelligence contracts', () => {
       .toEqual({ label: 'SQL', sourceText: 'SQL', scope, start, end: start + 3 });
 
     const result = await matchCareerRoadmaps(dataset(), { requirements: [{ ...mention, intent: 'LEARN', confirmed: true }] });
-    expect(result.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['sql'] });
+    expect(result.mappings[0]).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
   });
 
   it('extracts and matches AI skill terms against the real public catalog without claiming CV mastery', async () => {
@@ -206,7 +214,7 @@ describe('career intelligence contracts', () => {
     expect(result.recommendations[0]?.roadmapId).toBe('roadmap.ai-ml-engineer');
   });
 
-  it('does not treat an out-of-scope tag as exact content coverage', async () => {
+  it('abstains when a source scope is explicitly out of scope even if it appears as a tag', async () => {
     const catalog = publicCatalog();
     const sql = catalog.items.find((item) => item.id === 'sql')!;
     const excludedScope = sql.content.outOfScope[0]!;
@@ -215,7 +223,7 @@ describe('career intelligence contracts', () => {
 
     const result = await matchCareerRoadmaps(catalog, { requirements: [scoped] });
 
-    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql-admin', status: 'PARTIAL', itemIds: ['sql'] });
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql-admin', status: 'UNSUPPORTED', itemIds: [] });
   });
 
   it('maps Vietnamese and English LLM synonyms to existing content as partial coverage', async () => {
@@ -243,7 +251,7 @@ describe('career intelligence contracts', () => {
     ]);
   });
 
-  it('keeps basic SQL coverage exact while advanced content excluded by the Item stays partial', async () => {
+  it('keeps supported basic SQL exact and abstains on explicitly excluded advanced content', async () => {
     const catalog = publicCatalog();
     const result = await matchCareerRoadmaps(catalog, { requirements: [
       { ...requirement('sql-basic', 'SQL'), scope: 'DML, transaction cơ bản' },
@@ -251,16 +259,30 @@ describe('career intelligence contracts', () => {
     ] });
     expect(result.mappings).toMatchObject([
       { requirementId: 'sql-basic', status: 'EXACT', itemIds: ['sql'] },
-      { requirementId: 'sql-advanced', status: 'PARTIAL', itemIds: ['sql'] },
+      { requirementId: 'sql-advanced', status: 'UNSUPPORTED', itemIds: [] },
     ]);
   });
 
-  it('marks a familiar skill with unsupported requested scope as partial', async () => {
+  it('abstains when a familiar skill has no canonical evidence for the requested scope', async () => {
     const scoped = { ...requirement('sql', 'SQL'), scope: 'advanced query tuning' };
     const result = await matchCareerRoadmaps(dataset(), { requirements: [scoped] });
 
-    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql', status: 'PARTIAL', itemIds: ['sql'] });
-    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 1, totalWeight: 2 });
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql', status: 'UNSUPPORTED', itemIds: [] });
+    expect(result.recommendations).toEqual([]);
+  });
+
+  it('does not call a multi-capability scope exact when canonical content supports only one capability', async () => {
+    const catalog = dataset();
+    const sql = catalog.items.find((item) => item.id === 'sql')!;
+    sql.content.scope = 'SQL query optimization';
+    sql.content.inScope = ['Query optimization'];
+    sql.content.outcomes = [{ id: 'sql.outcome', description: 'Optimize SQL queries' }];
+
+    const result = await matchCareerRoadmaps(catalog, {
+      requirements: [{ ...requirement('sql-mixed-scope', 'SQL'), scope: 'query optimization, indexing, and transaction management' }],
+    });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql-mixed-scope', status: 'PARTIAL', itemIds: ['sql'] });
   });
 
   it('prefers an exact Item title over tags and phrase overlap for SQL', async () => {
@@ -563,5 +585,115 @@ describe('career intelligence contracts', () => {
     const selected = structuredClone(catalog);
     selected.items.find((item) => item.id === 'node')!.content.outOfScope.push('Newly excluded scope');
     expect(await careerCatalogFingerprint(selected, 'backend', ['node'], 'SAVE')).not.toBe(initial);
+  });
+
+  it('uses explicit canonical scope evidence to select a specialized Item and abstains on excluded scope', async () => {
+    const catalog = dataset();
+    const foundation = catalog.items.find((item) => item.id === 'sql')!;
+    foundation.content.inScope = ['DML and basic transactions'];
+    foundation.content.outOfScope = ['Advanced query-plan tuning and optimizer diagnosis'];
+    const specialized = structuredClone(foundation);
+    specialized.id = 'sql-query-plans';
+    specialized.title = 'SQL Query Plans';
+    specialized.content.scope = 'Query plans, EXPLAIN, and optimizer diagnosis';
+    specialized.content.inScope = ['Advanced query-plan tuning with EXPLAIN'];
+    specialized.content.outOfScope = ['High-volume production query-index optimizer tuning'];
+    specialized.content.outcomes = [{ id: 'sql-query-plans.outcome', description: 'Diagnose query plans with EXPLAIN and tune indexes.' }];
+    catalog.items.push(specialized);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.sql-query-plans', itemId: specialized.id, groupId: 'main', order: 2, importance: 'REQUIRED', context: '' });
+
+    const scoped = await matchCareerRoadmaps(catalog, {
+      requirements: [{ ...requirement('sql-query-plans', 'SQL'), scope: 'advanced query-plan tuning and optimizer diagnosis' }],
+    });
+    const excluded = await matchCareerRoadmaps(catalog, {
+      requirements: [{ ...requirement('sql-excluded', 'SQL'), scope: 'High-volume production query-index optimizer tuning' }],
+    });
+
+    expect(scoped.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['sql-query-plans'] });
+    expect(excluded.mappings[0]).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
+  });
+
+  it('preserves bounded context and distinguishes unknown CV claims from non-required and excluded statements', () => {
+    const sources = [
+      { kind: 'CV' as const, text: 'No experience with Java. I do not know SQL. Không biết Docker.' },
+      { kind: 'JD' as const, text: 'SQL is not required. Redis must not be used.' },
+    ];
+    const requirements = extractCareerMentions(sources);
+
+    expect(requirements.map(({ label, sourceKind, negated, evidenceState, evidenceContext }) => ({
+      label, sourceKind, negated, evidenceState, evidenceContext,
+    }))).toEqual([
+      { label: 'Java', sourceKind: 'CV', negated: false, evidenceState: 'UNKNOWN', evidenceContext: 'No experience with Java' },
+      { label: 'SQL', sourceKind: 'CV', negated: false, evidenceState: 'UNKNOWN', evidenceContext: 'I do not know SQL' },
+      { label: 'Docker', sourceKind: 'CV', negated: false, evidenceState: 'UNKNOWN', evidenceContext: 'Không biết Docker' },
+      { label: 'SQL', sourceKind: 'JD', negated: false, evidenceState: 'NOT_REQUIRED', evidenceContext: 'SQL is not required' },
+      { label: 'Redis', sourceKind: 'JD', negated: true, evidenceState: 'EXCLUDED', evidenceContext: 'Redis must not be used' },
+    ]);
+    expect(requirements.every(({ evidenceContext }, index) => evidenceContext!.length < sources[index < 3 ? 0 : 1]!.text.length)).toBe(true);
+  });
+
+  it('extracts the full explicit scope clause needed for conservative catalog matching', () => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text:
+      'Must use SQL for advanced query-plan tuning and optimizer diagnosis; maintain Node.js streaming services and handle backpressure under burst traffic; understand Kafka for exactly-once processing.' }]);
+
+    expect(mentions.map(({ label, scope }) => [label, scope])).toEqual([
+      ['SQL', 'advanced query-plan tuning and optimizer diagnosis'],
+      ['Node.js', 'streaming services and handle backpressure under burst traffic'],
+      ['Kafka', 'exactly-once processing'],
+    ]);
+  });
+
+  it('does not treat ordinary trailing narrative as a technology scope', () => {
+    const mentions = extractCareerMentions([{ kind: 'CV', text: 'Docker and Git, then wrote release notes for the team.' }]);
+
+    expect(mentions.map(({ label, scope }) => [label, scope])).toEqual([
+      ['Docker', undefined], ['Git', undefined],
+    ]);
+  });
+
+  it.each([
+    'Do not use Redis. SQL is required.',
+    'Do not use Redis, but SQL is required.',
+    'Do not use Redis, and use SQL.',
+  ])('keeps exclusion evidence local to its clause: %s', (text) => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text }]);
+
+    expect(mentions.map(({ label, evidenceState, negated }) => [label, evidenceState, negated])).toEqual([
+      ['Redis', 'EXCLUDED', true], ['SQL', 'ASSERTED', false],
+    ]);
+  });
+
+  it('uses a unique canonical foundation Item for a broad skill and retains scoped specialization evidence', async () => {
+    const catalog = dataset();
+    const foundation = catalog.items.find((item) => item.id === 'sql')!;
+    foundation.title = 'SQL Fundamentals';
+    foundation.content.scope = 'SQL fundamentals and basic queries';
+    foundation.content.inScope = ['SQL basics and relational tables'];
+    foundation.content.outcomes = [{ id: 'sql.outcome', description: 'Write basic SQL queries and transactions.' }];
+
+    const specialized = structuredClone(foundation);
+    specialized.id = 'sql-query-tuning';
+    specialized.title = 'SQL Query Tuning';
+    specialized.content.scope = 'SQL query optimization and tuning';
+    specialized.content.inScope = ['Query plans and optimizer tuning'];
+    specialized.content.outcomes = [{ id: 'sql-query-tuning.outcome', description: 'Optimize SQL query plans and tune indexes.' }];
+    catalog.items.push(specialized);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.sql-query-tuning', itemId: specialized.id, groupId: 'main', order: 2, importance: 'REQUIRED', context: '' });
+
+    const broad = await matchCareerRoadmaps(catalog, { requirements: [requirement('sql-broad', 'SQL')] });
+    const scoped = await matchCareerRoadmaps(catalog, {
+      requirements: [{ ...requirement('sql-tuning', 'SQL'), scope: 'query optimization and tuning' }],
+    });
+
+    expect(broad.mappings[0]).toMatchObject({ status: 'EXACT', itemIds: ['sql'] });
+    expect(scoped.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['sql-query-tuning'] });
+  });
+
+  it('preserves accented Vietnamese scope context when extracting a source clause', () => {
+    const mentions = extractCareerMentions([{ kind: 'GOAL', text: 'Cần SQL với xử lý dữ liệu và giao dịch nâng cao.' }]);
+
+    expect(mentions.map(({ label, scope }) => [label, scope])).toEqual([
+      ['SQL', 'dữ liệu và giao dịch nâng cao'],
+    ]);
   });
 });

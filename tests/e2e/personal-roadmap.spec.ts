@@ -90,7 +90,7 @@ test('R4 canonical preview does not create; lost successful follow response retr
   const preview = page.waitForResponse(r => r.url().endsWith(`${api}/preview`) && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Xem nội dung', exact: true }).click();
   expect((await preview).status()).toBe(200);
-  await expect(page.locator('main').getByText(source.title, { exact: true })).toBeVisible();
+  await expect(page.getByText(`${source.title} · ${source.placements.length} mục học`, { exact: true })).toBeVisible();
   const afterPreview = (await (await page.request.get(`${api}?pageSize=50`)).json()).data;
   const beforeIds = new Set(beforePreview.entries.map((entry: { id: string }) => entry.id));
   expect(new Set(afterPreview.entries.map((entry: { id: string }) => entry.id))).toEqual(beforeIds);
@@ -105,7 +105,7 @@ test('R4 canonical preview does not create; lost successful follow response retr
     plans.add(committedId!);
     await route.abort();
   }, { times: 1 });
-  await page.getByRole('button', { name: 'Theo dõi roadmap này', exact: true }).click();
+  await page.getByRole('button', { name: /^(Theo dõi roadmap này|Tạo thêm một bản cá nhân)$/ }).click();
   await expect(page.getByRole('button', { name: 'Thử lại cùng yêu cầu đang chờ', exact: true })).toBeVisible();
   const originalCookies = await page.context().cookies();
   const originalToken = originalCookies.find(cookie => cookie.name === 'accessToken')!.value;
@@ -189,7 +189,7 @@ test('R4 editor preserves private stable IDs across keyboard reorder, Undo, read
   await page.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/my-roadmaps');
   await page.getByRole('button', { name: 'Đã lưu trữ', exact: true }).click();
-  const card = page.locator('.glass-panel').filter({ has: page.getByRole('heading', { name: plan.title, exact: true }) });
+  const card = page.getByRole('article', { name: plan.title, exact: true });
   await card.getByRole('button', { name: 'Khôi phục', exact: true }).click();
   await expect.poll(async () => (await read(page, plan.id)).status).toBe('ACTIVE');
   expect((await read(page, plan.id)).progress.notes?.[current.document.placements[0].id]).toBe('R4 development note');
@@ -199,7 +199,8 @@ test('R4 CAS conflict retains draft and explicitly reapplies intent onto the lat
   await login(page);
   const plan = await blank(page);
   await page.goto(`/my-roadmaps/${plan.id}?edit=1`);
-  await page.getByText('Tùy chỉnh nâng cao: tên, các phần và quan hệ', { exact: true }).click();
+  const advancedSummary = page.getByText(/Tùy chỉnh nâng cao: (?:tên, )?các phần và quan hệ/);
+  if (await advancedSummary.isVisible()) await advancedSummary.click();
   await page.getByLabel('Tên lộ trình', { exact: true }).fill('R4 local intent');
   const remote = await page.request.put(`${api}/${plan.id}`, { headers: { Origin: origin }, data: { commandId: randomUUID(), expectedRevision: plan.revision, title: 'R4 remote title', document: plan.document } });
   expect(remote.status()).toBe(200);
@@ -233,8 +234,10 @@ test('R4 progress conflict and failed refresh retain intent for explicit reapply
   await expect(page.getByRole('button', { name: 'Tải tiến độ mới nhất', exact: true })).toBeVisible();
   await page.unroute(`**/api/my-roadmaps/${plan.id}**`);
   await page.getByRole('button', { name: 'Tải tiến độ mới nhất', exact: true }).click();
-  await expect(page.locator('main').getByRole('alert')).toContainText('Đã tải trạng thái mới');
+  await expect(page.locator('main').getByRole('alert').filter({ hasText: 'Đã tải trạng thái mới' })).toBeVisible();
   await expect(note).toHaveValue('R4 local note survives failed conflict refresh');
+  await expect(page.getByRole('button', { name: 'Lưu tiến độ', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Áp dụng lại thay đổi của tôi', exact: true }).click();
   const reapplied = page.waitForResponse(r => r.url().endsWith('/progress') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu tiến độ', exact: true }).click();
   expect((await reapplied).status()).toBe(200);
@@ -253,7 +256,7 @@ test('R4 canonical clone reuses exact Items and adds a topic from another templa
   await page.getByRole('button', { name: 'Xem nội dung', exact: true }).click();
   expect((await preview).status()).toBe(200);
   const creation = page.waitForResponse(r => r.url().endsWith(api) && r.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Theo dõi roadmap này', exact: true }).click();
+  await page.getByRole('button', { name: /^(Theo dõi roadmap này|Tạo thêm một bản cá nhân)$/ }).click();
   const created = await creation; expect(created.status()).toBe(201);
   const id = (await created.json()).data.planId as string; plans.add(id);
   await page.waitForURL(url => url.pathname === `/my-roadmaps/${id}`);
@@ -279,7 +282,7 @@ test('R4 groups, relations and branch intent survive save, conflict refresh and 
   await login(page);
   const plan = await privateFixture(page, 2);
   await page.goto(`/my-roadmaps/${plan.id}?edit=1`);
-  await page.getByText('Tùy chỉnh nâng cao: tên, các phần và quan hệ', { exact: true }).click();
+  await page.getByText(/Tùy chỉnh nâng cao: (?:tên, )?các phần và quan hệ/).click();
   await page.getByRole('textbox', { name: 'Tên nhóm mới', exact: true }).fill('R4 secondary group');
   await page.getByRole('button', { name: 'Thêm nhóm', exact: true }).click();
   await page.getByRole('button', { name: 'Tùy chỉnh R4 private 1', exact: true }).click();
@@ -326,7 +329,7 @@ for (const size of [50, 200]) test(`R4 ${size} private placements survive graph/
   const plan = await privateFixture(page, size);
   const started = performance.now();
   await page.goto(`/my-roadmaps/${plan.id}?edit=1`);
-  await expect(page.getByRole('heading', { name: plan.title, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: plan.title, level: 1, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Sơ đồ', exact: true }).click();
   await expect(page.locator('[data-personal-graph-placement]')).toHaveCount(size);
   console.info(JSON.stringify({ scope: 'R4 development browser', size, renderMs: Math.round(performance.now() - started) }));
@@ -339,5 +342,5 @@ for (const size of [50, 200]) test(`R4 ${size} private placements survive graph/
   await expect(page.getByRole('heading', { name: `R4 private ${size - 1}`, exact: true })).toBeVisible();
   await accessibility(page);
   await page.getByRole('link', { name: 'Về lộ trình', exact: true }).click();
-  await expect(page.getByRole('heading', { name: plan.title, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: plan.title, level: 1, exact: true })).toBeVisible();
 });

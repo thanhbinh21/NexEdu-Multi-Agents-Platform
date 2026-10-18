@@ -69,9 +69,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.data-analyst',
     slug: 'data-analyst',
     title: 'Chuyên viên Phân tích Dữ liệu',
-    description: '[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.',
+    description: 'Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích Dữ liệu'],
@@ -80,7 +80,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.data-analyst',
-          description: '[CANDIDATE] Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.'
+          description: 'Lộ trình phân tích dữ liệu kinh doanh: trích xuất dữ liệu nâng cao với SQL, tư duy thống kê thực nghiệm, tiền xử lý và khám phá dữ liệu (EDA) với Python, mô hình hóa kho dữ liệu và trực quan hóa Dashboard.'
         }
       ]
     },
@@ -193,9 +193,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.network-engineer',
     slug: 'network-engineer',
     title: 'Kỹ sư Mạng và Hạ tầng',
-    description: '[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.',
+    description: 'Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Mạng và Hạ tầng'],
@@ -204,7 +204,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.network-engineer',
-          description: '[CANDIDATE] Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.'
+          description: 'Lộ trình kỹ sư mạng và hạ tầng kết nối: mô hình phân tầng OSI/TCP-IP, cấp phát địa chỉ IP/Subnetting, giao thức vận chuyển TCP/UDP, phân giải tên miền DNS, an toàn kết nối TLS và chẩn đoán luồng gói tin hệ điều hành.'
         }
       ]
     },
@@ -259,9 +259,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.sre-engineer',
     slug: 'sre-engineer',
     title: 'Kỹ sư SRE',
-    description: '[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.',
+    description: 'Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư SRE'],
@@ -270,7 +270,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.sre-engineer',
-          description: '[CANDIDATE] Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.'
+          description: 'Lộ trình Kỹ sư Độ tin cậy Hệ thống (Site Reliability Engineering): thiết lập ngân sách lỗi và chỉ số SLO/SLI, quản trị hệ thống Linux nâng cao, tự động hóa hạ tầng Kubernetes, phân tích sự cố phân tán và kỹ thuật phục hồi sau thảm họa.'
         }
       ]
     },
@@ -322,9 +322,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.database-administrator',
     slug: 'database-administrator',
     title: 'Quản trị viên Cơ sở Dữ liệu (DBA)',
-    description: '[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.',
+    description: 'Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Quản trị viên Cơ sở Dữ liệu (DBA)'],
@@ -333,7 +333,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.database-administrator',
-          description: '[CANDIDATE] Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.'
+          description: 'Lộ trình quản trị cơ sở dữ liệu quan hệ chuyên sâu: thiết kế mô hình dữ liệu quan hệ, kiểm soát giao dịch ACID và mức cô lập dữ liệu, tối ưu hóa chỉ mục và kế hoạch thực thi, sao lưu phục hồi và quản trị động cơ lưu trữ PostgreSQL/MySQL.'
         }
       ]
     },
@@ -386,9 +386,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.api-designer',
     slug: 'api-designer',
     title: 'Kỹ sư Thiết kế và Phát triển API',
-    description: '[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.',
+    description: 'Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Thiết kế và Phát triển API'],
@@ -397,7 +397,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.api-designer',
-          description: '[CANDIDATE] Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.'
+          description: 'Lộ trình thiết kế kiến trúc giao diện lập trình ứng dụng (API): nguyên tắc RESTful API, hợp đồng dữ liệu chuẩn hóa, xác thực và bảo mật truy cập OAuth/JWT, kiến trúc hướng sự kiện, nhất quán bộ nhớ đệm và kiểm thử tự động hợp đồng.'
         }
       ]
     },
@@ -447,9 +447,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.android-developer',
     slug: 'android-developer',
     title: 'Lập trình viên Android',
-    description: '[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.',
+    description: 'Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Android'],
@@ -458,7 +458,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.android-developer',
-          description: '[CANDIDATE] Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.'
+          description: 'Lộ trình lập trình ứng dụng di động Android: lập trình hướng đối tượng với Java, kiến trúc component ứng dụng di động, kết nối mạng HTTP RESTful, lưu trữ dữ liệu an toàn và quy trình kiểm thử tự động.'
         }
       ]
     },
@@ -509,9 +509,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.ios-developer',
     slug: 'ios-developer',
     title: 'Lập trình viên iOS',
-    description: '[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.',
+    description: 'Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên iOS'],
@@ -520,7 +520,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.ios-developer',
-          description: '[CANDIDATE] Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.'
+          description: 'Lộ trình lập trình ứng dụng di động iOS: tư duy kiến trúc hướng đối tượng, kiến trúc ứng dụng di động, kết nối mạng API an toàn, xử lý dữ liệu và kiểm thử chất lượng mã nguồn.'
         }
       ]
     },
@@ -747,9 +747,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.bi-analyst',
     slug: 'bi-analyst',
     title: 'Chuyên viên Phân tích BI',
-    description: '[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.',
+    description: 'Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích BI'],
@@ -758,7 +758,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.bi-analyst',
-          description: '[CANDIDATE] Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.'
+          description: 'Lộ trình chuyên viên Phân tích Nghiệp vụ Thông minh (Business Intelligence): thiết kế mô hình dữ liệu quan hệ và đa chiều (Star Schema), xử lý câu lệnh SQL phân tích phức tạp, xây dựng kho dữ liệu và trực quan hóa số liệu phân tích.'
         }
       ]
     },

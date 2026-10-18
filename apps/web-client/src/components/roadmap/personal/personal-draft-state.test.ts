@@ -56,6 +56,24 @@ describe('personal roadmap draft state', () => {
     expect(resetPersonalDraftActor(pending, 'actor-b').pendingCreate).toBeNull();
   });
 
+  it('refreshes shared progress without turning a dirty draft into a structure conflict', () => {
+    const base = view();
+    const dirty = editPersonalDraft(loadPersonalBase(createPersonalDraftState('actor-a', base.id), 'actor-a', base), (draft) => ({ ...draft, title: 'Unsaved title' }));
+    const remoteProgress = {
+      ...base,
+      progress: { ...base.progress, progressRevision: 1, statuses: { 'canonical.topic-a': 'COMPLETED' as const } },
+      summary: { ...base.summary, requiredTotal: 1, requiredCompleted: 1, percent: 100 },
+    };
+
+    const refreshed = loadPersonalBase(dirty, 'actor-a', remoteProgress);
+
+    expect(refreshed.draft).toEqual(dirty.draft);
+    expect(refreshed.remote).toBeNull();
+    expect(refreshed.base?.document).toEqual(base.document);
+    expect(refreshed.base?.progress).toEqual(remoteProgress.progress);
+    expect(refreshed.base?.summary).toEqual(remoteProgress.summary);
+  });
+
   it('keeps stable IDs through local undo and blocks edits while an exact command is pending', () => {
     const base = loadPersonalBase(createPersonalDraftState('actor-a', view().id), 'actor-a', view());
     const changed = editPersonalDraft(base, (draft) => ({ ...draft, title: 'Changed' }));

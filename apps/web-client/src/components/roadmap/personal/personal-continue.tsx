@@ -50,13 +50,13 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
             <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20 font-semibold text-xs">
               <Compass className="mr-1 size-3" /> Hành trình cá nhân hóa
             </Badge>
-            {placement ? (
-              <Badge variant="outline" className="text-xs font-medium text-muted-foreground">
-                <Sparkles className="mr-1 size-3 text-amber-500" /> {view.progress.cursorPlacementId === placement.id ? 'Vị trí đã lưu' : 'Mục tiếp theo'}: {nextTitle}
-              </Badge>
-            ) : completed > 0 && completed === total && !view.summary.unresolvedRequiredChoices.length ? (
+            {view.summary.requiredTotal > 0 && completed > 0 && completed === total && !view.summary.unresolvedRequiredChoices.length ? (
               <Badge variant="outline" className="text-emerald-700 border-emerald-500/30 text-xs font-medium">
                 <CheckCircle2 className="mr-1 size-3 text-emerald-600" /> Đã hoàn thành toàn bộ lộ trình
+              </Badge>
+            ) : placement ? (
+              <Badge variant="outline" className="text-xs font-medium text-muted-foreground">
+                <Sparkles className="mr-1 size-3 text-amber-500" /> {view.progress.cursorPlacementId === placement.id ? 'Vị trí đã lưu' : 'Mục tiếp theo'}: {nextTitle}
               </Badge>
             ) : null}
           </div>
