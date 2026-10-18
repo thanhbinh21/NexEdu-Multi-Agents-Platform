@@ -32,10 +32,6 @@
       "cache": true,
       "outputs": ["node_modules/@prisma/client/**", "node_modules/.prisma/**", "src/generated/prisma/**"]
     },
-    "dev:transcript-worker": {
-      "cache": false,
-      "persistent": true
-    },
     "dev:enrollment-consumer": {
       "cache": false,
       "persistent": true

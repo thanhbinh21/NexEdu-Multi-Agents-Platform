@@ -11,6 +11,7 @@ const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 const plans = new Set<string>();
 const expect = baseExpect.configure({ timeout: 30_000 });
 test.setTimeout(150_000);
+// Preserve Kong's normal 100/minute learning-route budget during the browser suite.
 test.beforeEach(async () => { await new Promise(resolve => setTimeout(resolve, 12_000)); });
 
 async function login(page: Page) {
@@ -45,27 +46,49 @@ test.afterAll(async () => {
 test('composer reuses canonical Items and edits groups, relations and choices from keyboard controls', async ({ page }) => {
   await login(page);
   const title = `R4 composer ${randomUUID()}`;
-  await page.getByLabel('Tên lộ trình', { exact: true }).fill(title);
-  await page.getByRole('button', { name: 'Xem trước', exact: true }).click();
-  await expect(page.locator('main')).toContainText('0 vị trí học');
-  await page.getByRole('button', { name: 'Xác nhận tạo riêng tư', exact: true }).click();
-  await page.waitForURL(/\/my-roadmaps\/[0-9a-f-]+$/i);
-  const planId = page.url().split('/').at(-1)!;
+  const created = await page.request.post(api, { headers: { Origin: origin }, data: { commandId: randomUUID(), mode: 'BLANK', title } });
+  expect(created.status()).toBe(201);
+  const planId = (await created.json()).data.planId as string;
   plans.add(planId);
+  await page.goto(`/my-roadmaps/${planId}?edit=1`);
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
 
-  const items = page.locator('#personal-item-search').locator('xpath=ancestor::section').locator('ul > li');
-  await expect(items).toHaveCount(30, { timeout: 30_000 });
-  const firstTitle = (await items.nth(0).locator('p').first().innerText()).trim();
-  const secondTitle = (await items.nth(1).locator('p').first().innerText()).trim();
-  await items.nth(0).getByRole('button', { name: 'Thêm', exact: true }).click();
-  await items.nth(1).getByRole('button', { name: 'Thêm', exact: true }).click();
-  await expect(page.getByText(firstTitle, { exact: true }).first()).toBeVisible();
+  async function addCanonicalItem(index: number) {
+    await page.getByRole('button', { name: index === 0 ? 'Thêm mục đầu tiên' : 'Thêm mục vào phần này', exact: true }).first().click();
+    const picker = page.getByRole('dialog');
+    const items = picker.getByRole('listitem');
+    await expect(items).toHaveCount(30, { timeout: 30_000 });
+    const title = (await items.nth(index).locator('p').first().innerText()).trim();
+    await items.nth(index).getByRole('button', { name: 'Thêm', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+    return title;
+  }
 
+  const firstTitle = await addCanonicalItem(0);
+  const secondTitle = await addCanonicalItem(1);
+  const thirdTitle = await addCanonicalItem(2);
+
+  await page.getByText('Tùy chỉnh nâng cao: tên, các phần và quan hệ', { exact: true }).click();
   await page.getByLabel('Tên nhóm mới', { exact: true }).fill('Nhánh thực hành');
-  await page.getByLabel('Nhóm cha', { exact: true }).selectOption({ label: 'Chưa phân nhóm' });
+  await page.getByLabel('Nhóm cha', { exact: true }).selectOption({ label: 'Nhóm gốc' });
   await page.getByRole('button', { name: 'Thêm nhóm', exact: true }).click();
-  const firstPlacement = page.locator('li').filter({ hasText: firstTitle }).first();
-  await firstPlacement.getByLabel('Nhóm', { exact: true }).selectOption({ label: 'Nhánh thực hành' });
+
+  await page.getByRole('button', { name: `Tùy chỉnh ${thirdTitle}`, exact: true }).click();
+  const nodeDialog = page.getByRole('dialog');
+  await expect(nodeDialog).toBeVisible();
+  await expect(nodeDialog.locator('#personal-node-group')).toBeVisible();
+  await nodeDialog.locator('#personal-node-group').selectOption({ label: 'Nhánh thực hành' });
+  await nodeDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+
+  const order = () => page.locator('[data-personal-graph-placement]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-personal-graph-placement')));
+  const originalOrder = await order();
+  const move = page.getByRole('button', { name: `Kéo để sắp xếp ${secondTitle}`, exact: true });
+  await move.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Space');
+  await expect.poll(order).not.toEqual(originalOrder);
+
   await page.getByRole('combobox', { name: 'Mục cần học trước', exact: true }).selectOption({ label: firstTitle });
   await page.getByRole('combobox', { name: 'Mục tiếp theo', exact: true }).selectOption({ label: secondTitle });
   await page.getByRole('combobox', { name: 'Loại quan hệ', exact: true }).selectOption('RECOMMENDED_BEFORE');
@@ -78,9 +101,6 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   await page.getByLabel('Tên nhánh thứ hai', { exact: true }).fill('Thực hành ứng dụng');
   await page.getByRole('button', { name: 'Tạo hai nhánh từ mục đã chọn', exact: true }).click();
 
-  const move = page.getByRole('button', { name: `Di chuyển ${secondTitle} lên`, exact: true });
-  await move.focus();
-  await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).focus();
   const saveResponse = page.waitForResponse(request => request.url().includes('/api/my-roadmaps/') && request.request().method() === 'PUT' && !request.url().endsWith('/progress'));
   await page.keyboard.press('Enter');
@@ -88,7 +108,7 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
   await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
   const persisted = await savedPlan(page, planId);
   expect(persisted.title).toBe(title);
-  expect(persisted.document.placements).toHaveLength(2);
+  expect(persisted.document.placements).toHaveLength(3);
   expect(persisted.document.placements.every(placement => placement.ref.kind === 'CANONICAL')).toBe(true);
   expect(persisted.document.relations).toMatchObject([{ type: 'RECOMMENDED_BEFORE' }]);
   expect(persisted.document.choiceSets).toHaveLength(1);

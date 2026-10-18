@@ -46,6 +46,7 @@ export function RoadmapGraph({
   itemHref,
   itemLabels,
   statusLabels,
+  informationalItemIds,
 }: {
   roadmap: Roadmap;
   items: RoadmapItem[];
@@ -56,6 +57,7 @@ export function RoadmapGraph({
   itemHref?: (id: string) => string;
   itemLabels?: Record<string, string>;
   statusLabels?: Record<string, string>;
+  informationalItemIds?: ReadonlySet<string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -606,7 +608,8 @@ export function RoadmapGraph({
                               const isDimmed = isDimmedByFilter || isDimmedByFocus;
 
                               // Progress status if learner is logged in
-                              const itemStatus = progress?.statuses[placement.itemId];
+                              const informational = informationalItemIds?.has(placement.itemId);
+                              const itemStatus = informational ? undefined : progress?.statuses[placement.itemId];
                               const isCompleted = itemStatus === 'COMPLETED' || !!statusLabels && itemStatus === 'REVIEWED';
                               const isLearning = itemStatus === 'LEARNING';
 
@@ -674,7 +677,7 @@ export function RoadmapGraph({
                                             Đang học
                                           </span>
                                         )}
-                                        {statusLabels && progress && !isCompleted && !isLearning && <span className="text-[11px] font-medium text-muted-foreground">Chuẩn bị học</span>}
+                                        {informational ? <span className="text-[11px] font-medium text-muted-foreground">Chưa được hỗ trợ</span> : statusLabels && progress && !isCompleted && !isLearning && <span className="text-[11px] font-medium text-muted-foreground">Chuẩn bị học</span>}
                                         <Badge
                                           variant="outline"
                                           className={cn('text-xs py-0 px-2', importanceVariants[placement.importance])}

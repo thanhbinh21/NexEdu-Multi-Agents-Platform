@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Route } from 'lucide-react';
+import { ArrowLeft, Check, Route, Sparkles } from 'lucide-react';
 import type { PersonalRoadmapCommandAck, PersonalRoadmapPreview, RoadmapDataset } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -85,7 +85,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, actorId }: { dataset: Ro
   }
 
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-    <PublicPageHeader title="Theo dõi roadmap" description="Chọn roadmap chuẩn để thêm vào danh sách học của bạn. Tiến độ cá nhân được lưu riêng và tiếp tục dùng cùng Item chuẩn." actions={<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Roadmap đang theo dõi</Link></Button>} />
+    <PublicPageHeader title="Theo dõi roadmap" description="Chọn roadmap chuẩn để thêm vào danh sách học của bạn. Tiến độ cá nhân được lưu riêng và tiếp tục dùng cùng Item chuẩn." actions={<><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps/intelligence"><Sparkles aria-hidden="true" />Tạo từ CV/JD</Link></Button><Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Roadmap đang theo dõi</Link></Button></>} />
     {dirtyDraft && !pendingCreate && <aside id="personal-draft-navigation-status" role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50 p-4 text-sm text-amber-950"><span>Bạn còn thay đổi đang chờ lưu ở một roadmap. Hãy xử lý trước khi theo dõi roadmap khác.</span><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(draft.state.planId!)}`}>Mở roadmap đang giữ bản nháp</Link></Button></aside>}
     {!hydrated || authLoading ? <PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /> : !actorId ? <PublicState variant="error" title="Cần đăng nhập" description="Đăng nhập để theo dõi roadmap và lưu tiến độ cá nhân." action={<Button asChild><Link href={`/login?returnTo=${encodeURIComponent(sourceId ? `/my-roadmaps/new?source=${encodeURIComponent(sourceId)}` : '/my-roadmaps/new')}`}>Đăng nhập</Link></Button>} /> : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)]">
       <Card className="glass-panel"><CardContent className="space-y-5 p-5">

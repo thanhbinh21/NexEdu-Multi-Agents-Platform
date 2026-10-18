@@ -35,6 +35,11 @@ describe('My Roadmap browser mutation boundary', () => {
     expect('response' in invalid && invalid.response.status).toBe(400);
   });
 
+  it('supports the smaller career-intelligence JSON body cap', async () => {
+    const result = await readPersonalJson(request(validHeaders, JSON.stringify({ text: 'x'.repeat(140_000) })), 128 * 1024);
+    expect('response' in result && result.response.status).toBe(413);
+  });
+
   it('forwards expected actor and preserves private envelope/status on dependency failure', async () => {
     const response = { success: false, code: 503, message: 'Dependency unavailable', data: null, trace_id: 'development-trace' };
     vi.mocked(callApi).mockResolvedValue(response);

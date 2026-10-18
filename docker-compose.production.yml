@@ -102,25 +102,6 @@ services:
       course-service:
         condition: service_healthy
 
-  # Optional STT transcript worker (enable via env + profile/transcript flags)
-  course-transcript-worker:
-    <<: *service-defaults
-    profiles: ["transcript"]
-    build:
-      context: .
-      dockerfile: Dockerfile.service
-      args: { SERVICE_FILTER: "@lms/course-service" }
-    env_file: ${COURSE_ENV_FILE:-./services/course-service/.env}
-    environment:
-      <<: *service-environment
-      TRANSCRIPT_WORKER_ENABLED: ${TRANSCRIPT_WORKER_ENABLED:-true}
-      TRANSCRIPT_AUTO_STT_ENABLED: ${TRANSCRIPT_AUTO_STT_ENABLED:-false}
-      TRANSCRIPT_STT_PROVIDER: ${TRANSCRIPT_STT_PROVIDER:-disabled}
-    command: ["sh", "-c", "pnpm --filter @lms/course-service start:transcript-worker"]
-    depends_on:
-      course-service:
-        condition: service_healthy
-
   payment-service:
     <<: *service-defaults
     build:

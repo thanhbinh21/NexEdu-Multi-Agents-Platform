@@ -1,0 +1,567 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  careerCatalogFingerprint,
+  extractCareerMentions,
+  matchCareerRoadmaps,
+  type CareerRequirement,
+} from '../src/career-intelligence.js';
+import type { RoadmapDataset } from '../src/roadmap.js';
+
+function dataset(): RoadmapDataset {
+  const item = (id: string, title: string, aliases: string[] = []) => ({
+    id, title, aliases, summary: `${title} fundamentals`, tags: [],
+    content: {
+      scope: `${title} fundamentals`, inScope: [`${title} basics`], outOfScope: [],
+      outcomes: [{ id: `${id}.outcome`, description: `${title} basics` }], coreIdeas: [], sourceIds: [],
+    },
+    provenance: { derivation: 'NEXEDU_AUTHORED' as const, topic: title, sourceIds: [], accessedAt: '2026-01-01', sourceRevision: '1', editorId: 'editor' },
+  });
+  const roadmap = (id: string, title: string, itemIds: string[], status: 'SUPPORTED' | 'DRAFT' = 'SUPPORTED') => ({
+    id, slug: id, title, description: title, kind: 'SKILL_BASED' as const, status,
+    scope: { audience: 'Learner', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+    groups: [], choiceSets: [], branches: [],
+    placements: itemIds.map((itemId, order) => ({ id: `${id}.p${order}`, itemId, groupId: 'main', order, importance: 'REQUIRED' as const, context: '' })),
+    relations: [], links: [], coverageManifest: { requirements: [], benchmarks: [] },
+  });
+  return {
+    id: 'catalog',
+    items: [item('sql', 'SQL', ['Structured Query Language']), item('java', 'Java'), item('javascript', 'JavaScript'), item('kotlin', 'Kotlin'), item('node', 'Node.js')],
+    roadmaps: [roadmap('backend', 'Backend foundations', ['sql', 'java']), roadmap('frontend', 'Frontend foundations', ['node']), roadmap('draft-only', 'Draft', ['javascript'], 'DRAFT')],
+    sources: [], resources: [], itemResourceMappings: [],
+  };
+}
+
+function publicCatalog(): RoadmapDataset {
+  const catalog = JSON.parse(readFileSync(new URL('../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8')) as RoadmapDataset;
+  const roadmaps = catalog.roadmaps.filter((roadmap) => roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED');
+  const itemIds = new Set(roadmaps.flatMap((roadmap) => roadmap.placements.filter((placement) => !placement.branchId
+    || roadmap.branches.some((branch) => branch.id === placement.branchId && (branch.status === 'PREVIEW' || branch.status === 'SUPPORTED'))).map((placement) => placement.itemId)));
+  return { ...catalog, roadmaps, items: catalog.items.filter((item) => itemIds.has(item.id)) };
+}
+
+const requirement = (
+  id: string,
+  label: string,
+  priority: CareerRequirement['priority'] = 'MUST',
+  alternativeGroup?: string,
+): CareerRequirement => ({
+  id, label, sourceKind: 'JD', sourceText: label, start: 0, end: label.length,
+  priority, negated: false, statementType: 'REQUIREMENT', intent: 'LEARN', confirmed: true,
+  ...(alternativeGroup ? { alternativeGroup } : {}),
+});
+
+describe('career intelligence contracts', () => {
+  it('extracts bounded source spans, negation, priorities, and OR groups', () => {
+    const text = 'Yêu cầu SQL bắt buộc. Redis không yêu cầu; Java hoặc Kotlin là lợi thế.';
+    const result = extractCareerMentions([{ kind: 'JD', text }]);
+
+    const languageStart = text.indexOf('Java');
+    expect(result.map(({ label, priority, negated, alternativeGroup, start, end }) => ({
+      label, priority, negated, alternativeGroup, evidence: text.slice(start, end),
+    }))).toEqual([
+      { label: 'SQL', priority: 'MUST', negated: false, alternativeGroup: undefined, evidence: 'SQL' },
+      { label: 'Redis', priority: 'UNSPECIFIED', negated: true, alternativeGroup: undefined, evidence: 'Redis' },
+      { label: 'Java', priority: 'NICE', negated: false, alternativeGroup: `jd-${languageStart}-or`, evidence: 'Java' },
+      { label: 'Kotlin', priority: 'NICE', negated: false, alternativeGroup: `jd-${languageStart}-or`, evidence: 'Kotlin' },
+    ]);
+    expect(result.every((mention) => mention.confirmed === false)).toBe(true);
+  });
+
+  it('keeps a whole chain of OR alternatives in one requirement group', () => {
+    const result = extractCareerMentions([{ kind: 'JD', text: 'Java or Kotlin or Go language experience is required.' }]);
+    const groups = new Set(result.map((mention) => mention.alternativeGroup));
+
+    expect(result.map((mention) => mention.label)).toEqual(['Java', 'Kotlin', 'Go']);
+    expect(groups.size).toBe(1);
+  });
+
+  it.each([
+    'Java, Kotlin, or C# is required.',
+    'Java, Kotlin hoặc C# is required.',
+  ])('groups comma-list alternatives when the final connector is OR: %s', (text) => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text }]);
+
+    expect(mentions.map(({ label }) => label)).toEqual(['Java', 'Kotlin', 'C#']);
+    expect(new Set(mentions.map(({ alternativeGroup }) => alternativeGroup)).size).toBe(1);
+    expect(mentions[0]?.alternativeGroup).toBeTruthy();
+  });
+
+  it('keeps comma lists joined with AND as independent requirements', () => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text: 'Java, Kotlin and C# are required.' }]);
+
+    expect(mentions.map(({ label, alternativeGroup }) => [label, alternativeGroup])).toEqual([
+      ['Java', undefined], ['Kotlin', undefined], ['C#', undefined],
+    ]);
+  });
+
+  it.each([
+    'Required Java or Kotlin and SQL.',
+    'Bắt buộc Java hoặc Kotlin và SQL.',
+  ])('keeps an independent skill after OR alternatives: %s', async (text) => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text }]);
+    expect(mentions.map(({ label, alternativeGroup }) => [label, Boolean(alternativeGroup)])).toEqual([
+      ['Java', true], ['Kotlin', true], ['SQL', false],
+    ]);
+
+    const result = await matchCareerRoadmaps(dataset(), {
+      requirements: mentions.map((mention) => ({ ...mention, confirmed: true, intent: 'LEARN' })),
+    });
+    expect(result.recommendations.find(({ roadmapId }) => roadmapId === 'backend')).toMatchObject({ matchedWeight: 4, totalWeight: 4 });
+  });
+
+  it.each([
+    ['No Java or Kotlin required.', ['Java', 'Kotlin']],
+    ['Không yêu cầu Java hoặc Kotlin.', ['Java', 'Kotlin']],
+  ])('applies shared negation to every alternative in %s', (text, labels) => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text }]);
+
+    expect(mentions.map(({ label, negated }) => [label, negated])).toEqual(labels.map((label) => [label, true]));
+  });
+
+  it.each(['SQL is not required.', 'SQL không bắt buộc.'])('does not turn a non-mandatory skill into MUST: %s', (text) => {
+    const mention = extractCareerMentions([{ kind: 'JD', text }])[0];
+
+    expect(mention?.priority).not.toBe('MUST');
+  });
+
+  it('keeps non-mandatory priority local to its clause', () => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text: 'SQL is not required, but Java is required.' }]);
+
+    expect(mentions.map(({ label, priority, negated }) => [label, priority, negated])).toEqual([
+      ['SQL', 'UNSPECIFIED', false], ['Java', 'MUST', false],
+    ]);
+  });
+
+  it('enforces the aggregate UTF-8 source limit across reviewed sources', () => {
+    const text = '🧭'.repeat(12_500);
+    expect(() => extractCareerMentions([{ kind: 'CV', text }, { kind: 'GOAL', text }])).toThrow(RangeError);
+  });
+
+  it('extracts repeated CV skills once while preserving their first source span', () => {
+    const text = 'React developer. React experience.';
+    const mentions = extractCareerMentions([{ kind: 'CV', text }]);
+
+    expect(mentions).toHaveLength(1);
+    expect(text.slice(mentions[0]!.start, mentions[0]!.end)).toBe('React');
+    expect(mentions[0]).toMatchObject({ sourceKind: 'CV', intent: 'UNDECIDED', confirmed: false });
+  });
+
+  it.each([
+    'No SQL or MongoDB required.',
+    'Không yêu cầu SQL hoặc MongoDB.',
+  ])('preserves negation and OR groups for skills present in the public catalog: %s', (text) => {
+    const mentions = extractCareerMentions([{ kind: 'JD', text }], publicCatalog());
+
+    expect(mentions.map(({ label, negated, alternativeGroup }) => [label, negated, Boolean(alternativeGroup)])).toEqual([
+      ['SQL', true, true], ['MongoDB', true, true],
+    ]);
+  });
+
+  it('extracts HTTP from the public catalog in Vietnamese learning goals', () => {
+    const text = 'Muốn học SQL và ôn HTTP cơ bản.';
+    const mentions = extractCareerMentions([{ kind: 'GOAL', text }], publicCatalog());
+
+    expect(mentions.map(({ label, start, end }) => [label, text.slice(start, end)])).toEqual([
+      ['SQL', 'SQL'], ['HTTP', 'HTTP'],
+    ]);
+  });
+
+  it('prioritizes a qualified public Item title over incidental content mentions', async () => {
+    const result = await matchCareerRoadmaps(publicCatalog(), { requirements: [requirement('react', 'React')] });
+
+    expect(result.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['react-fundamentals'] });
+  });
+
+  it.each([
+    ['advanced SQL', 'advanced'],
+    ['SQL nâng cao', 'nâng cao'],
+  ])('preserves the skill span and maps adjacent level scope as partial: %s', async (text, scope) => {
+    const mention = extractCareerMentions([{ kind: 'GOAL', text }])[0]!;
+    const start = text.indexOf('SQL');
+
+    expect({ label: mention.label, sourceText: mention.sourceText, scope: mention.scope, start: mention.start, end: mention.end })
+      .toEqual({ label: 'SQL', sourceText: 'SQL', scope, start, end: start + 3 });
+
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [{ ...mention, intent: 'LEARN', confirmed: true }] });
+    expect(result.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['sql'] });
+  });
+
+  it('extracts and matches AI skill terms against the real public catalog without claiming CV mastery', async () => {
+    const catalog = publicCatalog();
+    const text = 'Prompt Engineering, LLMs, and Retrieval-Augmented Generation';
+    const mentions = extractCareerMentions([{ kind: 'CV', text }], catalog);
+
+    expect(mentions.map(({ label }) => label)).toEqual(['Prompt Engineering', 'LLMs', 'Retrieval-Augmented Generation']);
+    expect(mentions.every(({ intent, confirmed }) => intent === 'UNDECIDED' && !confirmed)).toBe(true);
+
+    const requirements = mentions.map((mention) => ({ ...mention, intent: 'LEARN' as const, confirmed: true }));
+    const result = await matchCareerRoadmaps(catalog, { requirements });
+
+    expect(result.mappings).toMatchObject([
+      { requirementId: requirements[0]!.id, status: 'UNSUPPORTED', itemIds: [] },
+      { requirementId: requirements[1]!.id, status: 'PARTIAL', itemIds: ['llm-applications'] },
+      { requirementId: requirements[2]!.id, status: 'PARTIAL', itemIds: ['rag-architecture-embeddings'] },
+    ]);
+    expect(result.recommendations[0]?.roadmapId).toBe('roadmap.ai-ml-engineer');
+  });
+
+  it('does not treat an out-of-scope tag as exact content coverage', async () => {
+    const catalog = publicCatalog();
+    const sql = catalog.items.find((item) => item.id === 'sql')!;
+    const excludedScope = sql.content.outOfScope[0]!;
+    sql.tags = [excludedScope];
+    const scoped = { ...requirement('sql-admin', 'SQL'), scope: excludedScope };
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [scoped] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql-admin', status: 'PARTIAL', itemIds: ['sql'] });
+  });
+
+  it('maps Vietnamese and English LLM synonyms to existing content as partial coverage', async () => {
+    const catalog = publicCatalog();
+    const result = await matchCareerRoadmaps(catalog, { requirements: [
+      requirement('llm-en', 'Large Language Models'),
+      requirement('llm-vi', 'Mô hình ngôn ngữ lớn'),
+    ] });
+    expect(result.mappings).toMatchObject([
+      { requirementId: 'llm-en', status: 'PARTIAL', itemIds: ['llm-applications'] },
+      { requirementId: 'llm-vi', status: 'PARTIAL', itemIds: ['llm-applications'] },
+    ]);
+  });
+
+  it('extracts and maps vector database terminology in Vietnamese and English from the real RAG Item', async () => {
+    const catalog = publicCatalog();
+    const text = 'Built vector databases and cơ sở dữ liệu vector for retrieval.';
+    const mentions = extractCareerMentions([{ kind: 'CV', text }], catalog);
+
+    expect(mentions.map(({ label }) => label)).toEqual(['vector databases', 'cơ sở dữ liệu vector']);
+    const result = await matchCareerRoadmaps(catalog, { requirements: mentions.map((mention) => ({ ...mention, intent: 'REVIEW' as const, confirmed: true })) });
+    expect(result.mappings).toMatchObject([
+      { requirementId: mentions[0]!.id, status: 'PARTIAL', itemIds: ['rag-architecture-embeddings'] },
+      { requirementId: mentions[1]!.id, status: 'PARTIAL', itemIds: ['rag-architecture-embeddings'] },
+    ]);
+  });
+
+  it('keeps basic SQL coverage exact while advanced content excluded by the Item stays partial', async () => {
+    const catalog = publicCatalog();
+    const result = await matchCareerRoadmaps(catalog, { requirements: [
+      { ...requirement('sql-basic', 'SQL'), scope: 'DML, transaction cơ bản' },
+      { ...requirement('sql-advanced', 'SQL'), scope: catalog.items.find((item) => item.id === 'sql')!.content.outOfScope.at(-1)! },
+    ] });
+    expect(result.mappings).toMatchObject([
+      { requirementId: 'sql-basic', status: 'EXACT', itemIds: ['sql'] },
+      { requirementId: 'sql-advanced', status: 'PARTIAL', itemIds: ['sql'] },
+    ]);
+  });
+
+  it('marks a familiar skill with unsupported requested scope as partial', async () => {
+    const scoped = { ...requirement('sql', 'SQL'), scope: 'advanced query tuning' };
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [scoped] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql', status: 'PARTIAL', itemIds: ['sql'] });
+    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 1, totalWeight: 2 });
+  });
+
+  it('prefers an exact Item title over tags and phrase overlap for SQL', async () => {
+    const catalog = dataset();
+    const sparkSql = structuredClone(catalog.items.find((item) => item.id === 'sql')!);
+    sparkSql.id = 'spark-sql';
+    sparkSql.title = 'Spark SQL';
+    sparkSql.tags = ['SQL'];
+    sparkSql.content.outcomes[0]!.description = 'SQL';
+    catalog.items.push(sparkSql);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.spark-sql', itemId: 'spark-sql', groupId: 'main', order: 2, importance: 'REQUIRED', context: '' });
+    const sqlInjection = structuredClone(sparkSql);
+    sqlInjection.id = 'sql-injection';
+    sqlInjection.title = 'SQL injection';
+    sqlInjection.tags = [];
+    sqlInjection.content.outcomes[0]!.description = 'Parameterized queries';
+    catalog.items.push(sqlInjection);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.sql-injection', itemId: 'sql-injection', groupId: 'main', order: 3, importance: 'REQUIRED', context: '' });
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('sql', 'SQL')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql', status: 'EXACT', itemIds: ['sql'] });
+  });
+
+  it('does not match a common stopword in unrelated Item text', async () => {
+    const catalog = dataset();
+    const unrelated = structuredClone(catalog.items[0]!);
+    unrelated.id = 'release-planning';
+    unrelated.title = 'Release planning';
+    unrelated.aliases = [];
+    unrelated.summary = 'Operations on releases';
+    unrelated.content.scope = 'Operations on releases';
+    unrelated.content.inScope = ['Operations on releases'];
+    unrelated.content.outcomes = [{ id: 'release.outcome', description: 'Operations on releases' }];
+    catalog.items.push(unrelated);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.release', itemId: unrelated.id, groupId: 'main', order: 2, importance: 'REQUIRED', context: '' });
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('rails', 'Ruby on Rails')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'rails', status: 'UNSUPPORTED', itemIds: [] });
+  });
+
+  it('does not treat unordered keyword overlap as a skill match', async () => {
+    const catalog = dataset();
+    const unrelated = structuredClone(catalog.items[0]!);
+    unrelated.id = 'release-planning';
+    unrelated.title = 'Release planning';
+    unrelated.aliases = [];
+    unrelated.content.scope = 'Release operations workflows';
+    unrelated.content.inScope = ['Plan a release and operate the rollout'];
+    unrelated.content.outcomes = [{ id: 'release.outcome', description: 'Release operations' }];
+    catalog.items.push(unrelated);
+    catalog.roadmaps[0]!.placements.push({ id: 'backend.release', itemId: unrelated.id, groupId: 'main', order: 2, importance: 'REQUIRED', context: '' });
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('operations-release', 'operations release')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'operations-release', status: 'UNSUPPORTED', itemIds: [] });
+  });
+
+  it('requires every meaningful REST API token to occur in one Item field', async () => {
+    const catalog = dataset();
+    for (const [id, title] of [['rest-only', 'REST'], ['api-only', 'API']]) {
+      const item = structuredClone(catalog.items[0]!);
+      item.id = id;
+      item.title = title;
+      item.aliases = [];
+      item.summary = `${title} fundamentals`;
+      item.tags = [];
+      item.content.scope = `${title} fundamentals`;
+      item.content.inScope = [`${title} basics`];
+      item.content.outcomes = [{ id: `${id}.outcome`, description: `${title} basics` }];
+      catalog.items.push(item);
+      catalog.roadmaps[0]!.placements.push({ id: `backend.${id}`, itemId: id, groupId: 'main', order: catalog.roadmaps[0]!.placements.length, importance: 'REQUIRED', context: '' });
+    }
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('rest-api', 'REST API')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'rest-api', status: 'UNSUPPORTED', itemIds: [] });
+  });
+
+  it('treats an exact alias as a direct match', async () => {
+    const catalog = dataset();
+    const sqlItem = catalog.items.find((item) => item.id === 'sql')!;
+    sqlItem.title = 'Relational queries';
+    sqlItem.aliases = ['SQL'];
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('sql-alias', 'SQL')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'sql-alias', status: 'EXACT', itemIds: ['sql'] });
+  });
+
+  it.each([
+    ['Mô hình tài liệu MongoDB và Thiết kế Lược đồ (Schema Design)', 'Schema Design'],
+    ['RAG (Retrieval-Augmented Generation)', 'Retrieval-Augmented Generation'],
+  ])('extracts parenthetical title text without treating it as an alias: %s', async (title, label) => {
+    const catalog = dataset();
+    const item = catalog.items.find((candidate) => candidate.id === 'sql')!;
+    item.title = title;
+    item.aliases = [];
+    const source = `Experience with ${label}.`;
+    const mentions = extractCareerMentions([{ kind: 'CV', text: source }], catalog);
+
+    expect(mentions.map(({ label: mention }) => mention)).toEqual([label]);
+    const req = requirement('parenthetical', label);
+    expect((await matchCareerRoadmaps(catalog, { requirements: [req] })).mappings[0])
+      .toMatchObject({ requirementId: 'parenthetical', status: 'PARTIAL', itemIds: ['sql'] });
+
+    item.aliases = [label];
+    expect((await matchCareerRoadmaps(catalog, { requirements: [req] })).mappings[0])
+      .toMatchObject({ requirementId: 'parenthetical', status: 'EXACT', itemIds: ['sql'] });
+  });
+
+  it('returns Vietnamese explanations for career mapping outcomes', async () => {
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [
+      requirement('sql', 'SQL'), requirement('partial', 'Advanced SQL'), requirement('unknown', 'Quantum Widget'),
+      { ...requirement('negated', 'SQL'), negated: true },
+    ] });
+
+    expect(result.mappings.map(({ reason }) => reason)).toEqual([
+      'Tên hoặc bí danh của Hạng mục công khai khớp với yêu cầu, hoặc phạm vi hay đầu ra tương đương hoàn toàn.',
+      'Hạng mục công khai có nội dung liên quan nhưng chưa bao phủ đầy đủ phạm vi yêu cầu.',
+      'Không tìm thấy Hạng mục công khai phù hợp.',
+      'Tuyên bố này loại trừ kỹ năng.',
+    ]);
+  });
+
+  it('keeps tag and token overlap partial', async () => {
+    const catalog = dataset();
+    const sqlItem = catalog.items.find((item) => item.id === 'sql')!;
+    sqlItem.title = 'Relational queries';
+    sqlItem.tags = ['SQL', 'Advanced SQL'];
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('sql-tag', 'SQL'), requirement('advanced-sql', 'Advanced SQL')] });
+
+    expect(result.mappings).toMatchObject([
+      { requirementId: 'sql-tag', status: 'PARTIAL', itemIds: ['sql'] },
+      { requirementId: 'advanced-sql', status: 'PARTIAL', itemIds: ['sql'] },
+    ]);
+  });
+
+  it('allows an exact scope or outcome to establish an equivalent label', async () => {
+    const catalog = dataset();
+    const sqlItem = catalog.items.find((item) => item.id === 'sql')!;
+    sqlItem.tags = ['Advanced'];
+    sqlItem.content.outcomes[0]!.description = 'Advanced SQL';
+
+    const result = await matchCareerRoadmaps(catalog, { requirements: [requirement('advanced-sql', 'Advanced SQL')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'advanced-sql', status: 'EXACT', itemIds: ['sql'] });
+  });
+
+  it('does not increase the denominator for duplicate confirmed skills', async () => {
+    const duplicate = { ...requirement('sql-copy', 'SQL'), sourceKind: 'CV' as const, statementType: 'CLAIM' as const };
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [requirement('sql', 'SQL'), duplicate] });
+
+    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 2, totalWeight: 2 });
+  });
+
+  it('does not match JavaScript to Java and excludes draft candidates', async () => {
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [requirement('js', 'JavaScript')] });
+
+    expect(result.mappings[0]).toMatchObject({ requirementId: 'js', status: 'UNSUPPORTED', itemIds: [] });
+    expect(result.recommendations.map((recommendation) => recommendation.roadmapId)).not.toContain('draft-only');
+  });
+
+  it('returns no route when there is no confirmed demand or no catalog coverage', async () => {
+    const empty = await matchCareerRoadmaps(dataset(), { requirements: [] });
+    const unsupported = await matchCareerRoadmaps(dataset(), { requirements: [requirement('other', 'Quantum Widget')] });
+
+    expect(empty.recommendations).toEqual([]);
+    expect(unsupported.recommendations).toEqual([]);
+  });
+
+  it('rejects learner mappings to non-public catalog Items', async () => {
+    await expect(matchCareerRoadmaps(dataset(), {
+      requirements: [requirement('sql', 'SQL')],
+      mappings: [{ requirementId: 'sql', status: 'EXACT', itemIds: ['private-item'] }],
+    })).rejects.toThrow('Invalid confirmed career mapping');
+  });
+
+  it('keeps unsupported and OR demand in the denominator without inflating exact coverage', async () => {
+    const result = await matchCareerRoadmaps(dataset(), { requirements: [
+      requirement('sql', 'SQL', 'MUST'),
+      requirement('redis', 'Redis', 'NICE'),
+      requirement('java', 'Java', 'MUST', 'language'),
+      requirement('kotlin', 'Kotlin', 'MUST', 'language'),
+    ] });
+
+    expect(result.recommendations[0]).toMatchObject({
+      roadmapId: 'backend', matchedWeight: 4, totalWeight: 5,
+      mappings: [
+        { requirementId: 'sql', status: 'EXACT', itemIds: ['sql'] },
+        { requirementId: 'redis', status: 'UNSUPPORTED', itemIds: [] },
+        { requirementId: 'java', status: 'EXACT', itemIds: ['java'] },
+        { requirementId: 'kotlin', status: 'UNSUPPORTED', itemIds: [] },
+      ],
+    });
+  });
+
+  it('does not combine mutually exclusive branch coverage into one recommendation', async () => {
+    const catalog = dataset();
+    const roadmap = catalog.roadmaps[0];
+    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
+      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
+      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
+    ] }];
+    roadmap.branches = [
+      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+    ];
+    roadmap.placements = [
+      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
+      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
+    ];
+    const result = await matchCareerRoadmaps(catalog, {
+      requirements: [requirement('java', 'Java'), requirement('kotlin', 'Kotlin')],
+      mappings: [
+        { requirementId: 'java', status: 'UNSUPPORTED', itemIds: [] },
+        { requirementId: 'kotlin', status: 'EXACT', itemIds: ['kotlin'] },
+      ],
+    });
+
+    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 2, totalWeight: 4, selectedChoices: { language: 'kotlin-option' } });
+    expect(result.recommendations[0].mappings).toMatchObject([
+      { requirementId: 'java', status: 'UNSUPPORTED' },
+      { requirementId: 'kotlin', status: 'EXACT' },
+    ]);
+  });
+
+  it('does not suggest other alternatives when a selected route satisfies their OR group', async () => {
+    const catalog = dataset();
+    const roadmap = catalog.roadmaps[0];
+    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
+      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
+      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
+    ] }];
+    roadmap.branches = [
+      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+    ];
+    roadmap.placements = [
+      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
+      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
+    ];
+    const result = await matchCareerRoadmaps(catalog, { requirements: [
+      requirement('java', 'Java', 'MUST', 'language'), requirement('kotlin', 'Kotlin', 'MUST', 'language'),
+    ] });
+
+    expect(result.recommendations[0].selectedChoices).toEqual({ language: 'java-option' });
+    expect(result.recommendations[0].expectedMapping.itemIds).toEqual([]);
+  });
+
+  it('does not suggest an inactive base branch Item as a supplemental clone', async () => {
+    const catalog = dataset();
+    const roadmap = catalog.roadmaps[0];
+    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
+      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
+      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
+    ] }];
+    roadmap.branches = [
+      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
+    ];
+    roadmap.placements = [
+      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
+      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
+    ];
+    const result = await matchCareerRoadmaps(catalog, { requirements: [
+      requirement('java', 'Java'), requirement('kotlin', 'Kotlin'),
+    ], mappings: [{ requirementId: 'kotlin', status: 'EXACT', itemIds: ['kotlin'] }] });
+
+    expect(result.recommendations[0].selectedChoices).toEqual({ language: 'java-option' });
+    expect(result.recommendations[0].expectedMapping.itemIds).toEqual([]);
+  });
+
+  it('fingerprints only the selected base and supplemental public items', async () => {
+    const catalog = dataset();
+    const initial = await careerCatalogFingerprint(catalog, 'backend', ['node'], 'SAVE');
+    const createInitial = await careerCatalogFingerprint(catalog, 'backend', ['node']);
+    const changed = structuredClone(catalog);
+    changed.items.find((item) => item.id === 'kotlin')!.summary = 'Unrelated change';
+    expect(await careerCatalogFingerprint(changed, 'backend', ['node'], 'SAVE')).toBe(initial);
+    changed.items.find((item) => item.id === 'sql')!.content.scope = 'Edited existing base Item';
+    expect(await careerCatalogFingerprint(changed, 'backend', ['node'], 'SAVE')).toBe(initial);
+    expect(await careerCatalogFingerprint(changed, 'backend', ['node'])).not.toBe(createInitial);
+    changed.items.find((item) => item.id === 'node')!.content.scope = 'Changed public scope';
+    expect(await careerCatalogFingerprint(changed, 'backend', ['node'], 'SAVE')).not.toBe(initial);
+    const moved = structuredClone(catalog);
+    moved.roadmaps.find((roadmap) => roadmap.id === 'backend')!.placements[0]!.order += 1;
+    expect(await careerCatalogFingerprint(moved, 'backend', ['node'], 'SAVE')).not.toBe(initial);
+  });
+
+  it('fingerprints selected Item exclusions without invalidating unrelated saves', async () => {
+    const catalog = dataset();
+    const initial = await careerCatalogFingerprint(catalog, 'backend', ['node'], 'SAVE');
+    const unrelated = structuredClone(catalog);
+    unrelated.items.find((item) => item.id === 'sql')!.content.outOfScope.push('Unrelated excluded scope');
+    expect(await careerCatalogFingerprint(unrelated, 'backend', ['node'], 'SAVE')).toBe(initial);
+
+    const selected = structuredClone(catalog);
+    selected.items.find((item) => item.id === 'node')!.content.outOfScope.push('Newly excluded scope');
+    expect(await careerCatalogFingerprint(selected, 'backend', ['node'], 'SAVE')).not.toBe(initial);
+  });
+});

@@ -20,10 +20,21 @@ export function movePersonalPlacement(document: PersonalRoadmapDocument, placeme
   const index = siblings.findIndex(item => item.id === placementId);
   const target = siblings[index + delta];
   if (!target) return document;
-  const placements = [...document.placements];
-  const fromIndex = placements.findIndex(item => item.id === node.id);
-  const toIndex = placements.findIndex(item => item.id === target.id);
-  [placements[fromIndex], placements[toIndex]] = [placements[toIndex], placements[fromIndex]];
+  return reorderPersonalPlacement(document, placementId, { groupId: node.groupId, branchId: node.branchId ?? null, index: index + delta });
+}
+
+export function reorderPersonalPlacement(document: PersonalRoadmapDocument, placementId: string, destination: { groupId: string; branchId: string | null; index: number }): PersonalRoadmapDocument {
+  const node = document.placements.find(item => item.id === placementId);
+  if (!node || node.groupId !== destination.groupId || (node.branchId ?? null) !== destination.branchId) return document;
+  const siblings = document.placements.filter(item => item.groupId === node.groupId && (item.branchId ?? null) === destination.branchId);
+  if (!Number.isInteger(destination.index) || destination.index < 0 || destination.index >= siblings.length) return document;
+  const from = siblings.findIndex(item => item.id === placementId);
+  if (from === destination.index) return document;
+  const reordered = [...siblings];
+  reordered.splice(from, 1);
+  reordered.splice(destination.index, 0, node);
+  let nextIndex = 0;
+  const placements = document.placements.map(item => item.groupId === node.groupId && (item.branchId ?? null) === destination.branchId ? reordered[nextIndex++] : item);
   return { ...document, placements: placements.map((item, order) => ({ ...item, order })) };
 }
 

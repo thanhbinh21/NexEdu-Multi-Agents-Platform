@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@lms/nestjs-common';
 import type { ApiResponse } from '@lms/types';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
@@ -7,6 +7,7 @@ import { PersonalRoadmapError } from './personal-roadmap-command.js';
 import { PersonalRoadmapService } from './personal-roadmap.service.js';
 
 function actorId(req: Request): string { const header = req.headers['x-user-id']; return req.user?.userId || (Array.isArray(header) ? header[0] : header) || ''; }
+function actorRole(req: Request): string { const header = req.headers['x-user-role']; return req.user?.userRole || (Array.isArray(header) ? header[0] : header) || ''; }
 function traceId(req: Request): string { const header = req.headers['x-trace-id']; return Array.isArray(header) ? header[0] || '' : header || ''; }
 function reply<T>(res: Response, trace: string, status: number, data: T | null, message: string): Response {
   const body: ApiResponse<T> = { success: status < 400, code: status, message, data, trace_id: trace };
@@ -26,6 +27,26 @@ export class PersonalRoadmapController {
   @Get('api/my-roadmaps/legacy-sources')
   async legacySources(@Req() req: Request, @Res() res: Response): Promise<Response> {
     return this.run(req, res, () => this.plans.listLegacySources(actorId(req)), 200, 'Legacy sources loaded');
+  }
+
+  @Post('api/skill-support-requests')
+  async requestSkillSupport(@Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.requestSkillSupport(actorId(req), body), 201, 'Skill support request submitted');
+  }
+
+  @Get('api/skill-support-requests')
+  async skillSupportRequests(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    return this.run(req, res, () => this.plans.getSkillSupportRequests(actorId(req)), 200, 'Skill support requests loaded');
+  }
+
+  @Get('api/admin/skill-support-requests')
+  async adminSkillSupportRequests(@Req() req: Request, @Res() res: Response, @Query('status') status?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.listAdminSkillSupportRequests(actorId(req), actorRole(req), status), 200, 'Skill support requests loaded');
+  }
+
+  @Patch('api/admin/skill-support-requests/:id')
+  async triageSkillSupportRequest(@Param('id') id: string, @Req() req: Request, @Res() res: Response, @Body() body: unknown): Promise<Response> {
+    return this.run(req, res, () => this.plans.triageSkillSupportRequest(actorId(req), actorRole(req), id, body), 200, 'Skill support request updated');
   }
 
   @Post('api/my-roadmaps/preview')

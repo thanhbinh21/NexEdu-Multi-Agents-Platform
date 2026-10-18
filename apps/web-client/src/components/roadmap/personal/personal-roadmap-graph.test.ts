@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { projectPersonalRoadmapGraph } from './personal-roadmap-graph';
+import { personalTrackClassName, projectPersonalRoadmapGraph } from './personal-roadmap-graph';
 
 function documentWithPlacements(count: number): PersonalRoadmapDocument {
   const placements = Array.from({ length: count }, (_, index) => {
@@ -53,5 +53,12 @@ describe('projectPersonalRoadmapGraph', () => {
     const projection = projectPersonalRoadmapGraph(documentWithPlacements(2), {});
     expect(projection.placementCount).toBe(2);
     expect(projection.incomingRelations.get('canonical.item.1')?.[0].sourceLabel).toBe('Chủ đề item.0');
+  });
+});
+
+describe('personalTrackClassName', () => {
+  it('uses a vertical track while drag reordering is enabled', () => {
+    expect(personalTrackClassName('sections', true)).toBe('space-y-2.5');
+    expect(personalTrackClassName('sections', false)).toBe('grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3');
   });
 });

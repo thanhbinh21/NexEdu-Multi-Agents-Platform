@@ -12,6 +12,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/instructor\/courses\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['step']) },
   { path: /^\/roadmaps\/[a-z0-9._-]+(?:\/items\/[a-z0-9._-]+)?$/i, query: new Set() },
   { path: /^\/my-roadmaps$/, query: new Set(['status', 'page']) },
+  { path: /^\/my-roadmaps\/intelligence$/, query: new Set() },
   { path: /^\/my-roadmaps\/new$/, query: new Set(['source', 'returnTo']) },
   { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, query: new Set(['view', 'item']) },
   { path: /^\/my-roadmaps\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/items\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set() },

@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { personalRoadmapProgressSummary, personalRoadmapWarnings, validatePersonalRoadmapDocument } from '@lms/types';
-import type { PersonalItemRef, PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, RoadmapProgressStatus } from '@lms/types';
+import { careerCatalogFingerprint, personalRoadmapProgressSummary, personalRoadmapWarnings, validatePersonalRoadmapDocument } from '@lms/types';
+import type { AdminSkillSupportRequestView, PersonalItemRef, PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapLegacyPreview, PersonalRoadmapLegacySource, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from './course-roadmap-client.js';
-import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
+import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalCommandHash, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
 import { composePersonalLegacy, personalLegacyPreview, readPersonalLegacy, type PersonalLegacyKind } from './personal-roadmap-legacy.js';
 import { blankPersonalDocument, clonePersonalTemplate, personalOrigin, reconcilePersonalDocument } from './personal-roadmap-structure.js';
 
@@ -22,6 +22,7 @@ const DEFAULT_MESSAGES: Record<string, string> = {
   REVISION_CONFLICT: 'My Roadmap changed; compare with the current version', PLAN_REVISION_CONFLICT: 'Plan membership changed; reload before retrying',
   ITEM_UNAVAILABLE: 'The canonical Item is no longer publicly available', ARCHIVED: 'Restore this plan before editing or learning',
   DOCUMENT_TOO_LARGE: 'Learning state exceeds 250 KB', UNAUTHENTICATED: 'Authentication is required',
+  MATCH_SOURCE_CHANGED: 'The mapped catalog content changed; rerun matching before applying suggestions',
 };
 const err = (code: string, status: number, message: string) => new PersonalRoadmapError(code, status, message === 'The request could not be completed' ? DEFAULT_MESSAGES[code] ?? message : message);
 function documentOf(row: Row): PersonalRoadmapDocument { return row.document as unknown as PersonalRoadmapDocument; }
@@ -55,6 +56,30 @@ function roadmapById(snapshot: Row, id: string) {
   if (!row) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
   return row;
 }
+const supportStatuses = new Set<SkillSupportRequestStatus>(['OPEN', 'RESOLVED', 'CLOSED']);
+function parseExpectedMapping(value: unknown): PersonalRoadmapExpectedMapping | undefined {
+  if (value === undefined) return undefined;
+  if (!object(value) || !exact(value, ['itemIds', 'fingerprint']) || !Array.isArray(value.itemIds) || value.itemIds.length > 100
+    || value.itemIds.some(itemId => typeof itemId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,119}$/.test(itemId))
+    || new Set(value.itemIds).size !== value.itemIds.length || typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(value.fingerprint)) {
+    throw err('INVALID_INPUT', 400, 'Expected mapping does not match the request contract');
+  }
+  return value as unknown as PersonalRoadmapExpectedMapping;
+}
+function normalizeSkillLabel(value: unknown): { label: string; normalizedLabel: string } {
+  if (typeof value !== 'string') throw err('INVALID_INPUT', 400, 'A skill label is required');
+  const label = value.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  if (!label || label.length > 200 || /[\u0000-\u001f\u007f]/.test(label)) throw err('INVALID_INPUT', 400, 'A skill label must contain 1 to 200 characters');
+  return { label, normalizedLabel: label.toLowerCase() };
+}
+function supportView(row: Row): SkillSupportRequestView {
+  const resolved = Array.isArray(row.resolvedCanonicalItemIds) ? row.resolvedCanonicalItemIds.filter((id: unknown): id is string => typeof id === 'string') : [];
+  return { id: row.id, label: row.label, status: row.status, createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(),
+    ...(resolved.length ? { resolvedCanonicalItemIds: resolved } : {}) };
+}
+function adminSupportView(row: Row): AdminSkillSupportRequestView {
+  return { ...supportView(row), ownerId: row.ownerId, ...(row.adminNote ? { adminNote: row.adminNote } : {}) };
+}
 
 @Injectable()
 export class PersonalRoadmapService {
@@ -86,6 +111,7 @@ export class PersonalRoadmapService {
         const source = roadmapById(prepared.catalog, input.sourceRoadmapId);
         const fingerprint = roadmapSourceFingerprint(source, input.selectedChoices ?? {});
         if (fingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
+        await this.assertExpectedMapping(prepared.catalog, source.id, input.expectedMapping);
         const clone = clonePersonalTemplate(source, input.selectedChoices ?? {});
         document = clone.document; initialChoices = clone.initialSelectedChoices; sourceRoadmapId = source.id;
       } else {
@@ -130,6 +156,99 @@ export class PersonalRoadmapService {
       ...knowledge.map(row => personalLegacyPreview(actor, 'KNOWLEDGE_PATH', row).source)];
   }
 
+  async requestSkillSupport(actor: string, raw: unknown): Promise<SkillSupportRequestView> {
+    this.requireActor(actor);
+    if (!object(raw) || !exact(raw, ['commandId', 'skillLabel']) || typeof raw.commandId !== 'string' || !PERSONAL_UUID.test(raw.commandId)) {
+      throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    }
+    const commandId = raw.commandId;
+    const { label, normalizedLabel } = normalizeSkillLabel(raw.skillLabel);
+    const payloadHash = personalCommandHash(actor, 'SKILL_SUPPORT_REQUEST', null, { normalizedLabel });
+    const commandKey = { ownerId_commandId: { ownerId: actor, commandId } };
+    const replay = async (client: typeof this.prisma) => {
+      const receipt = await client.skillSupportRequestCommand.findUnique({ where: commandKey });
+      if (!receipt) return undefined;
+      if (receipt.payloadHash !== payloadHash) throw err('COMMAND_MISMATCH', 409, 'Command ID was already used for a different support request');
+      const request = await client.skillSupportRequest.findFirst({ where: { ownerId: actor, id: receipt.requestId } });
+      if (!request) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
+      return supportView(request);
+    };
+    const prior = await replay(this.prisma);
+    if (prior) return prior;
+    try {
+      return await this.prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`skill-support:${actor}`}))`;
+        const current = await replay(tx as typeof this.prisma);
+        if (current) return current;
+        const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+        if (await tx.skillSupportRequestCommand.count({ where: { ownerId: actor, createdAt: { gte: today } } }) >= 100) throw err('SUPPORT_REQUEST_LIMIT', 429, 'Đã đạt giới hạn 100 yêu cầu kỹ năng trong ngày. Thử lại vào ngày mai.');
+        const existing = await tx.skillSupportRequest.findFirst({ where: { ownerId: actor, normalizedLabel } });
+        const request = existing ?? await tx.skillSupportRequest.create({ data: {
+          ownerId: actor, commandId, payloadHash, label, normalizedLabel, status: 'OPEN',
+        } });
+        await tx.skillSupportRequestCommand.create({ data: { ownerId: actor, commandId, payloadHash, requestId: request.id } });
+        return supportView(request);
+      });
+    } catch (error) {
+      if (!object(error) || error.code !== 'P2002') throw error;
+      const commandWinner = await replay(this.prisma);
+      if (commandWinner) return commandWinner;
+      return this.prisma.$transaction(async tx => {
+        const current = await replay(tx as typeof this.prisma);
+        if (current) return current;
+        const request = await tx.skillSupportRequest.findFirst({ where: { ownerId: actor, normalizedLabel } });
+        if (!request) throw error;
+        await tx.skillSupportRequestCommand.create({ data: { ownerId: actor, commandId, payloadHash, requestId: request.id } });
+        return supportView(request);
+      });
+    }
+  }
+
+  async getSkillSupportRequests(actor: string): Promise<SkillSupportRequestView[]> {
+    this.requireActor(actor);
+    const rows = await this.prisma.skillSupportRequest.findMany({ where: { ownerId: actor }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: 50 });
+    return rows.map(supportView);
+  }
+
+  async listAdminSkillSupportRequests(actor: string, role: string, status?: string): Promise<AdminSkillSupportRequestView[]> {
+    this.requireAdmin(actor, role);
+    if (status !== undefined && !supportStatuses.has(status as SkillSupportRequestStatus)) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    const rows = await this.prisma.skillSupportRequest.findMany({
+      ...(status ? { where: { status } } : {}), orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: 100,
+    });
+    return rows.map(adminSupportView);
+  }
+
+  async triageSkillSupportRequest(actor: string, role: string, id: string, raw: unknown): Promise<AdminSkillSupportRequestView> {
+    this.requireAdmin(actor, role);
+    if (!PERSONAL_UUID.test(id) || !object(raw) || !exact(raw, ['status', 'resolvedCanonicalItemIds', 'note'])
+      || !supportStatuses.has(raw.status as SkillSupportRequestStatus)
+      || raw.note !== undefined && (typeof raw.note !== 'string' || raw.note.length > 500 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw.note))
+      || raw.resolvedCanonicalItemIds !== undefined && (!Array.isArray(raw.resolvedCanonicalItemIds) || raw.resolvedCanonicalItemIds.length > 50
+        || raw.resolvedCanonicalItemIds.some(itemId => typeof itemId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,119}$/i.test(itemId))
+        || new Set(raw.resolvedCanonicalItemIds).size !== raw.resolvedCanonicalItemIds.length)
+      || raw.status !== 'RESOLVED' && raw.resolvedCanonicalItemIds !== undefined) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+
+    const current = await this.prisma.skillSupportRequest.findFirst({ where: { id } });
+    if (!current) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
+    const status = raw.status as SkillSupportRequestStatus;
+    const storedItemIds = Array.isArray(current.resolvedCanonicalItemIds)
+      ? current.resolvedCanonicalItemIds.filter((itemId): itemId is string => typeof itemId === 'string') : [];
+    const resolvedCanonicalItemIds = status === 'RESOLVED'
+      ? (raw.resolvedCanonicalItemIds as string[] | undefined ?? storedItemIds)
+      : [];
+    if (resolvedCanonicalItemIds.length) {
+      const catalog = await getPublicRoadmapCatalog();
+      const visible = new Set(catalog.dataset.items.map(item => item.id));
+      if (resolvedCanonicalItemIds.some(itemId => !visible.has(itemId))) throw err('ITEM_UNAVAILABLE', 409, 'An Item is no longer publicly available');
+    }
+    const row = await this.prisma.skillSupportRequest.update({ where: { id }, data: {
+      status, resolvedCanonicalItemIds,
+      ...(raw.note === undefined ? {} : { adminNote: raw.note.trim() || null }),
+    } });
+    return adminSupportView(row);
+  }
+
   async get(actor: string, id: string): Promise<PersonalRoadmapView> {
     this.requireActor(actor); this.requirePlanId(id);
     const snapshot = await this.readSnapshot(actor, id, true);
@@ -167,6 +286,13 @@ export class PersonalRoadmapService {
       const previous = documentOf(current);
       const withOrigins = structuredClone(document);
       const newIds = new Set(withOrigins.placements.filter(p => !previous.placements.some(old => old.id === p.id) && p.ref.kind === 'CANONICAL').map(p => p.id));
+      const newItemIds = withOrigins.placements.filter(p => newIds.has(p.id) && p.ref.kind === 'CANONICAL').map(p => p.ref.kind === 'CANONICAL' ? p.ref.itemId : '');
+      if (newItemIds.length && input.expectedMapping) {
+        const actualIds = new Set(newItemIds);
+        if (input.expectedMapping.itemIds.some(itemId => !actualIds.has(itemId))) throw err('INVALID_INPUT', 400, 'Expected mapping must name only newly selected Items');
+        if (!prepared?.catalog || current.sourceRoadmapId === null) throw err('MATCH_SOURCE_CHANGED', 409, 'The request could not be completed');
+        await this.assertExpectedMapping(prepared.catalog, current.sourceRoadmapId, input.expectedMapping, 'SAVE');
+      }
       for (const placement of withOrigins.placements) if (newIds.has(placement.id) && placement.origin) throw err('INVALID_REFERENCE', 400, 'The request could not be completed');
       const originRequestIds = (input.originRequests ?? []).map(request => request.placementId);
       if (new Set(originRequestIds).size !== originRequestIds.length) throw err('INVALID_INPUT', 400, 'The request could not be completed');
@@ -240,9 +366,11 @@ export class PersonalRoadmapService {
           if (input.statusChange.status === 'NOT_STARTED') await tx.roadmapItemProgress.deleteMany({ where: { userId: actor, itemId: canonicalItemId } });
           else await tx.roadmapItemProgress.upsert({ where: key, create: { userId: actor, itemId: canonicalItemId, status: input.statusChange.status }, update: { status: input.statusChange.status } });
         } else {
+          const privateItemId = placement.ref.privateItemId;
+          if (doc.privateItems.find(item => item.id === privateItemId)?.purpose === 'UNSUPPORTED_SKILL') throw err('UNSUPPORTED_SKILL', 400, 'Informational skills do not accept learning status');
           const privateStatuses = { ...(current.privateStatuses as Record<string, string>) };
-          if (input.statusChange.status === 'NOT_STARTED') delete privateStatuses[placement.ref.privateItemId];
-          else privateStatuses[placement.ref.privateItemId] = input.statusChange.status;
+          if (input.statusChange.status === 'NOT_STARTED') delete privateStatuses[privateItemId];
+          else privateStatuses[privateItemId] = input.statusChange.status;
           current.privateStatuses = privateStatuses;
         }
       }
@@ -321,8 +449,10 @@ export class PersonalRoadmapService {
   private progressView(plan: Row, stateRevision: number, rows: Row[], cursor: Row): PersonalProgressView {
     const document = documentOf(plan); const state = stateOf(plan.learningState);
     const byItem = new Map(rows.map(row => [row.itemId, row])); const statuses: Record<string, RoadmapProgressStatus> = {};
+    const privateItems = new Map(document.privateItems.map(item => [item.id, item]));
     for (const placement of document.placements) {
-      statuses[placement.id] = placement.ref.kind === 'CANONICAL' ? safeStatus(byItem.get(placement.ref.itemId)) : safeStatus({ status: state.privateStatuses[placement.ref.privateItemId] });
+      if (placement.ref.kind === 'CANONICAL') statuses[placement.id] = safeStatus(byItem.get(placement.ref.itemId));
+      else if (privateItems.get(placement.ref.privateItemId)?.purpose !== 'UNSUPPORTED_SKILL') statuses[placement.id] = safeStatus({ status: state.privateStatuses[placement.ref.privateItemId] });
     }
     const membership = new Set(document.placements.map(p => p.id)); const selectedChoices = selected(document, state);
     const skippedPlacementIds = [...new Set((state.skippedPlacementIds as unknown[]).filter((id): id is string => typeof id === 'string' && membership.has(id)))];
@@ -339,6 +469,7 @@ export class PersonalRoadmapService {
     return this.prisma.$transaction(tx => readPersonalLegacy(tx, actor, source), { isolationLevel: 'RepeatableRead' });
   }
   private requireActor(actor: string) { if (!actor || actor.length > 200) throw err('UNAUTHENTICATED', 401, 'The request could not be completed'); }
+  private requireAdmin(actor: string, role: string) { this.requireActor(actor); if (role.trim().toUpperCase() !== 'ADMIN') throw err('FORBIDDEN', 403, 'Admin role is required'); }
   private requirePlanId(id: string) { if (!PERSONAL_UUID.test(id)) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed'); }
   private validatePreviewInput(value: unknown): asserts value is PersonalRoadmapPreviewInput {
     if (!object(value) || typeof value.mode !== 'string') throw err('INVALID_INPUT', 400, 'The request could not be completed');
@@ -349,7 +480,9 @@ export class PersonalRoadmapService {
     throw err('INVALID_INPUT', 400, 'The request could not be completed');
   }
   private parseCreate(value: unknown): PersonalRoadmapCreateInput {
-    if (!object(value) || !exact(value, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'legacy']) || typeof value.commandId !== 'string' || typeof value.title !== 'string' || !['BLANK','CLONE','LEGACY'].includes(String(value.mode))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    if (!object(value) || !exact(value, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'expectedMapping', 'legacy']) || typeof value.commandId !== 'string' || typeof value.title !== 'string' || !['BLANK','CLONE','LEGACY'].includes(String(value.mode))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    const mapping = parseExpectedMapping(value.expectedMapping);
+    if (mapping && value.mode !== 'CLONE') throw err('INVALID_INPUT', 400, 'Expected mapping requires a clone source');
     if (value.mode === 'CLONE' && (typeof value.sourceRoadmapId !== 'string' || typeof value.sourceFingerprint !== 'string' || value.legacy !== undefined
       || value.selectedChoices !== undefined && (!object(value.selectedChoices) || Object.entries(value.selectedChoices).some(([key, choice]) => !key || typeof choice !== 'string')))) throw err('INVALID_INPUT', 400, 'Invalid clone choices or source fingerprint');
     if (value.mode === 'LEGACY' && (!object(value.legacy) || !exact(value.legacy, ['source', 'mappings', 'includeHistoricalLinks', 'copyNotes']) || !object(value.legacy.source)
@@ -360,8 +493,17 @@ export class PersonalRoadmapService {
     return value as unknown as PersonalRoadmapCreateInput;
   }
   private parseSave(value: unknown): PersonalRoadmapSaveInput {
-    if (!object(value) || !exact(value, ['commandId', 'expectedRevision', 'title', 'document', 'originRequests']) || typeof value.commandId !== 'string' || !Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 1 || typeof value.title !== 'string' || value.originRequests !== undefined && (!Array.isArray(value.originRequests) || value.originRequests.some(r => !object(r) || !exact(r, ['placementId', 'roadmapId', 'sourcePlacementId']) || Object.values(r).some(v => typeof v !== 'string')))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    if (!object(value) || !exact(value, ['commandId', 'expectedRevision', 'title', 'document', 'originRequests', 'expectedMapping']) || typeof value.commandId !== 'string' || !Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 1 || typeof value.title !== 'string' || value.originRequests !== undefined && (!Array.isArray(value.originRequests) || value.originRequests.some(r => !object(r) || !exact(r, ['placementId', 'roadmapId', 'sourcePlacementId']) || Object.values(r).some(v => typeof v !== 'string')))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    parseExpectedMapping(value.expectedMapping);
     return value as unknown as PersonalRoadmapSaveInput;
+  }
+
+  private async assertExpectedMapping(catalog: Row, baseRoadmapId: string, expected?: PersonalRoadmapExpectedMapping, scope: 'CREATE' | 'SAVE' = 'CREATE'): Promise<void> {
+    if (!expected) return;
+    try {
+      if (await careerCatalogFingerprint(catalog.dataset, baseRoadmapId, expected.itemIds, scope) === expected.fingerprint) return;
+    } catch {}
+    throw err('MATCH_SOURCE_CHANGED', 409, 'The request could not be completed');
   }
   private parseProgress(value: unknown): PersonalRoadmapProgressInput {
     if (!object(value) || !exact(value, ['commandId', 'expectedPlanRevision', 'expectedProgressRevision', 'statusChange', 'cursorPlacementId', 'choiceChanges', 'placementContext']) || typeof value.commandId !== 'string' || !Number.isSafeInteger(value.expectedPlanRevision) || Number(value.expectedPlanRevision) < 1 || !Number.isSafeInteger(value.expectedProgressRevision) || Number(value.expectedProgressRevision) < 0) throw err('INVALID_INPUT', 400, 'The request could not be completed');

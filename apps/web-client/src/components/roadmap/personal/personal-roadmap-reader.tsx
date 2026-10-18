@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import type { PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
@@ -14,6 +15,7 @@ import { usePersonalActorId, usePersonalDraft } from './personal-draft-provider'
 import { personalSnapshotDirty, type PersonalPendingCommand } from './personal-draft-state';
 import { togglePersonalResourceSelection } from './personal-document-edit';
 import { personalItemHref, personalSelectedPlacements } from './personal-learning';
+import { UnsupportedSkillInfo } from './unsupported-skill-info';
 
 export function PersonalRoadmapReader({ planId, placementId }: { planId: string; placementId: string }) {
   const actorId = usePersonalActorId();
@@ -21,6 +23,7 @@ export function PersonalRoadmapReader({ planId, placementId }: { planId: string;
 }
 
 function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; placementId: string }) {
+  const router = useRouter();
   const actorId = usePersonalActorId();
   const draft = usePersonalDraft();
   const loadDraft = draft.load;
@@ -103,18 +106,30 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   if (!plan || !itemView || !progress) return <PublicPageShell mainClassName="py-6"><PublicState variant="error" title="Không mở được mục học" description={error || 'Mục không khả dụng.'} action={<Button onClick={() => void refresh()}>Thử lại</Button>} /></PublicPageShell>;
   const placement = plan.document.placements.find((item) => item.id === placementId);
   const privateItem = itemView.kind === 'PRIVATE' ? itemView.item : null;
+  const unsupported = privateItem?.purpose === 'UNSUPPORTED_SKILL';
   const title = itemView.kind === 'CANONICAL' ? itemView.view.item.title : privateItem?.title ?? placement?.context ?? 'Chủ đề không khả dụng';
   const personalNote = progress.notes?.[placementId] ?? '';
   const ordered = personalSelectedPlacements({ ...plan, progress });
   const currentIndex = ordered.findIndex(p => p.id === placementId);
-  const next = currentIndex >= 0 ? ordered.slice(currentIndex + 1).find(p => !progress.skippedPlacementIds.includes(p.id) && (p.ref.kind === 'PRIVATE' || plan.resolutions.some(r => r.itemId === (p.ref.kind === 'CANONICAL' ? p.ref.itemId : '') && r.state === 'AVAILABLE'))) : null;
+  const next = currentIndex >= 0 ? ordered.slice(currentIndex + 1).find(p => !progress.skippedPlacementIds.includes(p.id) && (p.ref.kind === 'PRIVATE' ? plan.document.privateItems.some(item => p.ref.kind === 'PRIVATE' && item.id === p.ref.privateItemId && item.purpose !== 'UNSUPPORTED_SKILL') : plan.resolutions.some(r => r.itemId === (p.ref.kind === 'CANONICAL' ? p.ref.itemId : '') && r.state === 'AVAILABLE'))) : null;
   return <PublicPageShell mainClassName="flex flex-col gap-6 py-5 md:py-8">
-    <PublicPageHeader title={title} description={itemView.kind === 'PRIVATE' ? 'Mục riêng tư chỉ hiển thị trong lộ trình này.' : 'Nội dung chuẩn được giữ nguyên. Tiến độ học dùng chung với các roadmap khác.'} actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}`}><ArrowLeft aria-hidden="true" />Về lộ trình</Link></Button><Button asChild variant="ghost"><Link prefetch={false} href="/dashboard">Dashboard</Link></Button></div>} />
+    <PublicPageHeader title={title} description={unsupported ? 'Kỹ năng chưa được hỗ trợ trong catalog NexEdu.' : itemView.kind === 'PRIVATE' ? 'Mục riêng tư chỉ hiển thị trong lộ trình này.' : 'Nội dung chuẩn được giữ nguyên. Tiến độ học dùng chung với các roadmap khác.'} actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}`}><ArrowLeft aria-hidden="true" />Về lộ trình</Link></Button><Button asChild variant="ghost"><Link prefetch={false} href="/dashboard">Dashboard</Link></Button></div>} />
     {error && <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Chưa tải được trạng thái mới nhất. Bản sửa đang nhập vẫn được giữ. <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>Thử tải lại</Button></p>}
-    {itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.</div>}
-    <nav aria-label="Học và ôn tập Item" className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>Ôn câu hỏi Node này</Link></Button><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>Kiến thức trọng tâm</Link></Button>{next && <Button asChild><Link prefetch={false} href={personalItemHref(planId, next.id)}>Học mục tiếp theo</Link></Button>}</nav>
+    {unsupported ? (
+      <UnsupportedSkillInfo
+        label={title}
+        actorId={actorId}
+        plan={plan}
+        placementId={placementId}
+        onPlacementReplaced={async (newPlacementId) => {
+          await refresh(true);
+          router.replace(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(newPlacementId)}`);
+        }}
+      />
+    ) : itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.</div>}
+    {!unsupported && <nav aria-label="Học và ôn tập Item" className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>Ôn câu hỏi Node này</Link></Button><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>Kiến thức trọng tâm</Link></Button>{next && <Button asChild><Link prefetch={false} href={personalItemHref(planId, next.id)}>Học mục tiếp theo</Link></Button>}</nav>}
     {personalNote && <aside className="rounded-xl border border-border p-4"><h2 className="font-semibold">Ghi chú riêng</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm">{personalNote}</p></aside>}
     {selectionMessage && <p role="status" className="text-sm text-muted-foreground">{selectionMessage}</p>}
-    {placement && <PersonalProgressControls planId={plan.id} planRevision={plan.revision} progress={progress} placementId={placementId} archived={plan.status === 'ARCHIVED'} onSaved={() => refresh(true)} />}
+    {placement && !unsupported && <PersonalProgressControls planId={plan.id} planRevision={plan.revision} progress={progress} placementId={placementId} archived={plan.status === 'ARCHIVED'} onSaved={() => refresh(true)} />}
   </PublicPageShell>;
 }

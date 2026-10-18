@@ -113,6 +113,7 @@ export function reconcilePersonalDocument(
   }
   for (const item of next.privateItems) {
     const old = oldPrivate.get(item.id);
+    if (old && old.purpose !== item.purpose) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Private item purpose cannot change without a new identity');
     if ((item.link?.kind === 'HISTORICAL' || old?.link?.kind === 'HISTORICAL') && personalFingerprint(item.link ?? null) !== personalFingerprint(old?.link ?? null)) {
       throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Historical link chỉ được tạo qua import nguồn đã xác minh');
     }

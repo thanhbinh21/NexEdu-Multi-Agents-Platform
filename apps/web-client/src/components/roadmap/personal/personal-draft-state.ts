@@ -25,18 +25,32 @@ export interface PersonalDraftState {
   message: string | null;
 }
 
-export type PersonalPendingCreateCache = Map<string, PersonalPendingCommand>;
+export interface PersonalPendingCreateRecovery<T> {
+  command: PersonalPendingCommand;
+  metadata: T | null;
+}
+
+export type PersonalPendingCreateCache<T = never> = Map<string, PersonalPendingCreateRecovery<T>>;
 
 /** Keep only an actor's exact uncertain create command in provider memory across account switches. */
-export function rememberPersonalPendingCreate(cache: PersonalPendingCreateCache, actorId: string | null, command: PersonalPendingCommand | null): void {
+export function rememberPersonalPendingCreate<T>(cache: PersonalPendingCreateCache<T>, actorId: string | null, command: PersonalPendingCommand | null, metadata?: T): void {
   if (!actorId) return;
-  if (command) cache.set(actorId, structuredClone(command));
+  if (command) {
+    const previous = cache.get(actorId);
+    const retainedMetadata = metadata === undefined && previous?.command.commandId === command.commandId ? previous.metadata : metadata ?? null;
+    cache.set(actorId, { command: structuredClone(command), metadata: retainedMetadata === null ? null : structuredClone(retainedMetadata) });
+  }
   else cache.delete(actorId);
 }
 
-export function restorePersonalPendingCreate(cache: PersonalPendingCreateCache, state: PersonalDraftState, actorId: string | null): PersonalDraftState {
+export function getPersonalPendingCreateRecovery<T>(cache: PersonalPendingCreateCache<T>, actorId: string | null): PersonalPendingCreateRecovery<T> | null {
+  const recovery = actorId ? cache.get(actorId) : null;
+  return recovery ? structuredClone(recovery) : null;
+}
+
+export function restorePersonalPendingCreate<T>(cache: PersonalPendingCreateCache<T>, state: PersonalDraftState, actorId: string | null): PersonalDraftState {
   const next = resetPersonalDraftActor(state, actorId);
-  const command = actorId ? cache.get(actorId) : null;
+  const command = actorId ? cache.get(actorId)?.command : null;
   return command ? setPendingPersonalCreate(next, command) : next;
 }
 
@@ -213,4 +227,8 @@ export function nextPersonalDraftGeneration(state: PersonalDraftState): Personal
 
 export function personalSnapshotDirty(state: PersonalDraftState): boolean {
   return !!state.base && !!state.draft && (state.base.title !== state.draft.title || JSON.stringify(state.base.document) !== JSON.stringify(state.draft.document));
+}
+
+export function hasUnresolvedPersonalDraft(state: PersonalDraftState): boolean {
+  return !!state.pendingCreate || !!state.pending || !!state.planId && personalSnapshotDirty(state);
 }
