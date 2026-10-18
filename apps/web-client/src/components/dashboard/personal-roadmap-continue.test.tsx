@@ -9,7 +9,7 @@ const plan = (overrides: Partial<PersonalRoadmapView> = {}) => ({
   status: 'ACTIVE',
   revision: 1,
   sourceRoadmapId: null,
-  document: { placements: [], choiceSets: [{ id: 'track', title: 'Nhánh', required: true, candidates: [] }] },
+  document: { groups: [], placements: [], privateItems: [], choiceSets: [{ id: 'track', title: 'Nhánh', required: true, candidates: [] }] },
   createdAt: '2026-10-14T10:00:00Z',
   updatedAt: '2026-10-14T10:00:00Z',
   archivedAt: null,

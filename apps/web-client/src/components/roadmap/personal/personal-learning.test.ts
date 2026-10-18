@@ -47,6 +47,19 @@ describe('personal learning presentation', () => {
     expect(personalReviewItems(restricted, items, { kind: 'ALL' }).map(row => row.item.id)).toEqual(['a']);
     expect(personalReviewItems(plan, items, { kind: 'NODE', placementId: 'private.old' })).toEqual([]);
   });
+  it('keeps unsupported placements visible without learning status, cursor or review content', () => {
+    const unsupported = structuredClone(plan);
+    unsupported.document.privateItems[0].purpose = 'UNSUPPORTED_SKILL';
+    unsupported.document.privateItems[0].description = '';
+    unsupported.progress.statuses = { ...unsupported.progress.statuses, 'private.old': 'COMPLETED' };
+    unsupported.progress.cursorPlacementId = 'private.old';
+    const presentation = personalLearningPresentation(unsupported, null);
+    expect(presentation.roadmap.placements.some(placement => placement.id === 'private.old')).toBe(true);
+    expect(presentation.informationalItemIds.has('private.old')).toBe(true);
+    expect(presentation.progress.statuses['private.old']).toBeUndefined();
+    expect(presentation.progress.cursorItemId).toBeNull();
+    expect(personalReviewItems(unsupported, items, { kind: 'NODE', placementId: 'private.old' })).toEqual([]);
+  });
   it('keeps parent and child group blocks ordered when sibling order values overlap', () => {
     const nested = { ...plan, document: { ...plan.document,
       groups: [{ id: 'first', title: 'First', order: 0 }, { id: 'second', title: 'Second', order: 1 }, { id: 'child', parentId: 'first', title: 'Child', order: 0 }],

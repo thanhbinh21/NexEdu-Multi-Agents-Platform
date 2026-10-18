@@ -10,6 +10,8 @@ export const personalItemHref = (planId: string, placementId: string) => `/my-ro
 
 /** Presentation adapter only. The owned saved document, including historical custom topology, is authoritative. */
 export function personalLearningPresentation(view: PersonalRoadmapView, dataset: RoadmapDataset | null) {
+  const unsupportedIds = new Set(view.document.privateItems.filter(item => item.purpose === 'UNSUPPORTED_SKILL').map(item => item.id));
+  const informationalItemIds = new Set(view.document.placements.filter(p => p.ref.kind === 'PRIVATE' && unsupportedIds.has(p.ref.privateItemId)).map(personalItemId));
   const source = dataset?.roadmaps.find(roadmap => roadmap.id === view.sourceRoadmapId);
   const scope = source?.scope ?? { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] };
   const coverageManifest = source?.coverageManifest ?? { requirements: [], benchmarks: [] };
@@ -29,8 +31,8 @@ export function personalLearningPresentation(view: PersonalRoadmapView, dataset:
   };
   const progress: RoadmapProgressView = {
     roadmapId: view.id, revision: view.progress.progressRevision,
-    statuses: Object.fromEntries(view.document.placements.flatMap(p => view.progress.statuses?.[p.id] ? [[personalItemId(p), view.progress.statuses[p.id]]] : [])),
-    cursorItemId: view.document.placements.find(p => p.id === view.progress.cursorPlacementId) ? personalItemId(view.document.placements.find(p => p.id === view.progress.cursorPlacementId)!) : null,
+    statuses: Object.fromEntries(view.document.placements.flatMap(p => !informationalItemIds.has(personalItemId(p)) && view.progress.statuses?.[p.id] ? [[personalItemId(p), view.progress.statuses[p.id]]] : [])),
+    cursorItemId: view.document.placements.find(p => p.id === view.progress.cursorPlacementId && !informationalItemIds.has(personalItemId(p))) ? personalItemId(view.document.placements.find(p => p.id === view.progress.cursorPlacementId)!) : null,
     choices: view.progress.selectedChoices, skippedPlacementIds: view.progress.skippedPlacementIds,
     notes: view.progress.notes ?? {}, evidenceType: 'SELF_REPORTED', affectsMastery: false,
   };
@@ -38,7 +40,7 @@ export function personalLearningPresentation(view: PersonalRoadmapView, dataset:
     const ref = p.ref;
     return [personalItemId(p), ref.kind === 'PRIVATE' ? view.document.privateItems.find(item => item.id === ref.privateItemId)?.title ?? p.context : view.resolutions.find(r => r.itemId === ref.itemId)?.title ?? p.context];
   }));
-  return { roadmap, progress, labels };
+  return { roadmap, progress, labels, informationalItemIds };
 }
 
 export type PersonalReviewScope = { kind: 'ALL' } | { kind: 'CURRENT' } | { kind: 'NODE'; placementId: string } | { kind: 'STAGE'; groupId: string };

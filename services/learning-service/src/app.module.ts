@@ -13,9 +13,10 @@ import { CommunityModule } from './community/community.module.js';
 import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
 import { KnowledgeLearningModule } from './knowledge/knowledge-learning.module.js';
 import { RoadmapProgressModule } from './roadmap/roadmap-progress.module.js';
+import { CareerIntelligenceModule } from './career-intelligence/career-intelligence.module.js';
 
 @Module({
-  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
+  imports: [PrismaModule, EnrollmentModule, LearningModule, AssessmentModule, DlqModule, OperationsMetricsModule, FoundationModule, KnowledgeLearningModule, RoadmapProgressModule, CareerIntelligenceModule, MetricsModule, PracticeCoachModule, CommunityModule, ReconciliationModule],
   controllers: [HealthController],
 })
 export class AppModule {}

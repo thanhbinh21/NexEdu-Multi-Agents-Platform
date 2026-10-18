@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { movePersonalGroup, movePersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
+import { movePersonalGroup, movePersonalPlacement, reorderPersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
 
 const document: PersonalRoadmapDocument = {
   planNote: '', groups: [
@@ -63,6 +63,11 @@ describe('direct node customization', () => {
     const base = { ...document, placements };
     expect(movePersonalPlacement(base, 'canonical.java', 1).placements.map(p => p.id)).toEqual(['canonical.docker', 'canonical.http', 'canonical.java']);
     expect(movePersonalPlacement(base, 'canonical.http', 1)).toBe(base);
+  });
+  it('reorders a placement only within its existing group and branch', () => {
+    const base = { ...document, placements };
+    expect(reorderPersonalPlacement(base, 'canonical.java', { groupId: 'a', branchId: null, index: 1 }).placements.map(p => p.id)).toEqual(['canonical.docker', 'canonical.http', 'canonical.java']);
+    expect(reorderPersonalPlacement(base, 'canonical.java', { groupId: 'b', branchId: null, index: 0 })).toBe(base);
   });
   it('clears old membership when restoring a previously saved branch Item into a common slot', () => {
     const base = { ...document, placements };

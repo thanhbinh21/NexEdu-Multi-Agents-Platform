@@ -7,11 +7,12 @@ import { progressLabels } from './roadmap-learner-provider';
 import { getTechTheme } from './roadmap-tech-theme';
 import { orderedRoadmapGroups } from './roadmap-group-order';
 
-export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, itemLabels, statusLabels = progressLabels }: {
+export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, itemLabels, statusLabels = progressLabels, informationalItemIds }: {
  roadmap: Roadmap; items: RoadmapItem[]; progress?: RoadmapProgressView | null;
  itemHref: (id: string) => string;
  onOpen: (event: React.MouseEvent<HTMLAnchorElement>, id: string) => void;
  itemLabels?: Record<string, string>; statusLabels?: Record<string, string>;
+ informationalItemIds?: ReadonlySet<string>;
 }) {
  return (
         <div className="flex flex-col gap-10">
@@ -73,7 +74,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
 
                           <p className="text-sm leading-relaxed text-muted-foreground">{placement.context}</p>
 
-                          {progress && (
+                          {informationalItemIds?.has(placement.itemId) ? <p className="text-xs text-muted-foreground">Chưa được NexEdu hỗ trợ · chỉ thông tin</p> : progress && (
                             <p className="text-xs text-primary font-medium mt-1">
                               {item?.title ?? itemLabels?.[placement.itemId]} · {statusLabels[progress.statuses[placement.itemId] ?? 'NOT_STARTED']}
                             </p>

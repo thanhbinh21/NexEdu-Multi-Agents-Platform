@@ -19,6 +19,29 @@ const blank: PersonalRoadmapDocument = {
 };
 
 describe('personal roadmap shared contract', () => {
+  it('accepts reordered sibling groups without requiring their storage array to change', () => {
+    const doc: PersonalRoadmapDocument = { ...blank, groups: [
+      { id: 'first', title: 'First', order: 1 },
+      { id: 'second', title: 'Second', order: 0 },
+    ] };
+    expect(validatePersonalRoadmapDocument(doc).errors).toEqual([]);
+    expect(validatePersonalRoadmapDocument({ ...doc, groups: doc.groups.map(group => ({ ...group, order: 0 })) }).errors.map(error => error.reason)).toContain('INVALID_SIBLING_ORDER');
+  });
+
+  it('suggests the next unfinished Item in the displayed group and nested group order', () => {
+    const doc: PersonalRoadmapDocument = { ...blank, groups: [
+      { id: 'last', title: 'Last', order: 1 },
+      { id: 'first', title: 'First', order: 0 },
+      { id: 'child', title: 'Child', parentId: 'first', order: 0 },
+    ], placements: ['last', 'child', 'first'].map((groupId, order) => ({
+      id: `canonical.${groupId}`, ref: { kind: 'CANONICAL' as const, itemId: groupId }, groupId, order, importance: 'REQUIRED', context: '',
+    })) };
+    const progress = { selectedChoices: {}, skippedPlacementIds: [], statuses: {} };
+    expect(personalRoadmapNextPlacement(doc, progress)).toBe('canonical.first');
+    expect(personalRoadmapNextPlacement(doc, { ...progress, statuses: { 'canonical.first': 'COMPLETED' } })).toBe('canonical.child');
+    expect(personalRoadmapNextPlacement(doc, { ...progress, cursorPlacementId: 'canonical.last' })).toBe('canonical.last');
+  });
+
   it('explains inactive prerequisites and unavailable manual cursor without selecting a replacement', () => {
     const doc: PersonalRoadmapDocument = { ...blank,
       placements: [
@@ -139,5 +162,53 @@ describe('personal roadmap shared contract', () => {
       ],
     };
     expect(validatePersonalRoadmapDocument(doc).errors.map((error) => error.reason)).toContain('RELATION_CYCLE');
+  });
+
+  it('keeps unsupported private skills informational and outside learning progress', () => {
+    const privateItemId = 'e9351067-35d1-4e03-9bb1-977b39e9d3a1';
+    const placementId = `private.${privateItemId}`;
+    const document: PersonalRoadmapDocument = { ...blank,
+      privateItems: [{ id: privateItemId, title: 'Kubernetes hardening', description: '', purpose: 'UNSUPPORTED_SKILL' }],
+      placements: [{ id: placementId, ref: { kind: 'PRIVATE', privateItemId }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '' }],
+    };
+
+    expect(validatePersonalRoadmapDocument(document).errors).toEqual([]);
+    expect(personalRoadmapProgressSummary(document, { selectedChoices: {}, skippedPlacementIds: [], statuses: { [placementId]: 'COMPLETED' } }))
+      .toMatchObject({ requiredTotal: 0, requiredCompleted: 0, percent: null });
+    expect(personalRoadmapNextPlacement(document, { selectedChoices: {}, skippedPlacementIds: [], cursorPlacementId: placementId, statuses: {} })).toBeNull();
+  });
+
+  it('rejects unsupported private items that carry lesson text or a link while keeping legacy private items valid', () => {
+    const privateItemId = 'e9351067-35d1-4e03-9bb1-977b39e9d3a1';
+    const legacy: PersonalRoadmapDocument = { ...blank, privateItems: [{ id: privateItemId, title: 'My note', description: 'Keep this private note.' }] };
+    expect(validatePersonalRoadmapDocument(legacy).errors).toEqual([]);
+
+    const withText = structuredClone(legacy);
+    withText.privateItems[0] = { ...withText.privateItems[0], purpose: 'UNSUPPORTED_SKILL', description: 'Fake lesson' };
+    expect(validatePersonalRoadmapDocument(withText).errors.map(error => error.reason)).toContain('UNSUPPORTED_PRIVATE_CONTENT');
+
+    const withLink = structuredClone(legacy);
+    withLink.privateItems[0] = { ...withLink.privateItems[0], purpose: 'UNSUPPORTED_SKILL', link: { kind: 'EXTERNAL', url: 'https://example.com' } };
+    expect(validatePersonalRoadmapDocument(withLink).errors.map(error => error.reason)).toContain('UNSUPPORTED_PRIVATE_CONTENT');
+  });
+
+  it('rejects case-mismatched unsupported identities without changing legacy private UUID compatibility', () => {
+    const id = 'e9351067-35d1-4e03-9bb1-977b39e9d3a1';
+    const document: PersonalRoadmapDocument = { ...blank,
+      privateItems: [{ id, title: 'Unsupported', description: '', purpose: 'UNSUPPORTED_SKILL' }],
+      placements: [{ id: `private.${id}`, ref: { kind: 'PRIVATE', privateItemId: id }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '' }],
+    };
+    for (const [definitionId, referenceId] of [[id.toUpperCase(), id], [id, id.toUpperCase()], [id.toUpperCase(), id.toUpperCase()]]) {
+      const malformed = structuredClone(document);
+      malformed.privateItems[0].id = definitionId;
+      malformed.placements[0].ref = { kind: 'PRIVATE', privateItemId: referenceId };
+      expect(validatePersonalRoadmapDocument(malformed).errors.map(error => error.reason)).toContain('INVALID_UNSUPPORTED_ID');
+    }
+    const shadow = structuredClone(document);
+    shadow.privateItems.push({ id: id.toUpperCase(), title: 'Shadow', description: '' });
+    expect(validatePersonalRoadmapDocument(shadow).errors.map(error => error.reason)).toContain('INVALID_UNSUPPORTED_ID');
+    const legacy = structuredClone(document);
+    legacy.privateItems = [{ id: id.toUpperCase(), title: 'Legacy note', description: '' }];
+    expect(validatePersonalRoadmapDocument(legacy).errors).toEqual([]);
   });
 });
