@@ -14,7 +14,7 @@ const canonical = (value: unknown): unknown =>
       )
     : value;
 
-const EXPECTED_HASH = 'ec5066999d6cd0c9922b523b03e7875cfc20c06dc487813adb7d459265d0b87a';
+const EXPECTED_HASH = '5d0c6af5b3ee01ccfbb6fd1693c12c7a80def36ed59c88b1735f30d274ebf438';
 
 const dataset = buildRoadmapCatalog();
 const actualHash = createHash('sha256').update(JSON.stringify(canonical(dataset))).digest('hex');

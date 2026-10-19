@@ -5552,9 +5552,9 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "id": "roadmap.cloud-engineer",
     "slug": "cloud-engineer",
     "title": "Kỹ sư Điện toán đám mây",
-    "description": "[CANDIDATE] Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform.",
+    "description": "Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform.",
     "kind": "ROLE_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -5569,7 +5569,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.cloud-engineer",
-          "description": "[CANDIDATE] Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform."
+          "description": "Lộ trình đào tạo kỹ sư Cloud: mô hình trách nhiệm chung, kiến trúc hạ tầng tính toán, lưu trữ, mạng ảo VPC, bảo mật IAM và tự động hóa với Terraform."
         }
       ]
     },
@@ -12552,9 +12552,9 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "id": "roadmap.security-engineer",
     "slug": "security-engineer",
     "title": "Kỹ sư Bảo mật",
-    "description": "[CANDIDATE] Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD.",
+    "description": "Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD.",
     "kind": "ROLE_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -12569,7 +12569,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.security-engineer",
-          "description": "[CANDIDATE] Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD."
+          "description": "Lộ trình toàn diện cho kỹ sư an ninh mạng và bảo mật phần mềm: nguyên lý an toàn thông tin, mật mã học ứng dụng, bảo mật ứng dụng web OWASP Top 10 và tích hợp DevSecOps vào CI/CD."
         }
       ]
     },

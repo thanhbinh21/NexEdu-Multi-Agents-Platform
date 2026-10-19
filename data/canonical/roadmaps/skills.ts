@@ -5,9 +5,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.angular",
     "slug": "angular",
     "title": "Angular",
-    "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
+    "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -22,7 +22,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.angular",
-          "description": "[CANDIDATE] Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
+          "description": "Lộ trình Angular hiện đại: Standalone Components, Signals, RxJS Reactive Streams, Dependency Injection và Typed Forms."
         }
       ]
     },
@@ -1797,9 +1797,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.aws",
     "slug": "aws",
     "title": "Amazon Web Services (AWS)",
-    "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
+    "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -1814,7 +1814,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.aws",
-          "description": "[CANDIDATE] Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
+          "description": "Lộ trình làm chủ đám mây AWS: Điện toán EC2/Lambda, Lưu trữ S3, Cơ sở dữ liệu RDS, Mạng riêng ảo VPC, Bảo mật phân quyền IAM và Auto Scaling."
         }
       ]
     },
@@ -2823,9 +2823,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.cpp",
     "slug": "cpp",
     "title": "C++",
-    "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
+    "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -2840,7 +2840,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.cpp",
-          "description": "[CANDIDATE] Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
+          "description": "Lộ trình C++ hiện đại (C++17/20): Quản lý tài nguyên RAII, con trỏ thông minh Smart Pointers, Move Semantics và mẫu STL Containers."
         }
       ]
     },
@@ -3218,9 +3218,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.csharp",
     "slug": "csharp",
     "title": "C#",
-    "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
+    "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -3235,7 +3235,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.csharp",
-          "description": "[CANDIDATE] Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
+          "description": "Lộ trình C# hiện đại trên nền tảng .NET: hệ thống kiểu hướng đối tượng, LINQ, Task Parallel Library và phát triển dịch vụ ASP.NET Core."
         }
       ]
     },
@@ -3505,9 +3505,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.css",
     "slug": "css",
     "title": "CSS",
-    "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
+    "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -3522,7 +3522,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.css",
-          "description": "[CANDIDATE] Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
+          "description": "Lộ trình CSS hiện đại: Cascade & Specificity, Bố cục Flexbox và Grid, Responsive Design, CSS Variables và Animations."
         }
       ]
     },
@@ -6619,9 +6619,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.golang",
     "slug": "golang",
     "title": "Go (Golang)",
-    "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
+    "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -6636,7 +6636,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.golang",
-          "description": "[CANDIDATE] Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
+          "description": "Lộ trình lập trình Go: cú pháp tinh gọn, cấu trúc dữ liệu, goroutines, channels, interface ngầm định và xây dựng mạng microservices."
         }
       ]
     },
@@ -7561,9 +7561,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.html",
     "slug": "html",
     "title": "HTML5",
-    "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
+    "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -7578,7 +7578,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.html",
-          "description": "[CANDIDATE] Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
+          "description": "Lộ trình chuẩn mực HTML5: Cấu trúc ngữ nghĩa (Semantic markup), Biểu mẫu xác thực phía client, Trợ năng WCAG và SEO kỹ thuật."
         }
       ]
     },
@@ -10210,9 +10210,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.mongodb",
     "slug": "mongodb",
     "title": "MongoDB",
-    "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
+    "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -10227,7 +10227,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.mongodb",
-          "description": "[CANDIDATE] Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
+          "description": "Lộ trình cơ sở dữ liệu tài liệu MongoDB: Lược đồ Document BSON, Aggregation Pipeline, Chỉ mục đa khóa và Chiến lược Sharding ngang."
         }
       ]
     },
@@ -11937,9 +11937,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.nextjs",
     "slug": "nextjs",
     "title": "Next.js",
-    "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
+    "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -11954,7 +11954,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.nextjs",
-          "description": "[CANDIDATE] Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
+          "description": "Lộ trình Next.js App Router: React Server Components, Server Actions, Static/Dynamic Rendering, Streaming và tối ưu hóa tài nguyên."
         }
       ]
     },
@@ -15239,9 +15239,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.rust",
     "slug": "rust",
     "title": "Rust",
-    "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
+    "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -15256,7 +15256,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.rust",
-          "description": "[CANDIDATE] Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
+          "description": "Lộ trình lập trình hệ thống an toàn bộ nhớ với Rust: Ownership, Borrowing, Lifetimes, Pattern Matching, Traits và Concurrency."
         }
       ]
     },
@@ -17162,9 +17162,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.tailwind",
     "slug": "tailwind",
     "title": "Tailwind CSS",
-    "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
+    "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -17179,7 +17179,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.tailwind",
-          "description": "[CANDIDATE] Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
+          "description": "Lộ trình Utility-first CSS với Tailwind: Design Tokens, Responsive Modifiers, State Variants (hover, focus, dark mode) và cấu hình theme."
         }
       ]
     },
@@ -18099,9 +18099,9 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.vue",
     "slug": "vue",
     "title": "Vue.js",
-    "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
+    "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia.",
     "kind": "SKILL_BASED",
-    "status": "DRAFT",
+    "status": "PREVIEW",
     "scope": {
       "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
       "inScope": [
@@ -18116,7 +18116,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       "outcomes": [
         {
           "id": "scope.vue",
-          "description": "[CANDIDATE] Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
+          "description": "Lộ trình làm chủ Vue 3: Composition API, ref/reactive, Single File Components, Vue Router và quản lý trạng thái tập trung Pinia."
         }
       ]
     },
