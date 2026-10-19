@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoadmapAdminState, RoadmapDataset } from '@lms/types';
 import { RoadmapEditor } from './roadmap-editor';
+import { RoadmapEditorRecordFields } from './roadmap-editor-form';
 
 const sampleDataset: RoadmapDataset = {
   id: 'nexedu-roadmaps',
@@ -205,11 +206,64 @@ describe('RoadmapEditor', () => {
       <RoadmapEditor initial={sampleAdminState} actorId="actor-admin" />
     );
 
-    expect(html).toContain('Ẩn xem trước');
+    expect(html).toContain('Bản xem trước');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).not.toContain('aria-label="Bản xem trước"');
     expect(html).toContain('So sánh bản hiện tại');
     expect(html).toContain('Tải bản sửa cục bộ');
     expect(html).toContain('Lưu bản nháp');
     expect(html).toContain('Review độc lập');
     expect(html).toContain('Publish');
+  });
+
+  it('makes the saved canonical Item ID read only', () => {
+    const html = renderToStaticMarkup(
+      <RoadmapEditor initial={sampleAdminState} actorId="actor-admin" initialCollection="items" />
+    );
+
+    expect((html.match(/readOnly=""/g) ?? []).length).toBe(1);
+  });
+
+  it('keeps a new Item ID editable and presents Vietnamese task sections with searchable sources', () => {
+    const draftItem = { ...sampleDataset.items[0], id: 'item-new' };
+    const html = renderToStaticMarkup(
+      <RoadmapEditorRecordFields collection="items" index={2} row={draftItem} dataset={sampleDataset} readOnlyId={() => false} onChange={() => {}} />
+    );
+
+    expect(html).not.toContain('readOnly=""');
+    expect(html).toContain('Thông tin kiến thức');
+    expect(html).toContain('Phạm vi và kết quả học');
+    expect(html).toContain('Tìm trong nguồn tham chiếu');
+    expect(html).toContain('Cách biên soạn');
+  });
+
+  it('uses searchable labeled pickers for resource and source references', () => {
+    const mapping = sampleDataset.itemResourceMappings[0];
+    const html = renderToStaticMarkup(
+      <RoadmapEditorRecordFields collection="itemResourceMappings" index={0} row={mapping as unknown as Record<string, unknown>} dataset={sampleDataset} readOnlyId={() => false} onChange={() => {}} />
+    );
+
+    expect(html).toContain('Tìm trong tài liệu');
+    expect(html).toContain('aria-label="Tài liệu"');
+  });
+
+  it('keeps the 478-source picker compact until an admin searches', () => {
+    const dataset = structuredClone(sampleDataset);
+    dataset.sources = Array.from({ length: 478 }, (_, index) => ({
+      id: `src-${index + 1}`,
+      title: `Nguồn ${index + 1}`,
+      publisher: 'NexEdu',
+      url: `https://example.com/${index + 1}`,
+      version: '1',
+      accessedAt: '2026-01-01',
+      useBasis: 'Reference',
+      language: 'vi',
+    }));
+    const html = renderToStaticMarkup(
+      <RoadmapEditorRecordFields collection="items" index={0} row={dataset.items[0] as unknown as Record<string, unknown>} dataset={dataset} readOnlyId={() => true} onChange={() => {}} />
+    );
+
+    expect(html).toContain('1 đã chọn · 478 kết quả · đang hiện 20 đầu tiên');
+    expect(html).toContain('Tìm trong nguồn tham chiếu');
   });
 });

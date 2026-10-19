@@ -8,6 +8,7 @@ import type {
 import { normalizeReturnIntent } from './return-intent.js';
 import { orderedRoadmapGroups } from './roadmap.js';
 import type { PersonalCreatorResourceSelection } from './creator-resource.js';
+import type { CareerSkillComposition, CareerSkillSelection } from './career-skill-composition.js';
 import { validatePersonalResourceSelections } from './creator-resource.js';
 
 export type { PersonalCreatorResourceSelection };
@@ -59,6 +60,8 @@ export interface PersonalRoadmapDocument {
   choiceSets: { id: string; title: string; required: boolean; candidates: PersonalChoiceCandidate[] }[];
   privateItems: PersonalPrivateItem[];
   resourceSelections?: PersonalCreatorResourceSelection[];
+  /** Source-free skill coverage at creation; canonical learning content remains shared. */
+  skillSources?: { id: string; label: string; support: 'FULL_ROADMAP' | 'ITEM_ONLY' | 'UNSUPPORTED' | 'AMBIGUOUS'; roadmapId?: string; itemIds: string[] }[];
   legacyImport?: {
     kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH';
     sourceId: string;
@@ -121,18 +124,20 @@ export interface PersonalRoadmapProgressSummary {
 }
 
 export interface PersonalRoadmapPreview {
-  mode: 'BLANK' | 'CLONE' | 'LEGACY';
+  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
   title: string;
   document: PersonalRoadmapDocument;
   initialSelectedChoices: Record<string, string>;
   sourceRoadmapId?: string;
   sourceFingerprint?: string;
   warnings: PersonalRoadmapWarning[];
+  skillComposition?: CareerSkillComposition;
   unmapped?: { legacyRefKey: string; title: string; legacyPath?: string; resolution: 'UNMAPPED' }[];
 }
 
 export type PersonalRoadmapPreviewInput =
   | { mode: 'BLANK' }
+  | { mode: 'SKILLS'; skills: CareerSkillSelection[] }
   | { mode: 'CLONE'; sourceRoadmapId: string; selectedChoices?: Record<string, string> }
   | { mode: 'LEGACY'; source: { kind: 'GOAL_PERSONAL_PATH' | 'KNOWLEDGE_PATH'; id: string } };
 
@@ -146,8 +151,13 @@ export interface PersonalRoadmapCommandAck {
 
 export interface PersonalRoadmapListQuery {
   status?: 'ACTIVE' | 'ARCHIVED';
+  search?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface PersonalRoadmapTitleConflict {
+  suggestedTitle: string;
 }
 
 export interface PersonalRoadmapListEntry {
@@ -216,7 +226,8 @@ export type PersonalRoadmapItemView = {
 export interface PersonalRoadmapCreateInput {
   commandId: string;
   title: string;
-  mode: 'BLANK' | 'CLONE' | 'LEGACY';
+  mode: 'BLANK' | 'CLONE' | 'LEGACY' | 'SKILLS';
+  skills?: CareerSkillSelection[];
   sourceRoadmapId?: string;
   selectedChoices?: Record<string, string>;
   sourceFingerprint?: string;
@@ -274,16 +285,21 @@ export function normalizePersonalRoadmapTitle(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function personalRoadmapTitlePrefix(value: string, maxLength: number): string {
+  const prefix = value.slice(0, Math.max(0, maxLength));
+  return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+}
+
 export function suggestPersonalRoadmapTitle(baseTitle: string, existingTitles: string[]): string {
   const normalizedExisting = new Set(existingTitles.map(normalizePersonalRoadmapTitle));
   const clean = baseTitle.trim();
   let counter = 1;
-  let candidate = `${clean} (${counter})`;
-  while (normalizedExisting.has(normalizePersonalRoadmapTitle(candidate))) {
+  while (true) {
+    const suffix = ` (${counter})`;
+    const candidate = `${personalRoadmapTitlePrefix(clean, 200 - suffix.length)}${suffix}`;
+    if (!normalizedExisting.has(normalizePersonalRoadmapTitle(candidate))) return candidate;
     counter += 1;
-    candidate = `${clean} (${counter})`;
   }
-  return candidate;
 }
 
 export interface SkillSupportRequestListQuery {
@@ -408,7 +424,24 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (!own(value)) {
     return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings };
   }
-  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  for (const key of Object.keys(value)) if (!['planNote', 'groups', 'placements', 'relations', 'branches', 'choiceSets', 'privateItems', 'legacyImport', 'resourceSelections', 'skillSources'].includes(key)) fail(key, 'UNKNOWN_FIELD');
+  if (value.skillSources !== undefined) {
+    if (!Array.isArray(value.skillSources) || value.skillSources.length > 100) fail('skillSources', 'INVALID_SKILL_SOURCES');
+    else {
+      const seen = new Set<string>();
+      value.skillSources.forEach((source, index) => {
+        const path = `skillSources[${index}]`;
+        if (!own(source) || !exactKeys(source, ['id', 'label', 'support', 'roadmapId', 'itemIds'])
+          || typeof source.id !== 'string' || !CANONICAL_ID.test(source.id) || forbiddenKeys.has(source.id) || seen.has(source.id)
+          || typeof source.label !== 'string' || !source.label.trim() || source.label.length > 200 || /[\u0000-\u001f\u007f]/.test(source.label)
+          || !['FULL_ROADMAP', 'ITEM_ONLY', 'UNSUPPORTED', 'AMBIGUOUS'].includes(String(source.support))
+          || source.roadmapId !== undefined && (typeof source.roadmapId !== 'string' || !CANONICAL_ID.test(source.roadmapId))
+          || !Array.isArray(source.itemIds) || source.itemIds.length > MAX_PLACEMENTS
+          || source.itemIds.some(id => typeof id !== 'string' || !CANONICAL_ID.test(id)) || new Set(source.itemIds).size !== source.itemIds.length) fail(path, 'INVALID_SKILL_SOURCE');
+        if (own(source) && typeof source.id === 'string') seen.add(source.id);
+      });
+    }
+  }
   let serialized: string;
   try { serialized = JSON.stringify(value); } catch { return { errors: [{ path: '$', reason: 'INVALID_DOCUMENT' }], warnings }; }
   if (new TextEncoder().encode(serialized).byteLength > MAX_BYTES) fail('$', 'DOCUMENT_TOO_LARGE');

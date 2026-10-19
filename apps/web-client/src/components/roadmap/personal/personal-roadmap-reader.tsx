@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, CircleHelp, ExternalLink, StickyNote } from 'lucide-react';
 import type { PersonalProgressView, PersonalRoadmapCommandAck, PersonalRoadmapItemView, PersonalRoadmapView } from '@lms/types';
 import { getCreatorResourceCardsAction } from '@/app/actions/creator-course';
 import { Button } from '@/components/ui/button';
@@ -183,8 +183,46 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
         onPlanConflict={async () => { await refresh(true); }}
       />
     ) : itemView.kind === 'CANONICAL' ? <RoadmapItemContent view={itemView.view} returnContext={{ planId, placementId }} isPersonalReader savedSelectionIds={(plan.document.resourceSelections ?? []).filter(selection => selection.placementId === placementId).map(selection => selection.resourceId)} onToggleSaveSelection={plan.status === 'ARCHIVED' ? undefined : toggleSelection} savingSelectionId={savingSelectionId} /> : itemView.kind === 'PRIVATE' ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5"><p className="whitespace-pre-wrap break-words leading-7">{privateItem?.description || 'Chưa có mô tả.'}</p>{privateItem?.link?.kind === 'EXTERNAL' && <a href={privateItem.link.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline"><ExternalLink aria-hidden="true" />Mở liên kết riêng</a>}{privateItem?.link?.kind === 'HISTORICAL' && <Link href={privateItem.link.path} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">Liên kết lịch sử: {privateItem.link.path}</Link>}</article> : <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">Chủ đề này hiện không còn trong catalog. ID và tiến độ lịch sử được giữ lại. Bạn vẫn có thể xem các mục khả dụng khác trong lộ trình.</div>}
-    {!unsupported && <nav aria-label="Học và ôn tập Item" className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>Ôn câu hỏi Node này</Link></Button><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>Kiến thức trọng tâm</Link></Button>{next && <Button asChild><Link prefetch={false} href={personalItemHref(planId, next.id)}>Học mục tiếp theo</Link></Button>}</nav>}
-    {personalNote && <aside className="rounded-xl border border-border p-4"><h2 className="font-semibold">Ghi chú riêng</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm">{personalNote}</p></aside>}
+    {!unsupported && (
+      <nav
+        aria-label="Học và ôn tập Item"
+        className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-border/70 bg-card/80 shadow-2xs backdrop-blur-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
+            <Link prefetch={false} href={`/my-roadmaps/${planId}?tab=questions&node=${encodeURIComponent(placementId)}`}>
+              <CircleHelp aria-hidden="true" className="mr-1.5 size-4" />
+              Ôn câu hỏi Node này
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="rounded-xl font-medium shadow-2xs">
+            <Link prefetch={false} href={`/my-roadmaps/${planId}?tab=knowledge&node=${encodeURIComponent(placementId)}`}>
+              <BookOpen aria-hidden="true" className="mr-1.5 size-4" />
+              Kiến thức trọng tâm
+            </Link>
+          </Button>
+        </div>
+        {next && (
+          <Button asChild size="sm" className="rounded-xl font-bold shadow-xs">
+            <Link prefetch={false} href={personalItemHref(planId, next.id)}>
+              Học mục tiếp theo
+              <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
+            </Link>
+          </Button>
+        )}
+      </nav>
+    )}
+    {personalNote && (
+      <aside className="rounded-2xl border border-border/80 bg-card/90 p-5 shadow-2xs">
+        <h2 className="font-bold text-sm text-foreground flex items-center gap-2">
+          <StickyNote className="size-4 text-primary" aria-hidden="true" />
+          <span>Ghi chú riêng</span>
+        </h2>
+        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/85">
+          {personalNote}
+        </p>
+      </aside>
+    )}
     {selectionMessage && <p role="status" className="text-sm text-muted-foreground">{selectionMessage}</p>}
     {placement && !unsupported && <PersonalProgressControls planId={plan.id} planRevision={plan.revision} progress={progress} placementId={placementId} archived={plan.status === 'ARCHIVED'} onSaved={() => refresh(true)} />}
   </PublicPageShell>;

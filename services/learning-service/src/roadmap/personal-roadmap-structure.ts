@@ -14,6 +14,9 @@ export function personalOrigin(roadmap: Roadmap, placementId: string): PersonalP
   })) };
 }
 export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}) {
+  if (roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0)) {
+    throw new PersonalRoadmapError('CHOICE_UNAVAILABLE', 409, 'Lộ trình chưa có nhánh bắt buộc được công bố. Hãy chọn lộ trình khác hoặc quay lại sau.');
+  }
   for (const [id, candidate] of Object.entries(selectedChoices)) {
     if (!roadmap.choiceSets.some(c => c.id === id && c.candidates.some(v => v.id === candidate))) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Lựa chọn không thuộc template');
   }
@@ -119,6 +122,7 @@ export function reconcilePersonalDocument(
     }
   }
   if (personalFingerprint(next.legacyImport ?? null) !== personalFingerprint(previous.legacyImport ?? null)) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Legacy provenance không được sửa');
+  if (personalFingerprint(next.skillSources ?? null) !== personalFingerprint(previous.skillSources ?? null)) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Skill provenance cannot be changed');
   for (const placement of next.placements) {
     const old = oldPlacements.get(placement.id);
     if (old) {

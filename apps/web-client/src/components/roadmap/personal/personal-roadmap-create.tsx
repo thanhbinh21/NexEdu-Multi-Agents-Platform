@@ -1,11 +1,11 @@
-'use client';
+﻿'use client';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Route, Sparkles } from 'lucide-react';
 import type { PersonalRoadmapCommandAck, PersonalRoadmapListEntry, PersonalRoadmapListResult, PersonalRoadmapPreview, RoadmapDataset } from '@lms/types';
-import { normalizePersonalRoadmapTitle, suggestPersonalRoadmapTitle } from '@lms/types';
+import { normalizePersonalRoadmapTitle } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,6 +14,7 @@ import { usePersonalActorId } from './personal-draft-provider';
 import { usePersonalDraft } from './personal-draft-provider';
 import type { PersonalPendingCommand } from './personal-draft-state';
 import { newPersonalCommandId, personalApi } from './personal-client';
+import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from './personal-roadmap-title-suggestion';
 import { buildPersonalFollowLoginHref, readPersonalFollowChoices, sameSourcePersonalRoadmaps, withPersonalFollowChoices } from './personal-follow';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -38,6 +39,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   const [existingPlansError, setExistingPlansError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [titleConflictSuggestion, setTitleConflictSuggestion] = useState<string | null>(null);
   const pendingCreate = draft.state.actorId === actorId ? draft.state.pendingCreate : null;
   const dirtyDraft = draft.state.actorId === actorId && !!draft.state.planId
     && (draft.state.pending !== null || personalSnapshotDirty(draft.state));
@@ -56,22 +58,25 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     const roadmapId = selectedTemplate?.id;
     const actor = actorId;
     let active = true;
-    setExistingPlans([]); setExistingPlansMayContinue(false); setExistingPlansError('');
-    if (!actor || !roadmapId) { setExistingPlansLoading(false); return () => { active = false; }; }
-    setExistingPlansLoading(true);
-    const load = async (status: 'ACTIVE' | 'ARCHIVED') => personalApi<PersonalRoadmapListResult>(`/api/my-roadmaps?status=${status}&page=1&pageSize=50`, undefined, actor);
-    void Promise.all([load('ACTIVE'), load('ARCHIVED')]).then(([activeResult, archivedResult]) => {
-      if (!active || actorRef.current !== actor) return;
-      const results = [activeResult, archivedResult];
-      const entries = results.flatMap((result) => result.success && result.data ? result.data.entries : []);
-      setExistingPlans(sameSourcePersonalRoadmaps(roadmapId, entries));
-      setExistingPlansMayContinue(results.some((result) => result.success && result.data && result.data.total > result.data.entries.length));
-      if (results.some((result) => !result.success || !result.data)) setExistingPlansError('Chưa tải được đầy đủ các lộ trình hiện có. Bạn có thể mở danh sách để kiểm tra trước khi tạo thêm.');
-      setExistingPlansLoading(false);
-    }).catch(() => {
-      if (!active || actorRef.current !== actor) return;
-      setExistingPlansError('Chưa tải được các lộ trình hiện có. Bạn có thể mở danh sách để kiểm tra trước khi tạo thêm.');
-      setExistingPlansLoading(false);
+    queueMicrotask(() => {
+      if (!active) return;
+      setExistingPlans([]); setExistingPlansMayContinue(false); setExistingPlansError('');
+      if (!actor || !roadmapId) { setExistingPlansLoading(false); return; }
+      setExistingPlansLoading(true);
+      const load = async (status: 'ACTIVE' | 'ARCHIVED') => personalApi<PersonalRoadmapListResult>(`/api/my-roadmaps?status=${status}&page=1&pageSize=50`, undefined, actor);
+      void Promise.all([load('ACTIVE'), load('ARCHIVED')]).then(([activeResult, archivedResult]) => {
+        if (!active || actorRef.current !== actor) return;
+        const results = [activeResult, archivedResult];
+        const entries = results.flatMap((result) => result.success && result.data ? result.data.entries : []);
+        setExistingPlans(sameSourcePersonalRoadmaps(roadmapId, entries));
+        setExistingPlansMayContinue(results.some((result) => result.success && result.data && result.data.total > result.data.entries.length));
+        if (results.some((result) => !result.success || !result.data)) setExistingPlansError('Chưa tải được đầy đủ các lộ trình hiện có. Bạn có thể mở danh sách để kiểm tra trước khi tạo thêm.');
+        setExistingPlansLoading(false);
+      }).catch(() => {
+        if (!active || actorRef.current !== actor) return;
+        setExistingPlansError('Chưa tải được các lộ trình hiện có. Bạn có thể mở danh sách để kiểm tra trước khi tạo thêm.');
+        setExistingPlansLoading(false);
+      });
     });
     return () => { active = false; };
   }, [actorId, selectedTemplate?.id]);
@@ -97,9 +102,10 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
       const data = result.data;
       setPreview(data);
       setPreviewChoices(followChoices.selectedChoices);
-      const activeTitles = existingPlans.filter((p) => p.status === 'ACTIVE').map((p) => p.title);
-      const isDuplicate = activeTitles.some((t) => normalizePersonalRoadmapTitle(t) === normalizePersonalRoadmapTitle(data.title));
-      setCustomTitle(isDuplicate ? suggestPersonalRoadmapTitle(data.title, activeTitles) : data.title);
+      const suggestedTitle = await suggestOwnerPersonalRoadmapTitle(data.title, actorId);
+      if (!activeRef.current || actorRef.current !== actorId) return;
+      if (previewGeneration.current !== generation) { setBusy(false); return; }
+      setCustomTitle(suggestedTitle);
     }
     setBusy(false);
   }
@@ -113,6 +119,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     if (result.success && result.data?.planId) { draft.setPendingCreate(null); router.replace(`/my-roadmaps/${result.data.planId}`); }
     else {
       setMessage(result.message);
+      setTitleConflictSuggestion(personalRoadmapConflictSuggestion(result));
       if (result.code >= 400 && result.code < 500) draft.setPendingCreate(null);
     }
     setBusy(false);
@@ -123,6 +130,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     if (pendingCreate) { await runCreate(pendingCreate); return; }
     if (anotherPendingCommand) { setMessage('Hãy xử lý yêu cầu đang chờ trong lộ trình trước khi theo dõi roadmap khác.'); return; }
     if (!preview) return;
+    setTitleConflictSuggestion(null);
     const finalTitle = customTitle.trim() || preview.title;
     const commandId = newPersonalCommandId();
     const create: Record<string, unknown> = { commandId, title: finalTitle, mode: 'CLONE', sourceRoadmapId: preview.sourceRoadmapId, sourceFingerprint: preview.sourceFingerprint, ...withPersonalFollowChoices(previewChoices) };
@@ -161,7 +169,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
               value={customTitle}
               maxLength={200}
               disabled={busy || !!pendingCreate || anotherPendingCommand}
-              onChange={(e) => setCustomTitle(e.target.value)}
+              onChange={(e) => { setCustomTitle(e.target.value); setTitleConflictSuggestion(null); }}
               placeholder={preview.title}
             />
             {existingPlans.some((p) => p.status === 'ACTIVE' && normalizePersonalRoadmapTitle(p.title) === normalizePersonalRoadmapTitle(customTitle)) && (
@@ -170,7 +178,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
                 <button
                   type="button"
                   className="font-semibold underline hover:text-amber-950 ml-2"
-                  onClick={() => setCustomTitle(suggestPersonalRoadmapTitle(preview.title, existingPlans.filter((p) => p.status === 'ACTIVE').map((p) => p.title)))}
+                  onClick={() => { if (actorId) void suggestOwnerPersonalRoadmapTitle(preview.title, actorId).then(setCustomTitle); }}
                 >
                   Dùng tên gợi ý
                 </button>
@@ -183,20 +191,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
         {message && (
           <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm space-y-2">
             <p>{message}</p>
-            {preview && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const suggested = suggestPersonalRoadmapTitle(preview.title, existingPlans.filter((p) => p.status === 'ACTIVE').map((p) => p.title));
-                  setCustomTitle(suggested);
-                  setMessage('');
-                }}
-              >
-                Đổi sang tên gợi ý: {suggestPersonalRoadmapTitle(preview.title, existingPlans.filter((p) => p.status === 'ACTIVE').map((p) => p.title))}
-              </Button>
-            )}
+            {titleConflictSuggestion && <Button type="button" size="sm" variant="outline" onClick={() => { setCustomTitle(titleConflictSuggestion); setMessage(''); setTitleConflictSuggestion(null); }}>Dùng tên gợi ý: {titleConflictSuggestion}</Button>}
           </div>
         )}
       </CardContent></Card>

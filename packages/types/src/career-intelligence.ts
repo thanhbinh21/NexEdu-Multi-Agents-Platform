@@ -138,6 +138,15 @@ const SKILL_SYNONYMS = [
 ];
 const MATCH_STOPWORDS = new Set(['a', 'an', 'and', 'api', 'for', 'in', 'of', 'on', 'or', 'rest', 'the', 'to', 'with']);
 
+/** Existing CV/JD skill registry terms that can identify a canonical Skill-based Roadmap title. */
+export function careerSkillRegistryNamesForLabel(label: string): string[] {
+  if (typeof label !== 'string' || !label.trim()) return [];
+  const normalized = fold(label);
+  const synonymGroup = SKILL_SYNONYMS.find((group) => group.some((term) => fold(term) === normalized)) ?? [];
+  const registryTerms = COMMON_SKILLS.filter((term) => boundaryPattern(term).test(label));
+  return [...new Set([label.trim(), ...registryTerms, ...synonymGroup])];
+}
+
 function fold(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('en-US').replace(/đ/gu, 'd');
 }
@@ -362,10 +371,11 @@ function matchItem(label: string, item: RoadmapItem): 'NAME' | 'TITLE' | 'EQUIVA
     && itemText(item).some((field) => group.some((term) => boundaryPattern(fold(term)).test(fold(field))))) ? 'PARTIAL' : null;
 }
 
-function findRouteChoices(roadmap: Roadmap): Array<Record<string, string>> {
+function findRouteChoices(roadmap: Roadmap): Array<Record<string, string>> | null {
   const choiceSets = roadmap.choiceSets.filter((choice) => choice.candidates.some((candidate) =>
     candidate.kind === 'ITEM' || publicBranch(roadmap, roadmap.branches.find((branch) => branch.id === candidate.branchId)?.id),
   ));
+  if (roadmap.choiceSets.some((choice) => choice.required && !choiceSets.some((available) => available.id === choice.id))) return null;
   let choices: Array<Record<string, string>> = [{}];
   for (const set of choiceSets) {
     const candidates = set.candidates.filter((candidate) => candidate.kind === 'ITEM'
@@ -589,7 +599,8 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
   const recommendations: CareerRoadmapRecommendation[] = [];
   for (const roadmap of dataset.roadmaps.filter(publicRoadmap)) {
     const choices = findRouteChoices(roadmap);
-    const routes = (choices.length ? choices : [{}]).map((selection) => {
+    if (!choices) continue;
+    const routes = choices.map((selection) => {
       const active = activeItemIds(roadmap, selection);
       const routeItems = candidateItems.filter((item) => active.has(item.id));
       const routeMappings = requirements.map((requirement) => evaluateRouteMapping(requirement, routeItems, supplied.get(requirement.id)));

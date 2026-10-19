@@ -1,5 +1,6 @@
 import { normalizeSkillSupportLabel } from '@lms/types';
-import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSourceText, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
+import { isCareerSkillSelections } from '@lms/types';
+import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerProviderConsent, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillCatalogReference, CareerSkillSelection, CareerSourceText, PersonalRoadmapCreateComposition, RoadmapImportance, SkillSupportRequestInput } from '@lms/types';
 import type { PersonalPendingCommand } from './personal-draft-state';
 
 export interface CareerReview { sources: CareerSourceText[]; consent: boolean }
@@ -66,6 +67,26 @@ export function hasCareerRequirementLabel(requirements: CareerRequirement[], lab
   const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
   const candidate = normalize(label);
   return !!candidate && requirements.some((requirement) => normalize(requirement.label) === candidate);
+}
+
+export function selectedCareerSkills(
+  requirements: CareerRequirement[],
+  catalogRefs: Record<string, CareerSkillCatalogReference> = {},
+): CareerSkillSelection[] {
+  return requirements.flatMap((requirement) => {
+    if (!requirement.confirmed || requirement.negated || !requirement.label.trim()) return [];
+    const catalogRef = catalogRefs[requirement.id];
+    return [{
+      id: requirement.id,
+      label: requirement.label.trim(),
+      priority: requirement.priority,
+      ...(catalogRef ? { catalogRef: { ...catalogRef } } : {}),
+    }];
+  });
+}
+
+export function careerMappingItemSelected(mapping: CareerRequirementMapping, override: CareerConfirmedMapping | undefined, itemId: string): boolean {
+  return override ? override.itemIds.includes(itemId) : mapping.status === 'EXACT' && mapping.itemIds.includes(itemId);
 }
 
 export function unsupportedCareerSkillLabels(requirements: CareerRequirement[], mappings: CareerRequirementMapping[]): string[] {
@@ -136,6 +157,10 @@ export function buildSkillSupportCommand(commandId: string, skillLabel: string):
 export interface CareerCreateCompositionPreview {
   canonicalItems: { itemId: string; importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }[];
   unsupportedSkills: { label: string; importance: RoadmapImportance; intent: 'LEARN' | 'REVIEW' }[];
+}
+
+export function careerPreviewItemIds(preview: CareerCreateCompositionPreview): string[] {
+  return preview.canonicalItems.map(({ itemId }) => itemId);
 }
 
 const importanceRank: Record<RoadmapImportance, number> = { OPTIONAL: 1, RECOMMENDED: 2, REQUIRED: 3 };
@@ -216,6 +241,13 @@ function validCreateCommand(value: unknown): value is PersonalPendingCommand {
   if (!isRecord(value) || !exactKeys(value, ['commandId', 'method', 'path', 'body']) || typeof value.commandId !== 'string' || !PERSONAL_UUID.test(value.commandId)
     || value.method !== 'POST' || value.path !== '/api/my-roadmaps' || !isRecord(value.body)) return false;
   const body = value.body;
+  if (body.mode === 'SKILLS') {
+    return exactKeys(body, ['commandId', 'title', 'mode', 'skills', 'sourceFingerprint'])
+      && body.commandId === value.commandId && typeof body.title === 'string' && !!body.title.trim()
+      && body.title.length <= 200 && !/[\u0000-\u001f\u007f]/.test(body.title)
+      && typeof body.sourceFingerprint === 'string' && /^[a-f0-9]{64}$/.test(body.sourceFingerprint)
+      && isCareerSkillSelections(body.skills) && body.skills.length > 0;
+  }
   if (!exactKeys(body, ['commandId', 'title', 'mode', 'sourceRoadmapId', 'selectedChoices', 'sourceFingerprint', 'expectedMapping', 'composition'])
     || body.commandId !== value.commandId || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200 || /[\u0000-\u001f\u007f]/.test(body.title)
     || body.mode !== 'CLONE' || typeof body.sourceRoadmapId !== 'string' || !PUBLIC_ID.test(body.sourceRoadmapId)

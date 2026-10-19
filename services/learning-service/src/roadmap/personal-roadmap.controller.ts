@@ -20,8 +20,8 @@ export class PersonalRoadmapController {
   constructor(private readonly plans: PersonalRoadmapService) {}
 
   @Get('api/my-roadmaps')
-  async list(@Req() req: Request, @Res() res: Response, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string): Promise<Response> {
-    return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined, page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize) }), 200, 'My Roadmaps loaded');
+  async list(@Req() req: Request, @Res() res: Response, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('search') search?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined, page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize), search }), 200, 'My Roadmaps loaded');
   }
 
   @Get('api/my-roadmaps/legacy-sources')
@@ -114,7 +114,7 @@ export class PersonalRoadmapController {
       }
       return reply(res, traceId(req), status, result, message);
     } catch (error) {
-      if (error instanceof PersonalRoadmapError) return reply(res, traceId(req), error.statusCode, null, `${error.code}: ${error.message}`);
+      if (error instanceof PersonalRoadmapError) return reply(res, traceId(req), error.statusCode, error.data ?? null, `${error.code}: ${error.message}`);
       if (error instanceof Error && error.name === 'ServiceUnavailableException') return reply(res, traceId(req), 503, null, error.message);
       return reply(res, traceId(req), 503, null, 'My Roadmap service is unavailable');
     }

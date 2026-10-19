@@ -16,6 +16,7 @@ import { RoadmapProgressSummary } from './roadmap-progress-summary';
 import { RoadmapGraph, importanceLabels } from './roadmap-graph';
 import { RoadmapItemContent } from './roadmap-item-content';
 import { RoadmapSections } from './roadmap-sections';
+import { orderedRoadmapPlacements } from './roadmap-placement-order';
 import styles from './roadmap-reader.module.css';
 import { buildPersonalFollowHref } from './personal/personal-follow';
 
@@ -33,6 +34,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
   const learner = useRequiredLearner();
   const progress = learner.progress;
   const progressState = learner.phase;
+  const hasUnavailableRequiredChoice = view.roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0);
   const [message, setMessage] = useState('');
   const pending = learner.busy || !!learner.pendingEdit;
   const [itemRetry, setItemRetry] = useState(0);
@@ -121,7 +123,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
   }
 
   const next = progress ? roadmapNextItem(view.roadmap, progress.statuses, choices, null, progress.skippedPlacementIds) : null;
-  const ordered = [...view.roadmap.placements].sort((a, b) => a.order - b.order);
+  const ordered = orderedRoadmapPlacements(view.roadmap);
   const currentIndex = ordered.findIndex(p => p.itemId === itemId);
   const previous = ordered[currentIndex - 1], following = ordered[currentIndex + 1];
   const current = view.items.find(item => item.id === itemId);
@@ -162,12 +164,24 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" className="font-semibold shadow-2xs">
-            <Link prefetch={false} href={buildPersonalFollowHref(view.roadmap.id, view.roadmap.choiceSets, choices)}>
-              <CopyPlus className="size-4" aria-hidden="true" />
-              Chọn theo học
-            </Link>
-          </Button>
+          {hasUnavailableRequiredChoice ? (
+            <div className="flex flex-col gap-1">
+              <Button type="button" variant="outline" disabled aria-describedby="roadmap-follow-disabled-reason" className="font-semibold shadow-2xs">
+                <CopyPlus className="size-4" aria-hidden="true" />
+                Chọn theo học
+              </Button>
+              <p id="roadmap-follow-disabled-reason" className="max-w-xs text-xs text-muted-foreground">
+                Chưa thể chọn theo học vì một nhánh bắt buộc chưa được công bố.
+              </p>
+            </div>
+          ) : (
+            <Button asChild variant="outline" className="font-semibold shadow-2xs">
+              <Link prefetch={false} href={buildPersonalFollowHref(view.roadmap.id, view.roadmap.choiceSets, choices)}>
+                <CopyPlus className="size-4" aria-hidden="true" />
+                Chọn theo học
+              </Link>
+            </Button>
+          )}
           {next && (
             <Button asChild variant="outline" className="border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-semibold shadow-2xs">
               <Link href={href(next)}>
@@ -183,13 +197,22 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
       <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-muted-foreground leading-relaxed">
         <span className="text-base" aria-hidden="true">💡</span>
         <p>
-          <strong className="text-foreground font-semibold">Tự do khám phá:</strong> Mở bất kỳ chủ đề nào để đọc kiến thức. Thứ tự đánh số và các mũi tên tiên quyết là gợi ý học tập chuẩn mực, không khóa nội dung của bạn.
+          <strong className="text-foreground font-semibold">Tự do khám phá:</strong> Mở bất kỳ chủ đề nào để đọc kiến thức. Thứ tự đánh số, gợi ý nền tảng và chủ đề tiếp nối giúp bạn chọn hướng học; mọi nội dung đều mở.
         </p>
       </div>
 
       {/* Choice Sets / Branch Selection */}
       {view.roadmap.choiceSets.map(choice => {
-        const isSingleBranch = choice.candidates.length <= 1;
+        if (!choice.candidates.length) {
+          return (
+            <section key={choice.id} role="status" aria-label={choice.title} className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+              <h2 className="font-semibold">Nhánh đang chuẩn bị/chưa công bố</h2>
+              <p className="mt-1 text-amber-900">{choice.title} chưa có lựa chọn công khai. Bạn vẫn có thể đọc phần kiến thức chung; lựa chọn sẽ xuất hiện khi có nhánh được công bố.</p>
+            </section>
+          );
+        }
+
+        const isSingleBranch = choice.candidates.length === 1;
 
         if (isSingleBranch) {
           const candidate = choice.candidates[0];

@@ -4,8 +4,10 @@ import {
   addExistingItemToRoadmap,
   getCatalogOverviewCounts,
   getItemRoadmapUsage,
+  isSavedRoadmapRecordId,
   parseErrorTarget,
   prepareRoadmapItemDeletion,
+  searchRoadmapItems,
 } from './roadmap-editor-helpers';
 
 const sampleDataset: RoadmapDataset = {
@@ -54,7 +56,7 @@ const sampleDataset: RoadmapDataset = {
       status: 'SUPPORTED',
       scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
       groups: [{ id: 'grp-1', title: 'Foundation', order: 0 }],
-      choiceSets: [],
+      choiceSets: [{ id: 'choice-db', title: 'Database option', required: true, candidates: [{ id: 'candidate-item-1', kind: 'ITEM', itemId: 'item-1' }] }],
       branches: [
         {
           id: 'branch-java',
@@ -62,16 +64,16 @@ const sampleDataset: RoadmapDataset = {
           choiceSetId: 'choice-1',
           status: 'PREVIEW',
           scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
-          coverageManifest: { requirements: [], benchmarks: [] },
+          coverageManifest: { requirements: [{ id: 'req-runtime', topic: 'Runtime', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-runtime', description: 'Handle asynchronous I/O', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-2', outcomeId: 'out-2', coreIdeaIds: [], resourceIds: [] }] }] }], benchmarks: [] },
         },
       ],
       placements: [
-        { id: 'p-1', itemId: 'item-1', groupId: 'grp-1', order: 0, importance: 'REQUIRED', context: '' },
+        { id: 'p-1', itemId: 'item-1', groupId: 'grp-1', order: 0, importance: 'REQUIRED', context: 'Set up the service foundation', choiceMembership: { choiceSetId: 'choice-db', candidateId: 'candidate-item-1' } },
         { id: 'p-2', itemId: 'item-2', groupId: 'grp-1', order: 1, importance: 'REQUIRED', branchId: 'branch-java', context: '' },
       ],
       relations: [],
       links: [],
-      coverageManifest: { requirements: [], benchmarks: [] },
+      coverageManifest: { requirements: [{ id: 'req-storage', topic: 'Storage', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-storage', description: 'Persist application data', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-1', outcomeId: 'out-1', coreIdeaIds: [], resourceIds: [] }] }] }], benchmarks: [] },
     },
     {
       id: 'roadmap-fullstack',
@@ -116,13 +118,45 @@ describe('roadmap-editor-helpers', () => {
     expect(item1Usage).toHaveLength(2);
     expect(item1Usage[0].roadmapId).toBe('roadmap-backend');
     expect(item1Usage[1].roadmapId).toBe('roadmap-fullstack');
+    expect(item1Usage[0]).toMatchObject({
+      groupTitle: 'Foundation',
+      context: 'Set up the service foundation',
+      choiceTitle: 'Database option',
+      candidateTitle: 'Item 1',
+      coverageOutcomes: [{ topic: 'Storage', description: 'Persist application data', status: 'PARTIAL' }],
+    });
 
     const item2Usage = getItemRoadmapUsage(sampleDataset, 'item-2');
     expect(item2Usage).toHaveLength(1);
     expect(item2Usage[0].branchTitle).toBe('Java Branch');
+    expect(item2Usage[0].coverageOutcomes).toEqual([{ topic: 'Runtime', description: 'Handle asynchronous I/O', status: 'PARTIAL', branchTitle: 'Java Branch' }]);
 
     const item3Usage = getItemRoadmapUsage(sampleDataset, 'item-3');
     expect(item3Usage).toHaveLength(0);
+  });
+
+  it('recognizes persisted root and nested IDs while leaving draft IDs editable', () => {
+    expect(isSavedRoadmapRecordId(sampleDataset, sampleDataset, ['items', '0', 'id'], 'item-1')).toBe(true);
+    expect(isSavedRoadmapRecordId(sampleDataset, sampleDataset, ['items', '0', 'content', 'outcomes', '0', 'id'], 'out-1')).toBe(true);
+    expect(isSavedRoadmapRecordId(sampleDataset, sampleDataset, ['items', '0', 'content', 'outcomes', '0', 'id'], 'out-new')).toBe(false);
+    const draftDataset = structuredClone(sampleDataset);
+    draftDataset.items.push({ ...draftDataset.items[0], id: 'item-new' });
+    expect(isSavedRoadmapRecordId(sampleDataset, draftDataset, ['items', '3', 'id'], 'item-new')).toBe(false);
+  });
+
+  it('searches aliases, scope, topic, and usage while filtering draft validation and placement state', () => {
+    const dataset = structuredClone(sampleDataset);
+    const item = dataset.items[0];
+    item.aliases = ['TS', 'Typed scripting'];
+    item.tags = ['language'];
+    item.content.scope = 'Typed variables and functions';
+    item.provenance.topic = 'Programming';
+    const filters = { topic: 'Programming', validation: 'CLEAN' as const, usage: 'USED' as const };
+
+    expect(searchRoadmapItems(dataset, 'typed scripting', filters, []).map(value => value.id)).toEqual(['item-1']);
+    expect(searchRoadmapItems(dataset, 'persist application data', { ...filters, topic: 'ALL' }, []).map(value => value.id)).toEqual(['item-1']);
+    expect(searchRoadmapItems(dataset, '', { ...filters, validation: 'ISSUES' }, ['Invalid core: item-1/idea-1']).map(value => value.id)).toEqual(['item-1']);
+    expect(searchRoadmapItems(dataset, '', { ...filters, usage: 'UNPLACED' }, []).map(value => value.id)).toEqual([]);
   });
 
   it('addExistingItemToRoadmap adds placement without increasing items count', () => {

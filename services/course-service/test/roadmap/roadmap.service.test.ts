@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
-import {emptyRoadmapDataset} from '@lms/types';
+import {emptyRoadmapDataset,validateRoadmapDataset} from '@lms/types';
+import {ROADMAP_DATASET} from '../../../../data/canonical/dataset.js';
 import {RoadmapService} from '../../src/roadmap/roadmap.service.js';
 import {cacheGet,cacheInvalidate} from '@lms/cache';
 vi.mock('@lms/cache',()=>({cacheGet:vi.fn(async(_key:string,load:()=>Promise<unknown>)=>load()),cacheInvalidate:vi.fn(async()=>{})}));
@@ -67,6 +68,7 @@ describe('canonical Roadmap workflow',()=>{
      if(select?.publishedDataset){await pending;return {publishedDataset:state.publishedDataset};}
      return {revision:state.revision,status:state.status,publishedAt:state.publishedAt};
    });
+   prisma.roadmapCatalogState.findUnique.mockClear();
    const first=service.getInternalSnapshot(),second=service.getInternalSnapshot();release();
    const [a,b]=await Promise.all([first,second]);
    expect(prisma.roadmapCatalogState.findUnique.mock.calls.filter(([args]:any[])=>args.select?.publishedDataset)).toHaveLength(1);
@@ -98,6 +100,24 @@ describe('canonical Roadmap workflow',()=>{
    await service.review('reviewer',1,'Technical independent actor review');await service.publish('editor',1);
    expect((await service.getInternalSnapshot()).dataset.id).toBe('catalog.updated');
    await service.replaceDraft('editor',dataset,1);expect(state.status).toBe('DRAFT');expect(state.reviewedHash).toBeNull();
+ });
+ it('rejects renaming a published Item even when the replacement dataset updates every internal reference',async()=>{
+   const original=structuredClone(ROADMAP_DATASET);
+   await service.replaceDraft('editor',original,0);await service.review('reviewer',1,'Independent technical review');await service.publish('editor',1);
+   const oldId=original.items.find(item=>original.roadmaps.some(roadmap=>roadmap.placements.some(placement=>placement.itemId===item.id)))!.id;
+   const newId=`${oldId}.renamed`;
+   const rename=(value:any):any=>typeof value==='string'?value===oldId?newId:value:Array.isArray(value)?value.map(rename):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,child])=>[key,rename(child)])):value;
+   const renamed=rename(structuredClone(original));
+   expect(validateRoadmapDataset(renamed)).toEqual([]);
+   const result=await service.replaceDraft('next-editor',renamed,1).then(()=> 'accepted',(error:any)=>error.code);
+   expect(result).toBe('STABLE_ITEM_ID');
+   expect(state.draftDataset.items.some((item:any)=>item.id===oldId)).toBe(true);
+   expect(state.draftDataset.items.some((item:any)=>item.id===newId)).toBe(false);
+ });
+ it('still permits deleting unpublished draft-only Items',async()=>{
+   await service.replaceDraft('editor',structuredClone(ROADMAP_DATASET),0);
+   await service.replaceDraft('editor',emptyRoadmapDataset(),1);
+   expect(state.draftDataset.items).toEqual([]);
  });
  it('rejects stale CAS and malformed input without overwriting the saved draft',async()=>{await service.replaceDraft('editor',emptyRoadmapDataset(),0);await expect(service.replaceDraft('editor',emptyRoadmapDataset(),0)).rejects.toMatchObject({code:'REVISION_CONFLICT'});await expect(service.replaceDraft('editor',{schemaVersion:2},1)).rejects.toMatchObject({code:'INVALID_DATASET'});expect(state.revision).toBe(1);});
  it('binds review to the exact draft and refuses storage tampering',async()=>{await service.replaceDraft('editor',emptyRoadmapDataset(),0);await service.review('reviewer',1,'Independent technical review');state.draftDataset.id='tampered.catalog';await expect(service.publish('editor',1)).rejects.toMatchObject({code:'REVIEW_REQUIRED'});});

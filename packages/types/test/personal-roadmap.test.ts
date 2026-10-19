@@ -21,6 +21,17 @@ const blank: PersonalRoadmapDocument = {
 };
 
 describe('personal roadmap shared contract', () => {
+  it('validates bounded source-free skill provenance without requiring unsupported learning nodes', () => {
+    const document = { ...blank, skillSources: [
+      { id: 'skill.sql', label: 'SQL', support: 'FULL_ROADMAP', roadmapId: 'roadmap.sql', itemIds: ['sql', 'sql-transactions'] },
+      { id: 'skill.unknown', label: 'Unsupported', support: 'UNSUPPORTED', itemIds: [] },
+    ] };
+    expect(validatePersonalRoadmapDocument(document).errors).toEqual([]);
+    const leaking = { ...document, skillSources: [{ ...document.skillSources[0], sourceText: 'Private CV' }] };
+    expect(validatePersonalRoadmapDocument(leaking).errors).toContainEqual({ path: 'skillSources[0]', reason: 'INVALID_SKILL_SOURCE' });
+    const duplicate = { ...document, skillSources: [document.skillSources[0], document.skillSources[0]] };
+    expect(validatePersonalRoadmapDocument(duplicate).errors.some(error => error.reason === 'INVALID_SKILL_SOURCE')).toBe(true);
+  });
   it('accepts reordered sibling groups without requiring their storage array to change', () => {
     const doc: PersonalRoadmapDocument = { ...blank, groups: [
       { id: 'first', title: 'First', order: 1 },
@@ -251,5 +262,24 @@ describe('personal roadmap shared contract', () => {
     const existing = ['Backend — Java', 'Backend — Java (1)'];
     expect(suggestPersonalRoadmapTitle('Backend — Java', existing)).toBe('Backend — Java (2)');
     expect(suggestPersonalRoadmapTitle('Frontend', existing)).toBe('Frontend (1)');
+  });
+
+  it('keeps suggestions within the 200 UTF-16 unit title limit and skips occupied suffixes', () => {
+    const base = 'T'.repeat(200);
+    const firstSuggestion = `${'T'.repeat(196)} (1)`;
+
+    expect(suggestPersonalRoadmapTitle(base, [])).toBe(firstSuggestion);
+    expect(suggestPersonalRoadmapTitle(base, [firstSuggestion])).toBe(`${'T'.repeat(196)} (2)`);
+  });
+
+  it('does not split a surrogate pair while truncating a long suggestion', () => {
+    const base = `${'T'.repeat(195)}😀${'B'.repeat(3)}`;
+    const firstSuggestion = `${'T'.repeat(195)} (1)`;
+    const suggestion = suggestPersonalRoadmapTitle(base, [firstSuggestion]);
+
+    expect(suggestion).toBe(`${'T'.repeat(195)} (2)`);
+    expect(suggestion.length).toBeLessThanOrEqual(200);
+    expect(suggestion).not.toMatch(/[\uD800-\uDBFF]$/);
+    expect(suggestion).not.toMatch(/^[\uDC00-\uDFFF]/);
   });
 });

@@ -6,6 +6,7 @@ import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { ItemProgress } from '@/components/roadmap/item-progress';
 import { RoadmapItemContent } from '@/components/roadmap/roadmap-item-content';
 import { RoadmapRetry } from '@/components/roadmap/roadmap-retry';
+import { orderedRoadmapPlacements } from '@/components/roadmap/roadmap-placement-order';
 import { getTechTheme } from '@/components/roadmap/roadmap-tech-theme';
 import { Badge } from '@/components/ui/badge';
 
@@ -32,8 +33,10 @@ export default async function RoadmapItemPage({
     );
   }
 
-  const placement = roadmap.data.roadmap.placements.find(p => p.itemId === itemId);
+  const orderedPlacements = orderedRoadmapPlacements(roadmap.data.roadmap);
+  const placement = orderedPlacements.find(p => p.itemId === itemId);
   if (!placement) notFound();
+  const placementNumber = orderedPlacements.findIndex(p => p.id === placement.id) + 1;
 
   if (!result.success || !result.data) {
     return (
@@ -137,7 +140,7 @@ export default async function RoadmapItemPage({
             <span>{theme.domainLabel}</span>
           </div>
           <span className="inline-flex items-center rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground">
-            #{String(placement.order).padStart(2, '0')}
+            #{String(placementNumber).padStart(2, '0')}
           </span>
           <Badge
             variant="outline"
@@ -168,7 +171,7 @@ export default async function RoadmapItemPage({
           <div className="flex flex-col gap-2.5">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <CornerDownRight className="size-3.5 text-primary" aria-hidden="true" />
-              Nền tảng học trước
+              Nền tảng nên học trước
             </span>
             {prerequisites.length > 0 ? (
               <ul className="flex flex-wrap gap-2">
@@ -181,14 +184,14 @@ export default async function RoadmapItemPage({
                     >
                       <span>{prereqItem.title}</span>
                       <span className="text-[10px] text-muted-foreground font-normal">
-                        ({rel.type === 'PREREQUISITE' ? 'tiên quyết' : 'khuyến nghị'})
+                        ({rel.type === 'PREREQUISITE' ? 'gợi ý nền tảng' : 'khuyến nghị'})
                       </span>
                     </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-xs text-muted-foreground">Chủ đề khởi đầu, không yêu cầu chủ đề tiên quyết.</p>
+              <p className="text-xs text-muted-foreground">Chưa có gợi ý nền tảng học trước cho chủ đề này.</p>
             )}
           </div>
 
@@ -196,7 +199,7 @@ export default async function RoadmapItemPage({
           <div className="flex flex-col gap-2.5">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <ArrowRight className="size-3.5 text-emerald-600" aria-hidden="true" />
-              Mở khóa chủ đề tiếp theo
+              Chủ đề tiếp nối
             </span>
             {unlocks.length > 0 ? (
               <ul className="flex flex-wrap gap-2">
@@ -209,7 +212,7 @@ export default async function RoadmapItemPage({
                     >
                       <span>{unlockItem.title}</span>
                       <span className="text-[10px] text-muted-foreground font-normal">
-                        ({rel.type === 'PREREQUISITE' ? 'tiên quyết' : 'khuyến nghị'})
+                        ({rel.type === 'PREREQUISITE' ? 'gợi ý nền tảng' : 'khuyến nghị'})
                       </span>
                     </Link>
                   </li>
