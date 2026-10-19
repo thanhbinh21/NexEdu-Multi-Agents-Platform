@@ -5,9 +5,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.devsecops',
     slug: 'devsecops',
     title: 'Kỹ sư DevSecOps',
-    description: '[CANDIDATE] Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.',
+    description: 'Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư DevSecOps'],
@@ -16,7 +16,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.devsecops',
-          description: '[CANDIDATE] Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.'
+          description: 'Lộ trình tích hợp an toàn thông tin vào quy trình phát triển và vận hành phần mềm: quản lý lỗ hổng mã nguồn SAST/DAST, bảo mật container, quản lý bí mật (Secrets Management) và tuân thủ hạ tầng dưới dạng mã.'
         }
       ]
     },
@@ -130,9 +130,9 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
     id: 'roadmap.mlops-engineer',
     slug: 'mlops-engineer',
     title: 'Kỹ sư MLOps',
-    description: '[CANDIDATE] Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.',
+    description: 'Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.',
     kind: 'ROLE_BASED',
-    status: 'DRAFT',
+    status: 'PREVIEW',
     scope: {
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư MLOps'],
@@ -141,7 +141,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       outcomes: [
         {
           id: 'scope.mlops-engineer',
-          description: '[CANDIDATE] Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.'
+          description: 'Lộ trình vận hành hệ thống học máy (Machine Learning Operations): tự động hóa pipeline CI/CD cho mô hình, quản lý vòng đời huấn luyện và phiên bản, đóng gói container phục vụ suy luận API và giám sát độ lệch dữ liệu sản xuất.'
         }
       ]
     },

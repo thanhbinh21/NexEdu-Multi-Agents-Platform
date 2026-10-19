@@ -160,8 +160,8 @@ describe('career skill composition', () => {
     }));
     const result = await buildCareerSkillComposition(source, selections);
 
-    expect(publicSkills).toHaveLength(28);
-    expect(result.groups).toHaveLength(28);
+    expect(publicSkills).toHaveLength(40);
+    expect(result.groups).toHaveLength(40);
     expect(result.groups.length).toBeLessThanOrEqual(100);
     expect(result.canonicalItems.length).toBeLessThanOrEqual(500);
     expect(new Set(result.canonicalItems.map(({ itemId }) => itemId))).toEqual(expectedItemIds);
