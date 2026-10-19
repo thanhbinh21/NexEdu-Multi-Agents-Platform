@@ -404,9 +404,10 @@ export class CareerIntelligenceService implements OnModuleInit, OnModuleDestroy 
         if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
         return this.fallback(deterministic, 'AI_PROVIDER_INVALID_OUTPUT');
       }
-      await this.settleUsage(usageReservation, cost, 'SUCCEEDED', 'USED');
+      const hasMentions = requirements.length > 0;
+      await this.settleUsage(usageReservation, cost, 'SUCCEEDED', hasMentions ? 'USED' : 'EMPTY_OUTPUT');
       if (Date.now() >= deadlineAt.getTime()) return this.fallback(deterministic, 'AI_DEADLINE_EXCEEDED');
-      if (requirements.length === 0 && deterministic.length > 0) {
+      if (!hasMentions) {
         return this.fallback(deterministic, 'AI_EMPTY_OUTPUT_FALLBACK');
       }
       return { requirements, provider: { requested: true, used: true, status: 'USED' } };

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 
 export class PersonalRoadmapError extends Error {
-  constructor(readonly code: string, readonly statusCode: number, message: string) { super(message); this.name = 'PersonalRoadmapError'; }
+  constructor(readonly code: string, readonly statusCode: number, message: string, readonly data?: unknown) { super(message); this.name = 'PersonalRoadmapError'; }
 }
 export const PERSONAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_REVISION = 2_147_483_647;
@@ -23,9 +23,13 @@ export function personalFingerprint(value: unknown): string {
 }
 export interface CommandAck { planId: string; revision: number; progressRevision?: number; commandId: string; replayed: boolean }
 type Receipt = { payloadHash: string; result: unknown };
+type CommandResult = CommandAck & { privateData?: unknown };
+function publicAck(result: CommandResult, replayed: boolean): CommandAck {
+  return { planId: result.planId, revision: result.revision, ...(result.progressRevision === undefined ? {} : { progressRevision: result.progressRevision }), commandId: result.commandId, replayed };
+}
 function replay(receipt: Receipt, hash: string): CommandAck {
   if (receipt.payloadHash !== hash) throw new PersonalRoadmapError('COMMAND_MISMATCH', 409, 'Command đã được dùng cho yêu cầu khác');
-  return { ...(receipt.result as CommandAck), replayed: true };
+  return publicAck(receipt.result as CommandResult, true);
 }
 function isTransactionConflict(error: unknown): boolean {
   if (!personalRecord(error)) return false;
@@ -37,7 +41,7 @@ function isTransactionConflict(error: unknown): boolean {
 /** Prepare owner reads only after receipt lookup and outside the transaction. */
 export async function runPersonalCommand<T = undefined>(
   prisma: PrismaClient, actor: string, operation: string, target: string | null, commandId: string,
-  payload: unknown, mutation: (tx: Prisma.TransactionClient, prepared: T) => Promise<CommandAck>,
+  payload: unknown, mutation: (tx: Prisma.TransactionClient, prepared: T) => Promise<CommandResult>,
   prepare?: () => Promise<T>,
 ): Promise<CommandAck> {
   if (!PERSONAL_UUID.test(commandId)) throw new PersonalRoadmapError('INVALID_INPUT', 400, 'commandId phải là UUID');
@@ -50,10 +54,11 @@ export async function runPersonalCommand<T = undefined>(
     return await prisma.$transaction(async tx => {
       const existing = await tx.personalRoadmapCommand.findUnique({ where: key });
       if (existing) return replay(existing, hash);
-      const ack = await mutation(tx, prepared);
+      const result = await mutation(tx, prepared);
+      const ack = publicAck(result, false);
       await tx.personalRoadmapCommand.create({ data: {
         ownerId: actor, commandId, planId: ack.planId, operation, payloadHash: hash,
-        result: ack as unknown as Prisma.InputJsonValue,
+        result: result as unknown as Prisma.InputJsonValue,
       } });
       return ack;
     }, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 30_000 });

@@ -189,16 +189,48 @@ export interface RoadmapCoverageMapping {
 export type RoadmapProgressStatus = 'NOT_STARTED' | 'LEARNING' | 'REVIEWED' | 'COMPLETED';
 export interface RoadmapAdminState { revision: number; status: 'DRAFT' | 'REVIEW' | 'PUBLISHED'; reviewedBy: string | null; reviewNote: string | null; editedBy: string[]; dataset: RoadmapDataset }
 /** Public visibility uses support status; the full canonical seed remains available to owner/Admin. */
+function publicCoverageManifest(manifest:RoadmapCoverageManifest,itemIds:Set<string>,mappings:RoadmapItemResourceMapping[]):RoadmapCoverageManifest {
+  return {...manifest,requirements:manifest.requirements.map(requirement=>({...requirement,outcomes:requirement.outcomes.map(outcome=>({...outcome,mappings:outcome.mappings.flatMap(mapping=>{
+    if(!itemIds.has(mapping.itemId))return [];
+    const resourceIds=mapping.resourceIds.filter(id=>mappings.some(resource=>resource.itemId===mapping.itemId&&resource.resourceId===id&&resource.outcomeIds.includes(mapping.outcomeId)));
+    return resourceIds.length?[{...mapping,resourceIds}]:[];
+  })}))}))};
+}
 export function publicRoadmapDataset(dataset:RoadmapDataset):RoadmapDataset {
   const visible=dataset.roadmaps.filter(r=>r.status==='PREVIEW'||r.status==='SUPPORTED');
   const roadmapIds=new Set(visible.map(r=>r.id));
-  const itemIds=new Set(visible.flatMap(r=>r.placements.map(p=>p.itemId)));
+  const roadmaps=visible.map(r=>{
+    const branches=r.branches.filter(b=>b.status==='PREVIEW'||b.status==='SUPPORTED');
+    const branchIds=new Set(branches.map(b=>b.id));
+    const placements=r.placements.filter(p=>!p.branchId||branchIds.has(p.branchId));
+    const choiceSets=r.choiceSets.flatMap(choice=>{
+      const candidates=choice.candidates.filter(candidate=>placements.some(p=>p.choiceMembership?.choiceSetId===choice.id&&p.choiceMembership.candidateId===candidate.id&&(candidate.kind==='ITEM'?p.itemId===candidate.itemId:p.branchId===candidate.branchId)));
+      return candidates.length||choice.required?[{...choice,candidates}]:[];
+    });
+    const candidateIds=new Map(choiceSets.map(choice=>[choice.id,new Set(choice.candidates.map(candidate=>candidate.id))]));
+    const retainedPlacements=placements.filter(p=>!p.choiceMembership||candidateIds.get(p.choiceMembership.choiceSetId)?.has(p.choiceMembership.candidateId));
+    const retainedPlacementIds=new Set(retainedPlacements.map(p=>p.id));
+    const retainedBranchIds=new Set(choiceSets.flatMap(choice=>choice.candidates.flatMap(candidate=>candidate.kind==='BRANCH'?[candidate.branchId]:[])));
+    const groupsById=new Map(r.groups.map(group=>[group.id,group]));
+    const groupIds=new Set(retainedPlacements.map(p=>p.groupId));
+    for(const id of [...groupIds])for(let parentId=groupsById.get(id)?.parentId;parentId&&!groupIds.has(parentId);parentId=groupsById.get(parentId)?.parentId)groupIds.add(parentId);
+    const routeItemIds=new Set(retainedPlacements.map(p=>p.itemId));
+    const resourceIds=new Set(dataset.resources.map(resource=>resource.id));
+    const mappings=dataset.itemResourceMappings.filter(mapping=>routeItemIds.has(mapping.itemId)&&resourceIds.has(mapping.resourceId));
+    const coverageManifest=publicCoverageManifest(r.coverageManifest,routeItemIds,mappings);
+    return {...r,groups:r.groups.filter(group=>groupIds.has(group.id)),choiceSets,
+      placements:retainedPlacements,relations:r.relations.filter(relation=>retainedPlacementIds.has(relation.fromPlacementId)&&retainedPlacementIds.has(relation.toPlacementId)),
+      links:r.links.filter(link=>roadmapIds.has(link.targetRoadmapId)),coverageManifest,
+      branches:branches.filter(branch=>retainedBranchIds.has(branch.id)).map(branch=>({...branch,coverageManifest:publicCoverageManifest(branch.coverageManifest,routeItemIds,mappings)}))};
+  });
+  const itemIds=new Set(roadmaps.flatMap(r=>r.placements.map(p=>p.itemId)));
   const items=dataset.items.filter(i=>itemIds.has(i.id));
-  const itemResourceMappings=dataset.itemResourceMappings.filter(m=>itemIds.has(m.itemId));
+  const resourceIdSet=new Set(dataset.resources.map(r=>r.id));
+  const itemResourceMappings=dataset.itemResourceMappings.filter(m=>itemIds.has(m.itemId)&&resourceIdSet.has(m.resourceId));
   const resourceIds=new Set(itemResourceMappings.map(m=>m.resourceId));
   const resources=dataset.resources.filter(r=>resourceIds.has(r.id));
   const sourceIds=new Set([...items.flatMap(i=>i.provenance.sourceIds),...items.flatMap(i=>i.content.sourceIds),...resources.map(r=>r.sourceId)]);
-  return {...dataset,roadmaps:visible.map(r=>({...r,links:r.links.filter(l=>roadmapIds.has(l.targetRoadmapId))})),items,itemResourceMappings,resources,sources:dataset.sources.filter(s=>sourceIds.has(s.id))};
+  return {...dataset,roadmaps,items,itemResourceMappings,resources,sources:dataset.sources.filter(s=>sourceIds.has(s.id))};
 }
 export interface RoadmapCatalogSnapshot { dataset: RoadmapDataset }
 export interface RoadmapDetailView { roadmap: Roadmap; items: RoadmapItem[] }
@@ -373,7 +405,7 @@ export function validateRoadmapDataset(value: unknown): string[] {
       if(new Set(r.placements.map((p:any)=>p.itemId)).size!==r.placements.length)fail(`Duplicate item placement: ${r.id}`);
       for(const g of groups.values()) if(!text(g.title)||!Number.isSafeInteger(g.order)||g.order<0||g.parentId&&!groups.has(g.parentId)) fail(`Invalid group: ${r.id}/${g.id}`);
       cycle([...groups.values()].filter(g=>g.parentId).map(g=>[g.parentId,g.id]),`${r.id}/groups`);
-      for(const choice of choices.values()) {if(!text(choice.title)||typeof choice.required!=='boolean'||!Array.isArray(choice.candidates)||!choice.candidates.length) fail(`Invalid choice: ${r.id}/${choice.id}`);else {identities(choice.candidates,`${r.id}/${choice.id}`);for(const c of choice.candidates) if(c.kind==='ITEM'?!items.has(c.itemId):c.kind!=='BRANCH'||!branches.has(c.branchId)||branches.get(c.branchId).choiceSetId!==choice.id) fail(`Invalid choice candidate: ${r.id}/${c.id}`);} }
+      for(const choice of choices.values()) {if(!text(choice.title)||typeof choice.required!=='boolean'||!Array.isArray(choice.candidates)||!choice.candidates.length&&!(r.status==='PREVIEW'&&choice.required)) fail(`Invalid choice: ${r.id}/${choice.id}`);else {identities(choice.candidates,`${r.id}/${choice.id}`);for(const c of choice.candidates) if(c.kind==='ITEM'?!items.has(c.itemId):c.kind!=='BRANCH'||!branches.has(c.branchId)||branches.get(c.branchId).choiceSetId!==choice.id) fail(`Invalid choice candidate: ${r.id}/${c.id}`);} }
       for(const p of placements.values()) {if(!items.has(p.itemId)||!groups.has(p.groupId)||!Number.isSafeInteger(p.order)||p.order<0||!text(p.context)||!['REQUIRED','RECOMMENDED','OPTIONAL'].includes(p.importance)||p.branchId&&!branches.has(p.branchId)) fail(`Invalid placement: ${r.id}/${p.id}`);if(p.choiceMembership){const choice=choices.get(p.choiceMembership.choiceSetId),c=choice?.candidates?.find((c:any)=>c.id===p.choiceMembership.candidateId);if(!c||(c.kind==='ITEM'?c.itemId!==p.itemId:c.branchId!==p.branchId)) fail(`Invalid choice membership: ${r.id}/${p.id}`);}if(p.branchId&&(!p.choiceMembership||branches.get(p.branchId)?.choiceSetId!==p.choiceMembership.choiceSetId))fail(`Branch placement without choice: ${r.id}/${p.id}`);}
       for(const choice of choices.values())for(const candidate of choice.candidates??[])if(!r.placements.some((p:any)=>p.choiceMembership?.choiceSetId===choice.id&&p.choiceMembership?.candidateId===candidate.id))fail(`Choice candidate has no route: ${r.id}/${candidate.id}`);
       if(r.status==='SUPPORTED')for(const choice of choices.values())for(const candidate of choice.candidates??[])if(candidate.kind==='BRANCH'&&branches.get(candidate.branchId)?.status!=='SUPPORTED')fail(`Supported roadmap offers unsupported branch: ${r.id}/${candidate.branchId}`);

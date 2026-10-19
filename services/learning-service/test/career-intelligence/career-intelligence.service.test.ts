@@ -361,18 +361,23 @@ describe('CareerIntelligenceService', () => {
     expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledOnce();
   });
 
-  it('returns empty requirements when both AI and deterministic extraction find no skills', async () => {
+  it('reports empty AI extraction as fallback while accounting for its provider cost', async () => {
     configureGroq();
     vi.stubGlobal('fetch', vi.fn(async () => providerResponse({ mentions: [] })));
     const database = prisma();
-    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null);
+    const receipt = { id: 'receipt-both-empty', status: 'RESERVED', reservedUsdMicros: 80_000n };
+    database.tx.careerAiUsageReceipt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(receipt as never);
     const service = new CareerIntelligenceService(database as never);
     const result = await service.analyzeCareerSources('learner-1', {
       sources: [{ kind: 'JD', text: 'General communication and teamwork.' }], useAi: true, commandId: 'request-both-empty',
       consent: { accepted: true, provider: 'groq', model: 'openai/gpt-oss-120b', termsVersion: 'groq-career-v1' },
     });
 
-    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.provider).toMatchObject({ used: false, status: 'FALLBACK', reason: 'AI_EMPTY_OUTPUT_FALLBACK' });
     expect(result.requirements).toEqual([]);
+    expect(database.tx.careerAiUsageReceipt.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: receipt.id },
+      data: expect.objectContaining({ status: 'SUCCEEDED', actualUsdMicros: 45n, outcome: 'EMPTY_OUTPUT' }),
+    }));
   });
 });

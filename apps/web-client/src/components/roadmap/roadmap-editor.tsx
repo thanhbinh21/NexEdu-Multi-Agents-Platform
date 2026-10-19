@@ -1,16 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   FileEdit,
   GitBranch,
-  Layers,
   Plus,
   RefreshCw,
   Save,
@@ -30,7 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { RoadmapEditorField, makeRoadmapEditorRow } from './roadmap-editor-form';
+import { RoadmapEditorRecordFields, makeRoadmapEditorRow, type RoadmapEditorCollection } from './roadmap-editor-form';
 import {
   addExistingItemToRoadmap,
   createDraftItem,
@@ -38,12 +36,14 @@ import {
   diffRoadmapDrafts,
   getCatalogOverviewCounts,
   getItemRoadmapUsage,
+  isSavedRoadmapRecordId,
   parseErrorTarget,
   prepareRoadmapItemDeletion,
+  searchRoadmapItems,
 } from './roadmap-editor-helpers';
 import { RoadmapEditorPreview } from './roadmap-editor-preview';
 
-type Collection = 'roadmaps' | 'items' | 'sources' | 'resources' | 'itemResourceMappings';
+type Collection = RoadmapEditorCollection;
 
 const labels: Record<Collection, string> = {
   roadmaps: 'Roadmaps',
@@ -80,12 +80,16 @@ export function RoadmapEditor({
   const [importText, setImportText] = useState('');
 
   // WP4 state
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [itemReuseOpen, setItemReuseOpen] = useState(false);
   const [itemReuseSearch, setItemReuseSearch] = useState('');
   const [itemReuseGroupId, setItemReuseGroupId] = useState('');
+  const [itemTopicFilter, setItemTopicFilter] = useState('ALL');
+  const [itemValidationFilter, setItemValidationFilter] = useState<'ALL' | 'ISSUES' | 'CLEAN'>('ALL');
+  const [itemUsageFilter, setItemUsageFilter] = useState<'ALL' | 'USED' | 'UNPLACED'>('ALL');
+  const [focusPlacementId, setFocusPlacementId] = useState<string | null>(null);
 
   const dirty = JSON.stringify(dataset) !== JSON.stringify(state.dataset);
   const errors = useMemo(() => validateRoadmapDataset(dataset), [dataset]);
@@ -94,6 +98,17 @@ export function RoadmapEditor({
 
   const rows = dataset[collection];
   const row = rows[index] as unknown as Record<string, unknown> | undefined;
+  const readOnlyId = (path: string[], id: string) => isSavedRoadmapRecordId(state.dataset, dataset, path, id);
+  const itemTopics = useMemo(() => [...new Set(dataset.items.map(item => item.provenance.topic.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [dataset.items]);
+  const itemSearchMatches = useMemo(() => collection === 'items'
+    ? new Set(searchRoadmapItems(dataset, searchQuery, { topic: itemTopicFilter, validation: itemValidationFilter, usage: itemUsageFilter }, errors).map(item => item.id))
+    : null,
+  [collection, dataset, searchQuery, itemTopicFilter, itemValidationFilter, itemUsageFilter, errors]);
+
+  useEffect(() => {
+    if (collection !== 'roadmaps' || !focusPlacementId) return;
+    document.getElementById(`roadmap-placement-${focusPlacementId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [collection, index, focusPlacementId]);
 
   // Filtered rows for left sidebar
   const filteredRowsWithIndices = useMemo(() => {
@@ -101,6 +116,8 @@ export function RoadmapEditor({
     return (rows as unknown as Array<Record<string, unknown>>)
       .map((r, originalIndex) => ({ r, originalIndex }))
       .filter(({ r }) => {
+        if (collection === 'items' && itemSearchMatches && !itemSearchMatches.has(String(r.id))) return false;
+        if (collection === 'items') return true;
         if (statusFilter !== 'ALL') {
           if (collection === 'roadmaps' && r.status !== statusFilter) return false;
           if (collection === 'resources' && r.reviewStatus !== statusFilter) return false;
@@ -113,16 +130,18 @@ export function RoadmapEditor({
         const slug = String(r.slug ?? '').toLowerCase();
         const itemId = String(r.itemId ?? '').toLowerCase();
         const resourceId = String(r.resourceId ?? '').toLowerCase();
+        const searchableRecord = JSON.stringify(r).toLowerCase();
         return (
           title.includes(query) ||
           id.includes(query) ||
           summary.includes(query) ||
           slug.includes(query) ||
           itemId.includes(query) ||
-          resourceId.includes(query)
+          resourceId.includes(query) ||
+          searchableRecord.includes(query)
         );
       });
-  }, [rows, searchQuery, statusFilter, collection]);
+  }, [rows, searchQuery, statusFilter, collection, itemSearchMatches]);
 
   // Backlink usage for current Item
   const itemUsage = useMemo(() => {
@@ -130,7 +149,7 @@ export function RoadmapEditor({
       return getItemRoadmapUsage(dataset, String(row.id));
     }
     return [];
-  }, [collection, row?.id, dataset]);
+  }, [collection, row, dataset]);
 
   // Available items for reuse in currently selected Roadmap
   const availableItemsForReuse = useMemo(() => {
@@ -141,21 +160,15 @@ export function RoadmapEditor({
         ? (row.placements as Array<{ itemId: string }>).map((p) => p.itemId)
         : []
     );
+    const matches = new Set(searchRoadmapItems(dataset, itemReuseSearch, { topic: 'ALL', validation: 'ALL', usage: 'ALL' }, errors).map(item => item.id));
     return dataset.items
       .map((item) => ({
         item,
         usageCount: getItemRoadmapUsage(dataset, item.id).length,
         alreadyInRoadmap: currentPlacements.has(item.id),
       }))
-      .filter(({ item }) => {
-        if (!q) return true;
-        return (
-          item.title.toLowerCase().includes(q) ||
-          item.id.toLowerCase().includes(q) ||
-          item.summary.toLowerCase().includes(q)
-        );
-      });
-  }, [collection, row, dataset, itemReuseSearch]);
+      .filter(({ item }) => !q || matches.has(item.id));
+  }, [collection, row, dataset, itemReuseSearch, errors]);
 
   const canReview = !dirty && state.status === 'DRAFT' && !state.editedBy.includes(actorId);
   const canPublish = !dirty && state.status === 'REVIEW' && !!state.reviewedBy && !state.editedBy.includes(state.reviewedBy);
@@ -169,6 +182,10 @@ export function RoadmapEditor({
     setIndex(0);
     setSearchQuery('');
     setStatusFilter('ALL');
+    setItemTopicFilter('ALL');
+    setItemValidationFilter('ALL');
+    setItemUsageFilter('ALL');
+    setFocusPlacementId(null);
   }
 
   function add() {
@@ -204,6 +221,11 @@ export function RoadmapEditor({
       : makeRoadmapEditorRow(collection, [collection], dataset);
 
     (next[collection] as unknown[]).push(value);
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setItemTopicFilter('ALL');
+    setItemValidationFilter('ALL');
+    setItemUsageFilter('ALL');
     setIndex(next[collection].length - 1);
     setDataset(next);
   }
@@ -491,7 +513,7 @@ export function RoadmapEditor({
       )}
 
       {/* Main 2-or-3 column workspace */}
-      <div className={`grid gap-6 ${showPreview && row ? 'lg:grid-cols-[16rem_minmax(0,1fr)_minmax(18rem,0.65fr)]' : 'lg:grid-cols-[16rem_minmax(0,1fr)]'}`}>
+      <div className={`grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] ${showPreview && row ? 'xl:grid-cols-[16rem_minmax(0,1fr)_minmax(18rem,0.65fr)]' : ''}`}>
         {/* Left Sidebar */}
         <aside className="space-y-4">
           <nav aria-label="Nhóm dữ liệu biên tập" className="grid gap-1">
@@ -511,7 +533,7 @@ export function RoadmapEditor({
                   onClick={() => handleSelectCollection(key)}
                 >
                   <span className="truncate">{labels[key]}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${active ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground'}`}>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${active ? 'bg-primary-foreground text-primary' : 'bg-muted text-foreground'}`}>
                     {dataset[key].length}
                   </span>
                 </button>
@@ -568,6 +590,25 @@ export function RoadmapEditor({
                 <option value="REVIEWED">REVIEWED (Đã duyệt)</option>
                 <option value="REJECTED">REJECTED (Từ chối)</option>
               </select>
+            )}
+
+            {collection === 'items' && (
+              <>
+                <select value={itemTopicFilter} onChange={event => setItemTopicFilter(event.target.value)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo chủ đề Item">
+                  <option value="ALL">Tất cả chủ đề</option>
+                  {itemTopics.map(topic => <option key={topic} value={topic}>{topic}</option>)}
+                </select>
+                <select value={itemValidationFilter} onChange={event => setItemValidationFilter(event.target.value as typeof itemValidationFilter)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo lỗi validation bản nháp">
+                  <option value="ALL">Mọi trạng thái validation</option>
+                  <option value="ISSUES">Có lỗi validation theo Item</option>
+                  <option value="CLEAN">Không có lỗi Item theo validator</option>
+                </select>
+                <select value={itemUsageFilter} onChange={event => setItemUsageFilter(event.target.value as typeof itemUsageFilter)} className="w-full rounded-xl border border-input bg-background/80 px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Lọc theo nơi sử dụng Item">
+                  <option value="ALL">Có dùng và chưa dùng</option>
+                  <option value="USED">Đang dùng trong lộ trình</option>
+                  <option value="UNPLACED">Chưa được đặt vào lộ trình</option>
+                </select>
+              </>
             )}
 
             <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground px-1">
@@ -628,7 +669,7 @@ export function RoadmapEditor({
         </aside>
 
         {/* Center Editor */}
-        <div className="glass-panel rounded-2xl border-white/70 p-5 md:p-6 space-y-5">
+        <div className="glass-panel min-w-0 rounded-2xl border-white/70 p-5 md:p-6 space-y-5">
           {/* Item Backlink Section */}
           {collection === 'items' && row && (
             <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 space-y-3">
@@ -652,15 +693,23 @@ export function RoadmapEditor({
                   </p>
                   <div className="max-h-48 overflow-auto rounded-xl border border-border/60 bg-white/80 divide-y divide-border/60 text-xs">
                     {itemUsage.map((u) => (
-                      <div key={`${u.roadmapId}-${u.placementId}`} className="flex items-center justify-between p-2.5 hover:bg-muted/40">
-                        <div>
+                      <div key={`${u.roadmapId}-${u.placementId}`} className="flex flex-wrap items-start justify-between gap-3 p-2.5 hover:bg-muted/40">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <span className="font-bold text-foreground">{u.roadmapTitle}</span>
                           <span className="ml-2 font-mono text-[10px] text-muted-foreground">({u.roadmapSlug})</span>
                           {u.branchTitle && (
-                            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
                               Nhánh: {u.branchTitle}
                             </span>
                           )}
+                          <p className="text-[11px] text-foreground">Placement: <span className="font-mono">{u.placementId}</span> · Nhóm: {u.groupTitle} · {u.importance}</p>
+                          {u.context && <p className="text-[11px] text-muted-foreground">Vai trò: {u.context}</p>}
+                          {u.choiceTitle && <p className="text-[11px] text-muted-foreground">Lựa chọn: {u.choiceTitle} · {u.candidateTitle}</p>}
+                          {u.coverageOutcomes.length > 0 && <ul className="list-disc pl-4 text-[11px] text-foreground">
+                            {u.coverageOutcomes.map((outcome, outcomeIndex) => <li key={`${outcome.topic}-${outcome.description}-${outcomeIndex}`}>
+                              Độ phủ{outcome.branchTitle ? ` · ${outcome.branchTitle}` : ''}: {outcome.topic} — {outcome.description} ({outcome.status})
+                            </li>)}
+                          </ul>}
                         </div>
                         <Button
                           type="button"
@@ -672,10 +721,12 @@ export function RoadmapEditor({
                             if (targetIdx >= 0) {
                               setCollection('roadmaps');
                               setIndex(targetIdx);
+                              setFocusPlacementId(u.placementId);
+                              setMessage(`Đã mở vị trí ${u.placementId} trong nhóm ${u.groupTitle}.`);
                             }
                           }}
                         >
-                          Xem lộ trình <ExternalLink className="ml-1 size-3" />
+                          Mở vị trí <ExternalLink className="ml-1 size-3" />
                         </Button>
                       </div>
                     ))}
@@ -693,7 +744,7 @@ export function RoadmapEditor({
           {collection === 'roadmaps' && row && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-white/60 p-3.5">
               <div>
-                <h4 className="text-xs font-bold text-foreground">Tái sử dụng kiến thức</h4>
+                <h3 className="text-xs font-bold text-foreground">Tái sử dụng kiến thức</h3>
                 <p className="text-[11px] text-muted-foreground">
                   Gán Item chuẩn có sẵn trong catalog vào lộ trình này mà không tạo Item trùng lặp.
                 </p>
@@ -714,16 +765,7 @@ export function RoadmapEditor({
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             <legend className="sr-only">Trường biên tập</legend>
             {row ? (
-              Object.entries(row).map(([name, value]) => (
-                <RoadmapEditorField
-                  key={`${collection}-${index}-${name}`}
-                  name={name}
-                  value={value}
-                  path={[collection, String(index), name]}
-                  dataset={dataset}
-                  onChange={(v) => change([name], v)}
-                />
-              ))
+              <RoadmapEditorRecordFields collection={collection} index={index} row={row} dataset={dataset} readOnlyId={readOnlyId} focusPlacementId={focusPlacementId} onChange={change} />
             ) : (
               <p className="text-sm text-muted-foreground">Chưa có bản ghi. Thêm bản ghi để bắt đầu.</p>
             )}
@@ -732,7 +774,7 @@ export function RoadmapEditor({
 
         {/* Right Preview Column (Toggleable) */}
         {showPreview && row && (
-          <div className="glass-panel rounded-2xl border-white/70 p-5">
+          <div className="glass-panel rounded-2xl border-white/70 p-5 lg:col-span-2 xl:col-span-1">
             <RoadmapEditorPreview collection={collection} row={row} dataset={dataset} />
           </div>
         )}
@@ -841,11 +883,11 @@ export function RoadmapEditor({
       </details>
 
       {/* Dialog: Thêm kiến thức có sẵn vào lộ trình */}
-      <Dialog open={itemReuseOpen} onOpenChange={setItemReuseOpen}>
+      <Dialog open={itemReuseOpen} onOpenChange={setItemReuseOpen} aria-labelledby="roadmap-item-reuse-title" aria-describedby="roadmap-item-reuse-description">
         <DialogContent className="max-w-xl max-h-[85vh] flex flex-col p-6">
           <DialogHeader>
-            <DialogTitle>Thêm kiến thức có sẵn vào lộ trình</DialogTitle>
-            <DialogDescription>
+            <DialogTitle id="roadmap-item-reuse-title">Thêm kiến thức có sẵn vào lộ trình</DialogTitle>
+            <DialogDescription id="roadmap-item-reuse-description">
               Tái sử dụng Item chuẩn từ catalog cho lộ trình “{String(row?.title || row?.id)}”. Thao tác này chỉ thêm placement, không tạo mới Item trong catalog.
             </DialogDescription>
           </DialogHeader>
@@ -874,7 +916,7 @@ export function RoadmapEditor({
                 Tìm kiếm kiến thức
                 <input
                   type="text"
-                  placeholder="Lọc theo tên, mô tả hoặc ID…"
+                  placeholder="Tên, bí danh, chủ đề, phạm vi, nguồn hoặc nơi sử dụng…"
                   value={itemReuseSearch}
                   onChange={(e) => setItemReuseSearch(e.target.value)}
                   className="rounded-xl border border-input bg-background px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -915,6 +957,7 @@ export function RoadmapEditor({
                       type="button"
                       size="sm"
                       onClick={() => handleAddExistingItem(item.id)}
+                      disabled={alreadyInRoadmap}
                       className="rounded-xl font-bold shrink-0 text-xs h-8"
                     >
                       <Plus className="mr-1 size-3.5" /> Thêm

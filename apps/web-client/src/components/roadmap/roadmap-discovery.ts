@@ -91,7 +91,13 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'backend',
     label: 'Backend & Hệ thống',
     description: 'Xây dựng API, xử lý dữ liệu, tối ưu hiệu năng và kiến trúc máy chủ.',
-    slugs: ['backend', 'java', 'spring-boot', 'sql', 'nodejs', 'python', 'networking'],
+    slugs: [
+      'backend', 'java', 'spring-boot', 'sql', 'nodejs', 'python', 'networking',
+      'apache-kafka', 'aspnet-core', 'csharp', 'django', 'event-driven-architecture', 'fastapi', 'golang',
+      'graphql', 'microservices', 'mongodb', 'mysql', 'nestjs', 'network-protocols', 'php', 'postgresql',
+      'redis', 'rust', 'system-architect', 'system-design', 'api-designer', 'database-administrator',
+      'network-engineer', 'blockchain-developer',
+    ],
     suggestedSkills: [
       { title: 'Java', slug: 'java' },
       { title: 'Spring Boot', slug: 'spring-boot' },
@@ -105,7 +111,7 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'frontend',
     label: 'Frontend & Giao diện',
     description: 'Giao diện tương tác, tối ưu trải nghiệm người dùng và kiến trúc web hiện đại.',
-    slugs: ['frontend', 'react', 'typescript', 'javascript'],
+    slugs: ['frontend', 'react', 'typescript', 'javascript', 'angular', 'css', 'html', 'nextjs', 'tailwind', 'vue'],
     suggestedSkills: [
       { title: 'React', slug: 'react' },
       { title: 'TypeScript', slug: 'typescript' },
@@ -130,7 +136,10 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'devops',
     label: 'DevOps & Đám mây',
     description: 'Tự động hóa CI/CD, đóng gói container, quản trị cụm và hạ tầng Linux.',
-    slugs: ['devops', 'docker', 'kubernetes', 'linux', 'git-github'],
+    slugs: [
+      'devops', 'docker', 'kubernetes', 'linux', 'git-github', 'ansible', 'aws', 'bash', 'cicd', 'cloud-engineer',
+      'cloud-computing', 'devsecops', 'sre-engineer', 'terraform', 'mlops', 'mlops-engineer',
+    ],
     suggestedSkills: [
       { title: 'Docker', slug: 'docker' },
       { title: 'Kubernetes', slug: 'kubernetes' },
@@ -142,7 +151,11 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'ai-data',
     label: 'AI & Dữ liệu',
     description: 'Mô hình học máy, mạng nơ-ron, đường ống xử lý dữ liệu và trích xuất tri thức.',
-    slugs: ['ai-ml-engineer', 'data-engineer', 'python', 'sql'],
+    slugs: [
+      'ai-ml-engineer', 'data-engineer', 'python', 'sql', 'apache-spark', 'data-analyst', 'data-engineering',
+      'data-warehousing', 'deep-learning-pytorch', 'machine-learning', 'prompt-engineering-llm', 'rag-systems',
+      'bi-analyst',
+    ],
     suggestedSkills: [
       { title: 'Python', slug: 'python' },
       { title: 'SQL', slug: 'sql' },
@@ -153,11 +166,36 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'qa',
     label: 'QA & Kiểm thử',
     description: 'Đảm bảo chất lượng, kiểm thử tự động, tích hợp CI và quy chuẩn phát hành.',
-    slugs: ['qa', 'python', 'git-github', 'linux'],
+    slugs: ['qa', 'python', 'git-github', 'linux', 'software-testing', 'test-automation-playwright'],
     suggestedSkills: [
       { title: 'Python', slug: 'python' },
       { title: 'Git và GitHub', slug: 'git-github' },
       { title: 'Linux', slug: 'linux' },
+    ],
+  },
+  {
+    id: 'security',
+    label: 'Bảo mật & Tin cậy',
+    description: 'Bảo vệ ứng dụng, dữ liệu và hạ tầng qua thiết kế an toàn, kiểm thử và vận hành.',
+    slugs: [
+      'security-engineer', 'appsec-owasp', 'cryptography', 'cybersecurity-fundamentals', 'devsecops',
+      'blockchain-developer', 'ai-red-teaming',
+    ],
+    suggestedSkills: [
+      { title: 'Kiến thức nền an ninh mạng', slug: 'cybersecurity-fundamentals' },
+      { title: 'AppSec & OWASP', slug: 'appsec-owasp' },
+      { title: 'Mật mã học', slug: 'cryptography' },
+    ],
+  },
+  {
+    id: 'mobile',
+    label: 'Mobile, game & nhúng',
+    description: 'Phát triển ứng dụng di động, trò chơi và phần mềm cho thiết bị chuyên dụng.',
+    slugs: ['mobile-developer', 'android-developer', 'ios-developer', 'react-native', 'embedded-systems', 'game-developer', 'cpp'],
+    suggestedSkills: [
+      { title: 'Android', slug: 'android-developer' },
+      { title: 'iOS', slug: 'ios-developer' },
+      { title: 'React Native', slug: 'react-native' },
     ],
   },
 ];

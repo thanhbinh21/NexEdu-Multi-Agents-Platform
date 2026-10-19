@@ -1,5 +1,19 @@
 import type { PersonalCreatorResourceSelection, PersonalPlacement, PersonalRoadmapDocument } from '@lms/types';
 
+/** Count selections restored by the server after removing and re-adding an Item. */
+export function personalResourceSelectionRestoreCount(submitted: unknown, saved: unknown): number {
+  const ids = (document: unknown): Set<string> => {
+    if (typeof document !== 'object' || document === null || !('resourceSelections' in document)
+      || !Array.isArray(document.resourceSelections)) return new Set();
+    return new Set(document.resourceSelections.flatMap((selection: unknown) =>
+      typeof selection === 'object' && selection !== null && 'id' in selection && typeof selection.id === 'string'
+        ? [selection.id]
+        : []));
+  };
+  const submittedIds = ids(submitted);
+  return [...ids(saved)].filter(id => !submittedIds.has(id)).length;
+}
+
 /** Replacement is a new Item identity; never retarget a saved placement or its resources. */
 export function replacePersonalPlacement(document: PersonalRoadmapDocument, placementId: string, replacement: PersonalPlacement): PersonalRoadmapDocument {
   const previous = document.placements.find(item => item.id === placementId);

@@ -215,7 +215,14 @@ export class RoadmapService {
     catch(error){if(error&&typeof error==='object'&&'code' in error&&['P2034','P2002'].includes(String(error.code)))throw new RoadmapError('REVISION_CONFLICT',409,'Bản nháp vừa thay đổi; tải lại để đối chiếu');throw error;}
   }
   private async validatePremium(data:RoadmapDataset){for(const resource of data.resources)if(resource.access==='PREMIUM'){const option=await this.resourceMappings.resolvePublishedResource(resource.premiumSelector,resource.creatorId);if(!option)throw new RoadmapError('INVALID_PREMIUM_RESOURCE',400,`Unavailable Course resource: ${resource.id}`);}}
-  async replaceDraft(actorId:string,raw:unknown,expectedRevision:number):Promise<RoadmapAdminState>{const dataset=this.parse(raw);await this.validatePremium(dataset);return this.write(expectedRevision,async(tx,state)=>this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{draftDataset:dataset as any,revision:{increment:1},status:'DRAFT',reviewedBy:null,reviewNote:null,reviewedHash:null,editedBy:[...new Set([...(state.editedBy as string[]),actorId])]},select:{revision:true,status:true,draftDataset:true,reviewedBy:true,reviewNote:true,reviewedHash:true,editedBy:true}})));}
+  private async protectPublishedItemIds(tx:any,dataset:RoadmapDataset):Promise<void>{
+    const published=await tx.roadmapCatalogState.findUnique({where:{id:'canonical'},select:{publishedDataset:true}});
+    const publishedIds=new Set(((published?.publishedDataset as RoadmapDataset|null)?.items??[]).map(item=>item.id));
+    const retainedIds=new Set(dataset.items.map(item=>item.id));
+    const removed=[...publishedIds].filter(id=>!retainedIds.has(id));
+    if(removed.length)throw new RoadmapError('STABLE_ITEM_ID',409,`Published Item identities must be retained: ${removed.slice(0,15).join(', ')}`);
+  }
+  async replaceDraft(actorId:string,raw:unknown,expectedRevision:number):Promise<RoadmapAdminState>{const dataset=this.parse(raw);await this.validatePremium(dataset);return this.write(expectedRevision,async(tx,state)=>{await this.protectPublishedItemIds(tx,dataset);return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{draftDataset:dataset as any,revision:{increment:1},status:'DRAFT',reviewedBy:null,reviewNote:null,reviewedHash:null,editedBy:[...new Set([...(state.editedBy as string[]),actorId])]},select:{revision:true,status:true,draftDataset:true,reviewedBy:true,reviewNote:true,reviewedHash:true,editedBy:true}}));});}
   async review(actorId:string,expectedRevision:number,note:string):Promise<RoadmapAdminState>{
     if(typeof note!=='string'||note.trim().length<5||note.length>2000)throw new RoadmapError('INVALID_REVIEW',400,'Review note must have 5–2000 characters');
     return this.write(expectedRevision,async(tx,state)=>{if((state.editedBy as string[]).includes(actorId))throw new RoadmapError('REVIEWER_IS_EDITOR',403,'Người chỉnh sửa không thể tự review');const dataset=this.parse(state.draftDataset);await this.validatePremium(dataset);return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{status:'REVIEW',reviewedBy:actorId,reviewNote:note.trim(),reviewedHash:roadmapDraftHash(dataset)},select:{revision:true,status:true,draftDataset:true,reviewedBy:true,reviewNote:true,reviewedHash:true,editedBy:true}}));});
@@ -225,6 +232,7 @@ export class RoadmapService {
     if(state.status==='PUBLISHED'&&state.reviewedHash===roadmapDraftHash(dataset))return this.view(state);
     if(state.status!=='REVIEW'||!state.reviewedBy||state.reviewedHash!==roadmapDraftHash(dataset)||(state.editedBy as string[]).includes(state.reviewedBy))throw new RoadmapError('REVIEW_REQUIRED',409,'Cần review độc lập đúng bản nháp trước khi publish');
     await this.validatePremium(dataset);
+    await this.protectPublishedItemIds(tx,dataset);
     return this.view(await tx.roadmapCatalogState.update({where:{id:'canonical'},data:{status:'PUBLISHED',publishedDataset:dataset as any,publishedBy:actorId,publishedAt:new Date(),editedBy:[]},select:{revision:true,status:true,draftDataset:true,reviewedBy:true,reviewNote:true,reviewedHash:true,editedBy:true}}));
   });this.publishedFingerprint=null;this.publishedDatasetCache=null;this.publishedPublicCache=null;if(priorFingerprint)await cacheInvalidate(this.publicationCacheKey(priorFingerprint));return result;}
   async getInternalSnapshot():Promise<RoadmapCatalogSnapshot>{const snapshot=await this.loadPublishedSnapshot();return {dataset:snapshot.dataset};}

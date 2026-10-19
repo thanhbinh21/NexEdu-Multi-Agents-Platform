@@ -1,6 +1,23 @@
 ﻿import { validateRoadmapDataset, type RoadmapDataset, type RoadmapItem, type Roadmap } from '@lms/types';
 export const cloneRoadmapDraft=(data:RoadmapDataset):RoadmapDataset=>structuredClone(data);
 export const validateEditableRoadmapDraft=validateRoadmapDataset;
+export function isSavedRoadmapRecordId(savedDataset:RoadmapDataset,currentDataset:RoadmapDataset,path:string[],id:string):boolean {
+  const collection=path[0] as keyof Pick<RoadmapDataset,'roadmaps'|'items'|'sources'|'resources'|'itemResourceMappings'>|undefined;
+  if(!collection)return false;
+  const index=Number(path[1]);
+  if(!Number.isInteger(index))return false;
+  const currentRecord=(currentDataset[collection] as unknown as Array<Record<string,unknown>>)[index];
+  if(typeof currentRecord?.id!=='string')return false;
+  const savedRecord=(savedDataset[collection] as unknown as Array<Record<string,unknown>>).find(record=>record.id===currentRecord.id);
+  if(!savedRecord)return false;
+  const fieldPath=path.slice(2);
+  if(fieldPath.length===1&&fieldPath[0]==='id')return savedRecord.id===id;
+  const parent=fieldPath.slice(0,-2).reduce<unknown>((value,part)=>{
+    if(Array.isArray(value))return value[Number(part)];
+    return value&&typeof value==='object'?(value as Record<string,unknown>)[part]:undefined;
+  },savedRecord);
+  return Array.isArray(parent)&&parent.some(value=>!!value&&typeof value==='object'&&'id'in value&&(value as Record<string,unknown>).id===id);
+}
 export function createDraftItem(id:string,actorId:string):RoadmapItem{return {id,title:'',summary:'',content:{scope:'',inScope:[],outOfScope:[],outcomes:[],coreIdeas:[],sourceIds:[]},provenance:{derivation:'NEXEDU_AUTHORED',topic:'',sourceIds:[],accessedAt:new Date().toISOString().slice(0,10),sourceRevision:'NexEdu editorial',editorId:actorId}};}
 export function createDraftRoadmap(id:string):Roadmap{return {id,slug:id,title:'',description:'',kind:'SKILL_BASED',status:'PREVIEW',scope:{audience:'',inScope:[],outOfScope:[],entryAssumptions:[],outcomes:[]},groups:[],choiceSets:[],branches:[],placements:[],relations:[],links:[],coverageManifest:{requirements:[],benchmarks:[]}};}
 export function prepareRoadmapItemDeletion(dataset:RoadmapDataset,itemId:string):{dataset:RoadmapDataset|null;blockedBy:string[]}{const blockedBy=dataset.roadmaps.flatMap(r=>[...r.placements.filter(p=>p.itemId===itemId).map(p=>`${r.slug}/placement/${p.id}`),...r.choiceSets.flatMap(c=>c.candidates.filter(v=>v.kind==='ITEM'&&v.itemId===itemId).map(v=>`${r.slug}/choice/${v.id}`)),...[r.coverageManifest,...r.branches.map(b=>b.coverageManifest)].flatMap(m=>m.requirements.flatMap(q=>q.outcomes.filter(o=>o.mappings.some(v=>v.itemId===itemId)).map(o=>`${r.slug}/coverage/${o.id}`)))]);if(blockedBy.length)return {dataset:null,blockedBy};const next=cloneRoadmapDraft(dataset);next.items=next.items.filter(i=>i.id!==itemId);next.itemResourceMappings=next.itemResourceMappings.filter(m=>m.itemId!==itemId);return {dataset:next,blockedBy};}
@@ -11,7 +28,13 @@ export type ItemUsageBacklink = {
   roadmapTitle: string;
   roadmapSlug: string;
   placementId: string;
+  groupTitle: string;
+  context: string;
+  importance: string;
   branchTitle?: string;
+  choiceTitle?: string;
+  candidateTitle?: string;
+  coverageOutcomes: Array<{ topic: string; description: string; status: string; branchTitle?: string }>;
 };
 
 export function getItemRoadmapUsage(dataset: RoadmapDataset, itemId: string): ItemUsageBacklink[] {
@@ -20,17 +43,90 @@ export function getItemRoadmapUsage(dataset: RoadmapDataset, itemId: string): It
     for (const p of r.placements) {
       if (p.itemId === itemId) {
         const branch = p.branchId ? r.branches.find((b) => b.id === p.branchId)?.title : undefined;
+        const choice = p.choiceMembership && r.choiceSets.find((value) => value.id === p.choiceMembership?.choiceSetId);
+        const candidate = choice?.candidates.find((value) => value.id === p.choiceMembership?.candidateId);
+        const candidateTitle = candidate?.kind === 'ITEM'
+          ? dataset.items.find((item) => item.id === candidate.itemId)?.title ?? candidate.itemId
+          : candidate?.kind === 'BRANCH'
+            ? r.branches.find((value) => value.id === candidate.branchId)?.title ?? candidate.branchId
+            : undefined;
+        const coverageOutcomes = [
+          { manifest: r.coverageManifest, branchTitle: undefined, branchId: undefined },
+          ...r.branches.map((value) => ({ manifest: value.coverageManifest, branchTitle: value.title, branchId: value.id })),
+        ].filter(({ branchId }) => !branchId || branchId === p.branchId).flatMap(({ manifest, branchTitle }) => manifest.requirements.flatMap((requirement) =>
+          requirement.outcomes
+            .filter((outcome) => outcome.mappings.some((mapping) => mapping.itemId === itemId))
+            .map((outcome) => ({ topic: requirement.topic, description: outcome.description, status: outcome.status, branchTitle }))
+        ));
         usage.push({
           roadmapId: r.id,
           roadmapTitle: r.title || r.slug,
           roadmapSlug: r.slug,
           placementId: p.id,
+          groupTitle: r.groups.find((group) => group.id === p.groupId)?.title ?? p.groupId,
+          context: p.context,
+          importance: p.importance,
           branchTitle: branch,
+          choiceTitle: choice?.title,
+          candidateTitle,
+          coverageOutcomes,
         });
       }
     }
   }
   return usage;
+}
+
+export type RoadmapItemSearchFilters = {
+  topic: string;
+  validation: 'ALL' | 'ISSUES' | 'CLEAN';
+  usage: 'ALL' | 'USED' | 'UNPLACED';
+};
+
+function normalizeSearchText(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLocaleLowerCase();
+}
+
+function itemValidationIssues(errors: string[], itemId: string): string[] {
+  return errors.filter((error) => error.endsWith(`: ${itemId}`) || error.includes(`: ${itemId}/`));
+}
+
+export function searchRoadmapItems(
+  dataset: RoadmapDataset,
+  query: string,
+  filters: RoadmapItemSearchFilters,
+  validationErrors: string[],
+): RoadmapDataset['items'] {
+  const needle = normalizeSearchText(query.trim());
+  return dataset.items.filter((item) => {
+    const usages = getItemRoadmapUsage(dataset, item.id);
+    const issues = itemValidationIssues(validationErrors, item.id);
+    if (filters.topic !== 'ALL' && normalizeSearchText(item.provenance.topic) !== normalizeSearchText(filters.topic)) return false;
+    if (filters.validation === 'ISSUES' && !issues.length || filters.validation === 'CLEAN' && issues.length) return false;
+    if (filters.usage === 'USED' && !usages.length || filters.usage === 'UNPLACED' && usages.length) return false;
+
+    const sourceIds = new Set([...item.content.sourceIds, ...item.provenance.sourceIds]);
+    const sources = dataset.sources.filter((source) => sourceIds.has(source.id));
+    const resources = dataset.itemResourceMappings
+      .filter((mapping) => mapping.itemId === item.id)
+      .map((mapping) => {
+        const resource = dataset.resources.find((value) => value.id === mapping.resourceId);
+        return [resource?.title, resource?.id, resource?.kind, mapping.status, mapping.supports];
+      });
+    const searchable = [
+      item.id, item.title, item.summary, ...(item.aliases ?? []), ...(item.tags ?? []),
+      item.content.scope, ...item.content.inScope, ...item.content.outOfScope, item.provenance.topic,
+      ...sources.flatMap((source) => [source.id, source.title, source.publisher]),
+      ...resources.flat(),
+      ...usages.flatMap((usage) => [
+        usage.roadmapTitle, usage.roadmapSlug, usage.branchTitle, usage.groupTitle, usage.context,
+        usage.choiceTitle, usage.candidateTitle, usage.importance,
+        ...usage.coverageOutcomes.flatMap((outcome) => [outcome.topic, outcome.description, outcome.status, outcome.branchTitle]),
+      ]),
+      issues.length ? 'có lỗi validation cần kiểm tra' : 'không có lỗi validation trong bản nháp',
+    ].filter((value): value is string => typeof value === 'string').join(' ');
+    return !needle || normalizeSearchText(searchable).includes(needle);
+  });
 }
 
 export function addExistingItemToRoadmap(

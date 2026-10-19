@@ -21,7 +21,7 @@ import { PersonalRecovery } from './personal-recovery';
 import { PersonalContinue } from './personal-continue';
 import { PersonalRoadmapWarnings } from './personal-learning-summary';
 import { PersonalRoadmapGraph } from './personal-roadmap-graph';
-import { clearPersonalChoiceMembership, movePersonalGroup, movePersonalPlacement, reorderPersonalPlacement, replacePersonalPlacement, personalGroupParentOptions, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent } from './personal-document-edit';
+import { clearPersonalChoiceMembership, movePersonalGroup, movePersonalPlacement, reorderPersonalPlacement, replacePersonalPlacement, personalGroupParentOptions, personalResourceSelectionRestoreCount, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent } from './personal-document-edit';
 import { orderedRoadmapGroups } from '../roadmap-group-order';
 import { personalApi, newPersonalCommandId } from './personal-client';
 import { discardPersonalDraft, personalSnapshotDirty, reapplyPersonalDraft, retryPersonalCommand, undoPersonalDraft } from './personal-draft-state';
@@ -61,6 +61,14 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const [privatePicker, setPrivatePicker] = useState(false);
   const [editingPrivateItemId, setEditingPrivateItemId] = useState<string | null>(null);
   const [removedNotice, setRemovedNotice] = useState<string | null>(null);
+  const [restoredResourceSelectionCount, setRestoredResourceSelectionCount] = useState(0);
+  const resourceSelectionSubmission = useRef<{ revision: number; document: unknown } | null>(null);
+  const recordRestoredSelections = useCallback((latest: PersonalRoadmapView) => {
+    const submitted = resourceSelectionSubmission.current;
+    if (!submitted || latest.revision < submitted.revision) return;
+    resourceSelectionSubmission.current = null;
+    setRestoredResourceSelectionCount(personalResourceSelectionRestoreCount(submitted.document, latest.document));
+  }, []);
   const [structureView, setStructureView] = useState<'sections' | 'graph'>('sections');
   const [editMode, setEditMode] = useState(true);
   const [pickerTarget, setPickerTarget] = useState<{ groupId: string; afterId?: string; replaceId?: string } | null>(null);
@@ -84,8 +92,9 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
     if (!result.success || !result.data) { setLoadError(result.message); setLoading(false); return; }
     if (!progressResult.success || !progressResult.data) { setLoadError(progressResult.message); setLoading(false); return; }
+    recordRestoredSelections(result.data);
     setView(result.data); setProgress(progressResult.data); loadDraft(result.data); setLoadError(''); setLoading(false);
-  }, [actorId, loadDraft, planId]);
+  }, [actorId, loadDraft, planId, recordRestoredSelections]);
   useEffect(() => { const timer = window.setTimeout(() => void refresh(), 0); return () => window.clearTimeout(timer); }, [refresh]);
   useEffect(() => {
     const onHint = (event: Event) => {
@@ -109,6 +118,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
 
   function changeDocument(change: (current: PersonalRoadmapDocument) => PersonalRoadmapDocument) {
     if (pendingArchive || pendingChoice || choiceIntent || draft.state.pending || draft.state.remote) return;
+    setRestoredResourceSelectionCount(0);
     draft.edit((current) => ({ ...current, document: change(current.document) }));
   }
 
@@ -177,6 +187,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     const state = draft.state;
     if (!state.base || !state.draft || state.pending || state.pendingCreate || pendingArchive || !dirty) return;
     setRemovedNotice(null);
+    setRestoredResourceSelectionCount(0);
     const validation = validatePersonalRoadmapDocument(state.draft.document);
     if (validation.errors.length) { draft.setMessage(validation.errors.map((error) => error.reason).join(' · ')); return; }
     const commandId = newPersonalCommandId();
@@ -190,6 +201,10 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
 
   async function executeCommand(command = retryPersonalCommand(draft.state)) {
     if (!command) return;
+    if (typeof command.body === 'object' && command.body !== null && 'document' in command.body
+      && 'expectedRevision' in command.body && typeof command.body.expectedRevision === 'number') {
+      resourceSelectionSubmission.current = { revision: command.body.expectedRevision + 1, document: command.body.document };
+    }
     const generation = requestScope.current.generation;
     const result = await personalApi<{ planId: string; revision: number; commandId: string }>(command.path, { method: command.method, body: JSON.stringify(command.body) }, actorId);
     if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation) return;
@@ -202,12 +217,17 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         personalApi<PersonalProgressView>(`/api/my-roadmaps/${encodeURIComponent(planId)}/progress`, undefined, actorId),
       ]);
       if (!activeRef.current || actorRef.current !== actorId || requestScope.current.actorId !== actorId || requestScope.current.planId !== planId || requestScope.current.generation !== generation || sequence !== readSequence.current) return;
-      if (latest.success && latest.data) { setView(latest.data); draft.load(latest.data); }
+      if (latest.success && latest.data) {
+        setView(latest.data);
+        recordRestoredSelections(latest.data);
+        draft.load(latest.data);
+      }
       if (latestProgress.success && latestProgress.data) setProgress(latestProgress.data);
       else draft.setMessage('Đã xác nhận lưu. Chưa tải được phiên bản mới nhất; thử tải lại để tiếp tục.');
       return;
     }
     if (result.code === 409) {
+      resourceSelectionSubmission.current = null;
       draft.reject(command.commandId, result.message);
       const sequence = ++readSequence.current;
       const latest = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, undefined, actorId);
@@ -215,7 +235,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       if (latest.success && latest.data) { draft.receiveRemote(latest.data); setView(latest.data); }
       return;
     }
-    if (result.code >= 400 && result.code < 500) draft.reject(command.commandId, result.message);
+    if (result.code >= 400 && result.code < 500) { resourceSelectionSubmission.current = null; draft.reject(command.commandId, result.message); }
     else draft.setMessage(`${result.message} Giữ nguyên bản nháp và thử lại đúng yêu cầu.`);
   }
 
@@ -319,6 +339,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     {document.planNote && <details className="rounded-xl border border-border bg-card/70 p-3"><summary className="cursor-pointer rounded-lg py-1 text-sm font-medium">Ghi chú lộ trình</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{document.planNote}</p></details>}
     <PersonalRecovery state={draft.state} onRetry={() => void executeCommand()} onReapply={reapply} onDismiss={discard} />
     {draft.state.message && !draft.state.remote && !draft.state.pending && <p role="status" className="text-sm text-muted-foreground">{draft.state.message}</p>}
+    {restoredResourceSelectionCount > 0 && <p role="status" className="text-sm text-muted-foreground">Đã khôi phục {restoredResourceSelectionCount} lựa chọn tài nguyên đã lưu cho mục vừa thêm lại.</p>}
     {pendingArchive && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
     <div role="group" aria-label="Cách xem lộ trình" className="flex flex-wrap gap-2">
       <Button type="button" variant={structureView === 'sections' ? 'default' : 'outline'} aria-pressed={structureView === 'sections'} onClick={() => setStructureView('sections')}>Theo phần</Button>

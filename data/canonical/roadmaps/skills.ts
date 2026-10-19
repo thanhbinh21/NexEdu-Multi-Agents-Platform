@@ -6914,37 +6914,45 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "id": "roadmap.graphql",
     "slug": "graphql",
     "title": "GraphQL",
-    "description": "Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader.",
+    "description": "Nền tảng GraphQL: SDL, query/variables, mutation, resolver và lỗi từng trường; giảm N+1 bằng DataLoader; nhập môn subscription và giới hạn chi phí truy vấn. Chưa bao gồm vận hành production hoặc federation.",
     "kind": "SKILL_BASED",
     "status": "PREVIEW",
     "scope": {
-      "audience": "Người tự học có nền tảng theo prerequisite của roadmap.",
+      "audience": "Người học đã biết HTTP/API và nền tảng JavaScript/Node.js, muốn hiểu cách xây GraphQL API có kiểm quyền.",
       "inScope": [
-        "GraphQL"
+        "SDL, query và mutation",
+        "Resolver, errors và DataLoader",
+        "Subscription, authorization và demand control"
       ],
       "outOfScope": [
-        "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
+        "Federation và schema governance nhiều nhóm",
+        "Vận hành pub/sub, tải production và cam kết job-ready"
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Đọc HTTP/API, xử lý async Node.js và kiểm quyền theo resource."
       ],
       "outcomes": [
         {
           "id": "scope.graphql",
-          "description": "Lộ trình công nghệ GraphQL: Schema Definition Language (SDL), Queries, Mutations, Resolvers, Subscriptions và giải quyết bài toán N+1 với DataLoader."
+          "description": "Giải thích và thực hành các cơ chế GraphQL nền tảng trong scope công bố; tự ôn không xác nhận năng lực production."
         }
       ]
     },
     "groups": [
       {
         "id": "gql-schema",
-        "title": "Đặc tả Lược đồ Schema và Resolvers",
+        "title": "Nền tảng API và Schema GraphQL",
         "order": 0
       },
       {
         "id": "gql-perf",
-        "title": "Tối ưu hóa Hiệu năng và Caching",
+        "title": "Resolver, hiệu năng và quyền truy cập",
         "order": 1
+      },
+      {
+        "id": "gql-live",
+        "title": "Subscription và kiểm soát chi phí",
+        "order": 2
       }
     ],
     "placements": [
@@ -6954,7 +6962,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-schema",
         "order": 0,
         "importance": "REQUIRED",
-        "context": "So sánh hạn chế của REST với GraphQL."
+        "context": "Nền tảng HTTP/API; phần này không dạy GraphQL."
       },
       {
         "id": "sk.gql.node",
@@ -6962,7 +6970,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-schema",
         "order": 1,
         "importance": "REQUIRED",
-        "context": "Triển khai máy chủ GraphQL trên Node.js runtime."
+        "context": "Nền tảng async và xử lý lỗi Node.js trước khi viết resolver."
       },
       {
         "id": "sk.gql.sec",
@@ -6970,7 +6978,31 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "groupId": "gql-perf",
         "order": 10,
         "importance": "REQUIRED",
-        "context": "Phòng chống tấn công quá tải qua Query Depth Limiting."
+        "context": "Authentication, authorization và ownership dùng chung cho API; không thay demand control GraphQL."
+      },
+      {
+        "id": "sk.gql.schema",
+        "itemId": "graphql-schema-operations",
+        "groupId": "gql-schema",
+        "order": 2,
+        "importance": "REQUIRED",
+        "context": "Đọc SDL, viết query có variables và mutation input rõ ràng."
+      },
+      {
+        "id": "sk.gql.resolvers",
+        "itemId": "graphql-resolvers-dataloader",
+        "groupId": "gql-perf",
+        "order": 11,
+        "importance": "REQUIRED",
+        "context": "Theo resolver execution, lỗi nullable và batching N+1 có cache theo request."
+      },
+      {
+        "id": "sk.gql.subscription",
+        "itemId": "graphql-subscriptions-security",
+        "groupId": "gql-live",
+        "order": 20,
+        "importance": "REQUIRED",
+        "context": "Hiểu event stream, quyền theo resource và giới hạn chi phí truy vấn."
       }
     ],
     "choiceSets": [],
@@ -6987,7 +7019,35 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "fromPlacementId": "sk.gql.node",
         "toPlacementId": "sk.gql.sec",
         "type": "PREREQUISITE",
-        "reason": "Xây dựng resolver trước khi cấu hình giới hạn truy vấn bảo mật."
+        "reason": "Hiểu ranh giới runtime trước khi áp authentication và ownership."
+      },
+      {
+        "id": "sk.gql.r3",
+        "fromPlacementId": "sk.gql.node",
+        "toPlacementId": "sk.gql.schema",
+        "type": "RECOMMENDED_BEFORE",
+        "reason": "Nền tảng async/runtime hỗ trợ đọc resolver examples."
+      },
+      {
+        "id": "sk.gql.r4",
+        "fromPlacementId": "sk.gql.schema",
+        "toPlacementId": "sk.gql.resolvers",
+        "type": "PREREQUISITE",
+        "reason": "Đọc schema và operation trước khi theo dõi execution."
+      },
+      {
+        "id": "sk.gql.r5",
+        "fromPlacementId": "sk.gql.sec",
+        "toPlacementId": "sk.gql.subscription",
+        "type": "PREREQUISITE",
+        "reason": "Giữ authorization theo resource khi phát dữ liệu sự kiện."
+      },
+      {
+        "id": "sk.gql.r6",
+        "fromPlacementId": "sk.gql.resolvers",
+        "toPlacementId": "sk.gql.subscription",
+        "type": "RECOMMENDED_BEFORE",
+        "reason": "Hiểu chi phí resolver trước khi thiết kế demand control."
       }
     ],
     "links": [
@@ -6999,7 +7059,17 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       }
     ],
     "coverageManifest": {
-      "benchmarks": [],
+      "benchmarks": [
+        {
+          "url": "https://graphql.org/learn/",
+          "title": "GraphQL official Learn curriculum",
+          "publisher": "GraphQL Foundation",
+          "accessedAt": "2026-10-18",
+          "version": "Official Learn curriculum inspected 2026-10-18",
+          "category": "OFFICIAL",
+          "useBasis": "Bounded GraphQL foundations: schema/operations/execution, batching, subscriptions and security; production/federation outside current scope."
+        }
+      ],
       "requirements": [
         {
           "id": "http-api-fundamentals",
@@ -7272,6 +7342,211 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
                   "resourceIds": [
                     "resource.backend.owasp.rest-security",
                     "resource.backend.owasp.logging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphql-schema-operations",
+          "topic": "GraphQL: Schema, Query và Mutation",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.schema",
+              "description": "Đọc SDL và phân biệt kiểu input/output, nullable và danh sách.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.schema",
+                  "coreIdeaIds": [
+                    "graphql.sdl"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.schema"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.query",
+              "description": "Viết query có variables, chọn trường cần thiết và giải thích validation theo schema.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.query",
+                  "coreIdeaIds": [
+                    "graphql.query-variables"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.queries"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.mutation",
+              "description": "Thiết kế mutation input rõ ràng và phân biệt schema validation với business validation.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-schema-operations",
+                  "outcomeId": "graphql.mutation",
+                  "coreIdeaIds": [
+                    "graphql.mutation-input"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.mutations"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphql-resolvers-dataloader",
+          "topic": "GraphQL: Resolver, lỗi từng trường và DataLoader",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.resolve",
+              "description": "Theo một query qua các field resolver và giữ authorization ở ranh giới truy cập dữ liệu.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.resolve",
+                  "coreIdeaIds": [
+                    "graphql.resolver"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.execution",
+                    "resource.graphql.authorization"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.errors",
+              "description": "Giải thích partial data và cách lỗi Non-Null lan lên parent có thể null.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.errors",
+                  "coreIdeaIds": [
+                    "graphql.field-errors"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.execution"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.batch",
+              "description": "Nhận diện N+1 và viết batch trả đúng thứ tự key, cô lập cache theo request.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-resolvers-dataloader",
+                  "outcomeId": "graphql.batch",
+                  "coreIdeaIds": [
+                    "graphql.dataloader"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.dataloader"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphql-subscriptions-security",
+          "topic": "GraphQL: Subscription và kiểm soát chi phí truy vấn",
+          "importance": "REQUIRED",
+          "status": "PARTIAL",
+          "outcomes": [
+            {
+              "id": "graphql.subscription",
+              "description": "Giải thích subscription sinh chuỗi kết quả từ event source và cần quản lý vòng đời.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.subscription",
+                  "coreIdeaIds": [
+                    "graphql.event-stream"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.subscriptions"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.access",
+              "description": "Áp quyền actor/resource ở domain khi đọc query, ghi mutation và phát dữ liệu subscription.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.access",
+                  "coreIdeaIds": [
+                    "graphql.authorization"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.authorization"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "graphql.cost",
+              "description": "Chọn các lớp giới hạn truy vấn dựa trên số lượng, độ sâu và chi phí field.",
+              "scopeOutcomeIds": [
+                "scope.graphql"
+              ],
+              "status": "PARTIAL",
+              "mappings": [
+                {
+                  "itemId": "graphql-subscriptions-security",
+                  "outcomeId": "graphql.cost",
+                  "coreIdeaIds": [
+                    "graphql.demand-control"
+                  ],
+                  "resourceIds": [
+                    "resource.graphql.security"
                   ]
                 }
               ]

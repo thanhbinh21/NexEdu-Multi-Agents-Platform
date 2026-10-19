@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation } from '@lms/types';
+import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillSelection, PersonalRoadmapCreateInput } from '@lms/types';
 import * as careerDraft from './personal-career-draft';
-import { appendBoundedCareerSourceText, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
+import { appendBoundedCareerSourceText, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, selectedCareerSkills, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
 import type { PersonalPendingCommand } from './personal-draft-state';
 
 const requirement = (id: string, label: string, changes: Partial<CareerRequirement> = {}): CareerRequirement => ({
@@ -63,6 +63,16 @@ describe('career create composition', () => {
     expect(explicitPartial.canonicalItems).toContainEqual({ itemId: 'item.terraform', importance: 'REQUIRED', intent: 'LEARN' });
   });
 
+  it('uses implicit exact matches as selected and keeps candidate items out of the preview list', () => {
+    const exact = { requirementId: 'sql', status: 'EXACT', itemIds: ['item.sql'], reason: 'Exact' } satisfies CareerRequirementMapping;
+    const partial = { requirementId: 'graphql', status: 'PARTIAL', itemIds: ['item.graphql'], reason: 'Partial' } satisfies CareerRequirementMapping;
+
+    expect(careerDraft.careerMappingItemSelected(exact, undefined, 'item.sql')).toBe(true);
+    expect(careerDraft.careerMappingItemSelected(partial, undefined, 'item.graphql')).toBe(false);
+    expect(careerDraft.careerMappingItemSelected(exact, { requirementId: 'sql', status: 'UNSUPPORTED', itemIds: [] }, 'item.sql')).toBe(false);
+    expect(careerDraft.careerPreviewItemIds({ canonicalItems: [{ itemId: 'item.sql', importance: 'REQUIRED', intent: 'LEARN' }], unsupportedSkills: [] })).toEqual(['item.sql']);
+  });
+
   it('retains recommendation choices and creates only bounded label-based placeholders', () => {
     const recommendation = {
       roadmapId: 'roadmap.backend', title: 'Backend', matchedWeight: 1, totalWeight: 1, mappings: [],
@@ -85,6 +95,42 @@ describe('career create composition', () => {
 });
 
 describe('career create recovery', () => {
+  it('creates source-free selections only for included skills and keeps catalog references', () => {
+    const selected = selectedCareerSkills([
+      requirement('cv-sql', 'SQL', { sourceKind: 'CV', sourceText: 'Used SQL in a private CV.' }),
+      requirement('skip-java', 'Java', { confirmed: false }),
+      requirement('negated-docker', 'Docker', { negated: true }),
+    ], { 'cv-sql': { kind: 'ROADMAP', id: 'roadmap.sql' } });
+
+    expect(selected).toEqual([{
+      id: 'cv-sql', label: 'SQL', priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' },
+    }]);
+    expect(JSON.stringify(selected)).not.toContain('private CV');
+    expect(JSON.stringify(selected)).not.toContain('sourceText');
+  });
+
+  it('round-trips source-free SKILLS create recovery and rejects source-bearing selections', () => {
+    const command: PersonalPendingCommand = {
+      commandId: 'f610ad39-1174-4e70-a633-7ca7f90f9c26', method: 'POST', path: '/api/my-roadmaps',
+      body: {
+        commandId: 'f610ad39-1174-4e70-a633-7ca7f90f9c26', title: 'Lộ trình từ CV', mode: 'SKILLS',
+        skills: [{ id: 'cv-sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ROADMAP', id: 'roadmap.sql' } }],
+        sourceFingerprint: 'a'.repeat(64),
+      },
+    };
+    const serialized = serializeCareerCreateRecovery('learner-a', command);
+
+    expect(serialized).not.toBeNull();
+    expect(serialized).not.toContain('private CV');
+    expect(parseCareerCreateRecovery(serialized, 'learner-a')).toEqual({ actorId: 'learner-a', command });
+    expect(parseCareerCreateRecovery(serialized, 'learner-b')).toBeNull();
+    const body = command.body as { commandId: string; title: string; mode: 'SKILLS'; skills: CareerSkillSelection[]; sourceFingerprint: string };
+    expect(serializeCareerCreateRecovery('learner-a', { ...command, body: {
+      ...body, skills: [{ id: 'cv-sql', label: 'SQL', priority: 'MUST', sourceText: 'private CV' } as CareerSkillSelection],
+    } })).toBeNull();
+    expect(serializeCareerCreateRecovery('learner-a', { ...command, body: { ...body, skills: [] } })).toBeNull();
+  });
+
   it('round-trips only the actor-scoped immutable create command', () => {
     const command = pendingCommand();
     const serialized = serializeCareerCreateRecovery('learner-a', command);
@@ -101,7 +147,7 @@ describe('career create recovery', () => {
 
   it('rejects unbounded or source-bearing recovery payloads instead of persisting an unsafe command', () => {
     const command = pendingCommand();
-    const body = command.body as Record<string, any>;
+    const body = command.body as PersonalRoadmapCreateInput & Required<Pick<PersonalRoadmapCreateInput, 'composition' | 'expectedMapping'>>;
     const sourceBearing = { ...command, body: { ...body, composition: { ...body.composition,
       unsupportedSkills: [{ ...body.composition.unsupportedSkills[0], sourceText: 'Private CV text' }] } } };
     expect(serializeCareerCreateRecovery('learner-a', sourceBearing)).toBeNull();

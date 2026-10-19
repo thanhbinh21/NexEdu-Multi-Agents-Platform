@@ -6,6 +6,7 @@ import {
   matchCareerRoadmaps,
   type CareerRequirement,
 } from '../src/career-intelligence.js';
+import { publicRoadmapDataset } from '../src/roadmap.js';
 import type { RoadmapDataset } from '../src/roadmap.js';
 
 function dataset(): RoadmapDataset {
@@ -556,6 +557,47 @@ describe('career intelligence contracts', () => {
 
     expect(result.recommendations[0].selectedChoices).toEqual({ language: 'java-option' });
     expect(result.recommendations[0].expectedMapping.itemIds).toEqual([]);
+  });
+
+  it('keeps global mappings but does not recommend a public roadmap with an unavailable required choice', async () => {
+    const catalog = dataset();
+    const itemFrom = (id: string, title: string) => {
+      const base = structuredClone(catalog.items[0]!);
+      return {
+        ...base, id, title, aliases: [], summary: `${title} fundamentals`,
+        content: { ...base.content, scope: `${title} fundamentals`, inScope: [`${title} basics`], outcomes: [{ id: `${id}.outcome`, description: `${title} basics` }] },
+        provenance: { ...base.provenance, topic: title },
+      };
+    };
+    const frontend = catalog.roadmaps.find((roadmap) => roadmap.id === 'frontend')!;
+    const backend = catalog.roadmaps.find((roadmap) => roadmap.id === 'backend')!;
+    catalog.items.push(itemFrom('typescript', 'TypeScript'), itemFrom('docker', 'Docker'), itemFrom('redis', 'Redis'));
+    frontend.choiceSets = [{ id: 'language-choice', title: 'Language', required: true, candidates: [
+      { id: 'draft-option', kind: 'BRANCH', branchId: 'draft-language' },
+    ] }];
+    frontend.branches = [{ id: 'draft-language', title: 'Draft language', choiceSetId: 'language-choice', status: 'DRAFT', scope: frontend.scope, coverageManifest: { requirements: [], benchmarks: [] } }];
+    frontend.placements.push(
+      { id: 'typescript-core', itemId: 'typescript', groupId: 'main', order: 1, importance: 'REQUIRED', context: '' },
+      { id: 'draft-language-item', itemId: 'javascript', groupId: 'main', order: 2, importance: 'REQUIRED', context: '', branchId: 'draft-language', choiceMembership: { choiceSetId: 'language-choice', candidateId: 'draft-option' } },
+    );
+    backend.placements.push(
+      { id: 'docker-core', itemId: 'docker', groupId: 'main', order: 2, importance: 'REQUIRED', context: '' },
+      { id: 'redis-core', itemId: 'redis', groupId: 'main', order: 3, importance: 'REQUIRED', context: '' },
+    );
+
+    const projected = publicRoadmapDataset(catalog);
+    expect(projected.roadmaps.find((roadmap) => roadmap.id === 'frontend')?.choiceSets[0]?.candidates).toEqual([]);
+    expect(projected.items.map((item) => item.id)).toEqual(expect.arrayContaining(['typescript', 'docker', 'redis']));
+    const result = await matchCareerRoadmaps(projected, { requirements: [
+      requirement('typescript', 'TypeScript', 'MUST'), requirement('docker', 'Docker', 'NICE'), requirement('redis', 'Redis', 'NICE'),
+    ] });
+
+    expect(result.mappings).toMatchObject([
+      { requirementId: 'typescript', status: 'EXACT', itemIds: ['typescript'] },
+      { requirementId: 'docker', status: 'EXACT', itemIds: ['docker'] },
+      { requirementId: 'redis', status: 'EXACT', itemIds: ['redis'] },
+    ]);
+    expect(result.recommendations.some((recommendation) => recommendation.roadmapId === 'frontend')).toBe(false);
   });
 
   it('fingerprints only the selected base and supplemental public items', async () => {

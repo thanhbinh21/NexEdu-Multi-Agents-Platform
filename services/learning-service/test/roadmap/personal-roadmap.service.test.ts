@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PersonalRoadmapService } from '../../src/roadmap/personal-roadmap.service.js';
 import * as catalogClient from '../../src/roadmap/course-roadmap-client.js';
 import { PersonalRoadmapError } from '../../src/roadmap/personal-roadmap-command.js';
-import { careerCatalogFingerprint } from '@lms/types';
+import { careerCatalogFingerprint, publicRoadmapDataset } from '@lms/types';
+import { ROADMAP_DATASET } from '../../../../data/canonical/dataset.js';
 
 const commandId = 'f159aa8a-56e8-4493-844c-ce4736133e56';
 const planId = '1682db3a-7e53-4b86-b55c-11706c35e9b6';
@@ -15,6 +16,14 @@ function serviceWith(overrides: Record<string, any> = {}) {
   const plansList: any[] = [];
   const command = {
     findUnique: vi.fn(async ({ where }: any) => receiptByKey.get(`${where.ownerId_commandId.ownerId}:${where.ownerId_commandId.commandId}`) ?? null),
+    findFirst: vi.fn(async ({ where, orderBy }: any) => {
+      const rows = [...receiptByKey.values()].filter((row: any) => (!where.ownerId || row.ownerId === where.ownerId)
+        && (!where.planId || row.planId === where.planId) && (!where.operation || row.operation === where.operation));
+      if (orderBy?.createdAt === 'desc') rows.reverse();
+      return rows[0] ?? null;
+    }),
+    findMany: vi.fn(async ({ where }: any) => [...receiptByKey.values()].filter((row: any) => (!where.ownerId || row.ownerId === where.ownerId)
+      && (!where.planId || row.planId === where.planId) && (!where.operation || row.operation === where.operation)).map((row: any) => ({ result: row.result }))),
     create: vi.fn(async ({ data }: any) => { receiptByKey.set(`${data.ownerId}:${data.commandId}`, data); return data; }),
   };
   const tx: any = {
@@ -26,12 +35,19 @@ function serviceWith(overrides: Record<string, any> = {}) {
         return created;
       }),
       findFirst: vi.fn(async ({ where }: any) => where.id === planId && where.ownerId === 'learner-a' ? plan : plansList.find(p => p.id === where.id && (where.ownerId ? p.ownerId === where.ownerId : true)) ?? null),
-      findMany: vi.fn(async ({ where }: any) => {
+      findMany: vi.fn(async ({ where, skip, take }: any) => {
         const pool = plansList;
-        return pool.filter(p => (!where.ownerId || p.ownerId === where.ownerId) && (!where.status || p.status === where.status) && (!where.id?.not || p.id !== where.id.not));
+        const rows = pool.filter(p => (!where.ownerId || p.ownerId === where.ownerId) && (!where.status || p.status === where.status) && (!where.id?.not || p.id !== where.id.not));
+        return typeof skip === 'number' || typeof take === 'number' ? rows.slice(skip ?? 0, (skip ?? 0) + (take ?? rows.length)) : rows;
       }),
+      count: vi.fn(async ({ where }: any) => plansList.filter(p => (!where.ownerId || p.ownerId === where.ownerId) && (!where.status || p.status === where.status)).length),
       update: vi.fn(async ({ data }: any) => Object.assign(plan, data)),
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        const target = plansList.find(p => p.id === where.id && p.ownerId === where.ownerId) ?? (plan.id === where.id && plan.ownerId === where.ownerId ? plan : null);
+        if (!target || target.revision !== where.revision || target.status !== where.status) return { count: 0 };
+        Object.assign(target, data);
+        return { count: 1 };
+      }),
     },
     roadmapProgressState: { findUnique: vi.fn(async () => ({ revision: 7 })), upsert: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({ count: 1 })) },
     roadmapItemProgress: { upsert: vi.fn(async ({ create }: any) => create), deleteMany: vi.fn(async () => ({ count: 1 })), findMany: vi.fn(async () => []) },
@@ -51,8 +67,62 @@ function serviceWith(overrides: Record<string, any> = {}) {
 
 describe('PersonalRoadmapService', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.spyOn(catalogClient, 'getPublicRoadmapCatalog').mockResolvedValue({ dataset: { items: [], roadmaps: [], id: 'catalog', sources: [], resources: [], itemResourceMappings: [] } } as any);
     vi.spyOn(catalogClient, 'getPublicRoadmapItem').mockResolvedValue(null);
+  });
+
+  it('previews and atomically creates a whole-skill union without a base or unsupported learning nodes', async () => {
+    const { service, tx } = serviceWith();
+    const item = (id: string) => ({ id, title: id, aliases: [], tags: [], content: { scope: '', inScope: [], outOfScope: [], outcomes: [] } });
+    const skill = (id: string, title: string, itemIds: string[]) => ({ id, title, slug: title.toLowerCase(), kind: 'SKILL_BASED', status: 'PREVIEW',
+      groups: [{ id: `${id}.core`, title: 'Core', order: 0 }], branches: [], choiceSets: [], relations: [],
+      placements: itemIds.map((itemId, order) => ({ id: `${id}.${itemId}`, itemId, groupId: `${id}.core`, order, importance: 'REQUIRED', context: '' })) });
+    const dataset: any = { id: 'catalog', items: ['sql', 'sql-transactions', 'typescript'].map(item),
+      roadmaps: [skill('roadmap.sql', 'SQL', ['sql', 'sql-transactions']), skill('roadmap.typescript', 'TypeScript', ['sql', 'typescript'])],
+      sources: [], resources: [], itemResourceMappings: [] };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    const skills = [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' }, { id: 'skill.ts', label: 'TypeScript', priority: 'NICE' },
+      { id: 'skill.unknown', label: 'Unknown Technology', priority: 'UNSPECIFIED' }];
+    const preview = await service.preview('learner-a', { mode: 'SKILLS', skills } as any);
+    expect(preview.document.placements.map(p => p.ref)).toEqual([
+      { kind: 'CANONICAL', itemId: 'sql' }, { kind: 'CANONICAL', itemId: 'sql-transactions' }, { kind: 'CANONICAL', itemId: 'typescript' },
+    ]);
+    expect(preview.document.privateItems).toEqual([]);
+    expect((preview.document as any).skillSources).toHaveLength(3);
+    expect(preview.document.groups).toHaveLength(2);
+    const input = { commandId, title: 'My skills', mode: 'SKILLS', skills, sourceFingerprint: preview.sourceFingerprint };
+    await service.create('learner-a', input);
+    const replay = await service.create('learner-a', input);
+    expect(replay.replayed).toBe(true);
+    expect(tx.personalRoadmap.create).toHaveBeenCalledTimes(1);
+    expect(tx.personalRoadmap.create.mock.calls[0][0].data.sourceRoadmapId).toBeNull();
+    expect(tx.personalRoadmap.create.mock.calls[0][0].data.document).toEqual(preview.document);
+  });
+
+  it('rejects stale whole-skill previews and raw source fields before writing', async () => {
+    const { service, tx } = serviceWith();
+    const skills = [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' }];
+    await expect(service.create('learner-a', { commandId, title: 'Skills', mode: 'SKILLS', skills, sourceFingerprint: '0'.repeat(64) }))
+      .rejects.toMatchObject({ code: 'SOURCE_CHANGED', statusCode: 409 });
+    await expect(service.preview('learner-a', { mode: 'SKILLS', skills: [{ ...skills[0], sourceText: 'Private CV' }] } as any))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 400 });
+    await expect(service.preview('learner-a', { mode: 'SKILLS', skills: [{ ...skills[0], catalogRef: { kind: 'ROADMAP', id: 'roadmap.removed' } }] } as any))
+      .rejects.toMatchObject({ code: 'SOURCE_CHANGED', statusCode: 409 });
+    expect(tx.personalRoadmap.create).not.toHaveBeenCalled();
+  });
+
+  it('can preview every published Skill Roadmap together without cutting basic or advanced Items', async () => {
+    const { service } = serviceWith();
+    const dataset = publicRoadmapDataset(ROADMAP_DATASET);
+    const roadmaps = dataset.roadmaps.filter(roadmap => roadmap.kind === 'SKILL_BASED');
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    const skills = roadmaps.map(roadmap => ({ id: roadmap.id, label: roadmap.title, priority: 'MUST' as const, catalogRef: { kind: 'ROADMAP' as const, id: roadmap.id } }));
+    const preview = await service.preview('learner-a', { mode: 'SKILLS', skills });
+    expect(new Set(preview.document.placements.map(p => p.ref.kind === 'CANONICAL' ? p.ref.itemId : 'FAKE')))
+      .toEqual(new Set(roadmaps.flatMap(roadmap => roadmap.placements.map(p => p.itemId))));
+    expect(preview.document.privateItems).toEqual([]);
+    expect(preview.document.skillSources).toHaveLength(roadmaps.length);
   });
 
   it('creates a blank private plan idempotently without consulting Course', async () => {
@@ -174,6 +244,69 @@ describe('PersonalRoadmapService', () => {
       placements: [{ id: 'private.e9351067-35d1-4e03-9bb1-977b39e9d3a1', ref: { kind: 'PRIVATE', privateItemId: 'e9351067-35d1-4e03-9bb1-977b39e9d3a1' }, groupId: blankDoc.groups[0].id, order: 0, importance: 'OPTIONAL', context: '' }] };
     await expect(service.getItem('learner-a', planId, 'private.e9351067-35d1-4e03-9bb1-977b39e9d3a1')).resolves.toMatchObject({ kind: 'PRIVATE', item: { title: 'My note' } });
     expect(catalogClient.getPublicRoadmapItem).not.toHaveBeenCalled();
+  });
+
+  it('restores a saved resource selection only when the same canonical Item is re-added', async () => {
+    const { service, plan, tx, receiptByKey } = serviceWith();
+    const itemId = 'web.html';
+    const placement = { id: 'canonical.web.html', ref: { kind: 'CANONICAL' as const, itemId }, groupId: blankDoc.groups[0].id, order: 0, importance: 'REQUIRED' as const, context: 'HTML' };
+    const selection = { id: 'selection-html', placementId: placement.id, resourceId: 'resource.html.article', courseId: 'f230e0be-e0b9-4eac-a78e-271133f26101', selector: { kind: 'RESOURCE' as const, courseVersionId: 'd6a81dd7-9321-4917-a476-65bfaa9a5f38', resourceKey: 'html.article' } };
+    plan.document = { ...blankDoc, placements: [placement], resourceSelections: [selection] };
+    plan.learningState = { cursorPlacementId: placement.id, selectedChoices: {}, skippedPlacementIds: [placement.id], notes: { [placement.id]: 'Ghi chú riêng' }, privateStatuses: {} };
+    vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [{ id: itemId }, { id: 'web.css' }], roadmaps: [], id: 'catalog', sources: [], resources: [], itemResourceMappings: [] } } as any);
+
+    const firstAck = await service.save('learner-a', planId, { commandId, expectedRevision: 1, title: plan.title, document: blankDoc });
+    expect(firstAck).not.toHaveProperty('privateData');
+    await expect(service.save('learner-a', planId, { commandId: '8544cbd4-9d77-4f1c-a359-f97befcecf9e', expectedRevision: 1, title: plan.title, document: blankDoc })).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    await expect(service.save('learner-a', planId, { commandId, expectedRevision: 1, title: plan.title, document: blankDoc })).resolves.toMatchObject({ replayed: true });
+    expect(plan.document.resourceSelections).toBeUndefined();
+    expect(plan.learningState).toMatchObject({ cursorPlacementId: placement.id, skippedPlacementIds: [placement.id], notes: { [placement.id]: expect.stringContaining('Ghi chú riêng') } });
+
+    const otherPlacement = { ...placement, id: 'canonical.web.css', ref: { kind: 'CANONICAL' as const, itemId: 'web.css' }, context: 'CSS' };
+    await service.save('learner-a', planId, { commandId: 'd7a6afbb-43d5-4d98-9e4c-271e795e3b02', expectedRevision: 2, title: plan.title, document: { ...blankDoc, placements: [otherPlacement] } });
+    expect(plan.document.resourceSelections).toBeUndefined();
+    const readd = { ...blankDoc, placements: [{ ...otherPlacement, order: 0 }, { ...placement, order: 1 }] };
+    await service.save('learner-a', planId, { commandId: '31330df6-eb5d-4ed0-8f54-dc7527a00a12', expectedRevision: 3, title: plan.title, document: readd });
+
+    expect(plan.document.resourceSelections).toEqual([selection]);
+    expect(plan.revision).toBe(4);
+    expect(plan.learningState).toMatchObject({ cursorPlacementId: placement.id, skippedPlacementIds: [placement.id], notes: { [placement.id]: expect.stringContaining('Ghi chú riêng') } });
+
+    const selectionRemoved = { ...blankDoc, placements: readd.placements };
+    await service.save('learner-a', planId, { commandId: 'cc475690-846f-43cb-9930-e6a967c5fc58', expectedRevision: 4, title: plan.title, document: selectionRemoved });
+    expect(plan.document.resourceSelections).toBeUndefined();
+    await service.save('learner-a', planId, { commandId: '93b6a9ad-5e70-486c-bd96-3e235b4f609d', expectedRevision: 5, title: plan.title, document: blankDoc });
+
+    // Simulate equal receipt timestamps with a shuffled query result. Revision order is the CAS order.
+    tx.personalRoadmapCommand.findMany.mockImplementationOnce(async ({ where }: any) => [...receiptByKey.values()]
+      .filter((row: any) => row.ownerId === where.ownerId && row.planId === where.planId && row.operation === where.operation)
+      .reverse().map((row: any) => ({ result: row.result })));
+    const finalReadd = { ...blankDoc, placements: [placement] };
+    await service.save('learner-a', planId, { commandId: '2dff3b21-55ae-4ff4-9907-58e4c8143e33', expectedRevision: 6, title: plan.title, document: finalReadd });
+    expect(plan.document.resourceSelections).toBeUndefined();
+    expect(plan.revision).toBe(7);
+  });
+
+  it('searches all owner plans before paging and never returns another owner’s match', async () => {
+    const { service, plansList } = serviceWith();
+    const entry = (id: string, ownerId: string, title: string) => ({ id, ownerId, title, status: 'ACTIVE', sourceRoadmapId: null, revision: 1, createdAt: new Date(0), updatedAt: new Date(0), archivedAt: null });
+    for (let index = 0; index < 55; index += 1) plansList.push(entry(`plan-${index}`, 'learner-a', `Roadmap ${index}`));
+    plansList.push(entry('target-plan', 'learner-a', '  Ｆｉｎａｌ   Backend  '));
+    plansList.push(entry('foreign-plan', 'learner-b', 'Final Backend'));
+
+    const result = await service.list('learner-a', { status: 'ACTIVE', search: 'final backend', page: 1, pageSize: 50 } as any);
+
+    expect(result).toMatchObject({ total: 1, page: 1, pageSize: 50, entries: [expect.objectContaining({ id: 'target-plan' })] });
+  });
+
+  it('returns an owner-wide title suggestion when a conflict is beyond the first list page', async () => {
+    const { service, plansList } = serviceWith();
+    for (let index = 0; index < 55; index += 1) plansList.push({ id: `other-${index}`, ownerId: 'learner-a', title: `Roadmap ${index}`, status: 'ACTIVE' });
+    plansList.push({ id: 'late-conflict', ownerId: 'learner-a', title: 'My Plan', status: 'ACTIVE' });
+
+    await expect(service.create('learner-a', { commandId, title: 'My Plan', mode: 'BLANK' })).rejects.toMatchObject({
+      code: 'TITLE_CONFLICT', statusCode: 409, data: { suggestedTitle: 'My Plan (1)' },
+    });
   });
 
   it('reads plan and shared canonical status in a single RepeatableRead snapshot', async () => {
